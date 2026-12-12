@@ -1,4 +1,10 @@
 # Family Food Ordering System
+
+> [!NOTE]
+> This example has moved to [`ai-access-request-mcp`](https://github.com/permitio/examples/tree/main/ai-access-request-mcp) in permitio/examples, which runs it
+> with Docker Compose, a web chat and the CLI. The copy here stays for the tutorials that link
+> its files.
+
 The Family Food-Ordering CLI is a simple command-line interface that lets authenticated family members browse restaurants, place orders, and manage access. 
 It is powered by a Permit-based MCP server and an LLM backend.
 
