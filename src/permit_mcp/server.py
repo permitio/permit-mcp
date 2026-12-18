@@ -108,6 +108,7 @@ class PermitServer:
             env: Optional[str] = None,
             tenant: Optional[str] = None,
             resource: Optional[str] = None,
+            project: Optional[str] = None,
         ):
             """
                 Lists resource instances along with their ID and key which can be used as a parameter for tools that required it.
@@ -119,9 +120,10 @@ class PermitServer:
                     env: Optional environment key or ID (see list_environments). Defaults to the configured environment.
                     tenant: Optional tenant key (see list_tenants). Defaults to the configured tenant.
                     resource: Optional resource type key (see list_resources). Defaults to the configured resource.
+                    project: Optional project key or ID (see list_projects). Defaults to the configured project.
             """
 
-            url = f"https://api.permit.io/v2/facts/{PROJECT_ID}/{env or ENV_ID}/resource_instances"
+            url = f"https://api.permit.io/v2/facts/{project or PROJECT_ID}/{env or ENV_ID}/resource_instances"
 
             params = {k: v for k, v in {
                 "tenant": tenant or TENANT,
@@ -147,19 +149,35 @@ class PermitServer:
                             list_resource_instances)
 
         # Read-only schema tools. With a project- or organization-level API key, `env`
-        # selects any environment of the configured project; with an environment-level
+        # selects any environment of a project and `project` selects any project (an
+        # organization-level key sees them all); with an environment-level
         # key only that environment answers.
-        async def list_environments() -> List[Dict]:
+        async def list_projects() -> List[Dict]:
             """
-            Lists the environments of the configured project. Pass an environment's key
-            or ID as the `env` argument of other tools.
+            Lists the projects (workspaces) the API key can see. Needs a project- or
+            organization-level key; an organization-level key sees every project. Pass a
+            project's key or ID as the `project` argument of other tools.
             """
-            envs = await _api_get(f"/projects/{PROJECT_ID}/envs")
+            projects = await _api_get("/projects")
+            return [{"key": p["key"], "id": p["id"], "name": p["name"]} for p in projects]
+
+        self._register_tool("list_projects", list_projects)
+
+        async def list_environments(project: Optional[str] = None) -> List[Dict]:
+            """
+            Lists the environments of a project. Pass an environment's key or ID as the
+            `env` argument of other tools.
+
+            Args:
+                project: Optional project key or ID (see list_projects). Defaults to the configured project.
+            """
+            envs = await _api_get(f"/projects/{project or PROJECT_ID}/envs")
             return [{"key": e["key"], "id": e["id"], "name": e["name"]} for e in envs]
 
         self._register_tool("list_environments", list_environments)
 
-        async def list_tenants(env: Optional[str] = None, page: int = 1, per_page: int = 100) -> List[Dict]:
+        async def list_tenants(env: Optional[str] = None, page: int = 1, per_page: int = 100,
+                               project: Optional[str] = None) -> List[Dict]:
             """
             Lists the tenants of an environment.
 
@@ -167,8 +185,9 @@ class PermitServer:
                 env: Optional environment key or ID. Defaults to the configured environment.
                 page: Page number of the results to fetch, starting at page 1.
                 per_page: Number of results per page (maximum of 100).
+                project: Optional project key or ID (see list_projects). Defaults to the configured project.
             """
-            tenants = await _api_get(f"/facts/{PROJECT_ID}/{env or ENV_ID}/tenants",
+            tenants = await _api_get(f"/facts/{project or PROJECT_ID}/{env or ENV_ID}/tenants",
                                      {"page": page, "per_page": per_page})
             return [{"key": t["key"], "id": t["id"], "name": t["name"]} for t in tenants]
 
@@ -179,6 +198,7 @@ class PermitServer:
             key_contains: Optional[str] = None,
             page: int = 1,
             per_page: int = 100,
+            project: Optional[str] = None,
         ) -> List[Dict]:
             """
             Lists resource types with their actions and resource-level (ReBAC) roles.
@@ -189,8 +209,9 @@ class PermitServer:
                 key_contains: Optional substring the resource key must contain (applied to the fetched page).
                 page: Page number of the results to fetch, starting at page 1.
                 per_page: Number of results per page (maximum of 100).
+                project: Optional project key or ID (see list_projects). Defaults to the configured project.
             """
-            resources = await _api_get(f"/schema/{PROJECT_ID}/{env or ENV_ID}/resources",
+            resources = await _api_get(f"/schema/{project or PROJECT_ID}/{env or ENV_ID}/resources",
                                        {"page": page, "per_page": per_page})
             return [
                 {
@@ -205,7 +226,8 @@ class PermitServer:
 
         self._register_tool("list_resources", list_resources)
 
-        async def list_roles(env: Optional[str] = None, resource: Optional[str] = None) -> List[Dict]:
+        async def list_roles(env: Optional[str] = None, resource: Optional[str] = None,
+                             project: Optional[str] = None) -> List[Dict]:
             """
             Lists roles and their permissions ("resource:action").
             With `resource`, returns only the top-level roles granting something on that
@@ -214,9 +236,11 @@ class PermitServer:
             Args:
                 env: Optional environment key or ID. Defaults to the configured environment.
                 resource: Optional resource type key to filter permissions by.
+                project: Optional project key or ID (see list_projects). Defaults to the configured project.
             """
             env = env or ENV_ID
-            roles = await _api_get(f"/schema/{PROJECT_ID}/{env}/roles", {"per_page": 100})
+            project = project or PROJECT_ID
+            roles = await _api_get(f"/schema/{project}/{env}/roles", {"per_page": 100})
             result = []
             for role in roles:
                 permissions = role.get("permissions") or []
@@ -228,7 +252,7 @@ class PermitServer:
                                "scope": "top-level", "permissions": permissions})
             if resource:
                 resource_roles = await _api_get(
-                    f"/schema/{PROJECT_ID}/{env}/resources/{resource}/roles", {"per_page": 100})
+                    f"/schema/{project}/{env}/resources/{resource}/roles", {"per_page": 100})
                 result += [{"key": r["key"], "name": r["name"], "scope": resource,
                             "permissions": r.get("permissions") or []} for r in resource_roles]
             return result
