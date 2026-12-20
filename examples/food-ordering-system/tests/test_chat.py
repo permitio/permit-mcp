@@ -53,7 +53,7 @@ async def test_gemini_gets_the_tools_schemas_and_no_user(
     permit_client: Permit,
 ) -> None:
     gemini.expect_oneshot_request(
-        f"/v1beta/models/{MODEL}:generateContent", method="POST"
+        f"/v1/models/{MODEL}:generateContent", method="POST"
     ).respond_with_json(ANSWER)
     async with session.connect(permit.settings, db, permit_client, User("henry", "child")) as mcp:
         listed = (await mcp.list_tools()).tools
@@ -79,7 +79,7 @@ async def test_gemini_gets_the_tools_schemas_and_no_user(
 
 async def test_an_empty_answer_is_an_error(gemini: HTTPServer, client: genai.Client) -> None:
     gemini.expect_oneshot_request(
-        f"/v1beta/models/{MODEL}:generateContent", method="POST"
+        f"/v1/models/{MODEL}:generateContent", method="POST"
     ).respond_with_json({"candidates": []})
     question = types.Content(role="user", parts=[types.Part(text="Hi")])
     with pytest.raises(chat.ChatError, match="no answer"):
@@ -99,7 +99,7 @@ async def test_gemini_needs_visible_text_or_a_tool_call(
     gemini: HTTPServer, client: genai.Client, parts: list[dict[str, Any]]
 ) -> None:
     gemini.expect_oneshot_request(
-        f"/v1beta/models/{MODEL}:generateContent", method="POST"
+        f"/v1/models/{MODEL}:generateContent", method="POST"
     ).respond_with_json({"candidates": [{"content": {"role": "model", "parts": parts}}]})
     question = types.Content(role="user", parts=[types.Part(text="Hi")])
     with pytest.raises(chat.ChatError, match="no answer"):

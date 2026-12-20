@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from tests.conftest import FakePermit
 
 MODEL = "gemini-test"
-ENDPOINT = f"/v1beta/models/{MODEL}:generateContent"
+ENDPOINT = f"/v1/models/{MODEL}:generateContent"
 
 
 @pytest.fixture

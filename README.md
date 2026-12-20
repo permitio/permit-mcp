@@ -410,7 +410,7 @@ permit = Permit(token="permit_key_...")
 
 
 async def sync_user(user_id: str, first_name: str) -> None:
-    await permit.api.sync_user({"key": user_id, "first_name": first_name})
+    await permit.api.users.sync({"key": user_id, "first_name": first_name})
 ```
 
 With a ReBAC model, if a resource instance's key is not its name, store the name as an attribute

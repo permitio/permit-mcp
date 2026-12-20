@@ -47,14 +47,14 @@ permit-mcp = "permit_mcp.server:main"
 # The range matrix uses httpx2 and cryptography as resolved for the runtime.
 # The docs tests type-check their examples with mypy.
 range-test = [
-    "mypy==2.3.1",
+    "mypy==2.4.1",
     "pytest==9.2.0",
-    "pytest-asyncio==1.4.0",
+    "pytest-asyncio==1.5.0",
     "pytest-cov==7.1.0",
-    "pytest-httpserver==1.1.5",
+    "pytest-httpserver==1.2.1",
     "pytest-socket==0.8.1",
     "pytest-timeout==2.4.0",
-    "werkzeug==3.1.8",
+    "werkzeug==3.1.9",
 ]
 dev = [
     { include-group = "range-test" },
@@ -70,14 +70,14 @@ dev = [
 ]
 # The API reference site (mkdocs.yml). Not installed by `uv sync`; see CONTRIBUTING.md.
 docs = [
-    "mkdocstrings==1.0.6",
-    "mkdocstrings-python==2.0.9",
-    "zensical==0.0.65",
+    "mkdocstrings==1.0.8",
+    "mkdocstrings-python==2.0.11",
+    "zensical==0.1.6",
 ]
 # release.yml's verify job: checks the PEP 740 attestations PyPI holds for a release.
 # Not installed by `uv sync`.
 release = [
-    "pypi-attestations==0.0.30",
+    "pypi-attestations==0.0.32",
 ]
 
 [tool.pytest]
