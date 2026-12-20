@@ -53,7 +53,7 @@ updates:
     labels:
       - "dependencies"
 
-  # The food-ordering example, a uv project of its own: its exact pins in
+  # The notification scripts use pnpm. The example belongs to the root uv workspace.
   - package-ecosystem: "npm"
     directory: "/.github/scripts"
     schedule: {interval: weekly, day: monday}
