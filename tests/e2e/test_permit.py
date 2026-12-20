@@ -224,7 +224,12 @@ async def test_rebac_access_requests_are_approved_cancelled_and_denied(
             await tool(requester, "create_access_request", **create), "access_request"
         )
         assert_decided(
-            await tool(requester, "cancel_access_request", access_request_id=second["id"]),
+            await tool(
+                requester,
+                "cancel_access_request",
+                access_request_id=second["id"],
+                resource_instance=doc,
+            ),
             "access_request",
             "canceled",
             second,
@@ -320,7 +325,12 @@ async def test_a_reviewer_cannot_approve_their_own_access_request(world: Scratch
         )
         assert only(still, own["id"])["status"] == "pending"
         assert_decided(
-            await tool(reviewer, "cancel_access_request", access_request_id=own["id"]),
+            await tool(
+                reviewer,
+                "cancel_access_request",
+                access_request_id=own["id"],
+                resource_instance=world.instance,
+            ),
             "access_request",
             "canceled",
             own,

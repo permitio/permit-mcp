@@ -1,16 +1,15 @@
 """The Permit API and PDP calls the tools make. The only module that sends HTTP requests.
 
 The access-request and operation-approval calls both act with the permissions of the acting
-user. The access-request calls other than get and cancel name that user in the request path.
-Permit applies the user's Elements permissions: a reviewer must be allowed to review, and
-nobody approves their own request. Reading one access request, cancelling one, and all approval
-calls first log in to Elements as that user and send the Elements token the login returns.
+user. Before a decision or cancellation, the server checks the pending request with that
+user's Elements login. The facts endpoints name the user in the path. Permit applies the
+user's Elements permissions and enforces ownership and the prohibition on self-approval.
 Listing resource instances uses the server's API key. The permission check asks the PDP about
 the acting user, and authenticates to the PDP with the server's API key.
 """
 
 import asyncio
-import http
+import http.client
 import json
 import os
 import ssl
@@ -25,7 +24,7 @@ from uuid import UUID
 import aiohttp
 import certifi
 
-from permit_mcp._log import redact_recent, scrub
+from permit_mcp._log import redact_during_call, redact_recent, scrub
 from permit_mcp.config import BEARER_TOKEN, DEFAULT_PDP_URL, ENV_VARS, ConfigError, Settings
 
 MAX_ERROR_BODY = 2000
@@ -42,8 +41,10 @@ _PDP = "PDP"
 _SCOPE_OPERATION = "resolve the API key's environment"
 _READ_SCOPE = "verify the configured request scope"
 _UNAVAILABLE = "the request is unavailable in the configured scope"
+_UNCONFIRMED = "could not verify the change. Please check the request status before retrying."
+_CANCEL_PAGE_SIZE = 100
+_CANCEL_MAX_PAGES = 5
 
-# Put before the PDP's own answer in the error of a check the PDP answered with 404.
 _PDP_NOT_FOUND_HINT = (
     f"The URL in {ENV_VARS['pdp_url']} does not answer permission checks. Set it to a "
     f"Permit PDP: the cloud PDP ({DEFAULT_PDP_URL}) or a container PDP. "
@@ -75,8 +76,7 @@ class PermitApiError(Exception):
         status: The HTTP status of the response, or None when there was no usable HTTP
             answer (the API was unreachable or timed out, the answer was a failed Elements
             login, or the call was refused before it was sent).
-        body: The response body, or an explanation when there is none, with every
-            registered secret redacted, then cut to 2000 characters.
+        body: A local explanation, with registered secrets redacted, cut to 2000 characters.
         service: Who was called: "Permit API" or "PDP".
 
     """
@@ -89,7 +89,7 @@ class PermitApiError(Exception):
         Args:
             operation: What the call was for.
             status: The HTTP status, or None.
-            body: The response body or an explanation.
+            body: A local explanation of the failure.
             service: Who was called, named at the start of the message.
 
         """
@@ -287,7 +287,7 @@ class PermitApi:
             per_page: Results per page.
 
         Returns:
-            The API's paginated JSON as returned.
+            A page containing only the verified requests in `data`.
 
         """
         query: dict[str, str | int | None] = {
@@ -322,17 +322,20 @@ class PermitApi:
             reviewer_comment: A comment stored with the decision, or None.
 
         Returns:
-            The updated access request as the API returns it, or None for an empty body.
+            The verified acknowledgement, or None for HTTP 204.
 
         """
-        return await self._call(
-            f"{decision} access request",
-            "PUT",
-            await self._access_requests_url(user, str(access_request_id), decision),
-            json_body=_without_none({"reviewer_comment": reviewer_comment}),
+        return await self._change_request(
+            user,
+            access_request_id,
+            setting="access_request_element",
+            action=decision,
+            reviewer_comment=reviewer_comment,
         )
 
-    async def cancel_access_request(self, user: str, access_request_id: UUID) -> object:
+    async def cancel_access_request(
+        self, user: str, access_request_id: UUID, *, resource_instance: str | None = None
+    ) -> object:
         """Cancel an access request as `user`, with an Elements login of that user.
 
         Withdraws a pending request the acting user filed; Permit refuses otherwise.
@@ -340,15 +343,19 @@ class PermitApi:
         Args:
             user: Key of the acting user, who filed the request.
             access_request_id: ID of the access request.
+            resource_instance: Instance key or ID for a ReBAC requester's pending list.
 
         Returns:
-            The canceled access request as the API returns it, or None for an empty body.
+            The verified acknowledgement, or None for HTTP 204.
 
         """
-        url = await self._elements_config_url(
-            "access_request_element", "access_requests", str(access_request_id), "cancel"
+        return await self._change_request(
+            user,
+            access_request_id,
+            setting="access_request_element",
+            action="cancel",
+            resource_instance=resource_instance,
         )
-        return await self._elements_call(user, "cancel access request", "PUT", url)
 
     async def create_operation_approval(
         self, user: str, *, reason: str, resource_instance: str | None
@@ -397,7 +404,7 @@ class PermitApi:
             per_page: Results per page.
 
         Returns:
-            The API's paginated JSON as returned.
+            A page containing only the verified approvals in `data`.
 
         """
         query: dict[str, str | int | None] = {
@@ -446,16 +453,17 @@ class PermitApi:
         return record
 
     async def _checked_page(self, page: object, setting: ElementSetting) -> object:
-        # The facts listing can omit the tenant filter. The approval listing filters by
-        # tenant and resource, but can contain another element's approvals. Reject the
-        # whole page on any mismatch, including its count and other pagination metadata.
         data = page.get("data") if isinstance(page, dict) else None
-        if isinstance(data, list) and data:
+        if not isinstance(data, list):
+            return None  # The tool reports a malformed page without exposing the response.
+        if data:
             scope = await self._read_scope(setting)
             if not all(scope.includes(item) for item in data):
                 operation = f"list {scope.kind.replace('_', ' ')}s"
                 raise PermitApiError(operation, None, _UNAVAILABLE)
-        return page
+        # Even on an empty page, totals can include other tenants' access requests,
+        # other elements' approvals and approvals the caller cannot review.
+        return {"data": data}
 
     async def _read_scope(self, setting: ElementSetting) -> _ReadScope:
         """Resolve only the server's configured keys once per element and session."""
@@ -478,11 +486,8 @@ class PermitApi:
         access = setting == "access_request_element"
         expected = "user_management" if access else "approval_management"
         settings = config.get("settings")
-        if (
-            config.get("elements_type") != expected
-            or config.get("is_active") is not True
-            or not isinstance(settings, dict)
-        ):
+        # Permit sets is_active when the embedded UI loads. A new element starts inactive.
+        if config.get("elements_type") != expected or not isinstance(settings, dict):
             raise PermitApiError(_READ_SCOPE, None, "unexpected element configuration")
         # The API stores tenant-wide roles against the built-in tenant resource.
         resource = self._settings.resource
@@ -529,20 +534,15 @@ class PermitApi:
             reviewer_comment: A comment stored with the decision, or None.
 
         Returns:
-            The updated operation approval as the API returns it, or None for an empty body.
+            The verified acknowledgement, or None for HTTP 204.
 
         """
-        return await self._elements_call(
+        return await self._change_request(
             user,
-            f"{decision} operation approval",
-            "PUT",
-            await self._elements_config_url(
-                "operation_approval_element",
-                "operation_approval",
-                str(operation_approval_id),
-                decision,
-            ),
-            json_body=_without_none({"reviewer_comment": reviewer_comment}),
+            operation_approval_id,
+            setting="operation_approval_element",
+            action=decision,
+            reviewer_comment=reviewer_comment,
         )
 
     async def cancel_operation_approval(self, user: str, operation_approval_id: UUID) -> object:
@@ -555,20 +555,97 @@ class PermitApi:
             operation_approval_id: ID of the operation approval.
 
         Returns:
-            The canceled operation approval as the API returns it, or None for an empty body.
+            The verified acknowledgement, or None for HTTP 204.
 
         """
-        return await self._elements_call(
+        return await self._change_request(
             user,
-            "cancel operation approval",
-            "PUT",
-            await self._elements_config_url(
-                "operation_approval_element",
-                "operation_approval",
-                str(operation_approval_id),
-                "cancel",
-            ),
+            operation_approval_id,
+            setting="operation_approval_element",
+            action="cancel",
         )
+
+    async def _change_request(  # noqa: PLR0913 - keyword-only request options
+        self,
+        user: str,
+        request_id: UUID,
+        *,
+        setting: ElementSetting,
+        action: Decision | Literal["cancel"],
+        reviewer_comment: str | None = None,
+        resource_instance: str | None = None,
+    ) -> object:
+        """Check the stored request before writing. The PUT path alone does not scope its ID."""
+        access = setting == "access_request_element"
+        facts = access and action != "cancel"
+        if facts:
+            url = await self._access_requests_url(user, str(request_id), action)
+        else:
+            collection = "access_requests" if access else "operation_approval"
+            url = await self._elements_config_url(setting, collection, str(request_id), action)
+
+        try:
+            record = await self.get_request(user, request_id, setting=setting)
+        except PermitApiError as exc:
+            # A requester without review permissions may see their own request only in a list.
+            if (
+                action != "cancel"
+                or not access
+                or exc.operation != "get access request"
+                or exc.status != http.HTTPStatus.FORBIDDEN
+            ):
+                raise
+            record = await self._listed_access_request(user, request_id, resource_instance)
+
+        scope = await self._read_scope(setting)
+        operation = f"{action} {scope.kind.replace('_', ' ')}"
+        if record.get("status") != "pending":
+            raise PermitApiError(operation, None, "the request is no longer pending")
+        body = None if action == "cancel" else _without_none({"reviewer_comment": reviewer_comment})
+        if facts:
+            result = await self._call(operation, "PUT", url, json_body=body)
+        else:
+            result = await self._elements_call(user, operation, "PUT", url, json_body=body)
+
+        expected = {"approve": "approved", "deny": "denied", "cancel": "canceled"}[action]
+        if result is None:  # Only HTTP 204 may omit the acknowledgement.
+            return None
+        if (
+            not isinstance(result, dict)
+            or _uuid(result.get("id")) != request_id
+            or result.get("status") != expected
+            or (result.keys() != {"id", "status"} and not scope.includes(result))
+        ):
+            raise PermitApiError(operation, None, _UNCONFIRMED)
+        return result
+
+    async def _listed_access_request(
+        self, user: str, request_id: UUID, resource_instance: str | None
+    ) -> dict[str, Any]:
+        """Find one matching record on the caller's scope-checked pages, ignoring totals."""
+        for page in range(1, _CANCEL_MAX_PAGES + 1):
+            listing = await self.list_access_requests(
+                user,
+                status="pending",
+                role=None,
+                resource_instance=resource_instance,
+                page=page,
+                per_page=_CANCEL_PAGE_SIZE,
+            )
+            items = listing.get("data") if isinstance(listing, dict) else None
+            if not isinstance(items, list) or len(items) > _CANCEL_PAGE_SIZE:
+                break
+            matches = [
+                item
+                for item in items
+                if isinstance(item, dict) and _uuid(item.get("id")) == request_id
+            ]
+            if len(matches) == 1:
+                return matches[0]
+            if matches or len(items) < _CANCEL_PAGE_SIZE:
+                break
+        operation = "cancel access request"
+        raise PermitApiError(operation, None, _UNAVAILABLE)
 
     async def check_permission(
         self, user: str, *, action: str, resource_instance: str | None
@@ -602,12 +679,7 @@ class PermitApi:
         except PermitApiError as exc:
             if exc.status != http.HTTPStatus.NOT_FOUND:
                 raise
-            raise PermitApiError(
-                operation,
-                exc.status,
-                f"{_PDP_NOT_FOUND_HINT} The PDP answered: {exc.body}",
-                service=_PDP,
-            ) from exc
+            raise PermitApiError(operation, exc.status, _PDP_NOT_FOUND_HINT, service=_PDP) from exc
         allow = decision.get("allow") if isinstance(decision, dict) else None
         if not isinstance(allow, bool):
             raise PermitApiError(
@@ -655,7 +727,47 @@ class PermitApi:
             "environment-level API key.",
         )
 
+    async def _verify_user_key(self, user: str) -> None:
+        """Reject UUID keys that Permit could resolve as another user's internal ID."""
+        candidate = _uuid(user)
+        if candidate is None:
+            return
+        operation = "verify the acting user's key"
+        unavailable = "The caller's Permit user key could not be verified unambiguously."
+        # The facts and Elements endpoints interpret a UUID as an ID *or* an exact key.
+        # A second spelling changes the key match but preserves the ID match.
+        other = candidate.hex if user != candidate.hex else str(candidate)
+        if user.strip("{}") != user:
+            raise PermitApiError(operation, None, unavailable)
+        record = await self._lookup_user_key(user)
+        scope = await self._key_scope()
+        if (
+            not isinstance(record, dict)
+            or record.get("key") != user
+            or _uuid(record.get("id")) is None
+            or not scope.contains(record)
+        ):
+            raise PermitApiError(operation, None, unavailable)
+        if _uuid(record["id"]) != candidate:
+            await self._lookup_user_key(other, require_missing=True)
+
+    async def _lookup_user_key(self, user: str, *, require_missing: bool = False) -> object:
+        """Use only an explicit 404 as evidence that the alternate ID does not exist."""
+        operation = "verify the acting user's key"
+        unavailable = "The caller's Permit user key could not be verified unambiguously."
+        try:
+            lookup = await self._environment_url("facts", "users", user)
+            record = await self._call(operation, "GET", lookup)
+        except PermitApiError as exc:
+            if require_missing and exc.status == http.HTTPStatus.NOT_FOUND:
+                return None
+            raise PermitApiError(operation, exc.status, unavailable) from None
+        if require_missing:
+            raise PermitApiError(operation, None, unavailable)
+        return record
+
     async def _access_requests_url(self, user: str, *extra: str) -> str:
+        await self._verify_user_key(user)
         element = _element(self._settings.access_request_element, "access_request_element")
         return await self._environment_url(
             "facts", "access_requests", element, "user", user,
@@ -701,12 +813,14 @@ class PermitApi:
         and is redacted from logs and errors from the moment it arrives.
         """
         token = await self._elements_token(user)
-        return await self._call(
-            operation, method, url, token=token, params=params, json_body=json_body
-        )
+        with redact_during_call(token):
+            return await self._call(
+                operation, method, url, token=token, params=params, json_body=json_body
+            )
 
     async def _elements_token(self, user: str) -> str:
         """Return the Elements token from elements_login_as, for `user` in the tenant."""
+        await self._verify_user_key(user)
         operation = "log in to Elements as the acting user"
         login = await self._call(
             operation,
@@ -718,13 +832,11 @@ class PermitApi:
         if not isinstance(login, dict):
             raise PermitApiError(operation, None, "the response is not a JSON object")
         token = login.get("element_bearer_token")
-        error = login.get("error")
-        if error or not isinstance(token, str) or not BEARER_TOKEN.fullmatch(token):
-            # A failed login comes back as HTTP 200 with the reason in "error".
-            reason = error or "the response has no valid Elements token"
-            code = login.get("error_code")
-            detail = f" (error code {code})" if code is not None else ""
-            raise PermitApiError(operation, None, f"{reason}{detail}")
+        # Even an HTTP 200 can contain an error or redirect credentials.
+        if login.get("error"):
+            raise PermitApiError(operation, None, "Elements login failed")
+        if not isinstance(token, str) or not BEARER_TOKEN.fullmatch(token):
+            raise PermitApiError(operation, None, "the response has no valid Elements token")
         return token
 
     async def _call(  # noqa: PLR0913 - the request parts are keyword-only
@@ -771,6 +883,7 @@ class PermitApi:
                     json=json_body,
                     proxy=proxy,
                     allow_redirects=False,
+                    middlewares=(_send_put_once(operation),) if method == "PUT" else (),
                 ) as response:
                     status = response.status
                     raw = await _read_body(response, operation, service)
@@ -788,7 +901,10 @@ class PermitApi:
                 f"could not reach {host}: {type(exc).__name__}",
                 service=service,
             ) from None
-        return _decode_response(raw, operation, status, service=service, is_login=is_login)
+        result = _decode_response(raw, operation, status, service=service, is_login=is_login)
+        if method == "PUT" and result is None and status != http.HTTPStatus.NO_CONTENT:
+            raise PermitApiError(operation, status, _UNCONFIRMED)
+        return result
 
     def _current_session(self) -> aiohttp.ClientSession:
         """Return the HTTP session, opened on first use."""
@@ -812,6 +928,20 @@ class PermitApi:
             self._finalizer = None
 
 
+def _send_put_once(operation: str) -> aiohttp.ClientMiddlewareType:
+    """Prevent aiohttp from replaying a PUT after a disconnect with an unknown outcome."""
+
+    async def send(
+        request: aiohttp.ClientRequest, handler: aiohttp.ClientHandlerType
+    ) -> aiohttp.ClientResponse:
+        try:
+            return await handler(request)
+        except (aiohttp.ClientOSError, aiohttp.ServerDisconnectedError):
+            raise PermitApiError(operation, None, _UNCONFIRMED) from None
+
+    return send
+
+
 async def _read_body(response: aiohttp.ClientResponse, operation: str, service: str) -> bytearray:
     """Limit decoded bytes even when the server streams or compresses its response."""
     body = bytearray()
@@ -830,27 +960,29 @@ def _decode_response(
     success = http.HTTPStatus.OK <= status < http.HTTPStatus.MULTIPLE_CHOICES
     if success and not raw.strip():
         return None
-    try:
-        text = raw.decode("utf-8")
-        data = json.loads(text, object_pairs_hook=_unique_fields, parse_constant=_invalid_number)
-    except (ValueError, RecursionError):
-        # A partial login response may contain a token we could not extract.
-        detail = "the response is not JSON"
-        if not is_login:
-            body = raw.decode("utf-8", errors="replace")
-            detail = f"{detail}: {body}" if success else body
-        raise PermitApiError(operation, status, detail, service=service) from None
-    if is_login:
-        # The full login body can contain a redirect URL carrying encoded credentials.
-        text = "Elements login failed"
-        if isinstance(data, dict):
-            for key in ("element_bearer_token", "token"):
-                secret = data.get(key)
-                if isinstance(secret, str) and secret:
-                    redact_recent(secret)
-            text = str(data.get("error") or data.get("detail") or text)
+    data = None
+    if success or is_login:
+        try:
+            data = json.loads(
+                raw.decode("utf-8"),
+                object_pairs_hook=_unique_fields,
+                parse_constant=_invalid_number,
+            )
+        except (ValueError, RecursionError):
+            if success:
+                raise PermitApiError(
+                    operation, status, "the response is not JSON", service=service
+                ) from None
+    if is_login and isinstance(data, dict):
+        # Even a refused login can contain new credentials.
+        for key in ("element_bearer_token", "token"):
+            secret = data.get(key)
+            if isinstance(secret, str) and secret:
+                redact_recent(secret)
     if not success:
-        raise PermitApiError(operation, status, text, service=service)
+        # Neither the upstream reason phrase nor the body has passed our scope checks.
+        detail = http.client.responses.get(status, "unexpected HTTP status")
+        raise PermitApiError(operation, status, detail, service=service)
     return data
 
 
@@ -918,7 +1050,7 @@ def _check_segments(segments: Iterable[str]) -> None:
             raise PermitApiError(
                 operation,
                 None,
-                f"{segment!r} cannot be used as an ID or key in a request path (empty, '.', "
+                "Invalid ID or key in a request path (empty, '.', "
                 "'..', and values containing '/' or '\\' are refused); nothing was sent.",
             )
 
@@ -938,10 +1070,22 @@ def _proxy_for(url: str) -> str | None:
     It blocks: on some systems the bypass check resolves host names.
     """
     parts = urllib.parse.urlsplit(url)
-    proxy = urllib.request.getproxies().get(parts.scheme)
-    if proxy is None or (parts.hostname and urllib.request.proxy_bypass(parts.hostname)):
-        return None
-    return proxy
+    proxies = urllib.request.getproxies()
+    proxy = proxies.get(parts.scheme)
+    host = parts.hostname
+    if proxy is None or not host:
+        return proxy
+    if exclusions := proxies.get("no"):
+        if ":" in host:
+            # urllib splits a final numeric IPv6 group as a port on an unbracketed host.
+            if any(entry.strip().lower() == host for entry in exclusions.split(",")):
+                return None
+            host = f"[{host}]"
+        port = parts.port
+        if port is None:
+            port = 443 if parts.scheme == "https" else 80
+        host = f"{host}:{port}"
+    return None if urllib.request.proxy_bypass(host) else proxy
 
 
 def _without_none(values: Mapping[str, _T | None]) -> dict[str, _T]:

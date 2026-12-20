@@ -23,6 +23,7 @@ from tests.support import (
     ELEMENT_AUTH,
     LOGIN_PATH,
     LOGIN_RESPONSE,
+    PREFLIGHT_RESPONSES,
     USER,
     Call,
     Case,
@@ -57,7 +58,7 @@ ARGUMENTS_BY_TOOL = {
     "get_access_request": {"access_request_id"},
     "approve_access_request": {"access_request_id", "reviewer_comment"},
     "deny_access_request": {"access_request_id", "reviewer_comment"},
-    "cancel_access_request": {"access_request_id"},
+    "cancel_access_request": {"access_request_id", "resource_instance"},
     "create_operation_approval": {"reason", "resource_instance"},
     "list_operation_approvals": {"status", "resource_instance", "page", "per_page"},
     "get_operation_approval": {"operation_approval_id"},
@@ -271,14 +272,15 @@ async def test_elements_calls_log_in_as_the_token_subject(
     api: HTTPServer, settings: Settings, name: str
 ) -> None:
     case = CASES[name]
-    serve_json(api, login_call("bob"), LOGIN_RESPONSE)
-    serve_json(api, case.calls[-1], case.response)
+    serve_case(api, case)
 
     with signed_in("bob"):
         result = await call_tool(settings, name, case.arguments, access_token_subject())
 
     assert payload(result) == case.expected
-    assert recorded(api) == [login_call("bob"), case.calls[-1]]
+    assert recorded(api) == [
+        login_call("bob") if call.path == LOGIN_PATH else call for call in case.calls
+    ]
 
 
 async def test_permission_check_asks_about_the_token_subject(
@@ -357,9 +359,11 @@ def serve_as_users(api: HTTPServer, pdp: HTTPServer, case: Case, users: tuple[st
     serve_metadata(api)
     api.expect_request(LOGIN_PATH, method="POST").respond_with_handler(login_per_user)
     for user in users:
-        for call in calls_as(case, user):
+        *before, last = calls_as(case, user)
+        for call in before:
             if call.path != LOGIN_PATH:
-                serve_json(server_of(case, api, pdp), call, case.response)
+                serve_json(api, call, PREFLIGHT_RESPONSES[call.path])
+        serve_json(server_of(case, api, pdp), last, case.response)
 
 
 @pytest.mark.parametrize("name", sorted(CASES))

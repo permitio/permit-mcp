@@ -236,7 +236,11 @@ def _request_answer(request: Request) -> Response:
                     }
                 )
         return _json({"data": [], "total_count": 0, "page_count": 0})
-    return _json({"id": REQUEST_ID, "status": "pending"})
+    status = "pending"
+    if request.method == "PUT":
+        states = {"approve": "approved", "deny": "denied", "cancel": "canceled"}
+        status = states[request.path.rsplit("/", 1)[-1]]
+    return _json({"id": REQUEST_ID, "status": status})
 
 
 def _ids() -> dict[str, str]:

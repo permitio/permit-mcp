@@ -43,9 +43,10 @@ The first release on PyPI. To upgrade from the 0.1 server, follow the
   the operation-approval tools only when `PERMIT_OPERATION_APPROVAL_ELEMENT` is set. At least one
   must be set.
 - Tools return JSON objects. Create, approve, deny and cancel return `status` and the request as
-  Permit returns it, instead of a sentence. The list tools return Permit's paginated object as
-  it is, and no longer add `requesting_user` to each item: Permit's items carry the requesting
-  user's `requesting_user_email`, `requesting_user_first_name` and `requesting_user_last_name`.
+  Permit returns it, instead of a sentence. Request lists return scoped records in `data`
+  without aggregate counts or an extra `requesting_user` field. Before approving, denying
+  or canceling, the server verifies the pending request as the acting user.
+  `cancel_access_request` accepts `resource_instance` for requesters with list-only access.
   Each tool lists an output schema; list items are Permit's own objects, which carry
   `requesting_user_email`, `requesting_user_first_name` and `requesting_user_last_name`.
 - Tool arguments are validated: `page` is at least 1, `per_page` is 1 to 100, `status` is one of

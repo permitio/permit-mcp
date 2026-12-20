@@ -56,6 +56,10 @@ Every tool call acts as one Permit user: the acting user. The server binds that 
 No tool takes a user argument, and the model cannot change the acting user: a user named in a
 prompt or a tool argument has no effect.
 
+Bind the exact Permit user key. For a UUID-shaped key, the server also needs permission
+to read users. Before an Elements login or a user-specific facts request it checks that
+the key resolves to the intended user and refuses ambiguous ID matches.
+
 How the server learns the acting user depends on how it runs:
 
 | Deployment | Acting user |
@@ -184,8 +188,18 @@ Which tools are registered depends on the elements you set:
   `PERMIT_OPERATION_APPROVAL_ELEMENT`, an Approval Management element.
 - `list_resource_instances` and `check_permission` need no element and are always registered.
 
-Request IDs are UUIDs; the list tools return them. Cancel withdraws a pending request that the
-acting user filed; Permit refuses otherwise.
+Use the UUID from the list or creation result to approve, deny or cancel a request. Before
+each change, the server reads the pending request as the acting user and verifies its scope.
+Permit checks that the user can make the change. A cancellation withdraws the user's own
+request. If a response is lost, check the request's status before trying again.
+
+For an instance-based request, pass the same `resource_instance` key or ID to
+`cancel_access_request` that you supplied when creating it. If Permit restricts the single
+lookup to reviewers, the server searches up to five pages of 100 pending requests visible to
+the requester. It refuses the cancellation if it cannot verify the request.
+
+The two request lists return a `data` array. Use `page` and `per_page` to retrieve more
+results. The server omits totals because Permit can count requests outside the user's scope.
 
 ### Read a single request
 
@@ -355,8 +369,8 @@ server.run("stdio")
 - **Tool calls.** A failed call returns a tool error to the model:
   - `The caller could not be identified, so nothing was sent to Permit: ...` when the resolver
     fails;
-  - `Permit API call to <operation> returned HTTP <status>: <body>`, or `PDP call to ...`, when
-    Permit answers with an error; the body is redacted and cut to 2000 characters;
+  - `Permit API call to <operation> returned HTTP <status>` or `PDP call to ...` when a service
+    answers with an error. The server explains the failure without forwarding response bodies.
   - `Permit API call to <operation> failed: <reason>` when Permit is unreachable, does not answer
     within 30 seconds, or refuses the Elements login of the acting user;
   - a 404 from the PDP says to set `PERMIT_PDP_URL` to a PDP rather than the Permit API;

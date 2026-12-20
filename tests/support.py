@@ -259,7 +259,7 @@ REQUESTER = {
     "requesting_user_first_name": "Bob",
     "requesting_user_last_name": "Builder",
 }
-ACCESS_RECORD = {
+ACCESS_RECORD: dict[str, Any] = {
     **SCOPE,
     "id": AR_ID,
     "type": "access_request",
@@ -271,7 +271,7 @@ ACCESS_RECORD = {
         "element_config_id": AR_ELEMENT_ID.replace("-", ""),
     },
 }
-APPROVAL_RECORD = {
+APPROVAL_RECORD: dict[str, Any] = {
     **SCOPE,
     "id": OA_ID,
     "type": "operation_approval",
@@ -285,15 +285,21 @@ APPROVAL_RECORD = {
 }
 ENVELOPE_ITEMS = [{**ACCESS_RECORD, **REQUESTER}]
 LISTED_APPROVAL = {**APPROVAL_RECORD, **REQUESTER}
+READ_ACCESS = Call("GET", f"{AR_ELEMENTS_PATH}/{AR_ID}", authorization=ELEMENT_AUTH)
+READ_APPROVAL = Call("GET", f"{OA_PATH}/{OA_ID}", authorization=ELEMENT_AUTH)
+PREFLIGHT_RESPONSES = {
+    LOGIN_PATH: LOGIN_RESPONSE,
+    READ_ACCESS.path: ACCESS_RECORD,
+    READ_APPROVAL.path: APPROVAL_RECORD,
+}
 
 
 @dataclass(frozen=True)
 class Case:
     """One tool call: its arguments, the requests it must send, and what it must return.
 
-    For the tools that use an Elements token (the operation-approval tools and
-    cancel_access_request) `calls` starts with the elements login_as request, which
-    the mock answers with LOGIN_RESPONSE; the last call is answered with `response`. When
+    The mock handles Elements logins and pending record reads before a write with
+    PREFLIGHT_RESPONSES. The last call is answered with `response`. When
     `pdp` is True the calls go to the mock PDP, and nothing may reach the mock API.
     """
 
@@ -391,51 +397,56 @@ CASES: dict[str, Case] = {
             ),
         ),
         response={"data": ENVELOPE_ITEMS, "total_count": 1, "page_count": 1},
-        expected={"data": ENVELOPE_ITEMS, "total_count": 1, "page_count": 1},
+        expected={"data": ENVELOPE_ITEMS},
     ),
     "get_access_request": Case(
         arguments={"access_request_id": AR_ID},
-        calls=(
-            login_call(),
-            Call("GET", f"{AR_ELEMENTS_PATH}/{AR_ID}", authorization=ELEMENT_AUTH),
-        ),
+        calls=(login_call(), READ_ACCESS),
         response=ACCESS_RECORD,
         expected={"access_request": ACCESS_RECORD},
     ),
     "approve_access_request": Case(
         arguments={"access_request_id": AR_ID, "reviewer_comment": "looks fine"},
         calls=(
+            login_call(),
+            READ_ACCESS,
             Call(
                 "PUT",
                 f"{AR_PATH}/{AR_ID}/approve",
                 body={"reviewer_comment": "looks fine"},
             ),
         ),
-        response={**ACCESS_REQUEST, "status": "approved"},
+        response={**ACCESS_RECORD, "status": "approved"},
         expected={
             "status": "approved",
-            "access_request": {**ACCESS_REQUEST, "status": "approved"},
+            "access_request": {**ACCESS_RECORD, "status": "approved"},
         },
     ),
     "deny_access_request": Case(
         arguments={"access_request_id": AR_ID, "reviewer_comment": "not needed"},
-        calls=(Call("PUT", f"{AR_PATH}/{AR_ID}/deny", body={"reviewer_comment": "not needed"}),),
-        response={**ACCESS_REQUEST, "status": "denied"},
+        calls=(
+            login_call(),
+            READ_ACCESS,
+            Call("PUT", f"{AR_PATH}/{AR_ID}/deny", body={"reviewer_comment": "not needed"}),
+        ),
+        response={**ACCESS_RECORD, "status": "denied"},
         expected={
             "status": "denied",
-            "access_request": {**ACCESS_REQUEST, "status": "denied"},
+            "access_request": {**ACCESS_RECORD, "status": "denied"},
         },
     ),
     "cancel_access_request": Case(
         arguments={"access_request_id": AR_ID},
         calls=(
             login_call(),
+            READ_ACCESS,
+            login_call(),
             Call("PUT", f"{AR_ELEMENTS_PATH}/{AR_ID}/cancel", authorization=ELEMENT_AUTH),
         ),
-        response={**ACCESS_REQUEST, "status": "canceled"},
+        response={**ACCESS_RECORD, "status": "canceled"},
         expected={
             "status": "canceled",
-            "access_request": {**ACCESS_REQUEST, "status": "canceled"},
+            "access_request": {**ACCESS_RECORD, "status": "canceled"},
         },
     ),
     "create_operation_approval": Case(
@@ -482,17 +493,19 @@ CASES: dict[str, Case] = {
             ),
         ),
         response={"data": [LISTED_APPROVAL], "total_count": 1, "page_count": 1},
-        expected={"data": [LISTED_APPROVAL], "total_count": 1, "page_count": 1},
+        expected={"data": [LISTED_APPROVAL]},
     ),
     "get_operation_approval": Case(
         arguments={"operation_approval_id": OA_ID},
-        calls=(login_call(), Call("GET", f"{OA_PATH}/{OA_ID}", authorization=ELEMENT_AUTH)),
+        calls=(login_call(), READ_APPROVAL),
         response=APPROVAL_RECORD,
         expected={"operation_approval": APPROVAL_RECORD},
     ),
     "approve_operation_approval": Case(
         arguments={"operation_approval_id": OA_ID, "reviewer_comment": "go ahead"},
         calls=(
+            login_call(),
+            READ_APPROVAL,
             login_call(),
             Call(
                 "PUT",
@@ -501,15 +514,17 @@ CASES: dict[str, Case] = {
                 authorization=ELEMENT_AUTH,
             ),
         ),
-        response={**OPERATION_APPROVAL, "status": "approved"},
+        response={**APPROVAL_RECORD, "status": "approved"},
         expected={
             "status": "approved",
-            "operation_approval": {**OPERATION_APPROVAL, "status": "approved"},
+            "operation_approval": {**APPROVAL_RECORD, "status": "approved"},
         },
     ),
     "deny_operation_approval": Case(
         arguments={"operation_approval_id": OA_ID, "reviewer_comment": "too risky"},
         calls=(
+            login_call(),
+            READ_APPROVAL,
             login_call(),
             Call(
                 "PUT",
@@ -518,22 +533,24 @@ CASES: dict[str, Case] = {
                 authorization=ELEMENT_AUTH,
             ),
         ),
-        response={**OPERATION_APPROVAL, "status": "denied"},
+        response={**APPROVAL_RECORD, "status": "denied"},
         expected={
             "status": "denied",
-            "operation_approval": {**OPERATION_APPROVAL, "status": "denied"},
+            "operation_approval": {**APPROVAL_RECORD, "status": "denied"},
         },
     ),
     "cancel_operation_approval": Case(
         arguments={"operation_approval_id": OA_ID},
         calls=(
             login_call(),
+            READ_APPROVAL,
+            login_call(),
             Call("PUT", f"{OA_PATH}/{OA_ID}/cancel", authorization=ELEMENT_AUTH),
         ),
-        response={**OPERATION_APPROVAL, "status": "canceled"},
+        response={**APPROVAL_RECORD, "status": "canceled"},
         expected={
             "status": "canceled",
-            "operation_approval": {**OPERATION_APPROVAL, "status": "canceled"},
+            "operation_approval": {**APPROVAL_RECORD, "status": "canceled"},
         },
     ),
 }
@@ -546,10 +563,9 @@ BY_ID_TOOLS = sorted([*CHANGE_BY_ID, "get_access_request", "get_operation_approv
 
 
 def serve_case(api: HTTPServer, case: Case, *, status: int = 200, response: object = None) -> None:
-    """Register the login handler (if any) and the final handler of a case."""
+    """Register any preflight calls and the final handler of a case."""
     serve_metadata(api)
     *before, last = case.calls
     for call in before:
-        assert call.path == LOGIN_PATH
-        serve_json(api, call, LOGIN_RESPONSE)
+        serve_json(api, call, PREFLIGHT_RESPONSES[call.path])
     serve_json(api, last, case.response if response is None else response, status=status)

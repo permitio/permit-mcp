@@ -4,6 +4,7 @@
       "tags": ["Access Requests (EAP)", "Operation Approval (EAP)"],
       "operations": [
         "GET /v2/api-key/scope",
+        "GET /v2/facts/{proj_id}/{env_id}/users/{user_id}",
         "GET /v2/facts/{proj_id}/{env_id}/resource_instances",
         "GET /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}",
         "GET /v2/facts/{proj_id}/{env_id}/tenants/{tenant_id}",

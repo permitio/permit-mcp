@@ -94,14 +94,14 @@ async def test_tool_sends_exact_request_and_returns_api_json(
 
     assert payload(result) == case.expected
     assert recorded(target) == list(case.calls)
-    metadata = []
-    if name in LIST_TOOLS + GET_TOOLS:
+    expected = list(case.calls)
+    if name in LIST_TOOLS + BY_ID_TOOLS:
         path = AR_CONFIG_PATH if "access_request" in name else OA_CONFIG_PATH
         metadata = [Call("GET", route) for route in (path, TENANT_PATH, RESOURCE_PATH)]
-    assert [to_call(r) for r in recorded_requests(target) if r.path != SCOPE_PATH] == [
-        *case.calls,
-        *metadata,
-    ]
+        # Resolve the scope only after the caller's GET and before any PUT.
+        position = next(i for i, call in enumerate(expected) if call.method == "GET") + 1
+        expected[position:position] = metadata
+    assert [to_call(r) for r in recorded_requests(target) if r.path != SCOPE_PATH] == expected
     assert other.log == []
     for request in recorded_requests(target):
         if request.get_data():
@@ -121,7 +121,33 @@ async def test_api_error_reports_status_without_the_api_key(
     text = error_text(result)
     assert "403" in text
     assert API_KEY not in text
+    assert "may not do this" not in text
     assert recorded(target) == list(case.calls)
+
+
+@pytest.mark.parametrize("name", LIST_TOOLS + GET_TOOLS)
+@pytest.mark.parametrize(
+    ("status", "reply"),
+    [
+        (200, '{"reason":"unverified record'),
+        (200, '{"reason":"unverified record","reason":"duplicate"}'),
+        (403, '{"detail":"unverified record"}'),
+        (502, "<html>unverified record</html>"),
+    ],
+)
+async def test_read_errors_never_expose_unverified_records(
+    api: HTTPServer, settings: Settings, name: str, status: int, reply: str
+) -> None:
+    case = CASES[name]
+    serve_json(api, login_call(), LOGIN_RESPONSE)
+    serve_data(api, case.calls[-1], reply, status=status)
+
+    result = await call_tool(settings, name, case.arguments)
+
+    message = error_text(result)
+    assert f"{name.replace('_', ' ')} returned HTTP {status}" in message
+    assert "unverified record" not in message
+    assert recorded(api) == list(case.calls)
 
 
 @pytest.mark.parametrize("name", LIST_TOOLS + GET_TOOLS)
@@ -214,7 +240,7 @@ async def test_rbac_requests_use_the_tenant_resource(
 
     result = await call_tool(settings, name, case.arguments)
 
-    assert payload(result) == ({"access_request": rbac} if name in GET_TOOLS else response)
+    assert payload(result) == ({"access_request": rbac} if name in GET_TOOLS else {"data": [rbac]})
     paths = [r.path for r in recorded_requests(api)]
     assert RBAC_RESOURCE_PATH in paths
     assert RESOURCE_PATH not in paths
@@ -246,7 +272,6 @@ async def test_failed_scope_check_does_not_echo_privileged_data_or_poison_cache(
         {"key": "wrong"},
         {"elements_type": "approval_management"},
         {"settings": None},
-        {"is_active": False},
         {"environment_id": "wrong"},
         {"project_id": "wrong"},
     ],
@@ -262,6 +287,21 @@ async def test_invalid_element_metadata_fails_closed(
     result = await call_tool(settings, "get_access_request", case.arguments)
 
     assert "cannot resolve metadata" in error_text(result)
+
+
+@pytest.mark.parametrize("name", LIST_TOOLS + GET_TOOLS)
+async def test_requests_are_readable_before_the_element_ui_first_loads(
+    api: HTTPServer, settings: Settings, name: str
+) -> None:
+    case = CASES[name]
+    path = AR_CONFIG_PATH if "access_request" in name else OA_CONFIG_PATH
+    config = {**METADATA[path], "is_active": False}
+    api.expect_oneshot_request(path, method="GET").respond_with_json(config)
+    serve_case(api, case)
+
+    result = await call_tool(settings, name, case.arguments)
+
+    assert payload(result) == case.expected
 
 
 async def test_scope_metadata_is_shared_but_reads_are_not(
@@ -294,7 +334,7 @@ async def test_elements_call_logs_in_as_the_bound_user_first(
 
     await call_tool(settings, name, case.arguments)
 
-    login, elements = recorded(api)
+    login, elements = recorded(api)[:2]
     assert login == Call("POST", LOGIN_PATH, body={"user_id": "alice", "tenant_id": TENANT})
     assert login.authorization == f"Bearer {API_KEY}"
     assert elements.path.startswith(AR_ELEMENTS_PATH if "access_request" in name else OA_PATH)
@@ -352,7 +392,8 @@ async def test_failed_login_never_exposes_bearer_or_redirect_tokens(
     assert "unused-session-token" not in text
     assert "unused-redirect-token" not in text
     assert "unused-private-url" not in text
-    assert "denied" in text
+    assert "log in to Elements as the acting user" in text
+    assert "denied" not in text
     assert recorded(api) == [login_call()]
 
 
@@ -432,14 +473,34 @@ async def test_list_returns_requesters_as_permit_sends_them(
         {**record, "id": OA_ID, "status": "approved", "requesting_user_id": "gone"},
         {**record, "id": "bdbda0cf-7e9a-4419-8768-102acea322f8"},
     ]
-    listing = {"data": items, "total_count": 3, "page_count": 1, "extra": {"kept": True}}
+    serve_case(api, case, response={"data": items})
+
+    result = await call_tool(settings, name, case.arguments)
+
+    assert payload(result) == {"data": items}
+    assert recorded(api) == list(case.calls)
+    assert not [call for call in recorded(api) if "/users" in call.path]
+
+
+@pytest.mark.parametrize("name", LIST_TOOLS)
+@pytest.mark.parametrize("empty", [True, False], ids=["empty", "populated"])
+async def test_request_lists_omit_unverified_page_metadata(
+    api: HTTPServer, settings: Settings, name: str, *, empty: bool
+) -> None:
+    case = CASES[name]
+    items = [] if empty else case.response["data"]
+    listing = {
+        "data": items,
+        "total_count": 739,
+        "page_count": 148,
+        "extra": {"reason": "private request from another scope"},
+    }
     serve_case(api, case, response=listing)
 
     result = await call_tool(settings, name, case.arguments)
 
-    assert payload(result) == listing
+    assert payload(result) == {"data": items}
     assert recorded(api) == list(case.calls)
-    assert not [call for call in recorded(api) if "/users" in call.path]
 
 
 async def test_list_access_requests_omits_unset_filters(
@@ -450,7 +511,7 @@ async def test_list_access_requests_omits_unset_filters(
 
     result = await call_tool(settings, "list_access_requests", {})
 
-    assert payload(result) == {"data": [], "total_count": 0, "page_count": 0}
+    assert payload(result) == {"data": []}
     assert recorded(api) == [listing]
 
 
@@ -468,7 +529,7 @@ async def test_list_operation_approvals_omits_unset_filters(
 
     result = await call_tool(settings, "list_operation_approvals", {})
 
-    assert payload(result) == {"data": [], "total_count": 0, "page_count": 0}
+    assert payload(result) == {"data": []}
     assert recorded(api) == [login_call(), listing]
 
 
@@ -512,10 +573,7 @@ async def test_change_with_empty_response_returns_null(
     api: HTTPServer, settings: Settings, name: str
 ) -> None:
     case = CASES[name]
-    *before, last = case.calls
-    for call in before:
-        serve_json(api, call, LOGIN_RESPONSE)
-    serve_data(api, last, "", status=204)
+    serve_case(api, case, status=204)
 
     result = await call_tool(settings, name, case.arguments)
 
@@ -528,7 +586,9 @@ async def test_path_segments_are_escaped(api: HTTPServer, settings: Settings) ->
     path = f"{access_requests_path(user)}/{AR_ID}/approve"
     assert "carol%20ops%2Bteam%3F%23" in path
     call = Call("PUT", path, body={})
-    serve_json(api, call, {"id": AR_ID, "status": "approved"})
+    case = CASES["approve_access_request"]
+    calls = (login_call(user), case.calls[1], call)
+    serve_case(api, replace(case, calls=calls), response={"id": AR_ID, "status": "approved"})
 
     result = await call_tool(
         settings, "approve_access_request", {"access_request_id": AR_ID}, bound_user(user)
@@ -538,7 +598,7 @@ async def test_path_segments_are_escaped(api: HTTPServer, settings: Settings) ->
         "status": "approved",
         "access_request": {"id": AR_ID, "status": "approved"},
     }
-    assert recorded(api) == [call]
+    assert recorded(api) == list(calls)
 
 
 @pytest.mark.parametrize("user", [".", "..", "a/b", "a\\b"])
@@ -663,7 +723,7 @@ async def test_malformed_scope_does_not_poison_the_cache(
 ) -> None:
     api.clear()
     api.expect_oneshot_request(SCOPE_PATH, method="GET").respond_with_json(
-        {**SCOPE, "environment_id": ".."}
+        {**SCOPE, "environment_id": "private/environment"}
     )
     api.expect_request(SCOPE_PATH, method="GET").respond_with_json(SCOPE)
     case = CASES["list_resource_instances"]
@@ -673,6 +733,7 @@ async def test_malformed_scope_does_not_poison_the_cache(
         accepted = await client.call_tool("list_resource_instances", case.arguments)
 
     assert "request path" in error_text(refused)
+    assert "private/environment" not in error_text(refused)
     assert payload(accepted) == case.expected
     assert recorded(api) == list(case.calls)
 
@@ -711,10 +772,13 @@ async def test_non_json_response_is_a_tool_error(api: HTTPServer, settings: Sett
 
     text = error_text(result)
     assert "the response is not JSON" in text
+    assert "gateway" not in text
     assert API_KEY not in text
 
 
-async def test_error_body_is_redacted_before_it_is_cut(api: HTTPServer, settings: Settings) -> None:
+async def test_http_error_uses_a_local_reason_without_the_body(
+    api: HTTPServer, settings: Settings
+) -> None:
     case = CASES["list_resource_instances"]
     padding = "x" * 1990
     serve_data(api, case.calls[-1], f"{padding}{API_KEY} trailing", status=500)
@@ -722,7 +786,8 @@ async def test_error_body_is_redacted_before_it_is_cut(api: HTTPServer, settings
     result = await call_tool(settings, "list_resource_instances", case.arguments)
 
     text = error_text(result)
-    assert text.endswith(f"{padding}[REDACTED]")
+    assert "HTTP 500: Internal Server Error" in text
+    assert padding not in text
     assert API_KEY[:10] not in text
 
 
@@ -821,9 +886,8 @@ async def test_check_permission_404_says_which_pdp_to_set(
 
     text = error_text(result)
     assert "PDP call to check permission returned HTTP 404: " in text
-    hint = "The URL in PERMIT_PDP_URL does not answer permission checks"
-    assert text.index(hint) < text.index("The PDP answered: ")
-    assert "no route, key [REDACTED]" in text
+    assert "The URL in PERMIT_PDP_URL does not answer permission checks" in text
+    assert "no route" not in text
     assert API_KEY not in text
 
 

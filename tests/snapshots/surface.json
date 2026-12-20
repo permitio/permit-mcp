@@ -289,6 +289,19 @@
             "description": "ID (a UUID) of the access request, from list_access_requests.",
             "format": "uuid",
             "type": "string"
+          },
+          "resource_instance": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Instance key or ID for an instance-based request. Provide it when the requester can only see the request in an instance's pending list."
           }
         },
         "required": [
@@ -746,7 +759,7 @@
         "type": "object"
       },
       "output_schema": {
-        "additionalProperties": true,
+        "additionalProperties": false,
         "description": "What list_access_requests and list_operation_approvals return.",
         "properties": {
           "data": {
@@ -817,7 +830,7 @@
         "type": "object"
       },
       "output_schema": {
-        "additionalProperties": true,
+        "additionalProperties": false,
         "description": "What list_access_requests and list_operation_approvals return.",
         "properties": {
           "data": {

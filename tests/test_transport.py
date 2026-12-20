@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import threading
 from typing import TYPE_CHECKING
 
@@ -66,16 +67,40 @@ async def test_http_proxy_from_the_environment_is_used(
     )
 
 
+@pytest.mark.parametrize("include_port", [False, True])
 async def test_no_proxy_bypasses_the_proxy(
-    api: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    api: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch, *, include_port: bool
 ) -> None:
     serve_case(api, INSTANCES)
     monkeypatch.setenv("HTTP_PROXY", UNUSED_PROXY)
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("NO_PROXY", f"127.0.0.1:{api.port}" if include_port else "127.0.0.1")
 
     result = await call_tool(settings, "list_resource_instances", INSTANCES.arguments)
 
     assert payload(result) == INSTANCES.expected
+
+
+@pytest.mark.parametrize(
+    ("url", "no_proxy", "expected"),
+    [
+        ("https://api.example.org", ".example.org:443", None),
+        ("https://api.example.org:8443", ".example.org:443", UNUSED_PROXY),
+        ("http://[::1]", "[::1]:80", None),
+        ("http://[::1]:8181", "[::1]", None),
+        ("http://[::1]:8181", "localhost, ::1", None),
+        ("http://[::1]:8181", "[::1]:8181", None),
+        ("http://[::1]:8181", "[::1]:8080", UNUSED_PROXY),
+        ("http://[2001:db8::1:80]", "2001:db8::1", UNUSED_PROXY),
+    ],
+)
+def test_proxy_exclusions_match_only_the_requested_host_and_port(
+    monkeypatch: pytest.MonkeyPatch, url: str, no_proxy: str, expected: str | None
+) -> None:
+    monkeypatch.setenv("HTTP_PROXY", UNUSED_PROXY)
+    monkeypatch.setenv("HTTPS_PROXY", UNUSED_PROXY)
+    monkeypatch.setenv("NO_PROXY", no_proxy)
+
+    assert permit_api._proxy_for(url) == expected  # noqa: SLF001 - no IPv6 listener required
 
 
 async def test_unreachable_proxy_fails_the_call(
@@ -196,20 +221,48 @@ async def test_cookies_from_one_call_are_not_sent_by_the_next(api: HTTPServer) -
 
 
 @pytest.mark.parametrize("status", [200, 403])
+@pytest.mark.parametrize("transfer", ["plain", "gzip", "chunked"])
 async def test_oversized_responses_fail_without_echoing_partial_data(
-    pdp: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch, status: int
+    pdp: HTTPServer,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+    status: int,
+    transfer: str,
 ) -> None:
-    monkeypatch.setattr(permit_api, "MAX_RESPONSE_BYTES", 64)
-    pdp.expect_request(PDP_PATH).respond_with_json(
-        {"allow": True, "context": "private" * 32}, status=status
-    )
+    limit = 64 * 1024
+    monkeypatch.setattr(permit_api, "MAX_RESPONSE_BYTES", limit)
+    body = b'{"allow":true,"context":"private"}'.ljust(limit + 1)
+    handler = pdp.expect_request(PDP_PATH)
+    if transfer == "gzip":
+        compressed = gzip.compress(body)
+        assert len(compressed) < limit
+        handler.respond_with_data(compressed, status=status, headers={"Content-Encoding": "gzip"})
+    elif transfer == "chunked":
+        # Streaming without a Content-Length makes Werkzeug send chunked HTTP/1.1.
+        handler.respond_with_response(Response(iter((body[:limit], body[limit:])), status=status))
+    else:
+        handler.respond_with_data(body, status=status)
 
     result = await call_tool(settings, "check_permission", {"action": "read"})
 
     text = error_text(result)
     assert f"HTTP {status}" in text
-    assert "64 bytes" in text
+    assert f"{limit} bytes" in text
     assert "private" not in text
+
+
+async def test_decoded_response_at_the_limit_is_allowed(
+    pdp: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = b'{"allow":true}'.ljust(1024)
+    monkeypatch.setattr(permit_api, "MAX_RESPONSE_BYTES", len(body))
+    pdp.expect_request(PDP_PATH).respond_with_data(
+        gzip.compress(body), headers={"Content-Encoding": "gzip"}
+    )
+
+    result = await call_tool(settings, "check_permission", {"action": "read"})
+
+    assert payload(result) == CASES["check_permission"].expected
 
 
 @pytest.mark.parametrize(

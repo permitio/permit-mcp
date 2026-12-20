@@ -7,14 +7,26 @@ with "[REDACTED]" in the message, its arguments, the traceback and the stack of 
 
 import collections
 import logging
+import re
 import sys
 import threading
+from collections.abc import Generator
+from contextlib import contextmanager
 
 ROOT_LOGGER = "permit_mcp"
 REDACTED = "[REDACTED]"
 # Short-lived credentials kept registered after their call ends, so an error or log record
 # that echoes one later is still redacted, while the list of secrets stays bounded.
 RECENT_SECRETS = 1024
+_ESCAPE = re.compile(r"(?:%|\\u00)([0-7][0-9a-fA-F])|\\/")
+
+
+def _decode_token_char(match: re.Match[str]) -> str:
+    """Decode only Bearer token characters, never control characters like %0A."""
+    if match[1] is None:
+        return "/"
+    char = chr(int(match[1], 16))
+    return char if char.isalnum() or char in "._~+/-=" else match[0]
 
 
 class _Redactor(logging.Filter):
@@ -41,18 +53,35 @@ class _Redactor(logging.Filter):
                 self._counts[form] += 1
             self._recent.append(secret)
             if len(self._recent) > RECENT_SECRETS:
-                for form in _forms(self._recent.popleft()):
-                    self._counts[form] -= 1
-                    if self._counts[form] <= 0:
-                        del self._counts[form]
+                self._discard(self._recent.popleft())
             self._rebuild()
+
+    def remove(self, secret: str) -> None:
+        with self._lock:
+            self._discard(secret)
+            self._rebuild()
+
+    def _discard(self, secret: str) -> None:
+        for form in _forms(secret):
+            self._counts[form] -= 1
+            if not self._counts[form]:
+                del self._counts[form]
 
     def _rebuild(self) -> None:
         self._secrets = tuple(sorted(self._counts, key=len, reverse=True))
 
     def scrub(self, text: str) -> str:
-        for secret in self._secrets:
+        secrets = self._secrets
+        for secret in secrets:
             text = text.replace(secret, REDACTED)
+        if "%" in text or "\\" in text:
+            decoded = _ESCAPE.sub(_decode_token_char, text)
+            if decoded != text:
+                masked = decoded
+                for secret in secrets:
+                    masked = masked.replace(secret, REDACTED)
+                if masked != decoded:
+                    return masked
         return text
 
     def filter(self, record: logging.LogRecord) -> bool:
@@ -132,6 +161,20 @@ def redact_recent(secret: str) -> None:
     _redactor.add_recent(secret)
 
 
+@contextmanager
+def redact_during_call(secret: str) -> Generator[None, None, None]:
+    """Keep a credential redacted while in use, even if the recent list rotates.
+
+    Args:
+        secret: The credential used by this call.
+    """
+    _redactor.add(secret)
+    try:
+        yield
+    finally:
+        _redactor.remove(secret)
+
+
 def scrub(text: str) -> str:
     """Return `text` with every registered secret replaced with "[REDACTED]".
 
@@ -155,6 +198,5 @@ def configure_cli_logging() -> None:
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
     handler.addFilter(_redactor)
-    root = logging.getLogger()
-    root.addHandler(handler)
-    root.setLevel(logging.INFO)
+    # A previous root handler could write a third-party record to stdout before filtering.
+    logging.basicConfig(handlers=[handler], level=logging.INFO, force=True)

@@ -175,9 +175,7 @@ class OperationApprovalCanceled(TypedDict):
     operation_approval: OperationApproval
 
 
-# Permit's page object as it is; its other keys, such as total_count and page_count, pass
-# through.
-@with_config(ConfigDict(extra="allow"))
+@with_config(ConfigDict(extra="forbid"))
 class RequestPage(TypedDict):
     """What list_access_requests and list_operation_approvals return."""
 
@@ -532,10 +530,27 @@ class PermitTools:
         return {"status": "denied", "access_request": decided}
 
     async def _cancel_access_request(
-        self, ctx: Context[Any, Any], *, access_request_id: AccessRequestId
+        self,
+        ctx: Context[Any, Any],
+        *,
+        access_request_id: AccessRequestId,
+        resource_instance: Annotated[
+            str | None,
+            Field(
+                min_length=1,
+                description=(
+                    "Instance key or ID for an instance-based request. Provide it when the "
+                    "requester can only see the request in an instance's pending list."
+                ),
+            ),
+        ] = None,
     ) -> AccessRequestCanceled:
         user = await self._acting_user(ctx)
-        canceled = await _translate(self._api.cancel_access_request(user, access_request_id))
+        canceled = await _translate(
+            self._api.cancel_access_request(
+                user, access_request_id, resource_instance=resource_instance
+            )
+        )
         return {"status": "canceled", "access_request": canceled}
 
     async def _create_operation_approval(
@@ -653,7 +668,7 @@ class PermitTools:
 
 
 def _request_page(operation: str, listed: object) -> RequestPage:
-    """Return `listed`, Permit's paginated object, as it is.
+    """Return the scoped request page after checking its shape.
 
     Raises:
         ToolError: `listed` is not an object with a data list.

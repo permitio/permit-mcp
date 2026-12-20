@@ -1,4 +1,14 @@
 {
   "fetched": "2026-10-03",
-  "source": "https://api.permit.io/v2/openapi.json"
+  "source": "https://api.permit.io/v2/openapi.json (base snapshot)",
+  "supplement": {
+    "operations": [
+      "get_elements_config",
+      "get_resource",
+      "get_tenant",
+      "get_user"
+    ],
+    "routes": "permitio/permit-python@6f05bc5e .github/api-specs/control-plane.json (2026-12-08)",
+    "parameters": "Local API route definitions and models"
+  }
 }

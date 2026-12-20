@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
+import threading
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
 import pytest
+from werkzeug import Response
 
 from permit_mcp._log import (
     RECENT_SECRETS,
@@ -18,20 +21,26 @@ from permit_mcp._log import (
     redact_recent,
     scrub,
 )
+from permit_mcp.permit_api import PermitApi
 from tests.support import (
     API_KEY,
     CASES,
     ELEMENT_TOKEN,
+    OA_PATH,
+    USER,
     connected,
     error_text,
+    login_call,
     payload,
     serve_case,
+    serve_json,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
     from pytest_httpserver import HTTPServer
+    from werkzeug import Request
 
     from permit_mcp import Settings
     from tests.conftest import RecordList
@@ -122,6 +131,7 @@ def root_logging() -> Iterator[None]:
     """Restore the root logger's handlers and level after a test configures it."""
     root = logging.getLogger()
     handlers, level = list(root.handlers), root.level
+    root.handlers.clear()
     yield
     root.handlers[:] = handlers
     root.setLevel(level)
@@ -132,6 +142,8 @@ def test_cli_logging_redacts_the_records_of_other_libraries(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     redact(API_KEY)
+    logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
+    configure_cli_logging()
     configure_cli_logging()
 
     logging.getLogger("mcp.server.lowlevel").warning("token %s", API_KEY)
@@ -139,7 +151,7 @@ def test_cli_logging_redacts_the_records_of_other_libraries(
     print("protocol", file=sys.stdout)  # noqa: T201 - stdout must stay free of log records
 
     captured = capsys.readouterr()
-    assert "WARNING mcp.server.lowlevel: token [REDACTED]" in captured.err
+    assert captured.err.count("WARNING mcp.server.lowlevel: token [REDACTED]") == 1
     assert "ERROR aiohttp.client: request failed for [REDACTED]" in captured.err
     assert API_KEY not in captured.err
     assert captured.out == "protocol\n"
@@ -167,3 +179,69 @@ def test_recent_secret_that_is_also_permanent_stays_redacted() -> None:
         redact_recent(f"recent-{uuid4().hex}")
 
     assert scrub(permanent) == REDACTED
+
+
+@pytest.mark.parametrize(
+    "echo",
+    [
+        "test%2Blogin%2ftoken%3d",
+        r"test+login\/token=",
+        r"\u0074est\u002blogin\u002Ftoken\u003d",
+        r"test%2blogin\/token%3D",
+    ],
+)
+def test_encoded_credentials_are_redacted(echo: str, permit_logs: RecordList) -> None:
+    redact_recent("test+login/token=")
+    message = f"denied {echo}%0A"
+
+    get_logger("tests.logging").error("error %s", message)
+
+    assert scrub(message) == f"denied {REDACTED}%0A"
+    assert f"error denied {REDACTED}%0A" in permit_logs.text
+    assert echo not in permit_logs.text
+
+
+def test_unrelated_escapes_are_preserved() -> None:
+    redact(API_KEY)
+    message = r"usage 80%: path%2Fto%2Bfile%0A, slash \/ and \u0041"
+
+    assert scrub(message) == message
+
+
+async def test_in_flight_token_survives_cache_rotation_and_cancellation(
+    api: HTTPServer, settings: Settings
+) -> None:
+    token = f"active-{uuid4().hex}"
+    serve_json(api, login_call(), {"element_bearer_token": token})
+    entered = threading.Barrier(3)
+    release = threading.Event()
+
+    def stall(_request: Request) -> Response:
+        entered.wait(10)
+        release.wait(10)
+        return Response("{}", mimetype="application/json")
+
+    api.expect_request(OA_PATH, method="POST").respond_with_handler(stall)
+    client = PermitApi(settings)
+    try:
+        async with asyncio.TaskGroup() as group:
+            calls = [
+                group.create_task(
+                    client.create_operation_approval(USER, reason="testing", resource_instance=None)
+                )
+                for _ in range(2)
+            ]
+            try:
+                await asyncio.to_thread(entered.wait, 10)
+                for _ in range(RECENT_SECRETS):
+                    redact_recent(f"recent-{uuid4().hex}")
+                calls[0].cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await calls[0]
+                assert scrub(token) == REDACTED
+            finally:
+                release.set()
+    finally:
+        await client.aclose()
+
+    assert scrub(token) == token
