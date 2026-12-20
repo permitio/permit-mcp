@@ -98,10 +98,10 @@ arguments (U1) needs a resolver that returns that same user from the host's own 
 After changing dependencies, regenerate the lock file with the project's tool (`uv lock`,
 `poetry lock`, `pip-compile`).
 
-### D2: mcp below 2
+### D2: mcp below 2.3
 
-NEEDS-REVIEW. permit-mcp 1.0 requires mcp 2 (`mcp>=2.2.0,<3`). Raising the pin moves the
-project's own MCP code to mcp 2 as well (M2, and the MCP SDK's
+NEEDS-REVIEW. permit-mcp 1.0 requires `mcp>=2.3.0,<3`. An upgrade from mcp 1.x also affects
+the project's MCP code (see M2 and the MCP SDK's
 [migration guide](https://py.sdk.modelcontextprotocol.io/v2/migration/)). Tell the user how much
 of their code uses mcp before raising it.
 

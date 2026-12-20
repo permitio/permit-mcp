@@ -93,7 +93,8 @@ when your server uses the MCP SDK's authentication.
 
 ## Embedders
 
-`PermitServer` and `FastMCP` are gone. Build an `MCPServer` (mcp 2) and register the tools on it.
+`PermitServer` and `FastMCP` are gone. Build an `MCPServer` (mcp 2.3 or later in 2.x)
+and register the tools on it.
 
 Before:
 

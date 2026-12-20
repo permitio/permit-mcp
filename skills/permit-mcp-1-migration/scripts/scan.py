@@ -103,7 +103,13 @@ PERMIT_SOURCE = re.compile(
     r"""|["']?\s*=\s*\{[^}]*\b(?:path|git|url)\s*="""  # a [tool.uv.sources] entry
 )
 MCP = re.compile(r"(?<![\w.-])mcp(?![\w.-])", re.IGNORECASE)
-OLD_MCP = re.compile(r"==\s*1\.|~=\s*1\.|<=\s*1\.|<\s*2(?:\.0+)*(?![\d.])")
+OLD_MCP = re.compile(
+    r"(?:==|~=|<=|<)\s*1(?:\.|$)"
+    r"|(?:==|<=|<)\s*2(?:\.[012](?!\d)|(?![\d.]))"
+    r"|<\s*2\.3(?:\.0+)*(?![\d.])"
+    # ~=2.2 allows 2.3 but ~=2.2.0 stays on 2.2.x.
+    r"|~=\s*2\.[012]\.\d"
+)
 
 MESSAGES = {
     "C1-config": (
@@ -121,7 +127,7 @@ MESSAGES = {
         "It may already be 1.0 or have local changes."
     ),
     "D2": (
-        "Keeps mcp below 2. permit-mcp 1.0 runs on mcp 2: require `mcp>=2.2.0,<3`, and move "
+        "Keeps mcp below 2.3. Use `mcp>=2.3.0,<3` for permit-mcp 1.0 and move "
         "your own FastMCP code to MCPServer (see M2)."
     ),
     "E1-renamed": "{name} is {new} in 1.0; rename it (1.0 does not read {name}).",

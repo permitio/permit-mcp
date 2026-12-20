@@ -27,10 +27,10 @@ classifiers = [
 # Open ranges on purpose: consumers resolve these against their own tree, so
 # the floors are the exposure that CI scans.
 dependencies = [
-    "aiohttp>=3.14.4,<4",
-    "certifi>=2026.10.19",
-    "mcp>=2.2.0,<3",
-    "pydantic>=2.14.0,<3",
+    "aiohttp>=3.14.5,<4",
+    "certifi>=2026.11.20",
+    "mcp>=2.3.0,<3",
+    "pydantic>=2.14.4,<3",
 ]
 
 [project.urls]

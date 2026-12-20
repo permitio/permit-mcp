@@ -181,7 +181,7 @@ def test_messages_name_the_1_0_replacements(tmp_path: Path) -> None:
     assert "Permit tool create_access_request" in message["app/chat.py", 22, "U1", REVIEW]
     assert "bound_user" in message["app/chat.py", 22, "U1", REVIEW]
     assert "source and version" in message["pyproject.toml", 7, "D1", REVIEW]
-    assert "mcp>=2.2.0,<3" in message["pyproject.toml", 6, "D2", REVIEW]
+    assert "mcp>=2.3.0,<3" in message["pyproject.toml", 6, "D2", REVIEW]
 
 
 def test_scanner_does_not_modify_the_project(tmp_path: Path) -> None:
@@ -581,7 +581,16 @@ def test_variable_uses_in_shell_are_not_assignments(tmp_path: Path) -> None:
         ("mcp==1.9.4", ["D2"]),
         ("mcp[cli]>=1.2,<2.0", ["D2"]),
         ("mcp<2", ["D2"]),
+        ("mcp==2.2.0", ["D2"]),
+        ("mcp[cli]~=2.2.1", ["D2"]),
+        ("mcp<=2.1.9", ["D2"]),
+        ("mcp>=2,<2.3", ["D2"]),
+        ("mcp<2.3.0", ["D2"]),
+        ("mcp~=2.2", []),
         ("mcp>=2.2.0,<3", []),
+        ("mcp>=2.3.0,<3", []),
+        ("mcp==2.10.0", []),
+        ("mcp<2.3.1", []),
     ],
 )
 def test_requirements(tmp_path: Path, requirement: str, expected: list[str]) -> None:
