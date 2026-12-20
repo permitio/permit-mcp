@@ -31,6 +31,8 @@ from tests.support import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from pytest_httpserver import HTTPServer
     from werkzeug import Request
 
@@ -126,9 +128,13 @@ async def test_put_is_never_retried_after_a_disconnect(api: HTTPServer, settings
     case = CASES["approve_access_request"]
 
     def disconnect(request: Request) -> Response:
-        request.get_data()
-        request.environ["werkzeug.socket"].shutdown(socket.SHUT_RDWR)
-        return Response()
+        # pytest-httpserver logs the PUT after this handler returns. Werkzeug then
+        # iterates the body, so the client sees the disconnect only after the log entry.
+        def drop_before_first_byte() -> Iterator[bytes]:
+            request.environ["werkzeug.socket"].shutdown(socket.SHUT_RDWR)
+            yield b""
+
+        return Response(drop_before_first_byte())
 
     api.expect_oneshot_request(case.calls[-1].path, method="PUT").respond_with_handler(disconnect)
     serve_case(api, case)
