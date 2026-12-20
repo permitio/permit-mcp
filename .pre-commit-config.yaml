@@ -60,7 +60,7 @@ repos:
         files: ^\.github/workflows/.*\.ya?ml$
       - id: notification-checks
         name: Lint and type check notifications
-        entry: pnpm --dir .github/scripts run check
+        entry: bash -c 'set -euo pipefail; cd .github/scripts; pnpm run check'
         language: system
         files: ^\.github/scripts/.*\.(ts|json|yaml)$
         pass_filenames: false
