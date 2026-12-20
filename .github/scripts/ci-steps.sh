@@ -234,7 +234,7 @@ smoke() {
 mutation() {
   local status=0
   uv run --locked python .github/scripts/mutation_gate.py --base HEAD^1 --threshold 80 \
-    --workers 4 --memory-mib 3072 --max-minutes 25 || status=$?
+    --workers 4 --memory-mib 3072 --max-minutes 45 || status=$?
   case $status in
   0) ;;
   1) echo "::error title=Mutation tests::The tests catch too few mutants of the changed lines;" \

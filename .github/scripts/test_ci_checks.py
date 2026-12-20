@@ -672,7 +672,7 @@ def test_the_mutation_gate_runs_on_the_merge_base_and_keeps_its_exit(
     assert workflow_commands(completed) == says
     assert (tmp_path / "uv.log").read_text() == (
         "run --locked python .github/scripts/mutation_gate.py --base HEAD^1 --threshold 80"
-        " --workers 4 --memory-mib 3072 --max-minutes 25\n"
+        " --workers 4 --memory-mib 3072 --max-minutes 45\n"
     )
 
 

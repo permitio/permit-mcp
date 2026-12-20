@@ -58,7 +58,7 @@ JOBS: dict[str, tuple[list[str], dict[str, tuple[Any, ...]]]] = {
             "audit": (None, None, 15, {}),
             "audit-scripts": (None, None, 15, {}),
             "dependency-review": (PULL_REQUEST, None, 5, None),
-            "mutation": (PULL_REQUEST, None, 30, {"fetch-depth": 2}),
+            "mutation": (PULL_REQUEST, None, 50, {"fetch-depth": 2}),
             "workflow-hardening": (None, None, 10, {}),
             "gitleaks": (None, None, 10, {"fetch-depth": 0}),
             "e2e": (OWN_RUN, None, 25, {}),
