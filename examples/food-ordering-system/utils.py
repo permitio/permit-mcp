@@ -5,7 +5,7 @@ import secrets
 import sqlite3
 from contextlib import closing
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import bcrypt
@@ -235,7 +235,7 @@ def get_user(username: str) -> sqlite3.Row | None:
 
 def create_access_token(username: str) -> str:
     """Issue a short-lived token for the local chat session."""
-    expires = datetime.now(timezone.utc) + timedelta(minutes=30)
+    expires = datetime.now(UTC) + timedelta(minutes=30)
     return str(jwt.encode({"sub": username, "exp": expires}, SECRET_KEY, algorithm=ALGORITHM))
 
 

@@ -3,13 +3,15 @@ name = "permit-mcp"
 version = "0.1.0"
 description = "Permit.io access requests and operation approvals for MCP servers"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT"
 dependencies = [
     # Keep the SDK's aiohttp context aligned with httpx. Older certifi releases
     # trust the revoked eMudhra chain (CVE-2026-111943).
     "aiohttp>=3.14.4,<4",
     "certifi>=2026.10.19",
+    # The SDK installs dnspython via email-validator. Keep existing environments patched too.
+    "dnspython>=2.9.2",
     "httpx>=0.28.1,<1",
     "mcp>=1.30.0,<2",
     "permit>=2.7.2,<3",
@@ -32,7 +34,7 @@ dev = [
     "ruff==0.17.7",
     "ty==1.4.0",
     "typos==1.53.0",
-    "zizmor==1.33.1; python_version >= '3.11'",
+    "zizmor==1.33.1",
 ]
 
 [tool.uv]
@@ -51,8 +53,6 @@ addopts = """
 """
 filterwarnings = [
     "error",
-    # The final FastAPI for Python 3.10 imports the old OpenTelemetry module.
-    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning:fastapi.telemetry",
     # Permit 2.x itself subclasses its deprecated exception and inspects sync wrappers.
     "ignore:Use PermitError instead:DeprecationWarning:permit.exceptions",
     "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:permit.utils",

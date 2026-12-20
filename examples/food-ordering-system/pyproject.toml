@@ -3,7 +3,7 @@ name = "food-ordering-system"
 version = "0.1.0"
 description = "Local food ordering example using Permit MCP"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "aiosqlite>=0.21.0",
     "bcrypt>=4.3.0",
