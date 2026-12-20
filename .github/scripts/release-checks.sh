@@ -16,7 +16,8 @@
 #       sdist of TAG's version, and nothing else. Exits 1 otherwise.
 #   ref  pages.yml's build job: the run's ref (REF_TYPE, TAG) is a version tag
 #       of a published release that is neither a draft nor a pre-release, as
-#       `gh release view` shows it. Exits 1 otherwise.
+#       `gh release view` shows it. Manual runs also need a successful verify
+#       job for the tag and commit, and both files still on PyPI. Exits 1 otherwise.
 set -euo pipefail
 
 # Exits 2, as a check that did not run, when a variable it reads is unset.
@@ -88,8 +89,37 @@ files() {
   echo "Uploading ${found//$'\n'/ and }."
 }
 
+redeploy() {
+  require GITHUB_SHA
+  local version=${TAG#v} actions="repos/$GH_REPO/actions" run
+  # A release can fail in Pages after verification. Require the successful job,
+  # not the conclusion of the whole workflow, so a maintainer can retry Pages.
+  if ! run=$(gh api "$actions/workflows/release.yml/runs?event=release&head_sha=$GITHUB_SHA" |
+    jq -er --arg tag "$TAG" --arg sha "$GITHUB_SHA" '
+      first(.workflow_runs[] | select(.event == "release" and .head_branch == $tag
+        and .head_sha == $sha) | .id | numbers)') ||
+    ! gh api "$actions/runs/$run/jobs?per_page=100" |
+    jq -e 'any(.jobs[]; .name == "Verify the release on PyPI" and .conclusion == "success")' \
+      >/dev/null; then
+    echo "::error title=Pages::Cannot confirm successful release verification for $TAG" \
+      "at $GITHUB_SHA."
+    exit 1
+  fi
+  if ! curl --fail --silent --show-error --max-time 30 --retry 2 \
+    "https://pypi.org/pypi/permit-mcp/$version/json" |
+    jq -e --arg version "$version" '
+      .info.name == "permit-mcp" and .info.version == $version
+      and ([.urls[].filename] | sort) ==
+        ["permit_mcp-\($version)-py3-none-any.whl", "permit_mcp-\($version).tar.gz"]
+      and all(.urls[]; .yanked == false)' >/dev/null; then
+    echo "::error title=Pages::Cannot confirm the wheel and sdist for $TAG on PyPI." \
+      "Both files must be published and neither may be yanked."
+    exit 1
+  fi
+}
+
 ref() {
-  require REF_TYPE TAG GH_TOKEN GH_REPO
+  require REF_TYPE TAG GH_TOKEN GH_REPO GITHUB_EVENT_NAME
   local quoted release state
   printf -v quoted '%q' "$TAG"
   if [[ $REF_TYPE != tag ]]; then
@@ -109,6 +139,9 @@ ref() {
   if [[ $state != "draft=false prerelease=false" ]]; then
     echo "::error title=Pages::The release $TAG is not a published full release (${state})."
     exit 1
+  fi
+  if [[ $GITHUB_EVENT_NAME != release ]]; then
+    redeploy
   fi
   echo "Deploying the site of the published release ${TAG}."
 }

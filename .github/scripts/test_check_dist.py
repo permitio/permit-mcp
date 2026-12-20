@@ -114,7 +114,39 @@ def test_a_wheel_without_py_typed_fails(dist: Path) -> None:
 def test_a_wheel_without_metadata_fails(dist: Path) -> None:
     write_wheel(dist, [name for name in wheel_files() if not name.endswith("METADATA")])
     write_sdist(dist, sdist_files())
-    assert "has no permit_mcp-1.2.3.dist-info/METADATA" in check(dist).stdout
+    result = check(dist)
+    assert result.returncode == 1
+    assert "has no permit_mcp-1.2.3.dist-info/METADATA" in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("planted", "message"),
+    [
+        ("", "METADATA"),
+        (" \n", "METADATA"),
+        (METADATA.replace("Name: permit-mcp\n", ""), "declares Name []"),
+        (METADATA.replace("Name: permit-mcp", "Name:"), "declares Name ['']"),
+        (METADATA.replace("permit-mcp", "another-package"), "declares Name ['another-package']"),
+        (METADATA.replace("permit-mcp", "permit- mcp"), "declares Name ['permit- mcp']"),
+        ("Name: permit-mcp\n" + METADATA, "declares Name ['permit-mcp', 'permit-mcp']"),
+        (METADATA.replace("Metadata-Version: 2.4\n", ""), "Metadata-Version"),
+        (METADATA.replace("Metadata-Version: 2.4", "Metadata-Version:"), "Metadata-Version"),
+        (METADATA.replace("Version: 1.2.3\n", ""), "declares Version []"),
+        (METADATA.replace("Requires-Python: >=3.11\n", ""), "declares Requires-Python []"),
+        (METADATA.replace("\n\nThe README.", "\ninvalid header\n\nThe README."), "METADATA"),
+    ],
+    ids=[
+        "empty", "whitespace", "missing name", "empty name", "wrong name", "split name",
+        "duplicate name", "missing metadata version", "empty metadata version", "missing version",
+        "missing python requirement", "malformed headers",
+    ],
+)  # fmt: skip
+def test_incomplete_or_invalid_metadata_fails(dist: Path, planted: str, message: str) -> None:
+    write_wheel(dist, wheel_files(), metadata=planted)
+    write_sdist(dist, sdist_files())
+    result = check(dist)
+    assert result.returncode == 1, result.stdout
+    assert message in result.stdout
 
 
 @pytest.mark.parametrize(

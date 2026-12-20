@@ -9,7 +9,7 @@ installs nothing else into site-packages. The sdist may hold only the package
 under src/ and the files uv_build adds beside it. Both must carry py.typed,
 which tells type checkers to read the package's annotations, and the wheel must
 ship every file of the sdist's package. The wheel's metadata must declare the
-version, requires-python and dependencies of PYPROJECT, so the dependency audit,
+name, version, requires-python and dependencies of PYPROJECT, so the dependency audit,
 which resolves PYPROJECT, scans the ranges the wheel asks for.
 
 Exits 0 when the artifacts pass, 1 when their contents are wrong, and 2 when
@@ -20,6 +20,7 @@ the files it publishes.
 
 from __future__ import annotations
 
+import re
 import sys
 import tarfile
 import tomllib
@@ -37,6 +38,7 @@ SDIST_TOP_FILES = frozenset(
 )
 # The [project] fields of pyproject.toml and the wheel metadata fields that carry them.
 METADATA_FIELDS = {
+    "name": "Name",
     "version": "Version",
     "requires-python": "Requires-Python",
     "dependencies": "Requires-Dist",
@@ -62,12 +64,12 @@ def find_artifacts(dist: Path) -> tuple[Path, Path]:
     return wheels[0], sdists[0]
 
 
-def wheel_contents(wheel: Path, metadata: str) -> tuple[set[str], str]:
-    """The file names in the wheel, and the text of its metadata file ("" if it has none)."""
+def wheel_contents(wheel: Path, metadata: str) -> tuple[set[str], str | None]:
+    """The file names in the wheel and its metadata text, or None if the file is absent."""
     try:
         with zipfile.ZipFile(wheel) as archive:
             names = {name for name in archive.namelist() if not name.endswith("/")}
-            text = archive.read(metadata).decode() if metadata in names else ""
+            text = archive.read(metadata).decode() if metadata in names else None
     except (OSError, zipfile.BadZipFile, UnicodeDecodeError) as exc:
         message = f"cannot read {wheel.name}: {exc}"
         raise CannotCheckError(message) from exc
@@ -116,16 +118,27 @@ def check_wheel(wheel: Path, names: set[str], version: str) -> list[str]:
 def check_metadata(wheel: Path, metadata: str, project: dict[str, Any]) -> list[str]:
     """Problems where the wheel's metadata differs from the [project] table.
 
-    Whitespace is ignored, and so is the order of the dependencies.
+    Ignore whitespace in requirements and the order of dependencies.
     """
+    if not metadata.strip():
+        return [f"{wheel.name} has empty METADATA"]
     headers = HeaderParser().parsestr(metadata)
+    if headers.defects:
+        return [f"{wheel.name} has malformed METADATA headers"]
     problems = []
+    versions = headers.get_all("Metadata-Version") or []
+    if len(versions) != 1 or not re.fullmatch(r"[0-9]+\.[0-9]+", str(versions[0])):
+        problems.append(f"{wheel.name} must declare one valid Metadata-Version in METADATA")
     for key, field in METADATA_FIELDS.items():
         declared = project[key] if isinstance(project[key], list) else [project[key]]
         found = headers.get_all(field) or []
-        if sorted("".join(str(value).split()) for value in found) != sorted(
-            "".join(str(value).split()) for value in declared
-        ):
+        if key in {"name", "version"}:
+            matches = found == declared
+        else:
+            matches = sorted("".join(str(value).split()) for value in found) == sorted(
+                "".join(str(value).split()) for value in declared
+            )
+        if not matches:
             problems.append(
                 f"{wheel.name} declares {field} {found}; pyproject.toml declares {key} {declared}"
             )
@@ -169,7 +182,7 @@ def check(dist: Path, pyproject: Path) -> list[str]:
     wheel_files, metadata = wheel_contents(wheel, f"{PACKAGE}-{version}.dist-info/METADATA")
     sdist_files = sdist_names(sdist)
     problems += check_wheel(wheel, wheel_files, version)
-    if metadata:
+    if metadata is not None:
         problems += check_metadata(wheel, metadata, project)
     problems += check_sdist(sdist, sdist_files, sdist_version)
     package_root = f"{PACKAGE}-{sdist_version}/src/"
@@ -197,7 +210,7 @@ def main(argv: list[str]) -> int:
         return BAD_CONTENTS
     print(
         f"The wheel and sdist in {dist} ship {PACKAGE} with py.typed and nothing else, and"
-        f" the wheel declares the version, requires-python and dependencies of {pyproject}."
+        f" the wheel declares the name, version, requires-python and dependencies of {pyproject}."
     )
     return PASS
 

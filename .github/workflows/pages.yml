@@ -3,14 +3,12 @@
 # version. CONTRIBUTING.md lists the repository settings it needs.
 name: Pages
 
-# release.yml calls this workflow once the release is on PyPI (its docs job
-# needs publish), so the site never documents a version PyPI does not have. A
-# called run has release.yml's event, ref and permissions: the release's tag,
-# and what release.yml's docs job grants, which test_workflows.py checks against
-# what the jobs here ask for. workflow_dispatch is a redeploy of a published
-# release, run on its tag. Either way the ref check below refuses anything but
-# a published, non-prerelease vMAJOR.MINOR.PATCH release, so nothing deploys
-# from main or another branch.
+# release.yml calls this workflow after verification on PyPI. A called run
+# inherits the release event, its tag and the permissions of the docs job.
+# test_workflows.py checks those grants against the permissions requested here.
+# workflow_dispatch redeploys a verified release on its tag only if both files
+# are still available on PyPI. Either way the ref check requires a published,
+# non-prerelease vMAJOR.MINOR.PATCH release.
 #
 # It builds the site itself rather than calling ci.yml: release.yml has already
 # run ci.yml on the tag, the CI docs job runs the same build script, and what
@@ -33,6 +31,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      actions: read  # check the verification job on manual redeployments
       contents: read  # the checkout, and gh release view
       # configure-pages fails when Pages is not enabled with GitHub Actions as
       # the source.
@@ -45,7 +44,8 @@ jobs:
       # pattern release.yml's tag check uses, and name a published release that
       # is not a pre-release. A draft is not visible to this job's token, so gh
       # fails on it as on a tag with no release.
-      # The guard for a dispatch from a branch is the github-pages environment's v* rule.
+      # Manual redeployments also check release.yml's verify job for this tag
+      # and commit, and that neither file has been removed or yanked on PyPI.
       - name: Check that the ref is a published release
         env:
           REF_TYPE: ${{ github.ref_type }}

@@ -20,7 +20,7 @@
 #      `pypi-attestations verify pypi`: the Sigstore certificate is for that
 #      repository and workflow, the signature holds, and the attestation's
 #      subject is the downloaded file.
-#   4. Installs the downloaded wheel in a fresh environment and runs permit-mcp
+#   4. Only after all checks pass, installs the wheel in a fresh environment and runs permit-mcp
 #      with an empty environment, which must exit 2 with a configuration error.
 #
 # Exits 0 when all of that holds. Exits 1 on a mismatch: PyPI lists other files,
@@ -51,7 +51,7 @@ require() {
 # status. Fails when no response came, after curl's retries.
 fetch() {
   curl --silent --show-error --location --proto '=https' --proto-redir '=https' \
-    --max-time 60 --retry 3 --output "$2" --write-out '%{http_code}' "$1"
+    --max-time 60 --retry 3 --output "$2" --write-out '%{http_code}' -- "$1"
 }
 
 sha256() {
@@ -110,6 +110,12 @@ done
 echo "PyPI lists ${expected//$'\n'/ and }."
 
 # 2. Download each file and compare it with the one build made.
+# Parse all rows first. A process substitution would hide a partial failure from Bash.
+if ! jq -er '.urls[] | [.filename, .url, .digests.sha256] | @tsv' \
+  "$work/release.json" >"$work/files.tsv"; then
+  echo "::error title=Verify::Could not read the download URLs and digests from PyPI."
+  exit 1
+fi
 while IFS=$'\t' read -r name url digest; do
   status=$(fetch "$url" "$work/pypi/$name") || status="no response"
   if [[ $status != 200 ]]; then
@@ -125,7 +131,7 @@ while IFS=$'\t' read -r name url digest; do
       "${digest}; build made ${made}."
     result=1
   fi
-done < <(jq -r '.urls[] | [.filename, .url, .digests.sha256] | @tsv' "$work/release.json")
+done <"$work/files.tsv"
 
 # 3. Verify each file's attestations against this repository and workflow.
 # Every bundle holds an attestation and names this repository's release.yml and the pypi
@@ -173,6 +179,11 @@ for name in "$wheel" "$sdist"; do
   fi
 done
 
+# Report all mismatches in both files, but never install or run an unverified release.
+if [[ $result -ne 0 ]]; then
+  exit "$result"
+fi
+
 # 4. Install the wheel PyPI serves, as a consumer does, and run it unconfigured.
 venv=$work/venv
 if ! uv venv --quiet "$venv" ||
@@ -187,11 +198,8 @@ cat "$work/smoke.txt"
 if [[ $status -ne 2 ]] || ! grep -q 'configuration error' "$work/smoke.txt"; then
   echo "::error title=Verify::permit-mcp from PyPI's wheel exited ${status} with no" \
     "configuration; expected 2 and a configuration error."
-  result=1
+  exit 1
 fi
 
-if [[ $result -eq 0 ]]; then
-  echo "Verified ${PROJECT} ${version} on PyPI: the files build made, attested by" \
-    "${REPOSITORY}'s ${WORKFLOW}, and the wheel runs."
-fi
-exit "$result"
+echo "Verified ${PROJECT} ${version} on PyPI: the files build made, attested by" \
+  "${REPOSITORY}'s ${WORKFLOW}, and the wheel runs."

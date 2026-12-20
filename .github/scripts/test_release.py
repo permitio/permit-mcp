@@ -1,7 +1,7 @@
 """Tests for release-checks.sh, which holds a release and its site to a published version tag.
 
 The tag check runs in planted checkouts with a stand-in uv, the check of the files to
-upload on planted files, and the ref check of pages.yml with a stand-in gh.
+upload on planted files, and the ref check of pages.yml with stand-ins for gh and curl.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_release.py
@@ -174,14 +174,50 @@ def test_publish_uploads_exactly_the_tag_s_wheel_and_sdist(
 
 # --- the ref check of pages.yml -------------------------------------------------------------
 
+SHA = "a" * 40
+RUN = {"event": "release", "head_sha": SHA, "head_branch": "v1.2.3", "id": 42}
+VERIFY = {"name": "Verify the release on PyPI", "conclusion": "success"}
+PYPI_FILES = [{"filename": name, "yanked": False} for name in (SDIST, WHEEL)]
+
 
 def check_ref(
-    tmp_path: Path, tag: str, ref_type: str = "tag", release: dict[str, bool] | None = PUBLISHED
+    tmp_path: Path,
+    tag: str,
+    ref_type: str = "tag",
+    release: dict[str, bool] | None = PUBLISHED,
+    *,
+    event: str = "release",
 ) -> subprocess.CompletedProcess[str]:
     """Run the ref check on `tag`, with a gh that shows `release`, or finds none when None."""
     shown = "release not found >&2; exit 1" if release is None else f"'{json.dumps(release)}'"
-    stand_in(tmp_path, "gh", f'echo "$*" >"$RUNNER_TEMP/gh.txt"\necho {shown}')
-    env = {"REF_TYPE": ref_type, "TAG": tag, "GH_TOKEN": "token", "GH_REPO": "o/r"}
+    stand_in(
+        tmp_path,
+        "gh",
+        f"""
+echo "$*" >>"$RUNNER_TEMP/gh.txt"
+case "$*" in
+  "release view "*) echo {shown} ;;
+  "api repos/o/r/actions/workflows/release.yml/runs?event=release&head_sha={SHA}")
+    cat "$RUNNER_TEMP/runs.json" ;;
+  "api repos/o/r/actions/runs/42/jobs?per_page=100") cat "$RUNNER_TEMP/jobs.json" ;;
+  *) exit 1 ;;
+esac
+""",
+    )
+    stand_in(
+        tmp_path,
+        "curl",
+        "[[ ${*: -1} == https://pypi.org/pypi/permit-mcp/1.2.3/json ]] || exit 1\n"
+        'cat "$RUNNER_TEMP/pypi.json"',
+    )
+    env = {
+        "REF_TYPE": ref_type,
+        "TAG": tag,
+        "GH_TOKEN": "token",
+        "GH_REPO": "o/r",
+        "GITHUB_EVENT_NAME": event,
+        "GITHUB_SHA": SHA,
+    }
     return run_script(tmp_path, "release-checks.sh", "ref", env=env)
 
 
@@ -191,6 +227,81 @@ def test_a_published_release_s_tag_passes(tmp_path: Path) -> None:
     assert "Deploying the site of the published release v1.2.3." in completed.stdout
     gh = (tmp_path / "gh.txt").read_text().strip()
     assert gh == "release view v1.2.3 --json isPrerelease,isDraft"
+
+
+@pytest.fixture
+def verified_release(tmp_path: Path) -> Path:
+    """A verified full release whose Pages job needs retrying."""
+    (tmp_path / "runs.json").write_text(json.dumps({"workflow_runs": [RUN]}))
+    jobs = [VERIFY, {"name": "Publish the API reference", "conclusion": "failure"}]
+    (tmp_path / "jobs.json").write_text(json.dumps({"jobs": jobs}))
+    info = {"name": "permit-mcp", "version": "1.2.3"}
+    (tmp_path / "pypi.json").write_text(json.dumps({"info": info, "urls": PYPI_FILES}))
+    return tmp_path
+
+
+def test_a_verified_release_can_redeploy_after_pages_fails(verified_release: Path) -> None:
+    completed = check_ref(verified_release, "v1.2.3", event="workflow_dispatch")
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+@pytest.mark.parametrize(
+    ("file", "response"),
+    [
+        ("runs", None),
+        ("runs", {"workflow_runs": []}),
+        ("runs", {"workflow_runs": [{**RUN, "event": "workflow_dispatch"}]}),
+        ("runs", {"workflow_runs": [{**RUN, "head_sha": "b" * 40}]}),
+        ("runs", {"workflow_runs": [{**RUN, "head_branch": "v1.2.4"}]}),
+        ("jobs", None),
+        ("jobs", {"jobs": [{**VERIFY, "name": "Publish to PyPI"}]}),
+        ("jobs", {"jobs": [{**VERIFY, "conclusion": "skipped"}]}),
+        ("jobs", {"jobs": [{**VERIFY, "conclusion": "failure"}]}),
+    ],
+    ids=[
+        "runs unavailable", "no run", "dry run", "other commit", "other tag", "jobs unavailable",
+        "not verified", "verification skipped", "verification failed",
+    ],
+)  # fmt: skip
+def test_redeploy_requires_verification_of_the_same_release(
+    verified_release: Path, file: str, response: dict[str, object] | None
+) -> None:
+    path = verified_release / f"{file}.json"
+    if response is None:
+        path.unlink()
+    else:
+        path.write_text(json.dumps(response))
+    completed = check_ref(verified_release, "v1.2.3", event="workflow_dispatch")
+    assert completed.returncode == 1
+    assert "verification" in completed.stdout
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        None,
+        [],
+        PYPI_FILES[:1],
+        PYPI_FILES[1:],
+        [*PYPI_FILES, {"filename": "other.whl", "yanked": False}],
+        [{"filename": SDIST, "yanked": True}, PYPI_FILES[1]],
+        [PYPI_FILES[0], {"filename": WHEEL, "yanked": True}],
+    ],
+    ids=["unpublished", "empty", "no wheel", "no sdist", "extra", "yanked sdist", "yanked wheel"],
+)
+def test_redeploy_requires_a_current_pypi_release(
+    verified_release: Path, files: list[dict[str, object]] | None
+) -> None:
+    path = verified_release / "pypi.json"
+    if files is None:
+        path.unlink()
+    else:
+        release = json.loads(path.read_text())
+        release["urls"] = files
+        path.write_text(json.dumps(release))
+    completed = check_ref(verified_release, "v1.2.3", event="workflow_dispatch")
+    assert completed.returncode == 1
+    assert "PyPI" in completed.stdout
 
 
 ON_A_BRANCH = "deploys from a release tag only; this run is on the branch"

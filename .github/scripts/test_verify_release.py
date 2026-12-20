@@ -316,9 +316,12 @@ def test_a_release_pypi_serves_otherwise_than_built_and_attested_fails(
     assert completed.returncode == 1, completed.stdout + completed.stderr
     assert any(says in line for line in errors(completed)), completed.stdout
     assert "Verified permit-mcp" not in completed.stdout
+    if release.permit_mcp == CONFIGURATION_ERROR:
+        assert log(tmp_path, "uv") == []
+        assert not (tmp_path / "smoke-env.txt").exists()
 
 
-def test_every_mismatch_is_reported_before_the_check_fails(tmp_path: Path) -> None:
+def test_integrity_failures_are_reported_without_running_the_wheel(tmp_path: Path) -> None:
     release = Release(
         served={WHEEL: b"another wheel", SDIST: b"the sdist"},
         attestations="fails",
@@ -326,7 +329,22 @@ def test_every_mismatch_is_reported_before_the_check_fails(tmp_path: Path) -> No
     )
     completed = verify(tmp_path, release)
     assert completed.returncode == 1
-    assert len(errors(completed)) == 4, completed.stdout
+    assert len(errors(completed)) == 3, completed.stdout
+    assert log(tmp_path, "uv") == []
+    assert not (tmp_path / "smoke-env.txt").exists()
+
+
+def test_an_unreadable_digest_cannot_skip_the_integrity_check(tmp_path: Path) -> None:
+    dist = plant(tmp_path, Release())
+    path = tmp_path / "web" / JSON_URL
+    release = json.loads(path.read_text())
+    release["urls"][1]["digests"] = []
+    path.write_text(json.dumps(release))
+    completed = run_script(tmp_path, "verify-release.sh", dist, env=inputs())
+    assert completed.returncode == 1, completed.stdout + completed.stderr
+    assert "digest" in completed.stdout
+    assert log(tmp_path, "uv") == []
+    assert not (tmp_path / "smoke-env.txt").exists()
 
 
 # --- the check did not run: exit 2 ---------------------------------------------------------

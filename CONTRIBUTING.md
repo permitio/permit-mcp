@@ -142,12 +142,15 @@ Zensical cannot. When you add a page, add it to `nav` in `mkdocs.yml` and to `PA
 `scripts/docs_pages.py`; `tests/test_docs_pages.py` checks that they match, and that the API
 page documents every name the package exports.
 
-`.github/workflows/pages.yml` builds the site the same way and deploys it. `release.yml` calls it
-once a release is on PyPI (its `docs` job needs `publish`). Running it by hand (Actions, Pages,
-Run workflow, on a tag) redeploys a release's site. Either way its first step fails unless the
-ref is a tag that is the whole string `vX.Y.Z` and names a published release that is not a
-pre-release, so it never deploys from a branch, a draft or a pre-release. Before the first
-release, a repository owner must:
+`.github/workflows/pages.yml` builds and deploys the site after `release.yml` verifies the
+release on PyPI. Pages requires a `vX.Y.Z` tag for a published full GitHub release.
+
+To retry a failed deployment, open Actions, select Pages and run the workflow on the release
+tag. Pages checks that the `verify` job succeeded for that tag and commit and that PyPI still
+serves both the wheel and sdist. A missing verification record or a yanked file blocks the
+deployment.
+
+Before the first release, a repository owner must complete these steps.
 
 1. In Settings, Pages, set the source to "GitHub Actions". That creates the `github-pages`
    environment with a deployment rule for the default branch.
@@ -427,15 +430,15 @@ it, so a failure stops the release before anything is uploaded.
 | --- | --- |
 | `tag` | Fails a pre-release, a tag other than the whole string `v` + the version in `pyproject.toml` (such as `v1.2.3`), and a tag whose commit is not on `main` |
 | `CI` | Runs `ci.yml` in full on the tagged commit, with `gate-dev-tree: false`: an advisory in the dev, docs, release or example tree is reported but does not hold up a release |
-| `build` | `uv build --no-sources` once, with uv pinned by version and checksum and no cache, then `check_dist.py`: the files ship the package and nothing else, and the wheel declares the version, `requires-python` and dependencies of `pyproject.toml` |
+| `build` | Runs `uv build --no-sources` once, with uv pinned by version and checksum and no cache. `check_dist.py` checks that the files ship only the package and the wheel declares the name, version, `requires-python` and dependencies of `pyproject.toml` |
 | `scan` | `audit-deps.sh`; fails on a fixable HIGH or CRITICAL advisory in the runtime trees (newest and lowest versions); the dev, docs, release and example trees are in its summary only |
 | `publish` | Waits for a reviewer to approve the `pypi` environment, checks that the `dist` artifact `build` uploaded holds exactly the tag's wheel and sdist, and uploads them with PEP 740 attestations |
 | `verify` | After `publish`: waits up to 15 minutes for PyPI to serve the version, downloads its wheel and sdist, checks that they are the files `build` made (SHA-256), verifies the PEP 740 attestations PyPI holds for each against this repository, `release.yml` and the `pypi` environment with `pypi-attestations verify pypi` (the `release` dependency group in `uv.lock`), and runs `permit-mcp` from PyPI's wheel in a fresh environment with an empty environment, which must exit 2 (`.github/scripts/verify-release.sh`) |
-| `docs` | Runs `pages.yml`: builds the API reference site from the tag and deploys it to GitHub Pages (see [the API reference site](#the-api-reference-site)) |
+| `docs` | After `verify` passes, runs `pages.yml` to build the API reference site from the tag and deploy it to GitHub Pages (see [the API reference site](#the-api-reference-site)) |
 
 Running the workflow by hand (Actions, Release, Run workflow) is a dry run: every job but
 `publish`, `verify` and `docs`. `publish` and `verify` run on release events only, and `docs`
-needs `publish`. In a called run `github.workflow` is the caller's name, so `ci.yml`'s
+needs `verify`. In a called run `github.workflow` is the caller's name, so `ci.yml`'s
 live-spec drift check and Slack notification, which run when it is `CI`, do not run in a release
 or a dry run.
 

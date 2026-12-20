@@ -86,7 +86,7 @@ JOBS: dict[str, tuple[list[str], dict[str, tuple[Any, ...]]]] = {
             "scan": (None, "build", 15, {}),
             "publish": ("github.event_name == 'release'", "scan", 10, {}),
             "verify": ("github.event_name == 'release'", "publish", 25, {}),
-            "docs": (None, "publish", None, None),
+            "docs": (None, "verify", None, None),
         },
     ),
     "pages.yml": (
@@ -550,7 +550,11 @@ def needed_grants(called: dict[str, Any]) -> dict[str, str]:
     ("job", "called", "grant"),
     [
         ("ci", "ci.yml", {"contents": "read"}),
-        ("docs", "pages.yml", {"contents": "read", "pages": "write", "id-token": "write"}),
+        (
+            "docs",
+            "pages.yml",
+            {"actions": "read", "contents": "read", "pages": "write", "id-token": "write"},
+        ),
     ],
 )
 def test_release_calls_each_workflow_with_exactly_the_grants_its_jobs_need(
@@ -600,8 +604,15 @@ RELEASE_GRANTS = {
     "scan": {"contents": "read"},
     "publish": {"contents": "read", "id-token": "write"},
     "verify": {"contents": "read"},
-    "docs": {"contents": "read", "pages": "write", "id-token": "write"},
+    "docs": {"actions": "read", "contents": "read", "pages": "write", "id-token": "write"},
 }
+
+
+def test_manual_pages_verification_matches_the_release_job(
+    workflows: dict[str, dict[str, Any]],
+) -> None:
+    # release-checks.sh looks up this job by its display name on a manual redeploy.
+    assert workflows["release.yml"]["jobs"]["verify"]["name"] == "Verify the release on PyPI"
 
 
 def test_each_release_job_is_granted_exactly_what_it_needs(

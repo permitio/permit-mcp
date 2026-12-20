@@ -4,14 +4,13 @@
 # dependency trees are scanned, and only then, once a reviewer approves the pypi
 # environment's deployment, the built files are uploaded; then the release is
 # checked as PyPI serves it (verify), and the API reference site of the release
-# is published (pages.yml). Both need publish only. A failed or skipped job
+# is published (pages.yml) after verification. A failed or skipped job
 # leaves every job that needs it unrun.
 name: Release
 
 # published, not created: created also fires when a draft is saved, published
-# only when a release is made public. workflow_dispatch is a dry run of every
-# job but publish, which runs on release events only, so the workflow can be
-# run end to end before a tag is cut.
+# only when a release is made public. workflow_dispatch is a dry run through
+# scan. Publishing, verifying and deploying the site require a release event.
 on:
   release:
     types: [published]
@@ -93,8 +92,7 @@ jobs:
   # Builds the wheel and sdist once; publish uploads these files. --no-sources
   # builds as a consumer's resolver sees the project. check_dist.py fails a
   # wheel or sdist that ships more or less than the package, or a wheel whose
-  # version, requires-python or dependencies differ from pyproject.toml's,
-  # which are the ranges the scan resolves.
+  # name, version, requires-python or dependencies differ from pyproject.toml's.
   build:
     name: Build
     needs: ci
@@ -251,16 +249,17 @@ jobs:
           POLL_SECONDS: 15
         run: uv run --locked --only-group release .github/scripts/verify-release.sh dist
 
-  # Publishes the API reference site of the release, once the release is on
-  # PyPI: pages.yml builds it from the tag and deploys it to GitHub Pages. A
+  # Publishes the API reference site after the PyPI verification succeeds.
+  # pages.yml builds it from the tag and deploys it to GitHub Pages. A
   # called workflow's jobs get at most what this job grants, and GitHub refuses
   # the whole run when one asks for more; test_workflows.py checks that this job
   # grants exactly what pages.yml's jobs ask for. Dry runs skip it, as they skip
   # publish.
   docs:
     name: Publish the API reference
-    needs: publish
+    needs: verify
     permissions:
+      actions: read  # pages.yml's build checks the verify job on manual redeployments
       contents: read  # pages.yml's build: the checkout and gh release view
       pages: write  # pages.yml's deploy, and build's configure-pages (read)
       id-token: write  # pages.yml's deploy: deploy-pages's OIDC token
