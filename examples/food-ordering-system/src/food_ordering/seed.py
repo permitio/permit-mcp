@@ -16,7 +16,7 @@ from permit.exceptions import PermitAlreadyExistsError
 from rich.console import Console
 
 import permit_mcp
-from food_ordering.config import db_path_from_env, permit_sdk
+from food_ordering.config import ConfigError, db_path_from_env, permit_sdk
 from food_ordering.db import Database
 from food_ordering.tools import CHILD_ROLE
 from permit_mcp import Settings
@@ -75,9 +75,9 @@ async def seed(db: Database, permit: Permit, settings: Settings, console: Consol
     )
 
 
-async def _run(settings: Settings, console: Console) -> None:
+async def _run(db: Database, settings: Settings, console: Console) -> None:
     async with permit_sdk(settings) as permit:
-        await seed(Database(db_path_from_env()), permit, settings, console)
+        await seed(db, permit, settings, console)
 
 
 def main() -> None:
@@ -88,11 +88,12 @@ def main() -> None:
     console = Console(stderr=True)
     try:
         settings = Settings.from_env()
-    except permit_mcp.ConfigError as exc:
+        db = Database(db_path_from_env())
+    except (ConfigError, permit_mcp.ConfigError) as exc:
         console.print(f"food-ordering-seed: configuration error: {exc}", markup=False)
         sys.exit(2)
     try:
-        asyncio.run(_run(settings, console))
+        asyncio.run(_run(db, settings, console))
     except (PermitError, TimeoutError) as exc:
         console.print(
             f"food-ordering-seed: {type(exc).__name__}. Check Permit settings and retry.",

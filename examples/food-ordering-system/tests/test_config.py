@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 import uvicorn
-from food_ordering import app
+from food_ordering import app, seed
 from food_ordering.config import DEFAULT_GEMINI_MODEL, Config, ConfigError
 
 COMPLETE = {
@@ -84,6 +84,24 @@ def test_the_server_refuses_to_start_without_the_other_keys(
     assert exited.value.code == 2
     assert f"{missing} is not set" in capsys.readouterr().err
     assert served == []
+
+
+def test_the_server_and_seed_command_require_a_database_file(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    served: list[dict[str, Any]],
+) -> None:
+    set_environment(monkeypatch, {**COMPLETE, "FOOD_ORDERING_DB": " :memory: "})
+    with pytest.raises(SystemExit) as exited:
+        app.main([])
+    assert exited.value.code == 2
+    assert "FOOD_ORDERING_DB" in capsys.readouterr().err
+    assert served == []
+
+    with pytest.raises(SystemExit) as exited:
+        seed.main()
+    assert exited.value.code == 2
+    assert "FOOD_ORDERING_DB" in capsys.readouterr().err
 
 
 def test_the_server_starts_with_a_complete_configuration(

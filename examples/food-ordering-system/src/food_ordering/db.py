@@ -16,6 +16,8 @@ from food_ordering.auth import check_password, hash_password
 Role = Literal["parent", "child"]
 
 _SCHEMA = """
+-- Take the write lock before the server or seed command checks for demo data.
+BEGIN IMMEDIATE;
 CREATE TABLE IF NOT EXISTS users (
     username TEXT PRIMARY KEY,
     role TEXT NOT NULL CHECK (role IN ('parent', 'child')),
@@ -105,9 +107,10 @@ class Database:
         """Create the tables, and add the demo family and restaurants to an empty database."""
         async with aiosqlite.connect(self._path) as db:
             await db.executescript(_SCHEMA)
-            async with db.execute("SELECT COUNT(*) FROM users") as cursor:
+            async with db.execute("SELECT 1 FROM users LIMIT 1") as cursor:
                 row = await cursor.fetchone()
-            if row is not None and row[0] > 0:
+            if row is not None:
+                await db.commit()
                 return
             users = [
                 (username, role, await asyncio.to_thread(hash_password, password))

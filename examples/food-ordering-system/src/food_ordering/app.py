@@ -138,6 +138,7 @@ async def _converse(websocket: WebSocket, conversation: Chat) -> None:
         try:
             received = ChatMessage.model_validate_json(frame.get("text") or "")
         except ValidationError:
+            conversation.discard_pending()
             await websocket.send_json(
                 {"type": "error", "content": 'Send {"message": "<text>"} (1-4096 characters).'}
             )

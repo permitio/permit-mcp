@@ -42,12 +42,18 @@ async def chat(url: str, token: str, console: Console) -> None:
                 event = json.loads(await ws.recv())
                 if event["type"] == "done":
                     break
+                # Rich preserves terminal escape sequences even in Markdown. Tool data echoed
+                # by the model must not be able to erase a receipt or rewrite a prompt.
+                content = "".join(
+                    char if char.isprintable() or char in "\n\t" else "\ufffd"
+                    for char in event["content"]
+                )
                 if event["type"] == "text":
-                    console.print(Markdown(event["content"]))
+                    console.print(Markdown(content))
                 elif event["type"] == "tool":
-                    console.print(Text(f"[calling {event['content']}]", style="dim"))
+                    console.print(Text(f"[calling {content}]", style="dim"))
                 else:
-                    console.print(Text(event["content"], style="red"))
+                    console.print(Text(content, style="red"))
 
 
 def main() -> None:

@@ -37,7 +37,9 @@ flowchart TD
     accTitle: Family food ordering
     accDescr: The backend verifies the family member. Both sets of MCP tools recheck the session.
     CLI["Terminal chat"] -->|"Sign in and open WebSocket"| App["FastAPI backend"]
-    App <-->|"Messages and tool calls"| Gemini["Gemini"]
+    App <-->|"Messages and suggested tool calls"| Gemini["Gemini"]
+    App -->|"Propose approval or denial"| Parent["Parent"]
+    Parent -->|"Confirm exact decision and ID"| App
     subgraph session["One in-process MCP server per chat"]
         Who["Identity resolver"] --> Permit["PermitTools"]
         Who --> Food["Menu and order tools"]
@@ -55,7 +57,7 @@ flowchart TD
     classDef identity fill:#fff0d5,stroke:#9a5b09,color:#573507
     class CLI,App,DB,Permit,Food,SDK local
     class API,PDP,Gemini service
-    class Who identity
+    class Who,Parent identity
 ```
 
 1. `food-ordering-chat` posts the username and password to `/token`. FastAPI checks the bcrypt
@@ -213,7 +215,12 @@ uv run --locked food-ordering-chat
 
 Try, as henry: "What can I eat at Pizza Palace?", "I want a pepperoni pizza", then, after
 a parent approved the request, the same order again. Ask for Sushi World's menu to file an
-access request. As joe: "Show me the pending requests" and "Approve it".
+access request. As joe, try "Show me the pending requests" and then "Approve it".
+
+Before approving or denying, check the tool name, request ID and any reviewer comment in
+the chat. Copy the entire confirmation line, including its one-time code, into your next
+message. Any other reply discards the proposal. The server sends the confirmed decision
+directly to the tool. The model cannot confirm its own proposal.
 
 ## The tools
 

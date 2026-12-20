@@ -53,8 +53,8 @@ class Config:
         The JWT secret has no default: a known key would let anyone sign in as anyone.
 
         Raises:
-            ConfigError: An element, the JWT secret or the Gemini API key is missing, or
-                the secret is shorter than 32 bytes.
+            ConfigError: An element, the JWT secret or the Gemini API key is missing,
+                the secret is shorter than 32 bytes, or the database is in memory.
             permit_mcp.ConfigError: A `PERMIT_*` variable is missing or invalid.
 
         """
@@ -82,8 +82,17 @@ class Config:
 
 
 def db_path_from_env() -> Path:
-    """Return the SQLite database path, `food_ordering.db` when `FOOD_ORDERING_DB` is unset."""
-    return Path(os.environ.get(DB_VAR, "").strip() or DEFAULT_DB)
+    """Return the SQLite file path, defaulting to `food_ordering.db`.
+
+    Raises:
+        ConfigError: An in-memory database cannot be shared across connections.
+
+    """
+    path = Path(os.environ.get(DB_VAR, "").strip() or DEFAULT_DB)
+    if path == Path(":memory:"):
+        msg = f"Set {DB_VAR} to a file path. Each connection gets a separate :memory: database."
+        raise ConfigError(msg)
+    return path
 
 
 def permit_sdk(settings: Settings) -> Permit:

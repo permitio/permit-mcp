@@ -6,8 +6,8 @@ The language model is a scripted stand-in; the Permit API and PDP are the local 
 from __future__ import annotations
 
 import datetime as dt
-import time
 from typing import TYPE_CHECKING, Any
+from unittest.mock import patch
 
 import jwt
 import pytest
@@ -20,6 +20,8 @@ from food_ordering.session import CHILD_TOOLS
 from food_ordering.tools import APPROVED_ROLE
 from google.genai import types
 from starlette.websockets import WebSocketDisconnect
+
+from tests.conftest import REQUEST_ID
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -319,13 +321,51 @@ def test_too_many_calls_in_one_reply_run_none_of_them(
 def test_the_chat_closes_when_the_sign_in_expires(client: TestClient, model: ScriptedModel) -> None:
     # A chat still open after the expiry would answer this message instead of closing.
     model.replies = [text("Still here")]
-    almost_expired = dt.datetime.now(dt.UTC) - TOKEN_LIFETIME + dt.timedelta(seconds=1)
-    token = issue_token("henry", SECRET, now=almost_expired)
-    with client.websocket_connect("/ws/chat", headers=bearer(token)) as websocket:
-        time.sleep(2)
-        websocket.send_json({"message": "Are you there?"})
-        with pytest.raises(WebSocketDisconnect) as closed:
-            websocket.receive_json()
+    issued = dt.datetime.now(dt.UTC).replace(microsecond=0)
+    token = issue_token("henry", SECRET, now=issued)
+    # Only advance the session clock. JWT verification still sees a fresh token.
+    with patch("food_ordering.app.dt") as clock:
+        clock.datetime.now.return_value = issued + TOKEN_LIFETIME
+        with client.websocket_connect("/ws/chat", headers=bearer(token)) as websocket:
+            websocket.send_json({"message": "Are you there?"})
+            with pytest.raises(WebSocketDisconnect) as closed:
+                websocket.receive_json()
     assert closed.value.code == CLOSED_BY_POLICY
     assert closed.value.reason == "Sign-in expired; sign in again"
     assert model.sent == []
+
+
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_only_an_uninterrupted_confirmation_sends_one_decision(
+    client: TestClient, model: ScriptedModel, permit: FakePermit, *, interrupt: bool
+) -> None:
+    token = sign_in(client, "joe", "joe_password")
+    tool = "approve_access_request"
+    model.replies = [function_call(tool, {"access_request_id": REQUEST_ID})]
+    with client.websocket_connect("/ws/chat", headers=bearer(token)) as websocket:
+        websocket.send_json({"message": "Show pending requests"})
+        proposal = websocket.receive_json()
+        assert proposal["type"] == "text"
+        command = proposal["content"].split("`")[-2]
+        assert command.startswith(f"confirm {tool} {REQUEST_ID} ")
+        assert websocket.receive_json()["type"] == "done"
+        assert permit.requests() == []
+        if interrupt:
+            websocket.send_bytes(b"invalid frame")
+            assert websocket.receive_json()["type"] == "error"
+            assert websocket.receive_json()["type"] == "done"
+        websocket.send_json({"message": command})
+        if interrupt:
+            assert websocket.receive_json()["type"] == "error"
+        else:
+            assert websocket.receive_json()["type"] == "tool"
+            assert websocket.receive_json()["type"] == "text"
+        assert websocket.receive_json()["type"] == "done"
+        websocket.send_json({"message": command})
+        assert websocket.receive_json()["type"] == "error"
+        assert websocket.receive_json()["type"] == "done"
+    changes = [r.path for r in permit.requests() if r.method == "PUT"]
+    assert len(changes) == (0 if interrupt else 1)
+    if changes:
+        assert changes[0].endswith(f"/{REQUEST_ID}/approve")
+    assert len(model.sent) == 1

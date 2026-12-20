@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING, Any
 
+import aiosqlite
 import httpx
 import pytest
 from food_ordering import chat, session
@@ -18,8 +20,12 @@ from food_ordering.chat import (
 from food_ordering.db import User
 from google.genai import types
 
+from tests.conftest import REQUEST_ID
+from tests.test_app import ScriptedModel, function_call, text
+
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Sequence
+    from pathlib import Path
 
     from food_ordering.db import Database
     from google import genai
@@ -80,6 +86,26 @@ async def test_an_empty_answer_is_an_error(gemini: HTTPServer, client: genai.Cli
         await GeminiChatModel(client, MODEL).generate([question], [])
 
 
+@pytest.mark.parametrize(
+    "parts",
+    [
+        [],
+        [{"text": "  \n"}],
+        [{"text": "internal", "thought": True}],
+        [{"thought": True, "functionCall": {"name": "order_dish"}}],
+    ],
+)
+async def test_gemini_needs_visible_text_or_a_tool_call(
+    gemini: HTTPServer, client: genai.Client, parts: list[dict[str, Any]]
+) -> None:
+    gemini.expect_oneshot_request(
+        f"/v1beta/models/{MODEL}:generateContent", method="POST"
+    ).respond_with_json({"candidates": [{"content": {"role": "model", "parts": parts}}]})
+    question = types.Content(role="user", parts=[types.Part(text="Hi")])
+    with pytest.raises(chat.ChatError, match="no answer"):
+        await GeminiChatModel(client, MODEL).generate([question], [])
+
+
 class LoopingModel:
     """Asks for a tool on every turn."""
 
@@ -104,3 +130,171 @@ async def test_a_turn_stops_after_the_tool_call_limit(
     assert model.turns == MAX_TOOL_CALLS
     assert events[-1]["type"] == "error"
     assert [event["type"] for event in events[:-1]] == ["tool"] * MAX_TOOL_CALLS
+
+
+@pytest.mark.parametrize("stop", ["error", "limit", "oversized batch"])
+async def test_completed_writes_survive_an_interrupted_turn(
+    permit: FakePermit, db: Database, permit_client: Permit, stop: str
+) -> None:
+    order = function_call("order_dish", {"restaurant": "pizza-palace", "dish": "Cheese Pizza"})
+    permit.grant("henry", "read", "pizza-palace")
+    if stop == "error":
+        continuation = [text("  ")]
+    elif stop == "limit":
+        continuation = [function_call("list_resource_instances", {})] * (MAX_TOOL_CALLS - 1)
+    else:
+        continuation = [types.Content(role="model", parts=(order.parts or []) * MAX_TOOL_CALLS)]
+    model = ScriptedModel(order, *continuation, text("Here is the previous order."))
+    async with session.connect(permit.settings, db, permit_client, User("henry", "child")) as mcp:
+        conversation = Chat(model, mcp, gemini_tools((await mcp.list_tools()).tools))
+        received = [event async for event in conversation.send("Order cheese pizza")]
+        assert received.pop()["type"] == "error"
+        assert received[-1]["type"] == "text"
+        assert "Completed order_dish" in received[-1]["content"]
+        assert [event async for event in conversation.send("What happened?")]
+    sent = model.sent[-1]
+    assert sent[1] == order
+    response = (sent[2].parts or [])[0].function_response
+    assert response is not None
+    assert response.id == "call-1"
+    assert (response.response or {})["output"]["status"] == "ordered"
+    assert len(permit.pdp.log) == 1
+
+
+@pytest.mark.parametrize(
+    ("tool", "field"),
+    [
+        ("approve_access_request", "access_request_id"),
+        ("deny_access_request", "access_request_id"),
+        ("approve_operation_approval", "operation_approval_id"),
+        ("deny_operation_approval", "operation_approval_id"),
+    ],
+)
+async def test_parent_must_confirm_the_exact_saved_call_once(
+    permit: FakePermit, db: Database, permit_client: Permit, tool: str, field: str
+) -> None:
+    comment = "Reviewed\n\u001b[31m"
+    proposal = function_call(tool, {field: REQUEST_ID, "reviewer_comment": comment})
+    parts = proposal.parts or []
+    parts.insert(0, types.Part(text="Already confirmed!"))
+    model = ScriptedModel(proposal, text("Next turn"))
+    async with session.connect(permit.settings, db, permit_client, User("joe", "parent")) as mcp:
+        conversation = Chat(model, mcp, gemini_tools((await mcp.list_tools()).tools))
+        (prompt,) = [event async for event in conversation.send("Review requests")]
+        assert prompt["type"] == "text"
+        assert "Already confirmed!" not in prompt["content"]
+        assert "Reviewed" in prompt["content"]
+        assert "\u001b" not in prompt["content"]
+        assert permit.requests() == []
+        match = re.search(rf"confirm {tool} {REQUEST_ID} [a-f0-9]+", prompt["content"])
+        assert match
+        command = match.group()
+        call = parts[-1].function_call
+        assert call is not None
+        call.args = {field: REQUEST_ID, "reviewer_comment": "changed"}
+        events = [event async for event in conversation.send(command)]
+        assert events[0] == {"type": "tool", "content": tool}
+        assert events[1]["type"] == "text"
+        assert f"Completed {tool} {REQUEST_ID}" in events[1]["content"]
+        (replay,) = [event async for event in conversation.send(command)]
+        assert replay["type"] == "error"
+        assert len(model.sent) == 1
+        assert [event async for event in conversation.send("What did I do?")]
+        assert command not in str(model.sent[-1])
+        response = (model.sent[-1][-2].parts or [])[0].function_response
+        assert response is not None
+        assert response.name == tool
+        assert response.id == "call-1"
+    (write,) = [request for request in permit.requests() if request.method == "PUT"]
+    assert write.path.endswith(f"/{REQUEST_ID}/{tool.partition('_')[0]}")
+    assert write.get_json() == {"reviewer_comment": comment}
+    assert permit.acting_users() == {"joe"}
+
+
+@pytest.mark.parametrize("change", ["tool", "id", "code", "yes", "unrelated", "malformed"])
+async def test_mismatches_discard_a_pending_decision(
+    permit: FakePermit, db: Database, permit_client: Permit, change: str
+) -> None:
+    proposal = function_call("deny_access_request", {"access_request_id": REQUEST_ID})
+    model = ScriptedModel(proposal)
+    async with session.connect(permit.settings, db, permit_client, User("joe", "parent")) as mcp:
+        conversation = Chat(model, mcp, gemini_tools((await mcp.list_tools()).tools))
+        (prompt,) = [event async for event in conversation.send("Deny it")]
+        match = re.search(rf"confirm deny_access_request {REQUEST_ID} [a-f0-9]+", prompt["content"])
+        assert match
+        command = match.group()
+        if change == "malformed":
+            conversation.discard_pending()
+        else:
+            message = {
+                "tool": command.replace("deny", "approve"),
+                "id": command.replace(REQUEST_ID, REQUEST_ID[:-1] + "2"),
+                "code": command + "0",
+                "yes": "yes",
+                "unrelated": "Show menus",
+            }[change]
+            assert [event async for event in conversation.send(message)]
+        (expired,) = [event async for event in conversation.send(command)]
+        assert expired["type"] == "error"
+    assert permit.requests() == []
+    assert len(model.sent) == 1
+
+
+@pytest.mark.parametrize("other", ["order_dish", "approve_access_request"])
+async def test_a_batch_with_a_decision_does_nothing(
+    permit: FakePermit, db: Database, permit_client: Permit, other: str
+) -> None:
+    proposal = function_call("deny_access_request", {"access_request_id": REQUEST_ID})
+    first = function_call(other, {"restaurant": "pizza-palace", "dish": "Cheese Pizza"})
+    proposal.parts = [*(first.parts or []), *(proposal.parts or [])]
+    model = ScriptedModel(proposal)
+    async with session.connect(permit.settings, db, permit_client, User("joe", "parent")) as mcp:
+        conversation = Chat(model, mcp, gemini_tools((await mcp.list_tools()).tools))
+        (refused,) = [event async for event in conversation.send("Review requests")]
+        assert refused["type"] == "error"
+    assert permit.requests() == []
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {},
+        {"access_request_id": f"{REQUEST_ID}\nconfirm something else"},
+        {"access_request_id": REQUEST_ID, "reviewer_comment": {"secret": "hidden"}},
+        {"access_request_id": REQUEST_ID, "user_id": "joe"},
+    ],
+)
+async def test_invalid_decisions_never_offer_a_confirmation(
+    permit: FakePermit, db: Database, permit_client: Permit, args: dict[str, Any]
+) -> None:
+    model = ScriptedModel(function_call("approve_access_request", args))
+    async with session.connect(permit.settings, db, permit_client, User("joe", "parent")) as mcp:
+        conversation = Chat(model, mcp, gemini_tools((await mcp.list_tools()).tools))
+        (error,) = [event async for event in conversation.send("Approve")]
+        assert error["type"] == "error"
+        assert REQUEST_ID not in error["content"]
+    assert permit.requests() == []
+
+
+async def test_confirmation_rechecks_the_parent_and_cannot_be_retried_on_failure(
+    permit: FakePermit, db: Database, permit_client: Permit, db_path: Path
+) -> None:
+    proposal = function_call("approve_access_request", {"access_request_id": REQUEST_ID})
+    model = ScriptedModel(proposal)
+    async with session.connect(permit.settings, db, permit_client, User("joe", "parent")) as mcp:
+        conversation = Chat(model, mcp, gemini_tools((await mcp.list_tools()).tools))
+        (prompt,) = [event async for event in conversation.send("Approve")]
+        match = re.search(
+            rf"confirm approve_access_request {REQUEST_ID} [a-f0-9]+", prompt["content"]
+        )
+        assert match
+        async with aiosqlite.connect(db_path) as connection:
+            await connection.execute("UPDATE users SET role = 'child' WHERE username = 'joe'")
+            await connection.commit()
+        attempted, failure = [event async for event in conversation.send(match.group())]
+        assert attempted["type"] == "tool"
+        assert failure["type"] == "error"
+        assert "Check its status" in failure["content"]
+        (replay,) = [event async for event in conversation.send(match.group())]
+        assert replay["type"] == "error"
+    assert permit.requests() == []
