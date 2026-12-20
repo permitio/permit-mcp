@@ -158,6 +158,21 @@ def _messages(caught: list[warnings.WarningMessage]) -> list[str]:
     return [f"{w.category.__name__}: {w.message}" for w in caught]
 
 
+async def test_dropping_the_api_closes_an_idle_session_still_held_by_a_caller(
+    settings: Settings,
+) -> None:
+    api = PermitApi(settings)
+    session = api._current_session()  # noqa: SLF001 - keep the session alive after its owner
+    try:
+        assert not session.closed
+        del api
+        if not session.closed:
+            gc.collect()
+        assert session.closed
+    finally:
+        await session.close()
+
+
 async def test_dropping_an_unclosed_api_closes_its_connections_without_a_warning() -> None:
     loop = asyncio.get_running_loop()
     reported: list[str] = []
