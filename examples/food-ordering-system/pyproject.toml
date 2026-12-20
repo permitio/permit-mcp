@@ -21,7 +21,7 @@ dependencies = [
     "mcp==2.2.0",
     "permit==3.2.1",
     "permit-mcp",
-    "pydantic==2.13.5",
+    "pydantic==2.14.4",
     "pyjwt==2.15.1",
     "rich==15.0.0",
     "uvicorn==0.54.0",

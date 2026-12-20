@@ -29,9 +29,9 @@ argument constraint, a changed description, title, default or tool annotation, i
 non-breaking. A constraint whose old and new values cannot be ordered, such as a
 changed pattern, is breaking.
 
-Exits 0 when no change is breaking (there may be non-breaking ones), 1 when at
-least one is, and 2 when it could not compare: wrong arguments, or a file that
-cannot be read, is not JSON, or is not a surface snapshot.
+Exits 0 when no change is breaking, 3 when at least one is, and 2 on invalid
+arguments or unreadable or invalid snapshots. An unhandled exception exits 1,
+so CI can distinguish a crash from a completed comparison.
 """
 
 from __future__ import annotations
@@ -43,8 +43,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 NO_BREAKING = 0
-BREAKING = 1
 DID_NOT_RUN = 2
+BREAKING = 3
 
 Direction = Literal["input", "output"]
 
@@ -419,6 +419,10 @@ def load(path: Path) -> dict[str, Any]:
         if not isinstance(tool, dict) or not isinstance(tool.get("input_schema"), dict):
             msg = f'tool "{name}" has no input_schema object'
             raise NotASnapshotError(msg)
+        for field in ("annotations", "output_schema"):
+            if not isinstance(tool.get(field), dict | None):
+                msg = f'tool "{name}" must have an object or null for {field}'
+                raise NotASnapshotError(msg)
     if (
         not isinstance(public, dict)
         or not isinstance(public.get("__all__"), list)

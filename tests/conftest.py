@@ -47,6 +47,12 @@ def pytest_configure(config: pytest.Config) -> None:
     api_record.start(config)
 
 
+def pytest_itemcollected(item: pytest.Item) -> None:
+    """Allow only the opt-in e2e suite to connect beyond loopback."""
+    if item.get_closest_marker("e2e"):
+        item.add_marker(pytest.mark.enable_socket)
+
+
 @pytest.fixture(autouse=True)
 def clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep the developer's own Permit, proxy and netrc variables out of every test."""

@@ -14,10 +14,10 @@
 #   hooks  Runs every prek hook. Exits 1 when a hook fails, and 2 when other than
 #       EXPECTED_HOOKS hooks passed: a hook skipped, added or removed.
 #   install  Resolves the runtime dependencies alone at RESOLUTION
-#       (lowest-direct or highest), so the dev group cannot raise a floor, as a
+#       (lowest-direct or highest), so test tools cannot raise a floor, as a
 #       consumer resolves them (--no-sources, no publish-age cooldown), into
 #       RUNNER_TEMP/runtime.txt; checks a lowest-direct resolution is at the
-#       floors (check_floors.py); installs the package and the dev group under
+#       floors (check_floors.py); installs the package and the range-test group under
 #       it; and checks the installed runtime versions are the resolved ones.
 #       Exits 1 when they are not, and 2 when the resolution is empty.
 #   coverage  The API coverage report of RUNNER_TEMP/api-record.jsonl. In CI's
@@ -152,7 +152,7 @@ install() {
   if [[ $RESOLUTION == lowest-direct ]]; then
     run_script check_floors.py pyproject.toml "$runtime"
   fi
-  uv pip install "${resolve[@]}" . --group dev -c "$runtime"
+  uv pip install "${resolve[@]}" . --group range-test -c "$runtime"
   differ=$(comm -23 <(echo "$expected") <(uv pip freeze | sort))
   if [[ -n $differ ]]; then
     echo "::error title=Install::Not installed as resolved: ${differ//$'\n'/, }."
@@ -208,7 +208,7 @@ surface() {
   printf '%s\n' '```' "$report" '```' >>"$GITHUB_STEP_SUMMARY"
   case $status in
   0) ;;
-  1) echo "::warning title=Breaking surface changes::See the job summary." ;;
+  3) echo "::warning title=Breaking surface changes::See the job summary." ;;
   *)
     echo "::error title=Surface diff::Could not compare the snapshots."
     exit 2

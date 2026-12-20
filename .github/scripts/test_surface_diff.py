@@ -580,12 +580,12 @@ def test_a_non_breaking_change_exits_0(tmp_path: Path) -> None:
     ]
 
 
-def test_a_breaking_change_exits_1(tmp_path: Path) -> None:
+def test_a_breaking_change_exits_3(tmp_path: Path) -> None:
     head = committed()
     del head["tools"]["deny_access_request"]
     head["tools"]["list_access_requests"]["input_schema"]["properties"]["per_page"]["maximum"] = 50
     completed = run(COMMITTED, write(tmp_path, "head.json", head))
-    assert completed.returncode == 1, completed.stdout
+    assert completed.returncode == 3, completed.stdout
     assert completed.stdout.splitlines() == [
         "BREAKING      tool deny_access_request: removed",
         (
@@ -601,7 +601,7 @@ def test_a_new_validator_on_a_real_argument_is_breaking(tmp_path: Path) -> None:
     reason = head["tools"]["create_access_request"]["input_schema"]["properties"]["reason"]
     reason["maxLength"] = 500
     completed = run(COMMITTED, write(tmp_path, "head.json", head))
-    assert completed.returncode == 1, completed.stdout
+    assert completed.returncode == 3, completed.stdout
     assert 'argument "reason" maxLength tightened (none -> 500)' in completed.stdout
 
 
@@ -611,7 +611,7 @@ def test_a_renamed_result_field_on_a_real_tool_is_breaking(tmp_path: Path) -> No
     output["properties"]["permitted"] = output["properties"].pop("allowed")
     output["required"] = ["permitted"]
     completed = run(COMMITTED, write(tmp_path, "head.json", head))
-    assert completed.returncode == 1, completed.stdout
+    assert completed.returncode == 3, completed.stdout
     assert 'BREAKING      tool check_permission: result field "allowed" removed' in completed.stdout
 
 
@@ -621,7 +621,7 @@ def test_a_dropped_result_field_on_a_real_tool_is_breaking(tmp_path: Path) -> No
     del output["properties"]["operation_approval"]
     output["required"].remove("operation_approval")
     completed = run(COMMITTED, write(tmp_path, "head.json", head))
-    assert completed.returncode == 1, completed.stdout
+    assert completed.returncode == 3, completed.stdout
     assert 'result field "operation_approval" removed' in completed.stdout
 
 
@@ -753,6 +753,10 @@ def not_snapshots() -> list[tuple[str, object]]:
     no_tools["tools"] = {}
     tool_without_schema = committed()
     del tool_without_schema["tools"]["check_permission"]["input_schema"]
+    bad_annotations = committed()
+    bad_annotations["tools"]["check_permission"]["annotations"] = []
+    bad_output = committed()
+    bad_output["tools"]["check_permission"]["output_schema"] = "invalid"
     no_public = committed()
     del no_public["public"]
     bad_parameter = committed()
@@ -761,6 +765,8 @@ def not_snapshots() -> list[tuple[str, object]]:
         ("a list", []),
         ("no tools", no_tools),
         ("a tool without an input schema", tool_without_schema),
+        ("a tool with non-object annotations", bad_annotations),
+        ("a tool with a non-object output schema", bad_output),
         ("no public API", no_public),
         ("a parameter without a kind", bad_parameter),
     ]

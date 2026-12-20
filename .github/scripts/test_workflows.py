@@ -180,6 +180,9 @@ ci.yml audit
     run: .github/scripts/fetch-binary.sh "$TRIVY_URL" "$TRIVY_SHA256" trivy "$RUNNER_TEMP/bin"
   Scan the dependency trees
     run: .github/scripts/audit-deps.sh "$AUDIT_DIR"
+  Check runtime bounds, uv.lock and pnpm-lock.yaml
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    run: .github/scripts/audit.sh
   Write the job summary
     if: ${{ !cancelled() }}
     run: .github/scripts/audit-report.sh summary "pyproject.toml dependencies and groups, and
@@ -198,6 +201,10 @@ ci.yml audit-scripts
     run: .github/scripts/fetch-binary.sh "$TRIVY_URL" "$TRIVY_SHA256" trivy "$RUNNER_TEMP/bin"
   Run the CI script tests
     run: uv run --locked --only-dev pytest -c .github/scripts/pytest.ini -q .github/scripts
+      --junitxml="$RUNNER_TEMP/junit.xml"
+  Check that every test ran
+    run: uv run --no-project --python 3.11 python .github/scripts/check_junit.py
+      "$RUNNER_TEMP/junit.xml"
 ci.yml mutation
   Install from uv.lock
     run: uv sync --locked

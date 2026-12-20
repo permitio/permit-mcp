@@ -376,7 +376,8 @@ def test_a_leg_installs_and_checks_its_resolution(tmp_path: Path, resolution: st
     assert compile_call.startswith("pip compile --quiet --no-sources --exclude-newer false")
     assert f"--resolution {resolution} pyproject.toml -o {tmp_path}/runtime.txt" in compile_call
     assert install_call == (
-        f"pip install --no-sources --exclude-newer false . --group dev -c {tmp_path}/runtime.txt"
+        "pip install --no-sources --exclude-newer false . --group range-test"
+        f" -c {tmp_path}/runtime.txt"
     )
 
 
@@ -388,7 +389,7 @@ def test_a_leg_installs_and_checks_its_resolution(tmp_path: Path, resolution: st
         ("floor", "more", 0, "runtime packages at the lowest-direct resolution."),
         ("empty", "resolved", 2, "::error title=Install::The lowest-direct resolution is empty."),
     ],
-    ids=["above the floors", "other versions installed", "the dev group too", "nothing resolved"],
+    ids=["above the floors", "other versions installed", "test tools too", "nothing resolved"],
 )
 def test_a_leg_fails_unless_it_installed_its_resolution(
     tmp_path: Path, floor: str, freeze: str, status: int, says: str
@@ -540,7 +541,11 @@ def commit_snapshot(checkout: Path, planted: object | None, message: str) -> Non
 
 
 def surface(
-    tmp_path: Path, base: object | None, later_base: object = None
+    tmp_path: Path,
+    base: object | None,
+    later_base: object = None,
+    *,
+    comparator: Path = SCRIPTS / "surface_diff.py",
 ) -> tuple[subprocess.CompletedProcess[str], str]:
     """Run the report in a checkout of a pull request's merge commit, as actions/checkout makes it.
 
@@ -551,7 +556,7 @@ def surface(
     checkout = tmp_path / "checkout"
     (checkout / ".github" / "scripts").mkdir(parents=True)
     git(checkout, "init", "--quiet", "--initial-branch=main")
-    shutil.copy(SCRIPTS / "surface_diff.py", checkout / ".github" / "scripts")
+    shutil.copy(comparator, checkout / ".github" / "scripts" / "surface_diff.py")
     commit_snapshot(checkout, base, "base")
     git(checkout, "switch", "--quiet", "-c", "pull-request")
     commit_snapshot(checkout, snapshot(), "change")
@@ -592,6 +597,15 @@ def test_the_surface_report_lists_each_change_and_warns_of_breaking_ones(
     assert completed.returncode == status, completed.stdout + completed.stderr
     assert says in summary
     assert workflow_commands(completed) == warns
+
+
+def test_the_surface_report_fails_when_the_comparison_crashes(tmp_path: Path) -> None:
+    comparator = tmp_path / "crash.py"
+    comparator.write_text("raise RuntimeError('comparison crashed')\n")
+    completed, _ = surface(tmp_path, snapshot(), comparator=comparator)
+    assert "comparison crashed" in completed.stderr
+    assert completed.returncode == 2
+    assert workflow_commands(completed) == [CANNOT_COMPARE]
 
 
 def test_the_surface_report_compares_with_the_merged_base_not_the_moving_tip(
