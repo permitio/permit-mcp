@@ -61,10 +61,7 @@ ResourceInstance = Annotated[
     str | None,
     Field(
         min_length=1,
-        description=(
-            "Key or ID of one instance of the resource type. Optional. If Permit answers that "
-            "an instance is required, get one from list_resource_instances."
-        ),
+        description="Key or ID of one instance of the resource type, if required by Permit.",
     ),
 ]
 ResourceInstanceFilter = Annotated[
@@ -74,21 +71,17 @@ ResourceInstanceFilter = Annotated[
 StatusFilter = Annotated[RequestStatus | None, Field(description="Only requests in this status.")]
 Reason = Annotated[str, Field(min_length=1, description="Why it is needed; reviewers see it.")]
 ReviewerComment = Annotated[str | None, Field(description="Stored with the decision.")]
-AccessRequestId = Annotated[
-    UUID, Field(description="ID (a UUID) of the access request, from list_access_requests.")
-]
-OperationApprovalId = Annotated[
-    UUID,
-    Field(description="ID (a UUID) of the operation approval, from list_operation_approvals."),
-]
+AccessRequestId = Annotated[UUID, Field(description="ID (a UUID) of the access request.")]
+OperationApprovalId = Annotated[UUID, Field(description="ID (a UUID) of the operation approval.")]
 
 _READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
-_WRITE = ToolAnnotations(
+_CREATE = ToolAnnotations(
     read_only_hint=False,
     destructive_hint=False,
     idempotent_hint=False,
     open_world_hint=False,
 )
+_DECISION = _CREATE.model_copy(update={"destructive_hint": True})
 
 
 class _JsonResult(TypedDict):
@@ -217,8 +210,8 @@ class PermitTools:
 
         The access-request tools are registered only when `access_request_element` is set,
         and the operation-approval tools only when `operation_approval_element` is set.
-        list_resource_instances and check_permission need no element and are always
-        registered.
+        list_resource_instances and check_permission need no element and are registered
+        unless excluded.
 
         Args:
             server: The server to register on, such as one a host application built.
@@ -317,13 +310,14 @@ class PermitTools:
                     "filed for the acting user and waits for a reviewer to approve or deny it. "
                     f"{acting}"
                 ),
-                _WRITE,
+                _CREATE,
             ),
             "list_access_requests": (
                 self._list_access_requests,
                 (
                     "List the access requests of this server's access request element that "
-                    f"Permit shows the acting user, {with_requester}. {acting}"
+                    f"Permit shows the acting user, {with_requester}. Use this to find access "
+                    f"request IDs. {acting}"
                 ),
                 _READ,
             ),
@@ -338,7 +332,7 @@ class PermitTools:
                     "Approve an access request, which grants the requested role. Permit "
                     f"refuses when the acting user may not review access requests. {acting}"
                 ),
-                _WRITE,
+                _DECISION,
             ),
             "deny_access_request": (
                 self._deny_access_request,
@@ -346,7 +340,7 @@ class PermitTools:
                     "Deny an access request. Permit refuses when the acting user may not "
                     f"review access requests. {acting}"
                 ),
-                _WRITE,
+                _DECISION,
             ),
             "cancel_access_request": (
                 self._cancel_access_request,
@@ -354,7 +348,7 @@ class PermitTools:
                     "Cancel an access request. Withdraws a pending request the acting user "
                     f"filed; Permit refuses otherwise. {acting}"
                 ),
-                _WRITE,
+                _DECISION,
             ),
             "create_operation_approval": (
                 self._create_operation_approval,
@@ -363,13 +357,14 @@ class PermitTools:
                     "instance of it. The request is filed for the acting user and waits for a "
                     f"reviewer to approve or deny it. {acting}"
                 ),
-                _WRITE,
+                _CREATE,
             ),
             "list_operation_approvals": (
                 self._list_operation_approvals,
                 (
                     f"List the operation approval requests on {target} that Permit shows the "
-                    f"acting user, {with_requester}. {acting}"
+                    f"acting user, {with_requester}. Use this to find operation approval IDs. "
+                    f"{acting}"
                 ),
                 _READ,
             ),
@@ -384,7 +379,7 @@ class PermitTools:
                     "Approve an operation approval request. Permit refuses when the acting "
                     f"user may not review operation approvals. {acting}"
                 ),
-                _WRITE,
+                _DECISION,
             ),
             "deny_operation_approval": (
                 self._deny_operation_approval,
@@ -392,7 +387,7 @@ class PermitTools:
                     "Deny an operation approval request. Permit refuses when the acting user "
                     f"may not review operation approvals. {acting}"
                 ),
-                _WRITE,
+                _DECISION,
             ),
             "cancel_operation_approval": (
                 self._cancel_operation_approval,
@@ -400,7 +395,7 @@ class PermitTools:
                     "Cancel an operation approval request. Withdraws a pending request the "
                     f"acting user filed; Permit refuses otherwise. {acting}"
                 ),
-                _WRITE,
+                _DECISION,
             ),
         }
 

@@ -236,13 +236,24 @@ def test_create_server_rejects_unknown_exclusions(settings: Settings) -> None:
 
 
 async def test_create_server_excludes_tools(settings: Settings) -> None:
+    excluded = ALWAYS_REGISTERED | LIST_TOOLS
     server = create_server(
         settings,
         identity=bound_user("alice"),
-        exclude_tools=["list_resource_instances"],
+        exclude_tools=excluded,
     )
 
-    assert set(await tools_of(server)) == set(TOOL_NAMES) - {"list_resource_instances"}
+    async with Client(server) as client:
+        tools = (await client.list_tools()).tools
+        instructions = client.instructions
+
+    assert {tool.name for tool in tools} == set(TOOL_NAMES) - excluded
+    assert instructions is not None
+    for name in excluded:
+        assert name not in instructions
+        for tool in tools:
+            assert name not in (tool.description or "")
+            assert name not in str(tool.input_schema)
 
 
 def undescribed(tools: list[Tool]) -> list[str]:
@@ -339,6 +350,17 @@ async def test_list_tools_are_read_only(settings: Settings) -> None:
     for tool in tools:
         assert tool.annotations is not None, tool.name
         assert tool.annotations.read_only_hint is (tool.name in READ_ONLY_TOOLS), tool.name
+
+
+async def test_only_creations_are_additive_writes(settings: Settings) -> None:
+    creations = {"create_access_request", "create_operation_approval"}
+    tools = await tools_of(create_server(settings, identity=bound_user("alice")))
+
+    for name in set(TOOL_NAMES) - READ_ONLY_TOOLS:
+        annotations = tools[name].annotations
+        assert annotations is not None, name
+        assert annotations.destructive_hint is (name not in creations), name
+        assert annotations.idempotent_hint is False, name
 
 
 async def test_paging_bounds_are_in_the_schema(settings: Settings) -> None:

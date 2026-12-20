@@ -175,7 +175,7 @@
   "tools": {
     "approve_access_request": {
       "annotations": {
-        "destructiveHint": false,
+        "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": false,
         "readOnlyHint": false
@@ -184,7 +184,7 @@
       "input_schema": {
         "properties": {
           "access_request_id": {
-            "description": "ID (a UUID) of the access request, from list_access_requests.",
+            "description": "ID (a UUID) of the access request.",
             "format": "uuid",
             "type": "string"
           },
@@ -226,7 +226,7 @@
     },
     "approve_operation_approval": {
       "annotations": {
-        "destructiveHint": false,
+        "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": false,
         "readOnlyHint": false
@@ -235,7 +235,7 @@
       "input_schema": {
         "properties": {
           "operation_approval_id": {
-            "description": "ID (a UUID) of the operation approval, from list_operation_approvals.",
+            "description": "ID (a UUID) of the operation approval.",
             "format": "uuid",
             "type": "string"
           },
@@ -277,7 +277,7 @@
     },
     "cancel_access_request": {
       "annotations": {
-        "destructiveHint": false,
+        "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": false,
         "readOnlyHint": false
@@ -286,7 +286,7 @@
       "input_schema": {
         "properties": {
           "access_request_id": {
-            "description": "ID (a UUID) of the access request, from list_access_requests.",
+            "description": "ID (a UUID) of the access request.",
             "format": "uuid",
             "type": "string"
           },
@@ -329,7 +329,7 @@
     },
     "cancel_operation_approval": {
       "annotations": {
-        "destructiveHint": false,
+        "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": false,
         "readOnlyHint": false
@@ -338,7 +338,7 @@
       "input_schema": {
         "properties": {
           "operation_approval_id": {
-            "description": "ID (a UUID) of the operation approval, from list_operation_approvals.",
+            "description": "ID (a UUID) of the operation approval.",
             "format": "uuid",
             "type": "string"
           }
@@ -438,7 +438,7 @@
               }
             ],
             "default": null,
-            "description": "Key or ID of one instance of the resource type. Optional. If Permit answers that an instance is required, get one from list_resource_instances."
+            "description": "Key or ID of one instance of the resource type, if required by Permit."
           },
           "role": {
             "description": "Key of the role to request.",
@@ -496,7 +496,7 @@
               }
             ],
             "default": null,
-            "description": "Key or ID of one instance of the resource type. Optional. If Permit answers that an instance is required, get one from list_resource_instances."
+            "description": "Key or ID of one instance of the resource type, if required by Permit."
           }
         },
         "required": [
@@ -524,7 +524,7 @@
     },
     "deny_access_request": {
       "annotations": {
-        "destructiveHint": false,
+        "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": false,
         "readOnlyHint": false
@@ -533,7 +533,7 @@
       "input_schema": {
         "properties": {
           "access_request_id": {
-            "description": "ID (a UUID) of the access request, from list_access_requests.",
+            "description": "ID (a UUID) of the access request.",
             "format": "uuid",
             "type": "string"
           },
@@ -575,7 +575,7 @@
     },
     "deny_operation_approval": {
       "annotations": {
-        "destructiveHint": false,
+        "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": false,
         "readOnlyHint": false
@@ -584,7 +584,7 @@
       "input_schema": {
         "properties": {
           "operation_approval_id": {
-            "description": "ID (a UUID) of the operation approval, from list_operation_approvals.",
+            "description": "ID (a UUID) of the operation approval.",
             "format": "uuid",
             "type": "string"
           },
@@ -633,7 +633,7 @@
       "input_schema": {
         "properties": {
           "access_request_id": {
-            "description": "ID (a UUID) of the access request, from list_access_requests.",
+            "description": "ID (a UUID) of the access request.",
             "format": "uuid",
             "type": "string"
           }
@@ -666,7 +666,7 @@
       "input_schema": {
         "properties": {
           "operation_approval_id": {
-            "description": "ID (a UUID) of the operation approval, from list_operation_approvals.",
+            "description": "ID (a UUID) of the operation approval.",
             "format": "uuid",
             "type": "string"
           }
@@ -695,7 +695,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "List the access requests of this server's access request element that Permit shows the acting user, each with the requesting user's email and name. Acts as the caller's Permit user.",
+      "description": "List the access requests of this server's access request element that Permit shows the acting user, each with the requesting user's email and name. Use this to find access request IDs. Acts as the caller's Permit user.",
       "input_schema": {
         "properties": {
           "page": {
@@ -779,7 +779,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "List the operation approval requests on the 'documents' resource type in tenant 'acme' that Permit shows the acting user, each with the requesting user's email and name. Acts as the caller's Permit user.",
+      "description": "List the operation approval requests on the 'documents' resource type in tenant 'acme' that Permit shows the acting user, each with the requesting user's email and name. Use this to find operation approval IDs. Acts as the caller's Permit user.",
       "input_schema": {
         "properties": {
           "page": {

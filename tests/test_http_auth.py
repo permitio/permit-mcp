@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import threading
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -13,9 +16,11 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
 from pydantic import AnyHttpUrl
+from werkzeug import Response
 
 from permit_mcp import ConfigError, bound_user, create_server
 from tests.support import (
+    ACCESS_RECORD,
     CASES,
     access_requests_path,
     base_url,
@@ -32,6 +37,7 @@ if TYPE_CHECKING:
 
     from mcp.server.mcpserver import MCPServer
     from pytest_httpserver import HTTPServer
+    from werkzeug import Request
 
     from permit_mcp import Settings
 
@@ -142,6 +148,40 @@ async def post_as(
     if session_id is not None:
         headers |= {"mcp-session-id": session_id, "mcp-protocol-version": HANDSHAKE_VERSION}
     return await http.post("/mcp", json=message, headers=headers)
+
+
+async def test_overlapping_calls_keep_each_subjects_requests_and_results(api: HTTPServer) -> None:
+    server = authenticated_server(settings_for(base_url(api), user="alice"), StubVerifier())
+    serve_metadata(api)
+    bob_path = access_requests_path("bob")
+    carol_path = access_requests_path("carol")
+    listings = {
+        bob_path: {"data": [ACCESS_RECORD]},
+        carol_path: {"data": [{**ACCESS_RECORD, "id": "3b92237c-3010-473c-8962-3dd7154c46fc"}]},
+    }
+    both_in_flight = threading.Barrier(2, timeout=5)
+
+    def listing(request: Request) -> Response:
+        both_in_flight.wait()
+        return Response(json.dumps(listings[request.path]), mimetype="application/json")
+
+    for path in listings:
+        api.expect_request(path, method="GET").respond_with_handler(listing)
+
+    async with http_to(server, {}) as http:
+
+        async def page_as(token: str, page: int) -> httpx2.Response:
+            params = {"name": "list_access_requests", "arguments": {"page": page}}
+            return await post_as(http, token, {**TOOL_CALL, "id": page, "params": params}, None)
+
+        bob, carol = await asyncio.gather(page_as("token-bob", 1), page_as("token-carol", 2))
+
+    assert sorted((call.path, call.query["page"]) for call in recorded(api)) == [
+        (bob_path, "1"),
+        (carol_path, "2"),
+    ]
+    assert bob.json()["result"]["structuredContent"] == listings[bob_path]
+    assert carol.json()["result"]["structuredContent"] == listings[carol_path]
 
 
 async def test_a_session_serves_only_the_subject_that_opened_it(api: HTTPServer) -> None:

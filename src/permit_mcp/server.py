@@ -13,7 +13,7 @@ from mcp.server.mcpserver import MCPServer
 from permit_mcp._log import configure_cli_logging, scrub
 from permit_mcp.config import ENV_VARS, ConfigError, Settings
 from permit_mcp.identity import IdentityResolver, access_token_subject, bound_user
-from permit_mcp.tools import PermitTools
+from permit_mcp.tools import CHECK_PERMISSION, LIST_RESOURCE_INSTANCES, PermitTools
 
 SERVER_NAME = "permit"
 CONFIG_ERROR_EXIT_CODE = 2
@@ -89,18 +89,23 @@ def create_server(
             if open_lifespans == 0:
                 await tools.aclose()
 
+    instructions = (
+        f"Permit.io tools for the '{settings.resource}' resource type in tenant "
+        f"'{settings.tenant}'. Tools that operate on requests act as {acting}. "
+        "No tool takes a user argument or lets the caller change the acting user."
+    )
+    if CHECK_PERMISSION not in exclude_tools:
+        instructions += " check_permission asks the PDP about that user."
+    if LIST_RESOURCE_INSTANCES not in exclude_tools:
+        instructions += (
+            " list_resource_instances lists with the server's credentials, unfiltered by the "
+            "caller's permissions, and still requires an identified caller. Use it to find "
+            "instance keys."
+        )
+
     server: MCPServer[Any] = MCPServer(
         SERVER_NAME,
-        instructions=(
-            "Tools for Permit.io access requests, operation approvals and permission checks on "
-            f"the '{settings.resource}' resource type in tenant '{settings.tenant}'. The "
-            f"access-request and operation-approval tools act as {acting}, and "
-            "check_permission asks the PDP about that user; no tool takes a "
-            "user argument, and the acting user cannot be changed through tool arguments. "
-            "list_resource_instances lists with the server's credentials, not filtered by the "
-            "caller's permissions, and still requires an identified caller. Use it to find "
-            "instance keys, and the list tools to find request IDs before approving or denying."
-        ),
+        instructions=instructions,
         version=version("permit-mcp"),
         lifespan=lifespan,
         auth=auth,
