@@ -15,6 +15,41 @@ Reviewers approve or deny in your application, in Permit's
 Upgrading from the 0.1 server? Read the
 [upgrade guide](https://github.com/permitio/permit-mcp/blob/main/docs/upgrade-to-1.0.md).
 
+## How a call reaches Permit
+
+```mermaid
+flowchart LR
+    subgraph host["Host application"]
+        direction TB
+        stdio["Local client<br/>one user per process"]
+        http["HTTP client<br/>verified bearer token"]
+        app["Embedded client<br/>authenticated session"]
+    end
+    subgraph server["Permit MCP"]
+        direction TB
+        identity["Resolve the acting user"]
+        tools["Validate tool arguments"]
+        api["Shared HTTP session<br/>environment and tenant"]
+        identity --> tools --> api
+    end
+    subgraph permit["Permit"]
+        direction TB
+        elements["Elements<br/>requests and approvals"]
+        facts["Facts<br/>resource instances"]
+        pdp["PDP<br/>permission checks"]
+    end
+    stdio -->|configured user| identity
+    http -->|token subject| identity
+    app -->|host resolver| identity
+    api -->|user session| elements
+    api -->|environment key| facts
+    api -->|acting user and action| pdp
+    classDef boundary fill:#19334d,stroke:#6196bf,color:#fff
+    classDef service fill:#155e56,stroke:#41b69e,color:#fff
+    class identity,tools,api boundary
+    class elements,facts,pdp service
+```
+
 ## Who the acting user is
 
 Every tool call acts as one Permit user: the acting user. The server binds that user in code.
@@ -39,7 +74,7 @@ When the caller cannot be identified, the call fails before anything is sent to 
 
 ## Quick start
 
-You need [uv](https://docs.astral.sh/uv/) and Python 3.11 to 3.14. In Permit, you need:
+You need [uv](https://docs.astral.sh/uv/) and Python 3.11 to 3.15. In Permit, you need:
 
 - an environment-level [API key](https://docs.permit.io/overview/use-the-permit-api-and-sdk#obtain-your-api-key);
 - the key of the resource type the tools manage, such as `documents`;
@@ -83,7 +118,7 @@ environment of the process.
 
 ### Run from a clone
 
-Running from a clone needs uv 0.12.19 or newer.
+Running from a clone needs uv 0.13.4 or newer.
 
 ```shell
 git clone https://github.com/permitio/permit-mcp
@@ -317,6 +352,20 @@ server.run("stdio")
   Arguments that fail validation, such as a request ID that is not a UUID, and IDs or keys that
   would change the request path (empty, `.`, `..`, or containing `/` or `\`) are refused before
   anything is sent. A redirect is an error and is not followed.
+
+## Running a shared server
+
+Use a verified identity for each call. Start one server per environment and configured tenant.
+Keep the environment key on the server. Only expose instance listing to callers who may see
+the entire configured resource inventory. A successful permission check describes the decision
+at that moment. Enforce authorization again where the protected operation takes place.
+
+Each server session allows 16 concurrent outbound requests. The 30-second request timeout
+includes queueing. Responses larger than 4 MiB after decoding are rejected. Use pagination
+for large collections. Check the status of an interrupted write before retrying it.
+
+TLS uses `SSL_CERT_FILE` when set, then `SSL_CERT_DIR`, then the bundled certifi trust store.
+Configure a trusted CA bundle for a private endpoint. Keep certificate verification enabled.
 
 ## Best practices
 

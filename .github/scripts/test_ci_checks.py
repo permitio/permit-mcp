@@ -1022,10 +1022,10 @@ def test_the_scan_reads_no_configuration_from_the_checkout(tmp_path: Path) -> No
     args = (tmp_path / "args").read_text().splitlines()
     assert args[0] == "git"
     assert args[args.index("--config") + 1] == f"{tmp_path}/gitleaks.toml"
-    assert (tmp_path / "gitleaks.toml").read_text() == "[extend]\nuseDefault = true\n"
+    assert (tmp_path / "gitleaks.toml").read_text() == (REPO_ROOT / ".gitleaks.toml").read_text()
     ignore_path = Path(args[args.index("--gitleaks-ignore-path") + 1])
     assert [entry.name for entry in ignore_path.iterdir()] == [".gitleaksignore"]
-    listed = (REPO_ROOT / ACCEPT_FILE).read_text().splitlines()
+    listed = git(REPO_ROOT, "show", f"HEAD:{ACCEPT_FILE}").splitlines()
     assert accepted == [line.split()[0] for line in listed if line and not line.startswith("#")]
     assert {"--ignore-gitleaks-allow", "--redact", "--exit-code"} <= set(args)
     assert args[-1] == f"{tmp_path}/history.git", "the scan reads the mirror, not the checkout"

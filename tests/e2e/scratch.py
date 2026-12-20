@@ -53,7 +53,7 @@ from permit_mcp._log import get_logger, redact, scrub
 from tests.support import text_of
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Iterator, Mapping
+    from collections.abc import Awaitable, Callable, Generator, Mapping
     from contextlib import AbstractContextManager
 
     from mcp.client import Client
@@ -387,7 +387,7 @@ def scratch_world(
     project_id: str,
     run_id: str,
     on_env_key: Callable[[str], None] = redact,
-) -> Iterator[ScratchWorld]:
+) -> Generator[ScratchWorld, None, None]:
     """Sweep leftovers, build the scratch world in `project_id`, yield it, then delete it.
 
     Args:

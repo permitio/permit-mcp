@@ -318,7 +318,11 @@ class PythonScan:
 
     def check_variable(self, line: int, key: ast.expr) -> None:
         """Report code that reads a 0.1 variable, as in `os.environ["TENANT"]`."""
-        if isinstance(key, ast.Constant) and key.value in OLD_VARIABLES:
+        if (
+            isinstance(key, ast.Constant)
+            and isinstance(key.value, str)
+            and key.value in OLD_VARIABLES
+        ):
             self.findings.append(variable_finding(self.path, line, key.value, sure=False))
 
     def check_user_argument(self, call: ast.Call, values: list[ast.expr], tool: str) -> None:

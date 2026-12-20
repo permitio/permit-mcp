@@ -64,7 +64,17 @@ JOBS: dict[str, tuple[list[str], dict[str, tuple[Any, ...]]]] = {
             "e2e": (OWN_RUN, None, 25, {}),
             "e2e-pdp-latest": (OWN_RUN, None, 25, {}),
             "ci": ("always()", NEEDED, 5, {}),
-            "notify": (f"always() && {OWN_RUN}", ["audit", "ci", "e2e", "e2e-pdp-latest"], 5, {}),
+            "notify": (
+                (
+                    "always() && github.workflow == 'CI' && github.ref == 'refs/heads/main' && "
+                    "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' "
+                    "|| "
+                    "(github.event_name == 'push' && needs.ci.result != 'success'))"
+                ),
+                ["audit", "ci", "e2e", "e2e-pdp-latest"],
+                5,
+                {},
+            ),
         },
     ),
     "release.yml": (
@@ -92,8 +102,17 @@ STEPS = r"""
 ci.yml prek
   Check that CI needs every job
     run: .github/scripts/ci-steps.sh needs
+  Install notification tools
+    run: set -euo pipefail corepack enable pnpm audit --audit-level=moderate pnpm install
+      --frozen-lockfile --ignore-scripts pnpm test
+  Install pinned shfmt
+    run: curl -fsSL
+      "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64" -o
+      "$RUNNER_TEMP/shfmt" echo
+      "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41 $RUNNER_TEMP/shfmt" |
+      sha256sum -c - chmod +x "$RUNNER_TEMP/shfmt" echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
   Run hooks
-    env EXPECTED_HOOKS: 21
+    env EXPECTED_HOOKS: 26
     run: .github/scripts/ci-steps.sh hooks
 ci.yml tests
   Install from the ranges in pyproject.toml
@@ -110,7 +129,9 @@ ci.yml tests
   Offline tests
     env PERMIT_MCP_API_RECORD: ${{ matrix.resolution == 'locked' &&
       format('{0}/api-record.jsonl', runner.temp) || '' }}
-    run: python -m pytest -q -W error --junitxml="$RUNNER_TEMP/junit.xml"
+    run: python -m pytest -q -W error --disable-socket --allow-hosts=127.0.0.1,::1,localhost
+      --allow-unix-socket --cov=permit_mcp --cov-branch --cov-fail-under=95
+      --junitxml="$RUNNER_TEMP/junit.xml"
   Check that every test ran
     run: uv run --no-project --python 3.11 python .github/scripts/check_junit.py
       "$RUNNER_TEMP/junit.xml"
@@ -140,7 +161,7 @@ ci.yml docs
   Build the docs site
     run: .github/scripts/build-docs.sh
 ci.yml example
-  Install the example from its uv.lock
+  Install the example from the workspace lock
     run: uv sync --locked --directory examples/food-ordering-system
   ruff check
     run: uv run --locked --directory examples/food-ordering-system ruff check .
@@ -471,7 +492,7 @@ def test_the_tests_matrix_covers_every_python_and_resolution(
     assert workflows["ci.yml"]["jobs"]["tests"]["strategy"] == {
         "fail-fast": False,
         "matrix": {
-            "python": ["3.11", "3.12", "3.13", "3.14"],
+            "python": ["3.11", "3.12", "3.13", "3.14", "3.15"],
             "resolution": ["lowest-direct", "highest"],
             "include": [{"python": "3.13", "resolution": "locked"}],
         },
@@ -626,13 +647,7 @@ def test_the_release_s_uv_is_the_locked_uv_and_the_build_backend_allows_it(
     assert re.fullmatch(r"[0-9a-f]{64}", checksum)
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())
     (requirement,) = pyproject["build-system"]["requires"]
-    match = re.fullmatch(r"uv_build>=([\d.]+),<([\d.]+)", requirement)
-    assert match, requirement
-
-    def parts(version: str) -> tuple[int, ...]:
-        return tuple(int(part) for part in version.split("."))
-
-    assert parts(match.group(1)) <= parts(version) < parts(match.group(2))
+    assert requirement == f"uv_build=={version}"
 
 
 def test_the_audit_trees_and_trivy_are_one_set(workflows: dict[str, dict[str, Any]]) -> None:
@@ -654,11 +669,10 @@ def test_the_audit_trees_and_trivy_are_one_set(workflows: dict[str, dict[str, An
 
 
 def test_the_example_is_its_own_project_whose_warnings_are_errors() -> None:
-    # The example job runs pytest without -W error, which would override the example's
-    # one ignore entry, so its filterwarnings turns every other warning into an error.
-    # Its dependencies stay out of the root uv.lock; it has a lock of its own.
     example = REPO_ROOT / "examples" / "food-ordering-system"
     pyproject = (example / "pyproject.toml").read_text()
-    assert re.search(r'filterwarnings = \[\n    "error",\n', pyproject)
-    assert "[tool.uv.workspace]" not in (REPO_ROOT / "pyproject.toml").read_text()
-    assert (example / "uv.lock").is_file()
+    assert tomllib.loads(pyproject)["tool"]["pytest"]["filterwarnings"] == ["error"]
+    workspace = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["tool"]["uv"]["workspace"]
+    assert "examples/food-ordering-system" in workspace["members"]
+    assert tomllib.loads(pyproject)["tool"]["uv"]["sources"]["permit-mcp"] == {"workspace": True}
+    assert not (example / "uv.lock").exists()

@@ -71,12 +71,12 @@ status=0
   consumer.py) >"$work/mypy.txt" 2>&1 || status=$?
 sed "s|^consumer\.py:|$fixture:|" "$work/mypy.txt"
 case $status in
-  0) echo "The public API type-checks as $fixture uses it." ;;
-  1)
-    echo "::error title=Consumer types::$fixture does not type-check against the wheel. An" \
-      "error is a host's line the API no longer accepts; an unused \"type: ignore\" is a" \
-      "misuse it now accepts. When the change is intended, update $fixture (CONTRIBUTING.md)."
-    exit 1
-    ;;
-  *) did_not_run "mypy exited $status" ;;
+0) echo "The public API type-checks as $fixture uses it." ;;
+1)
+  echo "::error title=Consumer types::$fixture does not type-check against the wheel. An" \
+    "error is a host's line the API no longer accepts; an unused \"type: ignore\" is a" \
+    "misuse it now accepts. When the change is intended, update $fixture (CONTRIBUTING.md)."
+  exit 1
+  ;;
+*) did_not_run "mypy exited $status" ;;
 esac

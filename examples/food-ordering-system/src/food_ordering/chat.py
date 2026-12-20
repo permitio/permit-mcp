@@ -4,6 +4,7 @@ The system instruction says nothing about who the user is. The tools already act
 signed-in user, so the model never needs, or gets, a user ID to pass along.
 """
 
+from collections import deque
 from collections.abc import AsyncIterator, Sequence
 from typing import Any, Literal, Protocol, TypedDict
 
@@ -16,8 +17,9 @@ from mcp.types import Tool as McpTool
 
 from food_ordering.tools import CHILD_PRICE_LIMIT, CHILD_ROLE
 
-# A turn that keeps calling tools past this many rounds is stopped.
-MAX_TOOL_ROUNDS = 10
+# Gemini can return many calls in a single reply. Count each one.
+MAX_TOOL_CALLS = 10
+MAX_HISTORY_TURNS = 10
 
 SYSTEM_INSTRUCTION = f"""\
 You help a family order food. The user is already signed in, and every tool acts as them.
@@ -132,38 +134,54 @@ class Chat:
         self._model = model
         self._client = client
         self._tools = tools
-        self._history: list[types.Content] = []
+        self._history: deque[list[types.Content]] = deque(maxlen=MAX_HISTORY_TURNS)
 
     async def send(self, message: str) -> AsyncIterator[ChatEvent]:
         """Add the user's message, and yield what the model says and does until it is done."""
-        self._history.append(types.Content(role="user", parts=[types.Part(text=message)]))
-        for _ in range(MAX_TOOL_ROUNDS):
-            reply = await self._model.generate(self._history, self._tools)
-            # Appended as it came, so Gemini gets its thought signatures back.
-            self._history.append(reply)
+        # Keep whole turns so a function response always follows its call.
+        history = [entry for previous in self._history for entry in previous]
+        turn = [types.Content(role="user", parts=[types.Part(text=message)])]
+        remaining = MAX_TOOL_CALLS
+        while remaining:
+            reply = await self._model.generate([*history, *turn], self._tools)
             parts = reply.parts or []
+            calls = [part.function_call for part in parts if part.function_call is not None]
+            if len(calls) > remaining:
+                break
+            remaining -= len(calls)
+            # Keep Gemini's thought signatures intact.
+            turn.append(reply)
             text = "".join(part.text for part in parts if part.text and not part.thought)
             if text:
                 yield {"type": "text", "content": text}
-            calls = [part.function_call for part in parts if part.function_call is not None]
             if not calls:
+                self._history.append(turn)
                 return
             responses: list[types.Part] = []
             for call in calls:
                 yield {"type": "tool", "content": call.name or ""}
                 responses.append(await self._call_tool(call))
-            self._history.append(types.Content(role="user", parts=responses))
+            turn.append(types.Content(role="user", parts=responses))
         yield {
             "type": "error",
-            "content": f"Stopped after {MAX_TOOL_ROUNDS} rounds of tool calls. Ask again.",
+            "content": f"Tool limit reached ({MAX_TOOL_CALLS}). Review the order before retrying.",
         }
 
     async def _call_tool(self, call: types.FunctionCall) -> types.Part:
         name = call.name or ""
-        result = await self._client.call_tool(name, call.args or {})
-        response: dict[str, Any] = (
-            {"error": _text_of(result)} if result.is_error else {"output": _output_of(result)}
-        )
+        args = call.args or {}
+        response: dict[str, Any]
+        if name == "create_access_request" and args.get("role") != CHILD_ROLE:
+            response = {"error": f"Only the {CHILD_ROLE} role can be requested."}
+        elif name in {"create_access_request", "create_operation_approval"} and not (
+            isinstance(args.get("resource_instance"), str) and args["resource_instance"].strip()
+        ):
+            response = {"error": "Specify a restaurant key as resource_instance."}
+        else:
+            result = await self._client.call_tool(name, args)
+            response = (
+                {"error": _text_of(result)} if result.is_error else {"output": _output_of(result)}
+            )
         return types.Part(
             function_response=types.FunctionResponse(id=call.id, name=name, response=response)
         )

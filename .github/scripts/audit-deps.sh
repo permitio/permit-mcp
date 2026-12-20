@@ -73,12 +73,12 @@ compile_tree() {
     -o "${OUT}/${name}/requirements.txt"
   )
   case ${sources} in
-    published) args=(--no-sources "${args[@]}") ;;
-    local) ;;
-    *)
-      echo "::error title=audit-deps.sh::Tree '${name}': unknown sources '${sources}'."
-      exit 2
-      ;;
+  published) args=(--no-sources "${args[@]}") ;;
+  local) ;;
+  *)
+    echo "::error title=audit-deps.sh::Tree '${name}': unknown sources '${sources}'."
+    exit 2
+    ;;
   esac
   if [[ -n ${resolution} ]]; then
     args+=(--resolution "${resolution}")

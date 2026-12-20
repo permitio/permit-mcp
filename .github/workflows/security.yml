@@ -1,0 +1,179 @@
+name: Security report
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-report
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.13.15"
+  RELEASES: https://github.com
+
+jobs:
+  dependencies:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    outputs:
+      high: ${{ steps.audit.outputs.high }}
+      critical: ${{ steps.audit.outputs.critical }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: ${{ env.UV_VERSION }}
+          enable-cache: false
+      - name: Check runtime bounds and both locks
+        id: audit
+        run: |
+          set -euo pipefail
+          curl -fsSL "$RELEASES/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz" -o "$RUNNER_TEMP/trivy.tar.gz"
+          echo "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6  $RUNNER_TEMP/trivy.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/trivy.tar.gz" -C "$RUNNER_TEMP" trivy
+          PATH="$RUNNER_TEMP:$PATH" bash .github/scripts/audit.sh
+
+  secrets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    outputs:
+      leaks: ${{ steps.scan.outputs.leaks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan PR commits or repository history
+        id: scan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          curl -fsSL "$RELEASES/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$RUNNER_TEMP" gitleaks
+          PATH="$RUNNER_TEMP:$PATH" bash .github/scripts/scan-secrets.sh
+
+  notify:
+    needs: [dependencies, secrets]
+    if: >-
+      ${{ always() && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ always() }}
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: ${{ always() }}
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Count pending Dependabot PRs
+        if: ${{ always() }}
+        id: queue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/dependabot-queue.sh
+      - name: Report security findings and incomplete runs
+        id: post
+        if: ${{ always() }}
+        env:
+          SECURITY_SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
+          DEPENDENCIES: ${{ needs.dependencies.result }}
+          HIGH: ${{ needs.dependencies.outputs.high }}
+          CRITICAL: ${{ needs.dependencies.outputs.critical }}
+          SECRETS: ${{ needs.secrets.result }}
+          LEAKS: ${{ needs.secrets.outputs.leaks }}
+          QUEUE: ${{ steps.queue.outcome }}
+          OPEN: ${{ steps.queue.outputs.open }}
+          OLDEST_DAYS: ${{ steps.queue.outputs.oldest_days }}
+        run: node --experimental-strip-types .github/scripts/security-slack.ts
+      - name: Post that the run failed
+        if: ${{ always() && steps.post.outcome != 'success' }}
+        shell: bash
+        env:
+          WEBHOOK: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
+          SECRET_NAME: SECURITY_SLACK_WEBHOOK_URL
+          TITLE: ":rotating_light: Security alert: the weekly security scan failed"
+          DETAIL: >-
+            The weekly security scan of ${{ github.repository }} (${{ github.ref_name }})
+            could not post its results, so nothing is known about this week's scan.
+        run: |
+          set -euo pipefail
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          webhook=""
+          read -r webhook <<<"${WEBHOOK}" || true
+          not_set="${SECRET_NAME} is not set, so Slack was not told that this run failed."
+          if [[ -z ${webhook} ]]; then
+            if [[ ${GITHUB_REPOSITORY} == "permitio/permit-mcp" && ${GITHUB_EVENT_NAME} != pull_request* ]]; then
+              echo "::error title=Slack not configured::${not_set}"
+              exit 1
+            fi
+            echo "::notice title=Slack not configured::${not_set}"
+            exit 0
+          fi
+          if [[ ! ${webhook} =~ ^https://hooks\.slack\.com/services/[A-Za-z0-9_/-]+$ ]]; then
+            echo "::error title=Slack post failed::${SECRET_NAME} is not an https://hooks.slack.com/services/ URL."
+            exit 1
+          fi
+          payload="${RUNNER_TEMP}/slack-run-failed.json"
+          detail=${DETAIL}
+          # RESULT_OF names a job whose result, RESULT, the message gives in words.
+          if [[ -n ${RESULT_OF:-} ]]; then
+            case ${RESULT:-} in
+              success) ended="passed" ;;
+              failure) ended="failed" ;;
+              cancelled) ended="was cancelled" ;;
+              skipped) ended="did not run" ;;
+              *) ended="has no result" ;;
+            esac
+            detail="${detail} ${RESULT_OF} ${ended}."
+          fi
+          # DETAIL can hold a tag or a branch name. As escapeMrkdwn in slack.ts does, it is
+          # kept on one line, and can neither ping, link nor format itself. It is cut after
+          # escaping, to 1400 characters, so it fits in Slack's 3000 even when each
+          # character is an emoji, which counts as two.
+          jq -n --arg title "${TITLE}" --arg detail "${detail}" --arg run "${run_url}" '
+            def inert:
+              gsub("[\t\n\r\u000b\u000c]+"; " ") | gsub("[[:cntrl:]]|\\p{Cf}"; "")
+              | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;")
+              | gsub("@(?<m>channel|here|everyone)"; "@" + ([8203] | implode) + .m; "i")
+              | gsub("`"; [8217] | implode) | gsub("\\*"; [8727] | implode)
+              | gsub("_"; [65343] | implode) | gsub("~"; [65374] | implode);
+            def fit:
+              if length > 1400 then (.[:1399] | sub("&[a-z]*$"; "")) + ([8230] | implode)
+              else . end;
+            {
+              text: $title,
+              blocks: [
+                {type: "header", text: {type: "plain_text", text: $title, emoji: true}},
+                {type: "section", text: {type: "mrkdwn", text: ($detail | inert | fit)}},
+                {type: "context", elements: [{type: "mrkdwn", text: "<\($run)|View the run>"}]}
+              ],
+              unfurl_links: false,
+              unfurl_media: false
+            }' >"${payload}"
+          if ! curl --silent --show-error --fail --proto '=https' --max-time 10 --retry 2 \
+            --header 'Content-Type: application/json' --data-binary "@${payload}" \
+            "${webhook}" >/dev/null; then
+            echo "::error title=Slack post failed::Slack did not take the message that this run failed. Check the ${SECRET_NAME} secret."
+            exit 1
+          fi
+          echo "Posted that the run failed to Slack."

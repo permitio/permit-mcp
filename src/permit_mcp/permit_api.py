@@ -12,6 +12,8 @@ the acting user, and authenticates to the PDP with the server's API key.
 import asyncio
 import http
 import json
+import os
+import ssl
 import urllib.parse
 import urllib.request
 import weakref
@@ -20,11 +22,14 @@ from typing import Any, Literal, TypeVar
 from uuid import UUID
 
 import aiohttp
+import certifi
 
 from permit_mcp._log import redact_recent, scrub
-from permit_mcp.config import DEFAULT_PDP_URL, ENV_VARS, Settings
+from permit_mcp.config import BEARER_TOKEN, DEFAULT_PDP_URL, ENV_VARS, ConfigError, Settings
 
 MAX_ERROR_BODY = 2000
+MAX_RESPONSE_BYTES = 4 * 1024 * 1024
+MAX_IN_FLIGHT = 16
 REQUEST_TIMEOUT_SECONDS = 30
 
 Decision = Literal["approve", "deny"]
@@ -33,6 +38,7 @@ _T = TypeVar("_T")
 
 _API = "Permit API"
 _PDP = "PDP"
+_SCOPE_OPERATION = "resolve the API key's environment"
 
 # Put before the PDP's own answer in the error of a check the PDP answered with 404.
 _PDP_NOT_FOUND_HINT = (
@@ -40,6 +46,22 @@ _PDP_NOT_FOUND_HINT = (
     f"Permit PDP: the cloud PDP ({DEFAULT_PDP_URL}) or a container PDP. "
     "The Permit API is not a PDP."
 )
+
+
+def _verified_context() -> ssl.SSLContext:
+    """Load only the selected CA store for this server's connector (PER-17672)."""
+    try:
+        if cafile := os.environ.get("SSL_CERT_FILE"):
+            context = ssl.create_default_context(cafile=cafile)
+        elif capath := os.environ.get("SSL_CERT_DIR"):
+            context = ssl.create_default_context(capath=capath)
+        else:
+            context = ssl.create_default_context(cafile=certifi.where())
+    except OSError:
+        msg = "Cannot load trusted certificates. Check SSL_CERT_FILE and SSL_CERT_DIR."
+        raise ConfigError(msg) from None
+    context.set_alpn_protocols(("http/1.1",))
+    return context
 
 
 class PermitApiError(Exception):
@@ -103,6 +125,8 @@ class PermitApi:
 
         """
         self._settings = settings
+        self._ssl = _verified_context()
+        self._slots = asyncio.Semaphore(MAX_IN_FLIGHT)
         self._session: aiohttp.ClientSession | None = None
         self._finalizer: weakref.finalize[[aiohttp.ClientSession], PermitApi] | None = None
         self._scope_lock = asyncio.Lock()
@@ -432,22 +456,31 @@ class PermitApi:
         """Return the project and environment IDs of the API key, asked for once."""
         if self._scope is not None:
             return self._scope
-        async with self._scope_lock:
-            if self._scope is None:
-                self._scope = await self._fetch_key_scope()
-            return self._scope
+        try:
+            # A failed lookup must not make each waiter pay another full request timeout.
+            async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS), self._scope_lock:
+                if self._scope is None:
+                    self._scope = await self._fetch_key_scope()
+                return self._scope
+        except TimeoutError as exc:
+            raise PermitApiError(
+                _SCOPE_OPERATION,
+                None,
+                f"the lookup timed out after {REQUEST_TIMEOUT_SECONDS} seconds",
+            ) from exc
 
     async def _fetch_key_scope(self) -> tuple[str, str]:
-        operation = "resolve the API key's environment"
+        operation = _SCOPE_OPERATION
         scope = await self._call(operation, "GET", self._url("v2", "api-key", "scope"))
         if not isinstance(scope, dict):
             raise PermitApiError(operation, None, "the response is not a JSON object")
         project, environment = scope.get("project_id"), scope.get("environment_id")
-        if not (isinstance(project, str) and project):
+        if not (isinstance(project, str) and project.strip()):
             level = "an organization"
-        elif not (isinstance(environment, str) and environment):
+        elif not (isinstance(environment, str) and environment.strip()):
             level = "a project"
         else:
+            _check_segments((project, environment))
             return project, environment
         raise PermitApiError(
             operation,
@@ -514,18 +547,18 @@ class PermitApi:
             "POST",
             self._url("v2", "auth", "elements_login_as"),
             json_body={"user_id": user, "tenant_id": self._settings.tenant},
+            is_login=True,
         )
         if not isinstance(login, dict):
             raise PermitApiError(operation, None, "the response is not a JSON object")
         token = login.get("element_bearer_token")
         error = login.get("error")
-        if error or not isinstance(token, str) or not token:
+        if error or not isinstance(token, str) or not BEARER_TOKEN.fullmatch(token):
             # A failed login comes back as HTTP 200 with the reason in "error".
-            reason = error or "the response has no Elements token"
+            reason = error or "the response has no valid Elements token"
             code = login.get("error_code")
             detail = f" (error code {code})" if code is not None else ""
             raise PermitApiError(operation, None, f"{reason}{detail}")
-        redact_recent(token)
         return token
 
     async def _call(  # noqa: PLR0913 - the request parts are keyword-only
@@ -538,6 +571,7 @@ class PermitApi:
         params: Mapping[str, str | int] | None = None,
         json_body: Mapping[str, Any] | None = None,
         service: str = _API,
+        is_login: bool = False,
     ) -> object:
         """Send one request and return its JSON, or None when the body is empty.
 
@@ -549,27 +583,31 @@ class PermitApi:
             params: Query parameters.
             json_body: The JSON body; none when None.
             service: Who is called, used in errors: "Permit API" or "PDP".
+            is_login: The response may contain new credentials to redact.
 
         Raises:
             PermitApiError: The service was unreachable or timed out, answered with a status
                 outside 2xx (a redirect included), or answered with a body that is not JSON.
 
         """
-        headers = {"Authorization": f"Bearer {token or self._settings.api_key}"}
+        credential = self._settings.api_key if token is None else token
+        headers = {"Authorization": f"Bearer {credential}"}
         host = _host_of(url)
         try:
-            proxy = await asyncio.to_thread(_proxy_for, url)
-            async with self._current_session().request(
-                method,
-                url,
-                headers=headers,
-                params=params,
-                json=json_body,
-                proxy=proxy,
-                allow_redirects=False,
-            ) as response:
-                status = response.status
-                raw = await response.read()
+            # Include waiting for capacity and the system proxy lookup in the deadline.
+            async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS), self._slots:
+                proxy = await asyncio.to_thread(_proxy_for, url)
+                async with self._current_session().request(
+                    method,
+                    url,
+                    headers=headers,
+                    params=params,
+                    json=json_body,
+                    proxy=proxy,
+                    allow_redirects=False,
+                ) as response:
+                    status = response.status
+                    raw = await _read_body(response, operation, service)
         except TimeoutError as exc:
             raise PermitApiError(
                 operation,
@@ -581,26 +619,17 @@ class PermitApi:
             raise PermitApiError(
                 operation,
                 None,
-                f"could not reach {host}: {type(exc).__name__}: {exc}",
+                f"could not reach {host}: {type(exc).__name__}",
                 service=service,
-            ) from exc
-        text = raw.decode("utf-8", errors="replace")
-        if not http.HTTPStatus.OK <= status < http.HTTPStatus.MULTIPLE_CHOICES:
-            raise PermitApiError(operation, status, text, service=service)
-        if not text.strip():
-            return None
-        try:
-            return json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise PermitApiError(
-                operation, status, f"the response is not JSON: {text}", service=service
-            ) from exc
+            ) from None
+        return _decode_response(raw, operation, status, service=service, is_login=is_login)
 
     def _current_session(self) -> aiohttp.ClientSession:
         """Return the HTTP session, opened on first use."""
         if self._session is None or self._session.closed:
             self._detach_finalizer()
             self._session = aiohttp.ClientSession(
+                connector=aiohttp.TCPConnector(ssl=self._ssl),
                 timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_SECONDS),
                 cookie_jar=aiohttp.DummyCookieJar(),
                 # Proxies are chosen per request by _proxy_for; this also keeps netrc unread,
@@ -615,6 +644,62 @@ class PermitApi:
         if self._finalizer is not None:
             self._finalizer.detach()
             self._finalizer = None
+
+
+async def _read_body(response: aiohttp.ClientResponse, operation: str, service: str) -> bytearray:
+    """Limit decoded bytes even when the server streams or compresses its response."""
+    body = bytearray()
+    async for chunk in response.content.iter_chunked(64 * 1024):
+        if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
+            message = f"the response exceeded {MAX_RESPONSE_BYTES} bytes"
+            raise PermitApiError(operation, response.status, message, service=service)
+        body.extend(chunk)
+    return body
+
+
+def _decode_response(
+    raw: bytearray, operation: str, status: int, *, service: str, is_login: bool
+) -> object:
+    """Validate JSON and register login secrets before reporting any error."""
+    success = http.HTTPStatus.OK <= status < http.HTTPStatus.MULTIPLE_CHOICES
+    if success and not raw.strip():
+        return None
+    try:
+        text = raw.decode("utf-8")
+        data = json.loads(text, object_pairs_hook=_unique_fields, parse_constant=_invalid_number)
+    except (ValueError, RecursionError):
+        # A partial login response may contain a token we could not extract.
+        detail = "the response is not JSON"
+        if not is_login:
+            body = raw.decode("utf-8", errors="replace")
+            detail = f"{detail}: {body}" if success else body
+        raise PermitApiError(operation, status, detail, service=service) from None
+    if is_login:
+        # The full login body can contain a redirect URL carrying encoded credentials.
+        text = "Elements login failed"
+        if isinstance(data, dict):
+            for key in ("element_bearer_token", "token"):
+                secret = data.get(key)
+                if isinstance(secret, str) and secret:
+                    redact_recent(secret)
+            text = str(data.get("error") or data.get("detail") or text)
+    if not success:
+        raise PermitApiError(operation, status, text, service=service)
+    return data
+
+
+def _unique_fields(fields: list[tuple[str, object]]) -> dict[str, object]:
+    """Never let a second 'allow' or token silently override the first."""
+    result = dict(fields)
+    if len(result) != len(fields):
+        msg = "Duplicate JSON field"
+        raise ValueError(msg)
+    return result
+
+
+def _invalid_number(_value: str) -> None:
+    msg = "Invalid JSON number"
+    raise ValueError(msg)
 
 
 def _close_unawaited(session: aiohttp.ClientSession) -> None:

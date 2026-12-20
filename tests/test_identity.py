@@ -9,14 +9,16 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
+from mcp.client import Client
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken
-from mcp.server.mcpserver import Context
+from mcp.server.mcpserver import Context, MCPServer
 from werkzeug import Response
 
-from permit_mcp import IdentityError, access_token_subject, bound_user
+from permit_mcp import IdentityError, PermitTools, access_token_subject, bound_user
 from tests.support import (
+    API_KEY,
     CASES,
     ELEMENT_AUTH,
     LOGIN_PATH,
@@ -34,11 +36,12 @@ from tests.support import (
     serve_case,
     serve_json,
     server_of,
+    text_of,
     wire_text,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
     from pytest_httpserver import HTTPServer
     from werkzeug import Request
@@ -103,7 +106,7 @@ FAILING_RESOLVERS: dict[str, IdentityResolver] = {
 
 
 @contextmanager
-def signed_in(subject: str | None) -> Iterator[None]:
+def signed_in(subject: str | None) -> Generator[None, None, None]:
     """Make the current request carry an access token with the given subject."""
     token = AccessToken(
         token="opaque",  # noqa: S106 - a fake token; nothing verifies it in-process
@@ -157,11 +160,50 @@ async def test_injected_user_argument_never_reaches_the_api(
 
     assert INJECTED not in wire_text(api)
     assert INJECTED not in wire_text(pdp)
-    if result.is_error:
-        assert recorded(api) == recorded(pdp) == []
-    else:
-        assert payload(result) == case.expected
-        assert recorded(target) == list(case.calls)
+    assert result.is_error
+    assert api.log == pdp.log == []
+
+
+async def test_argument_guard_leaves_an_excluded_tool_to_the_host(settings: Settings) -> None:
+    host: MCPServer[Any] = MCPServer(name="host")
+
+    @host.tool()
+    def check_permission(user: str) -> str:
+        return user
+
+    tools = PermitTools(settings, bound_user("alice"))
+    tools.register(host, exclude=["check_permission"])
+    async with Client(host) as client:
+        result = await client.call_tool("check_permission", {"user": "bob"})
+
+    assert not result.is_error
+    assert text_of(result) == "bob"
+
+
+@pytest.mark.parametrize("field", ["ctx", "tenant", "subject", "user_id"])
+async def test_one_undeclared_field_is_enough_to_reject_a_call(
+    api: HTTPServer, settings: Settings, field: str
+) -> None:
+    result = await call_tool(settings, "list_access_requests", {field: INJECTED})
+
+    assert "documented tool arguments" in error_text(result)
+    assert api.log == []
+
+
+@pytest.mark.parametrize("error", [IdentityError, RuntimeError])
+async def test_resolver_error_details_are_private(
+    api: HTTPServer, settings: Settings, error: type[Exception], caplog: pytest.LogCaptureFixture
+) -> None:
+    resolver = Raises(error(f"invalid session for private-account with {API_KEY}"))
+
+    result = await call_tool(settings, "list_access_requests", {}, resolver)
+
+    message = error_text(result)
+    assert "could not be identified" in message
+    for text in (message, caplog.text):
+        assert "private-account" not in text
+        assert API_KEY not in text
+    assert api.log == []
 
 
 @pytest.mark.parametrize("resolver_id", sorted(FAILING_RESOLVERS))
@@ -195,7 +237,7 @@ async def test_access_token_subject_without_a_token_raises() -> None:
         await access_token_subject()(Context())
 
 
-@pytest.mark.parametrize("subject", [None, ""])
+@pytest.mark.parametrize("subject", [None, "", "  "])
 async def test_access_token_without_a_subject_raises(subject: str | None) -> None:
     with signed_in(subject), pytest.raises(IdentityError):
         await access_token_subject()(Context())

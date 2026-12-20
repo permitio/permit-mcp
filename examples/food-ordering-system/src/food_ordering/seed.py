@@ -75,6 +75,11 @@ async def seed(db: Database, permit: Permit, settings: Settings, console: Consol
     )
 
 
+async def _run(settings: Settings, console: Console) -> None:
+    async with permit_sdk(settings) as permit:
+        await seed(Database(db_path_from_env()), permit, settings, console)
+
+
 def main() -> None:
     """Run the seed command with the `PERMIT_*` and `FOOD_ORDERING_DB` variables.
 
@@ -87,7 +92,10 @@ def main() -> None:
         console.print(f"food-ordering-seed: configuration error: {exc}", markup=False)
         sys.exit(2)
     try:
-        asyncio.run(seed(Database(db_path_from_env()), permit_sdk(settings), settings, console))
-    except PermitError as exc:
-        console.print(f"food-ordering-seed: {exc}", markup=False)
+        asyncio.run(_run(settings, console))
+    except (PermitError, TimeoutError) as exc:
+        console.print(
+            f"food-ordering-seed: {type(exc).__name__}. Check Permit settings and retry.",
+            markup=False,
+        )
         sys.exit(1)

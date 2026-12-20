@@ -48,7 +48,7 @@ from tests.e2e.scratch import (
 from tests.support import error_text, payload
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Mapping
+    from collections.abc import AsyncGenerator, Mapping
 
     from permit_mcp import Settings
     from tests.e2e.pdp import ContainerPdp
@@ -74,7 +74,7 @@ REQUESTER_FIELDS = {
 
 
 @asynccontextmanager
-async def as_user(settings: Settings, person: Person) -> AsyncIterator[Client]:
+async def as_user(settings: Settings, person: Person) -> AsyncGenerator[Client, None]:
     """Open an MCP client to a server bound to `person`."""
     server = create_server(settings, identity=bound_user(person.key))
     async with Client(server) as client:

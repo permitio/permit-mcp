@@ -60,15 +60,15 @@ tag() {
   fi
   git merge-base --is-ancestor HEAD origin/main || status=$?
   case $status in
-    0) echo "Releasing ${version} from ${TAG}, on main." ;;
-    1)
-      echo "::error title=Release tag::$TAG is not on main. Tag a commit of main."
-      exit 1
-      ;;
-    *)
-      echo "::error title=Release tag::Could not read origin/main."
-      exit 2
-      ;;
+  0) echo "Releasing ${version} from ${TAG}, on main." ;;
+  1)
+    echo "::error title=Release tag::$TAG is not on main. Tag a commit of main."
+    exit 1
+    ;;
+  *)
+    echo "::error title=Release tag::Could not read origin/main."
+    exit 2
+    ;;
   esac
 }
 
@@ -114,9 +114,9 @@ ref() {
 }
 
 case ${1:-} in
-  tag | files | ref) "$@" ;;
-  *)
-    echo "usage: release-checks.sh tag | files DIST | ref" >&2
-    exit 2
-    ;;
+tag | files | ref) "$@" ;;
+*)
+  echo "usage: release-checks.sh tag | files DIST | ref" >&2
+  exit 2
+  ;;
 esac

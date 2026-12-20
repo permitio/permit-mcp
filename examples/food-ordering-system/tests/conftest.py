@@ -8,7 +8,7 @@ every request, so a test reads which Permit user each request acted as from the 
 from __future__ import annotations
 
 import asyncio
-import datetime
+import datetime as dt
 import json
 import re
 import shutil
@@ -24,12 +24,12 @@ from werkzeug import Request, Response
 from permit_mcp import Settings
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import AsyncIterator, Iterator
     from pathlib import Path
 
     from permit import Permit
 
-API_KEY = "permit_key_EXAMPLETESTS"
+API_KEY = "offline-example-key"
 ORGANIZATION = "00000000-0000-4000-8000-0000000000a1"
 PROJECT = "00000000-0000-4000-8000-0000000000b2"
 ENVIRONMENT = "00000000-0000-4000-8000-0000000000c3"
@@ -155,7 +155,7 @@ class FakePermit:
 
     # One return per route Permit serves; the stand-in answers like each of them.
     def _answer_facts(self, request: Request, path: str) -> Response:  # noqa: PLR0911
-        body: Any = request.get_json(silent=True)
+        body: Any = request.get_json() if request.is_json else {}
         match (request.method, path.split("/")):
             case ("GET", ["resource_instances"]):
                 return _json([_instance(key, attrs) for key, attrs in self.instances.items()])
@@ -201,7 +201,7 @@ def _request_answer(request: Request) -> Response:
 
 
 def _ids() -> dict[str, str]:
-    now = datetime.datetime.now(datetime.UTC).isoformat()
+    now = dt.datetime.now(dt.UTC).isoformat()
     return {
         "id": REQUEST_ID,
         "organization_id": ORGANIZATION,
@@ -258,14 +258,20 @@ def pdp_server() -> Iterator[HTTPServer]:
 
 
 @pytest.fixture
+def gemini() -> Iterator[HTTPServer]:
+    yield from _serve()
+
+
+@pytest.fixture
 def permit(api_server: HTTPServer, pdp_server: HTTPServer) -> FakePermit:
     return FakePermit(api_server, pdp_server)
 
 
 @pytest.fixture
-def permit_client(permit: FakePermit) -> Permit:
+async def permit_client(permit: FakePermit) -> AsyncIterator[Permit]:
     """The Permit SDK, talking to the stand-in."""
-    return permit_sdk(permit.settings)
+    async with permit_sdk(permit.settings) as client:
+        yield client
 
 
 @pytest.fixture(scope="session")

@@ -126,7 +126,7 @@ needs() {
 hooks() {
   require RUNNER_TEMP EXPECTED_HOOKS
   local passed
-  uv run --locked --only-dev prek run --all-files --show-diff-on-failure --color=never |
+  uv run --locked --all-packages prek run --all-files --show-diff-on-failure --color=never |
     tee "$RUNNER_TEMP/prek.txt"
   passed=$(grep -c 'Passed$' "$RUNNER_TEMP/prek.txt" || true)
   if [[ $passed -ne $EXPECTED_HOOKS ]]; then
@@ -207,12 +207,12 @@ surface() {
   printf '%s\n' "$report"
   printf '%s\n' '```' "$report" '```' >>"$GITHUB_STEP_SUMMARY"
   case $status in
-    0) ;;
-    1) echo "::warning title=Breaking surface changes::See the job summary." ;;
-    *)
-      echo "::error title=Surface diff::Could not compare the snapshots."
-      exit 2
-      ;;
+  0) ;;
+  1) echo "::warning title=Breaking surface changes::See the job summary." ;;
+  *)
+    echo "::error title=Surface diff::Could not compare the snapshots."
+    exit 2
+    ;;
   esac
 }
 
@@ -236,13 +236,13 @@ mutation() {
   uv run --locked python .github/scripts/mutation_gate.py --base HEAD^1 --threshold 80 \
     --workers 4 --memory-mib 3072 --max-minutes 25 || status=$?
   case $status in
-    0) ;;
-    1) echo "::error title=Mutation tests::The tests catch too few mutants of the changed lines;" \
-      "see the job summary." ;;
-    *)
-      echo "::error title=Mutation tests::The mutation tests did not run; see the log."
-      exit 2
-      ;;
+  0) ;;
+  1) echo "::error title=Mutation tests::The tests catch too few mutants of the changed lines;" \
+    "see the job summary." ;;
+  *)
+    echo "::error title=Mutation tests::The mutation tests did not run; see the log."
+    exit 2
+    ;;
   esac
   exit "$status"
 }
@@ -299,11 +299,11 @@ results() {
 }
 
 case ${1:-} in
-  needs | hooks | install | coverage | surface | smoke | mutation | results) "$@" ;;
-  e2e-coverage) e2e_coverage ;;
-  *)
-    echo "usage: ci-steps.sh" \
-      "needs|hooks|install|coverage|e2e-coverage|surface|smoke|mutation|results" >&2
-    exit 2
-    ;;
+needs | hooks | install | coverage | surface | smoke | mutation | results) "$@" ;;
+e2e-coverage) e2e_coverage ;;
+*)
+  echo "usage: ci-steps.sh" \
+    "needs|hooks|install|coverage|e2e-coverage|surface|smoke|mutation|results" >&2
+  exit 2
+  ;;
 esac

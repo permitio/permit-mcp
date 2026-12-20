@@ -1,7 +1,7 @@
 [build-system]
 # Must allow the uv version the release workflow pins, so releases build with
 # that uv's built-in backend. Bumped by hand with it.
-requires = ["uv_build>=0.12.19,<0.13"]
+requires = ["uv_build==0.13.15"]
 build-backend = "uv_build"
 
 [project]
@@ -22,11 +22,13 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
 ]
 # Open ranges on purpose: consumers resolve these against their own tree, so
 # the floors are the exposure that CI scans.
 dependencies = [
-    "aiohttp>=3.14.3,<4",
+    "aiohttp>=3.14.4,<4",
+    "certifi>=2026.10.19",
     "mcp>=2.2.0,<3",
     "pydantic>=2.12.0,<3",
 ]
@@ -44,16 +46,22 @@ permit-mcp = "permit_mcp.server:main"
 [dependency-groups]
 # Exact pins: uv.lock is the single source of these tool versions.
 dev = [
+    "cryptography==51.0.1",
+    "pytest-cov==7.1.0",
+    "pytest-socket==0.8.1",
+    "pytest-timeout==2.4.0",
+    "ty==1.4.0",
+    "zizmor==1.33.1",
     "httpx2==2.13.1",
-    "mutmut==3.8.0",
+    "mutmut==3.10.0",
     "mypy==2.3.1",
-    "prek==0.5.3",
-    "pytest==9.1.1",
+    "prek==0.6.1",
+    "pytest==9.2.0",
     "pytest-asyncio==1.4.0",
     "pytest-httpserver==1.1.5",
-    "ruff==0.16.9",
-    "typos==1.50.3",
-    "uv==0.12.19",
+    "ruff==0.17.7",
+    "typos==1.53.0",
+    "uv==0.13.15",
     "werkzeug==3.1.8",
 ]
 # The API reference site (mkdocs.yml). Not installed by `uv sync`; see CONTRIBUTING.md.
@@ -70,11 +78,12 @@ release = [
 
 [tool.pytest]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 # The end-to-end suite (tests/e2e) talks to the real Permit API, so a plain `pytest` leaves it
 # out: deselected, not skipped, so the check that no test skipped still holds. A later
 # `-m e2e` on the command line selects it instead (CONTRIBUTING.md).
-addopts = ["-m", "not e2e"]
+addopts = ["-m", "not e2e", "--timeout=60"]
 markers = [
     "e2e: against the real Permit API in a scratch environment (CONTRIBUTING.md); -m e2e",
 ]
@@ -128,6 +137,11 @@ ban-relative-imports = "all"
 # The migration scanner runs on the project being migrated, which 0.1 allowed on Python 3.10.
 "skills/*/scripts/*.py" = "py310"
 
+[tool.ty.src]
+# The installed-wheel fixture contains deliberate negative mypy checks. The example
+# has its own tests package and runs ty from its workspace member directory.
+exclude = ["tests/consumer", "examples", "mutants"]
+
 [tool.mypy]
 python_version = "3.11"
 files = ["src", "tests", "skills", "scripts"]
@@ -149,9 +163,12 @@ enable_error_code = [
     "unused-awaitable",
 ]
 
+[tool.uv.workspace]
+members = ["examples/food-ordering-system"]
+
 [tool.uv]
 # A floor, not an exact pin: Dependabot's bundled uv must still run.
-required-version = ">=0.12.19"
+required-version = ">=0.13.4"
 # Publish-age cooldown, matching Dependabot's 7 days.
 exclude-newer = "7 days"
 
@@ -163,3 +180,6 @@ exclude-newer = "7 days"
 source_paths = ["src/permit_mcp"]
 pytest_add_cli_args_test_selection = ["tests", "--ignore=tests/test_migration_skill.py"]
 also_copy = ["CHANGELOG.md", "CODE_OF_CONDUCT.md", "README.md", "docs", "mkdocs.yml", "scripts"]
+
+[tool.typos.default.extend-words]
+certifi = "certifi"

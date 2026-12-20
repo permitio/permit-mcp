@@ -37,7 +37,7 @@ from typing import TYPE_CHECKING
 from permit_mcp._log import get_logger, redact, scrub
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping
+    from collections.abc import Callable, Generator, Mapping
 
 _LOG = get_logger(__name__)
 
@@ -242,7 +242,7 @@ def run_container_pdp(
     *,
     image: str = PDP_IMAGE,
     health_within: float = HEALTH_TIMEOUT_SECONDS,
-) -> Iterator[ContainerPdp]:
+) -> Generator[ContainerPdp, None, None]:
     """Run a PDP image for one environment, wait until it is healthy, yield it, remove it.
 
     Args:

@@ -6,11 +6,13 @@ access-request and operation-approval tools act as that user, check_permission a
 about that user, and list_resource_instances lists with the server's credentials.
 """
 
+import inspect
 import json
 from collections.abc import Awaitable, Callable, Collection
 from typing import Annotated, Any, Literal, TypedDict, TypeVar, cast
 from uuid import UUID
 
+from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
@@ -229,12 +231,34 @@ class PermitTools:
             available.update(ACCESS_REQUEST_TOOLS)
         if self._settings.operation_approval_element is not None:
             available.update(OPERATION_APPROVAL_TOOLS)
-        registered: list[str] = []
+        arguments: dict[str, set[str]] = {}
         for name, (fn, description, annotations) in self._tools().items():
             if name in available and name not in exclude:
                 server.add_tool(fn, name=name, description=description, annotations=annotations)
-                registered.append(name)
-        return registered
+                arguments[name] = set(inspect.signature(fn).parameters) - {"ctx"}
+
+        async def check_arguments(
+            ctx: ServerRequestContext[Any], call_next: CallNext
+        ) -> HandlerResult:
+            # MCP 2 drops undeclared arguments before invoking a tool. Reject a call that
+            # supplies an acting user before the SDK can discard the field and run a write.
+            if ctx.method == "tools/call" and ctx.params:
+                tool = ctx.params.get("name")
+                supplied = ctx.params.get("arguments")
+                if (
+                    isinstance(tool, str)
+                    and tool in arguments
+                    and isinstance(supplied, dict)
+                    and not supplied.keys() <= arguments[tool]
+                ):
+                    message = "Use only the documented tool arguments. The caller is bound in code."
+                    return CallToolResult(
+                        content=[TextContent(type="text", text=message)], is_error=True
+                    )
+            return await call_next(ctx)
+
+        server.middleware.append(check_arguments)
+        return list(arguments)
 
     async def aclose(self) -> None:
         """Close the HTTP session to Permit now; a later call opens a new one.
@@ -572,14 +596,14 @@ class PermitTools:
         prefix = "The caller could not be identified, so nothing was sent to Permit"
         try:
             user: object = await self._identity(ctx)
-        except IdentityError as exc:
-            msg = f"{prefix}: {exc}"
-            raise ToolError(msg) from exc
-        except Exception as exc:
+        except IdentityError:
+            # A host's exception can include private session data or credentials.
+            raise ToolError(prefix) from None
+        except Exception as exc:  # noqa: BLE001 - deny on any host failure without exposing it
             # Host code: whatever it raises, the call must not go ahead.
-            logger.warning("The identity resolver raised %s", type(exc).__name__, exc_info=True)
+            logger.warning("The identity resolver raised %s", type(exc).__name__)
             msg = f"{prefix}: the identity resolver raised {type(exc).__name__}."
-            raise ToolError(msg) from exc
+            raise ToolError(msg) from None
         if not isinstance(user, str) or not user.strip():
             msg = f"{prefix}: the identity resolver returned no user key."
             raise ToolError(msg)

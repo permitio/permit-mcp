@@ -2,6 +2,7 @@
 
 import dataclasses
 import os
+import re
 import urllib.parse
 from collections.abc import Mapping
 from typing import Self
@@ -12,6 +13,7 @@ logger = get_logger(__name__)
 
 DEFAULT_API_URL = "https://api.permit.io"
 DEFAULT_PDP_URL = "https://cloudpdp.api.permit.io"
+BEARER_TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+=*")
 
 ENV_VARS: Mapping[str, str] = {
     "api_key": "PERMIT_API_KEY",
@@ -95,6 +97,9 @@ class Settings:
             if not getattr(self, name).strip():
                 msg = f"{_describe(name)} is empty. Set it to a non-empty value."
                 raise ConfigError(msg)
+        if not BEARER_TOKEN.fullmatch(self.api_key):
+            msg = f"{_describe('api_key')} must be a single valid Bearer token."
+            raise ConfigError(msg)
         for name in ("access_request_element", "operation_approval_element", "user"):
             value = getattr(self, name)
             if value is not None and not value.strip():
@@ -174,17 +179,30 @@ def _validate_url(name: str, value: str, example: str) -> str:
             without the value, which could hold a secret.
 
     """
-    parsed = urllib.parse.urlsplit(value.strip())
-    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-        problem = f"is not an absolute http or https URL such as {example}"
+    value = value.strip()
+    invalid = f"is not an absolute http or https URL such as {example}"
+    try:
+        parsed = urllib.parse.urlsplit(value)
+    except ValueError:
+        # An invalid IPv6 address can put the original input into the exception.
+        msg = f"{_describe(name)} {invalid}."
+        raise ConfigError(msg) from None
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or not value.isprintable()
+        or " " in parsed.netloc
+        or "\\" in parsed.netloc
+    ):
+        problem = invalid
     elif "@" in parsed.netloc:
         problem = "contains credentials (user:password@); remove them"
-    elif parsed.query or parsed.fragment:
+    elif "?" in value or "#" in value:
         problem = "has a query or fragment; remove it, the server appends API paths to this URL"
     elif not _has_valid_port(parsed):
         problem = "has an invalid port; use a number from 0 to 65535, or none"
     else:
-        return value.strip().rstrip("/")
+        return value.rstrip("/")
     msg = f"{_describe(name)} {problem}."
     raise ConfigError(msg)
 

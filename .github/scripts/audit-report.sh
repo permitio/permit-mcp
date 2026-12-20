@@ -53,13 +53,13 @@ gate() {
   format_audit "${trees[@]}" --annotations
   format_audit "${trees[@]}" --gate || status=$?
   case $status in
-    0) echo "No fixable HIGH or CRITICAL advisory." ;;
-    1) echo "::error title=Dependency audit::Fixable HIGH or CRITICAL advisories; see the job" \
-      "summary." ;;
-    *)
-      echo "::error title=Dependency audit::The audit did not complete; see the job summary."
-      exit 2
-      ;;
+  0) echo "No fixable HIGH or CRITICAL advisory." ;;
+  1) echo "::error title=Dependency audit::Fixable HIGH or CRITICAL advisories; see the job" \
+    "summary." ;;
+  *)
+    echo "::error title=Dependency audit::The audit did not complete; see the job summary."
+    exit 2
+    ;;
   esac
   exit "$status"
 }
@@ -78,13 +78,13 @@ slack() {
 }
 
 case ${1:-} in
-  summary | gate | slack)
-    require AUDIT_DIR AUDIT_TREES
-    read -ra trees <<<"$AUDIT_TREES"
-    "$@"
-    ;;
-  *)
-    echo "usage: audit-report.sh summary CONTEXT | gate | slack" >&2
-    exit 2
-    ;;
+summary | gate | slack)
+  require AUDIT_DIR AUDIT_TREES
+  read -ra trees <<<"$AUDIT_TREES"
+  "$@"
+  ;;
+*)
+  echo "usage: audit-report.sh summary CONTEXT | gate | slack" >&2
+  exit 2
+  ;;
 esac

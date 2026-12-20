@@ -59,7 +59,16 @@ if [[ ${commits:-0} -eq 0 ]]; then
   exit 2
 fi
 config="$RUNNER_TEMP/gitleaks.toml"
-printf '[extend]\nuseDefault = true\n' >"$config"
+cat >"$config" <<'TOML'
+[extend]
+useDefault = true
+
+[[rules]]
+id = "permit-api-key"
+description = "Permit API key"
+regex = '''permit_key_[A-Za-z0-9]{20,}'''
+keywords = ["permit_key_"]
+TOML
 ignores="$RUNNER_TEMP/gitleaks-ignores"
 mkdir -p "$ignores"
 : >"$ignores/.gitleaksignore"
@@ -69,6 +78,16 @@ if [[ $EVENT == pull_request ]]; then
   if ! git rev-parse --verify --quiet 'HEAD^1^{commit}' >/dev/null; then
     echo "::error title=gitleaks::HEAD has no parent, so there is no base to read ${accept} from."
     exit 2
+  fi
+  # main already approved two exact historical fingerprints before the v1 migration.
+  # A fork cannot add a new fingerprint to this file on the base.
+  if [[ -n $(git ls-tree --name-only HEAD^1 -- .github/gitleaks-history.ignore) ]]; then
+    git show HEAD^1:.github/gitleaks-history.ignore >"$RUNNER_TEMP/historical"
+    while IFS= read -r entry || [[ -n $entry ]]; do
+      [[ $entry =~ ^# ]] && continue
+      [[ $entry =~ ^[0-9a-f]{40}:[^:]+:[a-z0-9-]+:[0-9]+$ ]] || exit 2
+      echo "$entry" >>"$ignores/.gitleaksignore"
+    done <"$RUNNER_TEMP/historical"
   fi
   if [[ -n $(git ls-tree --name-only HEAD^1 -- "$accept") ]]; then
     source=HEAD^1

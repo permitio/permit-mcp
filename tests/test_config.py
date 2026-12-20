@@ -116,6 +116,12 @@ def test_no_element_is_a_config_error() -> None:
         ("https://api.example.test/#hunter2-secret", "has a query or fragment"),
         ("https://api.example.test:hunter2-secret", "has an invalid port"),
         ("https://api.example.test:65536", "has an invalid port"),
+        ("https://[hunter2-secret", "is not an absolute http or https URL"),
+        ("https://[hunter2-secret]/", "is not an absolute http or https URL"),
+        ("https://api. example.test", "is not an absolute http or https URL"),
+        ("https://api.example.test\n/hidden", "is not an absolute http or https URL"),
+        ("https://api.example.test?", "has a query or fragment"),
+        ("https://api.example.test/#", "has a query or fragment"),
     ],
 )
 @pytest.mark.parametrize(
@@ -203,6 +209,13 @@ def test_config_errors_never_echo_the_api_key() -> None:
     with pytest.raises(ConfigError) as caught:
         Settings.from_env({**BASE_ENV, "PERMIT_API_URL": "nope"})
 
+    assert API_KEY not in str(caught.value)
+
+
+@pytest.mark.parametrize("extra", ["\r\nHeader: value", " extra", "\x00", "é"])
+def test_invalid_bearer_credentials_are_rejected_at_startup(extra: str) -> None:
+    with pytest.raises(ConfigError, match="PERMIT_API_KEY") as caught:
+        Settings.from_env({**BASE_ENV, "PERMIT_API_KEY": API_KEY + extra})
     assert API_KEY not in str(caught.value)
 
 

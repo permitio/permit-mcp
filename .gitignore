@@ -21,3 +21,23 @@ wheels/
 
 # mutmut's working copy (.github/scripts/mutation_gate.py)
 mutants/
+*.py[co]
+*.egg-info/
+.venv/
+.coverage*
+htmlcov/
+.pytest_cache/
+.ruff_cache/
+*.db
+*.db-journal
+.env*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.tfstate*
+credentials*.json
+.pypirc
+.npmrc
+node_modules/

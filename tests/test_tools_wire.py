@@ -134,6 +134,8 @@ async def test_elements_call_logs_in_as_the_bound_user_first(
             {**LOGIN_RESPONSE, "error": "tenant not found", "error_code": 404},
             id="error-with-token",
         ),
+        pytest.param({**LOGIN_RESPONSE, "element_bearer_token": "  "}, id="blank"),
+        pytest.param({**LOGIN_RESPONSE, "element_bearer_token": "a\rb"}, id="malformed"),
     ],
 )
 async def test_unusable_login_response_fails_before_the_elements_call(
@@ -146,6 +148,41 @@ async def test_unusable_login_response_fails_before_the_elements_call(
     result = await call_tool(settings, "list_operation_approvals", case.arguments)
 
     error_text(result)
+    assert recorded(api) == [login_call()]
+
+
+@pytest.mark.parametrize("status", [200, 401])
+async def test_failed_login_never_exposes_bearer_or_redirect_tokens(
+    api: HTTPServer, settings: Settings, status: int
+) -> None:
+    login = {
+        "element_bearer_token": "unused-session-token",
+        "token": "unused-redirect-token",
+        "redirect_url": "https://example.invalid/unused-private-url",
+        "error": "denied unused-session-token unused-redirect-token",
+    }
+    serve_json(api, login_call(), login, status=status)
+
+    result = await call_tool(settings, "list_operation_approvals", {})
+
+    text = error_text(result)
+    assert "unused-session-token" not in text
+    assert "unused-redirect-token" not in text
+    assert "unused-private-url" not in text
+    assert "denied" in text
+    assert recorded(api) == [login_call()]
+
+
+async def test_malformed_login_json_never_echoes_a_partial_token(
+    api: HTTPServer, settings: Settings
+) -> None:
+    serve_data(api, login_call(), '{"element_bearer_token":"private-session', status=200)
+
+    result = await call_tool(settings, "list_operation_approvals", {})
+
+    text = error_text(result)
+    assert "not JSON" in text
+    assert "private-session" not in text
     assert recorded(api) == [login_call()]
 
 
@@ -435,6 +472,27 @@ async def test_key_without_an_environment_is_rejected(
     assert f"{level}-level API key" in text
     assert "needs an environment-level API key" in text
     assert recorded(api) == []
+
+
+async def test_malformed_scope_does_not_poison_the_cache(
+    api: HTTPServer, settings: Settings
+) -> None:
+    api.clear()
+    api.expect_oneshot_request(SCOPE_PATH, method="GET").respond_with_json(
+        {"project_id": "project", "environment_id": ".."}
+    )
+    api.expect_request(SCOPE_PATH, method="GET").respond_with_json(
+        {"project_id": "proj-id", "environment_id": "env-id"}
+    )
+    case = CASES["list_resource_instances"]
+    serve_case(api, case)
+    async with connected(settings) as client:
+        refused = await client.call_tool("list_resource_instances", case.arguments)
+        accepted = await client.call_tool("list_resource_instances", case.arguments)
+
+    assert "request path" in error_text(refused)
+    assert payload(accepted) == case.expected
+    assert recorded(api) == list(case.calls)
 
 
 async def test_scope_response_that_is_not_an_object_is_an_error(

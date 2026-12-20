@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from typing import TYPE_CHECKING
 
@@ -9,15 +10,18 @@ import pytest
 from werkzeug import Response
 
 from permit_mcp import permit_api
+from permit_mcp.permit_api import PermitApi
 from tests.api_record import CONTROL_PLANE, note_origin
 from tests.support import (
     CASES,
     ELEMENT_AUTH,
     FACTS,
     OA_PATH,
+    PDP_PATH,
     SCOPE_PATH,
     base_url,
     call_tool,
+    connected,
     error_text,
     login_call,
     payload,
@@ -138,6 +142,31 @@ async def test_timeout_is_reported_without_a_status(
     assert "HTTP" not in text
 
 
+async def test_slow_scope_lookup_does_not_multiply_the_timeout_by_the_queue_length(
+    api: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(permit_api, "REQUEST_TIMEOUT_SECONDS", 0.25)
+    release = threading.Event()
+
+    def stall(_request: Request) -> Response:
+        release.wait(5)
+        return Response("{}", mimetype="application/json")
+
+    api.clear()
+    api.expect_request(SCOPE_PATH).respond_with_handler(stall)
+    try:
+        async with connected(settings) as client, asyncio.timeout(2):
+            results = await asyncio.gather(
+                *(client.call_tool("list_resource_instances", {}) for _ in range(12))
+            )
+    finally:
+        release.set()
+    for result in results:
+        message = error_text(result)
+        assert "resolve the API key's environment" in message
+        assert "0.25 seconds" in message
+
+
 async def test_cookies_from_one_call_are_not_sent_by_the_next(api: HTTPServer) -> None:
     # A host name, not an IP address: cookie jars refuse cookies from IP addresses.
     settings = settings_for(f"http://localhost:{api.port}")
@@ -162,3 +191,75 @@ async def test_cookies_from_one_call_are_not_sent_by_the_next(api: HTTPServer) -
     assert [request.path for request in requests][-1] == OA_PATH
     assert requests[-1].headers.get("Authorization") == ELEMENT_AUTH
     assert all("Cookie" not in request.headers for request in requests)
+
+
+@pytest.mark.parametrize("status", [200, 403])
+async def test_oversized_responses_fail_without_echoing_partial_data(
+    pdp: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    monkeypatch.setattr(permit_api, "MAX_RESPONSE_BYTES", 64)
+    pdp.expect_request(PDP_PATH).respond_with_json(
+        {"allow": True, "context": "private" * 32}, status=status
+    )
+
+    result = await call_tool(settings, "check_permission", {"action": "read"})
+
+    text = error_text(result)
+    assert f"HTTP {status}" in text
+    assert "64 bytes" in text
+    assert "private" not in text
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        b'{"allow":false,"allow":true}',
+        b'{"allow":true,"extra":"\xff"}',
+        b'{"allow":true,"extra":NaN}',
+    ],
+)
+async def test_invalid_or_ambiguous_pdp_json_never_grants_permission(
+    pdp: HTTPServer, settings: Settings, reply: bytes
+) -> None:
+    pdp.expect_request(PDP_PATH).respond_with_data(reply)
+
+    result = await call_tool(settings, "check_permission", {"action": "read"})
+
+    assert "not JSON" in error_text(result)
+
+
+async def test_concurrent_requests_are_bounded_and_cancellation_releases_capacity(
+    pdp: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(permit_api, "MAX_IN_FLIGHT", 1)
+    entered = threading.Event()
+    release = threading.Event()
+    second = threading.Event()
+
+    def stall(_request: Request) -> Response:
+        if entered.is_set():
+            second.set()
+        else:
+            entered.set()
+            release.wait(5)
+        return Response('{"allow":true}', mimetype="application/json")
+
+    pdp.expect_request(PDP_PATH).respond_with_handler(stall)
+    client = PermitApi(settings)
+    try:
+        first = asyncio.create_task(
+            client.check_permission("alice", action="read", resource_instance=None)
+        )
+        assert await asyncio.to_thread(entered.wait, 5)
+        another = asyncio.create_task(
+            client.check_permission("bob", action="read", resource_instance=None)
+        )
+        assert not await asyncio.to_thread(second.wait, 0.2)
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        assert await asyncio.wait_for(another, 3)
+        assert second.is_set()
+    finally:
+        release.set()
+        await client.aclose()

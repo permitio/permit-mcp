@@ -11,7 +11,7 @@ from food_ordering import app
 from food_ordering.config import DEFAULT_GEMINI_MODEL, Config, ConfigError
 
 COMPLETE = {
-    "PERMIT_API_KEY": "permit_key_EXAMPLETESTS",
+    "PERMIT_API_KEY": "offline-example-key",
     "PERMIT_RESOURCE": "restaurants",
     "PERMIT_ACCESS_REQUEST_ELEMENT": "restaurant-requests",
     "PERMIT_OPERATION_APPROVAL_ELEMENT": "dish-requests",
@@ -63,7 +63,15 @@ def test_the_server_refuses_a_short_jwt_secret(
     assert served == []
 
 
-@pytest.mark.parametrize("missing", ["PERMIT_API_KEY", "GEMINI_API_KEY"])
+@pytest.mark.parametrize(
+    "missing",
+    [
+        "PERMIT_API_KEY",
+        "GEMINI_API_KEY",
+        "PERMIT_ACCESS_REQUEST_ELEMENT",
+        "PERMIT_OPERATION_APPROVAL_ELEMENT",
+    ],
+)
 def test_the_server_refuses_to_start_without_the_other_keys(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],

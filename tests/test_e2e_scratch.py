@@ -37,7 +37,7 @@ from tests.e2e.scratch import (
 from tests.support import base_url
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
     from pytest_httpserver import HTTPServer
 
@@ -313,7 +313,7 @@ class FakeCapture:
         self.disabled = 0
 
     @contextmanager
-    def global_and_fixture_disabled(self) -> Iterator[None]:
+    def global_and_fixture_disabled(self) -> Generator[None, None, None]:
         self.disabled += 1
         yield
 

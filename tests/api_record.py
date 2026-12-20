@@ -30,7 +30,7 @@ import pytest
 from yarl import URL
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterator
+    from collections.abc import Generator
     from types import SimpleNamespace
 
 RECORD_ENV = "PERMIT_MCP_API_RECORD"
@@ -125,7 +125,7 @@ class RequestRecorder:
             self._origins_path.write_text(text, encoding="utf-8")
 
     @contextmanager
-    def paused(self) -> Iterator[None]:
+    def paused(self) -> Generator[None, None, None]:
         """Record nothing inside the block, for tests whose requests are not the server's."""
         self._paused = True
         try:

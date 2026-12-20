@@ -1,13 +1,13 @@
 """Passwords and the app's JWTs. The JWT subject is the user's Permit user key."""
 
 import dataclasses
-import datetime
+import datetime as dt
 
 import bcrypt
 import jwt
 
 ALGORITHM = "HS256"
-TOKEN_LIFETIME = datetime.timedelta(minutes=30)
+TOKEN_LIFETIME = dt.timedelta(minutes=30)
 # bcrypt reads at most 72 bytes of a password and refuses longer ones.
 _MAX_PASSWORD_BYTES = 72
 
@@ -25,9 +25,9 @@ def check_password(password: str, hashed: bytes) -> bool:
     return bcrypt.checkpw(encoded, hashed)
 
 
-def issue_token(username: str, secret: str, *, now: datetime.datetime | None = None) -> str:
+def issue_token(username: str, secret: str, *, now: dt.datetime | None = None) -> str:
     """Return a signed JWT whose subject is `username`, valid for 30 minutes from `now`."""
-    issued = now or datetime.datetime.now(datetime.UTC)
+    issued = now or dt.datetime.now(dt.UTC)
     claims = {"sub": username, "iat": issued, "exp": issued + TOKEN_LIFETIME}
     return jwt.encode(claims, secret, algorithm=ALGORITHM)
 
@@ -37,7 +37,7 @@ class Claims:
     """What a valid token says: who signed in, and until when the sign-in holds."""
 
     subject: str
-    expires: datetime.datetime
+    expires: dt.datetime
 
 
 def verify_token(token: str, secret: str) -> Claims | None:
@@ -55,4 +55,4 @@ def verify_token(token: str, secret: str) -> Claims | None:
     subject = claims.get("sub")
     if not isinstance(subject, str) or not subject:
         return None
-    return Claims(subject, datetime.datetime.fromtimestamp(claims["exp"], datetime.UTC))
+    return Claims(subject, dt.datetime.fromtimestamp(claims["exp"], dt.UTC))

@@ -9,7 +9,7 @@ import httpx
 import pytest
 from food_ordering import chat, session
 from food_ordering.chat import (
-    MAX_TOOL_ROUNDS,
+    MAX_TOOL_CALLS,
     Chat,
     GeminiChatModel,
     gemini_client,
@@ -17,14 +17,14 @@ from food_ordering.chat import (
 )
 from food_ordering.db import User
 from google.genai import types
-from pytest_httpserver import HTTPServer
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Iterator, Sequence
+    from collections.abc import AsyncIterator, Sequence
 
     from food_ordering.db import Database
     from google import genai
     from permit import Permit
+    from pytest_httpserver import HTTPServer
 
     from tests.conftest import FakePermit
 
@@ -33,18 +33,10 @@ ANSWER = {"candidates": [{"content": {"role": "model", "parts": [{"text": "Hello
 
 
 @pytest.fixture
-def gemini() -> Iterator[HTTPServer]:
-    server = HTTPServer(host="127.0.0.1", port=0)
-    server.start()
-    yield server
-    server.clear()
-    server.stop()
-
-
-@pytest.fixture
 async def client(gemini: HTTPServer) -> AsyncIterator[genai.Client]:
     async with httpx.AsyncClient() as http:
-        yield gemini_client("gemini-test-key", http, base_url=gemini.url_for("/"))
+        with gemini_client("gemini-test-key", http, base_url=gemini.url_for("/")) as provider:
+            yield provider
 
 
 async def test_gemini_gets_the_tools_schemas_and_no_user(
@@ -103,12 +95,12 @@ class LoopingModel:
         return types.Content(role="model", parts=[types.Part(function_call=call)])
 
 
-async def test_a_turn_stops_after_the_tool_round_limit(
+async def test_a_turn_stops_after_the_tool_call_limit(
     permit: FakePermit, db: Database, permit_client: Permit
 ) -> None:
     model = LoopingModel()
     async with session.connect(permit.settings, db, permit_client, User("joe", "parent")) as mcp:
         events = [event async for event in Chat(model, mcp, []).send("loop")]
-    assert model.turns == MAX_TOOL_ROUNDS
+    assert model.turns == MAX_TOOL_CALLS
     assert events[-1]["type"] == "error"
-    assert [event["type"] for event in events[:-1]] == ["tool"] * MAX_TOOL_ROUNDS
+    assert [event["type"] for event in events[:-1]] == ["tool"] * MAX_TOOL_CALLS

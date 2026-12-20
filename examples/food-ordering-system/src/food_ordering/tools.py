@@ -5,8 +5,7 @@ resolver who the caller is, so the model cannot order or read a menu as someone 
 ask Permit through the Permit SDK, with the settings the MCP tools use.
 """
 
-from collections.abc import Awaitable
-from typing import Annotated, Any, Literal, TypedDict, TypeVar
+from typing import Annotated, Any, Literal, TypedDict
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -15,13 +14,11 @@ from permit import Permit, PermitError
 from permit.exceptions import PermitNotFoundError
 from pydantic import Field
 
-from food_ordering.db import Database, User
+from food_ordering.db import Database, Role
 from permit_mcp import IdentityError, IdentityResolver, Settings
 
 LIST_DISHES = "list_dishes"
 ORDER_DISH = "order_dish"
-
-_T = TypeVar("_T")
 
 # A child orders a dish above this price only with a parent's one-time approval.
 CHILD_PRICE_LIMIT = 10.0
@@ -69,7 +66,13 @@ class FoodTools:
     """The ordering tools, acting as the user the identity resolver returns."""
 
     def __init__(
-        self, db: Database, permit: Permit, settings: Settings, identity: IdentityResolver
+        self,
+        db: Database,
+        permit: Permit,
+        settings: Settings,
+        identity: IdentityResolver,
+        *,
+        role: Role,
     ) -> None:
         """Prepare the tools.
 
@@ -78,12 +81,14 @@ class FoodTools:
             permit: The Permit SDK, for permission checks and the one-time approvals.
             settings: The Permit settings: the resource type and tenant of the restaurants.
             identity: Returns the Permit user key of a tool call's caller.
+            role: The family role verified by the session's resolver.
 
         """
         self._db = db
         self._permit = permit
         self._settings = settings
         self._identity = identity
+        self._role = role
 
     def register(self, server: MCPServer[Any]) -> None:
         """Add list_dishes and order_dish to `server`."""
@@ -135,7 +140,7 @@ class FoodTools:
         if found is None:
             msg = f"Restaurant {restaurant!r} has no dish named {dish!r}; see list_dishes."
             raise ToolError(msg)
-        needs_approval = user.role == "child" and found.price > CHILD_PRICE_LIMIT
+        needs_approval = self._role == "child" and found.price > CHILD_PRICE_LIMIT
         if needs_approval:
             await self._require(
                 user,
@@ -157,30 +162,28 @@ class FoodTools:
             "used_approval": needs_approval,
         }
 
-    async def _acting_user(self, ctx: Context[Any, Any]) -> User:
+    async def _acting_user(self, ctx: Context[Any, Any]) -> str:
         """Return the caller, from the identity resolver bound to this server."""
-        prefix = "The caller could not be identified"
         try:
-            username = await self._identity(ctx)
+            return await self._identity(ctx)
         except IdentityError as exc:
-            msg = f"{prefix}: {exc}"
-            raise ToolError(msg) from exc
-        user = await self._db.user(username)
-        if user is None:
-            msg = f"{prefix}: {username!r} is not a family member."
-            raise ToolError(msg)
-        return user
+            raise ToolError(str(exc)) from exc
 
-    async def _require(self, user: User, action: str, restaurant: str, refusal: str) -> None:
+    async def _require(self, user: str, action: str, restaurant: str, refusal: str) -> None:
         resource = {
             "type": self._settings.resource,
             "key": restaurant,
             "tenant": self._settings.tenant,
         }
-        if not await self._call(self._permit.check(user.username, action, resource)):
+        try:
+            allowed = await self._permit.check(user, action, resource)
+        except (PermitError, TimeoutError, ValueError) as exc:
+            msg = "Could not verify the restaurant permission. Try again later."
+            raise ToolError(msg) from exc
+        if not allowed:
             raise ToolError(refusal)
 
-    async def _use_approval(self, user: User, restaurant: str) -> None:
+    async def _use_approval(self, user: str, restaurant: str) -> None:
         """Remove the user's one-time approval, so that it allows this one order only.
 
         The PDP can still allow `operate` for a moment after an approval was used, so the
@@ -188,7 +191,7 @@ class FoodTools:
         order is refused.
         """
         unassignment = {
-            "user": user.username,
+            "user": user,
             "role": APPROVED_ROLE,
             "tenant": self._settings.tenant,
             "resource_instance": f"{self._settings.resource}:{restaurant}",
@@ -201,8 +204,9 @@ class FoodTools:
                 "Request a new one with create_operation_approval."
             )
             raise ToolError(msg) from exc
-        except PermitError as exc:
-            raise ToolError(str(exc)) from exc
+        except (PermitError, TimeoutError, ValueError) as exc:
+            msg = "Could not confirm use of the approval. Check its status before ordering again."
+            raise ToolError(msg) from exc
 
     @staticmethod
     def _no_menu(restaurant: str) -> str:
@@ -210,10 +214,3 @@ class FoodTools:
             f"The signed-in user may not see restaurant {restaurant!r}. Request the "
             f"{CHILD_ROLE!r} role on it with create_access_request, with the user's reason."
         )
-
-    @staticmethod
-    async def _call(call: Awaitable[_T]) -> _T:
-        try:
-            return await call
-        except PermitError as exc:
-            raise ToolError(str(exc)) from exc

@@ -82,6 +82,8 @@ def public_signatures() -> dict[str, dict[str, Any]]:
     """Return the signature of each public function and class, and of the classes' methods."""
     signatures: dict[str, dict[str, Any]] = {}
     for obj in SIGNED:
+        assert hasattr(obj, "__name__")
+        assert isinstance(obj.__name__, str)
         signatures[obj.__name__] = signature_of(obj)
         if not inspect.isclass(obj):
             continue

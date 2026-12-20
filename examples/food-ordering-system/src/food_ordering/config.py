@@ -53,8 +53,8 @@ class Config:
         The JWT secret has no default: a known key would let anyone sign in as anyone.
 
         Raises:
-            ConfigError: The JWT secret or the Gemini API key is missing, or the secret is
-                shorter than 32 bytes.
+            ConfigError: An element, the JWT secret or the Gemini API key is missing, or
+                the secret is shorter than 32 bytes.
             permit_mcp.ConfigError: A `PERMIT_*` variable is missing or invalid.
 
         """
@@ -65,8 +65,15 @@ class Config:
                 f"Set it to {_RANDOM_KEY}."
             )
             raise ConfigError(msg)
+        settings = Settings.from_env()
+        if settings.access_request_element is None:
+            msg = "PERMIT_ACCESS_REQUEST_ELEMENT is not set. Set the User Management element key."
+            raise ConfigError(msg)
+        if settings.operation_approval_element is None:
+            msg = "PERMIT_OPERATION_APPROVAL_ELEMENT is not set. Set the Approval Management key."
+            raise ConfigError(msg)
         return cls(
-            permit=Settings.from_env(),
+            permit=settings,
             jwt_secret=jwt_secret,
             db_path=db_path_from_env(),
             gemini_api_key=_required(GEMINI_KEY_VAR, "the API key of your Gemini project"),
@@ -81,7 +88,13 @@ def db_path_from_env() -> Path:
 
 def permit_sdk(settings: Settings) -> Permit:
     """Return the Permit SDK, configured with the settings the MCP tools use."""
-    return Permit(token=settings.api_key, pdp=settings.pdp_url, api_url=settings.api_url)
+    return Permit(
+        token=settings.api_key,
+        pdp=settings.pdp_url,
+        api_url=settings.api_url,
+        api_timeout=15,
+        pdp_timeout=10,
+    )
 
 
 def _required(variable: str, what: str) -> str:

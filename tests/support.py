@@ -19,7 +19,7 @@ from mcp.types import CallToolResult, TextContent
 from permit_mcp import Settings, bound_user, create_server
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Mapping
+    from collections.abc import AsyncGenerator, Mapping
 
     from pytest_httpserver import HTTPServer
     from werkzeug import Request
@@ -191,7 +191,7 @@ def error_text(result: CallToolResult) -> str:
 @asynccontextmanager
 async def connected(
     settings: Settings, identity: IdentityResolver | None = None
-) -> AsyncIterator[Client]:
+) -> AsyncGenerator[Client, None]:
     """Build the server with a bound identity (alice by default) and open an MCP client."""
     server = create_server(settings, identity=identity or bound_user(USER))
     async with Client(server) as client:

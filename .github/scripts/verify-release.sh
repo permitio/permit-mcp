@@ -140,16 +140,16 @@ for name in "$wheel" "$sdist"; do
   status=$(fetch "https://pypi.org/integrity/$PROJECT/$version/$name/provenance" \
     "$provenance") || status="no response"
   case $status in
-    200) ;;
-    404)
-      echo "::error title=Verify::PyPI holds no attestations for ${name}."
-      result=1
-      continue
-      ;;
-    *)
-      echo "::error title=Verify::Could not download the provenance of ${name} (${status})."
-      exit 2
-      ;;
+  200) ;;
+  404)
+    echo "::error title=Verify::PyPI holds no attestations for ${name}."
+    result=1
+    continue
+    ;;
+  *)
+    echo "::error title=Verify::Could not download the provenance of ${name} (${status})."
+    exit 2
+    ;;
   esac
   if ! jq -e --arg repo "$REPOSITORY" --arg workflow "$WORKFLOW" \
     --arg environment "$ENVIRONMENT" "$from_this_workflow" "$provenance" >/dev/null; then

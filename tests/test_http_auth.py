@@ -27,7 +27,7 @@ from tests.support import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Mapping
+    from collections.abc import AsyncGenerator, Mapping
 
     from mcp.server.mcpserver import MCPServer
     from pytest_httpserver import HTTPServer
@@ -83,7 +83,7 @@ class StubVerifier:
 @asynccontextmanager
 async def http_to(
     server: MCPServer[Any], headers: Mapping[str, str], *, stateless: bool = True
-) -> AsyncIterator[httpx2.AsyncClient]:
+) -> AsyncGenerator[httpx2.AsyncClient, None]:
     """Serve the server's streamable HTTP app in-process, and yield an HTTP client for it."""
     app = server.streamable_http_app(stateless_http=stateless, json_response=True)
     async with (

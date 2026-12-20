@@ -1,7 +1,7 @@
 # permit-mcp
 
 An MCP server (mcp 2, `MCPServer`) for Permit.io access requests, operation approvals and
-permission checks. Python 3.11 to 3.14, built with uv_build. Source in `src/permit_mcp/`, tests in
+permission checks. Python 3.11 to 3.15, built with uv_build. Source in `src/permit_mcp/`, tests in
 `tests/`.
 
 ## Commands

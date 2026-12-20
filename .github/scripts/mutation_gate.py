@@ -445,14 +445,15 @@ def run_mutmut_command(lines_file: str, mutmut_args: list[str]) -> NoReturn:
                 str((MUTANTS / path).absolute()): set(numbers) for path, numbers in lines.items()
             }
 
-        mutmut_cli.store_lines_covered_by_tests = store_changed_lines
+        # Patch the pinned mutmut hook for this child process only.
+        mutmut_cli.store_lines_covered_by_tests = store_changed_lines  # ty: ignore[invalid-assignment]
     if sys.platform == "darwin":
         # mutmut forks a worker for each mutant from a process that has run the tests. On
         # macOS, urllib's system proxy lookup (SystemConfiguration) crashes a forked process
         # with SIGSEGV; aiohttp calls it. The tests clear the proxy variables, so proxies
         # come from the environment only.
-        urllib.request.getproxies_macosx_sysconf = dict  # type: ignore[attr-defined]
-        urllib.request.proxy_bypass_macosx_sysconf = lambda _host: False  # type: ignore[attr-defined]
+        vars(urllib.request)["getproxies_macosx_sysconf"] = dict
+        vars(urllib.request)["proxy_bypass_macosx_sysconf"] = lambda _host: False
     mutmut_cli.cli.main(["run", *mutmut_args], prog_name="mutmut", standalone_mode=True)
 
 

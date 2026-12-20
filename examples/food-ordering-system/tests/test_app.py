@@ -5,7 +5,7 @@ The language model is a scripted stand-in; the Permit API and PDP are the local 
 
 from __future__ import annotations
 
-import datetime
+import datetime as dt
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 from food_ordering.app import create_app
 from food_ordering.auth import ALGORITHM, TOKEN_LIFETIME, issue_token
+from food_ordering.chat import MAX_TOOL_CALLS
 from food_ordering.config import Config
 from food_ordering.session import CHILD_TOOLS
 from food_ordering.tools import APPROVED_ROLE
@@ -123,18 +124,24 @@ def test_sign_in_needs_a_username_and_password(client: TestClient) -> None:
     assert client.post("/token", json={"username": "henry"}).status_code == 422
 
 
+def test_invalid_sign_in_never_echoes_a_password(client: TestClient) -> None:
+    response = client.post("/token", json={"password": "private-password"})
+    assert response.status_code == 422
+    assert "private-password" not in response.text
+
+
 # --- the chat websocket's authentication ------------------------------------------
 
 
 def token_with(algorithm: str, key: str) -> str:
     """A token with valid claims for henry, signed with another algorithm, or none."""
-    now = datetime.datetime.now(datetime.UTC)
+    now = dt.datetime.now(dt.UTC)
     claims = {"sub": "henry", "iat": now, "exp": now + TOKEN_LIFETIME}
     return jwt.encode(claims, key, algorithm=algorithm)
 
 
 def expired_token() -> str:
-    long_ago = datetime.datetime.now(datetime.UTC) - TOKEN_LIFETIME - datetime.timedelta(minutes=1)
+    long_ago = dt.datetime.now(dt.UTC) - TOKEN_LIFETIME - dt.timedelta(minutes=1)
     return issue_token("henry", SECRET, now=long_ago)
 
 
@@ -180,13 +187,29 @@ def converse(client: TestClient, token: str, message: object) -> list[dict[str, 
     return events
 
 
-def test_a_chat_turn_orders_as_the_signed_in_user_whatever_the_model_says(
+def test_a_chat_turn_rejects_a_model_supplied_user(
+    client: TestClient, permit: FakePermit, model: ScriptedModel
+) -> None:
+    arguments = {"restaurant": "pizza-palace", "dish": "Pepperoni Pizza", "user_id": "joe"}
+    model.replies = [function_call("order_dish", arguments), text("The order was refused.")]
+    token = sign_in(client, "henry", "henry_password")
+
+    converse(client, token, {"message": "Order for joe"})
+
+    assert permit.requests() == []
+    answered = model.sent[1][-1].parts or []
+    response = answered[0].function_response
+    assert response is not None
+    assert response.response == {"error": "Use only documented food arguments."}
+
+
+def test_a_chat_turn_orders_as_the_signed_in_user_whatever_the_prompt_says(
     client: TestClient, permit: FakePermit, model: ScriptedModel
 ) -> None:
     permit.grant("henry", "read", "pizza-palace")
     permit.grant("henry", "operate", "pizza-palace")
     permit.assign("henry", APPROVED_ROLE, "pizza-palace")
-    arguments = {"restaurant": "pizza-palace", "dish": "Pepperoni Pizza", "user_id": "joe"}
+    arguments = {"restaurant": "pizza-palace", "dish": "Pepperoni Pizza"}
     model.replies = [function_call("order_dish", arguments), text("Your pizza is on its way.")]
     token = sign_in(client, "henry", "henry_password")
 
@@ -239,23 +262,64 @@ def test_a_tool_error_goes_back_to_the_model(
     assert permit.requests() == []
 
 
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("create_access_request", {"resource_instance": "pizza-palace", "role": "parent"}),
+        ("create_access_request", {"role": "child-can-view"}),
+        ("create_operation_approval", {}),
+    ],
+)
+def test_requests_are_limited_to_a_restaurant_and_the_menu_role(
+    client: TestClient,
+    model: ScriptedModel,
+    permit: FakePermit,
+    tool: str,
+    arguments: dict[str, str],
+) -> None:
+    model.replies = [
+        function_call(tool, {**arguments, "reason": "I am hungry"}),
+        text("Choose a restaurant."),
+    ]
+    converse(client, issue_token("henry", SECRET), {"message": "Request access"})
+    result = (model.sent[1][-1].parts or [])[0].function_response
+    assert result is not None
+    assert result.response is not None
+    assert "error" in result.response
+    assert permit.requests() == []
+
+
 def test_a_malformed_message_gets_an_error_and_the_chat_goes_on(
     client: TestClient, model: ScriptedModel
 ) -> None:
     token = sign_in(client, "joe", "joe_password")
-    assert converse(client, token, {"text": "hi"}) == [
-        {"type": "error", "content": 'Send {"message": "<text>"}.'},
-        {"type": "done", "content": ""},
-    ]
-    assert model.sent == []
+    model.replies = [text("Hello")]
+    with client.websocket_connect("/ws/chat", headers=bearer(token)) as websocket:
+        websocket.send_bytes(b"binary")
+        websocket.send_json({"text": "hi"})
+        websocket.send_json({"message": "x" * 4097})
+        for _ in range(3):
+            assert websocket.receive_json()["type"] == "error"
+            assert websocket.receive_json()["type"] == "done"
+        websocket.send_json({"message": "hi"})
+        assert websocket.receive_json() == {"type": "text", "content": "Hello"}
+    assert len(model.sent) == 1
+
+
+def test_too_many_calls_in_one_reply_run_none_of_them(
+    client: TestClient, model: ScriptedModel, permit: FakePermit
+) -> None:
+    part = types.Part(function_call=types.FunctionCall(name="list_resource_instances"))
+    model.replies = [types.Content(role="model", parts=[part] * (MAX_TOOL_CALLS + 1))]
+    events = converse(client, issue_token("joe", SECRET), {"message": "Find restaurants"})
+    assert [event["type"] for event in events] == ["error", "done"]
+    assert permit.requests() == []
 
 
 def test_the_chat_closes_when_the_sign_in_expires(client: TestClient, model: ScriptedModel) -> None:
     # A chat still open after the expiry would answer this message instead of closing.
     model.replies = [text("Still here")]
-    almost_expired = (
-        datetime.datetime.now(datetime.UTC) - TOKEN_LIFETIME + datetime.timedelta(seconds=1)
-    )
+    almost_expired = dt.datetime.now(dt.UTC) - TOKEN_LIFETIME + dt.timedelta(seconds=1)
     token = issue_token("henry", SECRET, now=almost_expired)
     with client.websocket_connect("/ws/chat", headers=bearer(token)) as websocket:
         time.sleep(2)

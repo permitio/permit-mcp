@@ -6,14 +6,17 @@ follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Set up
 
-You need [uv](https://docs.astral.sh/uv/) 0.12.19 or newer on `PATH`. `pyproject.toml` requires
+You need [uv](https://docs.astral.sh/uv/) 0.13.4 or newer on `PATH`. `pyproject.toml` requires
 it, and the hooks run `uv run --locked` and `uv lock --check` with the `uv` they find on `PATH`.
-uv installs the Python the project needs (3.11 to 3.14).
+uv installs the Python the project needs (3.11 to 3.15). Install Node from `.nvmrc`,
+Corepack, ShellCheck and shfmt for the repository checks. Run
+`pnpm audit --audit-level=moderate` and `pnpm install --frozen-lockfile --ignore-scripts`
+in `.github/scripts` to install the notification tools.
 
 ```shell
-uv sync --locked                 # the project and the dev tools, as uv.lock pins them
-uv run prek install              # run the hooks on every commit
-uv run prek run --all-files      # every hook on every file
+uv sync --locked --all-packages  # the project and the dev tools, as uv.lock pins them
+uv run --no-sync prek install              # run the hooks on every commit
+uv run --no-sync prek run --all-files      # every hook on every file
 uv run pytest                    # the offline tests
 ```
 
@@ -165,10 +168,10 @@ job apart.
 | Job | What it runs |
 | --- | --- |
 | `prek` | `uv run --locked --only-dev prek run --all-files`, with a count of the hooks that passed, and a check that `CI` needs every job |
-| `tests` | `python -m pytest -q -W error` on Python 3.11 to 3.14, installed from the ranges in `pyproject.toml` at their newest (`highest`) and lowest (`lowest-direct`) versions, and on 3.13 from `uv.lock` (`uv sync --locked`); then a check that no test skipped. The `uv.lock` leg also runs the API coverage report (below), and on a pull request lists the surface snapshot's changes against the base branch |
+| `tests` | `python -m pytest -q -W error` on Python 3.11 to 3.15, installed from the ranges in `pyproject.toml` at their newest (`highest`) and lowest (`lowest-direct`) versions, and on 3.13 from `uv.lock` (`uv sync --locked`); then a check that no test skipped. The `uv.lock` leg also runs the API coverage report (below), and on a pull request lists the surface snapshot's changes against the base branch |
 | `package` | `uv build --no-sources`, a check of the wheel and sdist contents and of the wheel's metadata against `pyproject.toml` (`check_dist.py`, as the release runs it), the `permit-mcp` command from the installed wheel, which must exit 2 without configuration, and `check-consumer-types.sh`: mypy on `tests/consumer/consumer.py` against the installed wheel (see [the consumer fixture](#the-consumer-fixture)) |
 | `docs` | `.github/scripts/build-docs.sh`: builds the API reference site, fails on any warning, and checks what was built with `check_site.py` (see [the API reference site](#the-api-reference-site)) |
-| `example` | The food-ordering example (`examples/food-ordering-system`), a uv project with its own `uv.lock`: `uv sync --locked`, ruff (the root's configuration), mypy (the example's strict configuration) and its offline tests, then a check that no test skipped |
+| `example` | The food-ordering example (`examples/food-ordering-system`), a workspace member sharing the root `uv.lock`: `uv sync --locked`, ruff (the root's configuration), mypy (the example's strict configuration) and its offline tests, then a check that no test skipped |
 | `audit` | Trivy on the runtime dependency trees (newest and lowest), the dev tree, the docs tree (the `docs` group), the release tree (the `release` group, which `verify` runs) and the example's tree; fails on a fixable HIGH or CRITICAL advisory. In the run `release.yml` calls, the dev, docs, release and example trees are reported but do not fail it (the `gate-dev-tree` input) |
 | `audit-scripts` | `uv run --locked --only-dev pytest -c .github/scripts/pytest.ini -q .github/scripts` |
 | `dependency-review` | GitHub's dependency review; fails a pull request that adds a dependency or action with a HIGH or CRITICAL advisory |
@@ -402,16 +405,13 @@ exclude-newer-package = { <package> = false }
 Then run `uv lock --upgrade-package <package>` and commit both `pyproject.toml` and `uv.lock`.
 Remove the entry once the release is older than 7 days.
 
-The food-ordering example (`examples/food-ordering-system`) has its own `pyproject.toml` and
-`uv.lock`, and installs this package from the checkout. Its lock records this package's
-metadata, dependency groups included, so a change to the root `pyproject.toml`, such as a
-Dependabot update of the dev group, can make it stale; the `uv-lock-example` hook then fails.
-Run `uv lock --directory examples/food-ordering-system` and commit the result.
+The example is a workspace member. Run `uv lock` from the root after changing either
+manifest and commit the shared `uv.lock`. Run the example tests from its directory.
 
 ## Pull requests
 
 - Keep one logical change per commit, with an imperative subject of at most 72 characters.
-- Run `uv run prek run --all-files` and `uv run pytest` before you push.
+- Run `uv run --no-sync prek run --all-files` and `uv run pytest` before you push.
 - Describe what the change does. Add a line to `CHANGELOG.md` for a change users see.
 - This repository is public: no internal links, hostnames or customer names in code, commits or
   pull requests.

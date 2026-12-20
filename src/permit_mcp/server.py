@@ -2,7 +2,7 @@
 
 import contextlib
 import sys
-from collections.abc import AsyncIterator, Collection
+from collections.abc import AsyncGenerator, Collection
 from importlib.metadata import version
 from typing import Any
 
@@ -79,7 +79,7 @@ def create_server(
     open_lifespans = 0
 
     @contextlib.asynccontextmanager
-    async def lifespan(_server: MCPServer[None]) -> AsyncIterator[None]:
+    async def lifespan(_server: MCPServer[None]) -> AsyncGenerator[None, None]:
         nonlocal open_lifespans
         open_lifespans += 1
         try:

@@ -38,7 +38,7 @@ under [Changes](#3-changes) below.
 
 ## 1. Scan
 
-Check the Python first: 1.0 runs on Python 3.11 to 3.14, and 0.1 allowed 3.10. If the project
+Check the Python first: 1.0 runs on Python 3.11 to 3.15, and 0.1 allowed 3.10. If the project
 or its host runs on 3.10, stop and tell the user that moving to 3.11 comes first.
 
 ```bash

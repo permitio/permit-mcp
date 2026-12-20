@@ -107,16 +107,16 @@ async def test_each_tool_acts_as_the_session_user(
 
 
 @pytest.mark.parametrize(("user", "tool"), SESSION_TOOLS)
-async def test_a_model_supplied_user_does_not_change_the_acting_user(
+async def test_a_model_supplied_user_is_rejected_before_any_call(
     permit: FakePermit, open_session: OpenSession, user: User, tool: str
 ) -> None:
     other = OTHERS[user.username]
-    arguments, names_user = CASES[tool]
+    arguments, _ = CASES[tool]
     with_user_arguments = {**arguments, **dict.fromkeys(USER_ARGUMENT_KEYS, other)}
     result = await call_granted(permit, open_session, user, tool, with_user_arguments)
-    assert not result.is_error, result.content
-    assert permit.acting_users() == ({user.username} if names_user else set())
-    assert other not in permit.wire_text()
+    assert "documented" in error_text(result)
+    assert result.structured_content is None
+    assert permit.requests() == []
 
 
 @pytest.mark.parametrize("user", [PARENT, CHILD], ids=["parent", "child"])
@@ -267,6 +267,9 @@ async def test_an_order_after_the_approval_was_used_is_refused(
     [
         (LIST_DISHES, {"restaurant": RESTAURANT}),
         (ORDER_DISH, {"restaurant": RESTAURANT, "dish": CHEAP_DISH}),
+        ("list_resource_instances", {}),
+        ("create_access_request", CASES["create_access_request"][0]),
+        ("create_operation_approval", CASES["create_operation_approval"][0]),
     ],
 )
 async def test_a_user_removed_mid_session_can_no_longer_use_the_tools(
@@ -279,10 +282,39 @@ async def test_a_user_removed_mid_session_can_no_longer_use_the_tools(
     permit.grant(CHILD.username, "read", RESTAURANT)
     async with open_session(CHILD) as client:
         before = await client.call_tool(tool, arguments)
+        sent = len(permit.requests())
         async with aiosqlite.connect(db_path) as connection:
             await connection.execute("DELETE FROM users WHERE username = ?", (CHILD.username,))
             await connection.commit()
         after = await client.call_tool(tool, arguments)
     assert not before.is_error
-    assert "'henry' is not a family member" in error_text(after)
+    # The generic Permit tools hide identity resolver details from the caller.
+    message = "sign in again" if tool in (LIST_DISHES, ORDER_DISH) else "could not be identified"
+    assert message in error_text(after)
     assert after.structured_content is None
+    assert len(permit.requests()) == sent
+
+
+async def test_a_demoted_parent_cannot_keep_reviewing(
+    permit: FakePermit, open_session: OpenSession, db_path: Path
+) -> None:
+    async with open_session(PARENT) as client:
+        async with aiosqlite.connect(db_path) as connection:
+            await connection.execute("UPDATE users SET role = 'child' WHERE username = 'joe'")
+            await connection.commit()
+        result = await client.call_tool("approve_access_request", {"access_request_id": REQUEST_ID})
+    assert "could not be identified" in error_text(result)
+    assert permit.requests() == []
+
+
+async def test_a_pdp_error_does_not_leak_the_service_response(
+    permit: FakePermit, open_session: OpenSession
+) -> None:
+    permit.pdp.clear()
+    permit.pdp.expect_request("/allowed").respond_with_json(
+        {"detail": "private provider details"}, status=500
+    )
+    async with open_session(CHILD) as client:
+        result = await client.call_tool(LIST_DISHES, {"restaurant": RESTAURANT})
+    assert "private provider details" not in error_text(result)
+    assert result.structured_content is None

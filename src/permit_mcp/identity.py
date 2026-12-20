@@ -71,7 +71,7 @@ def access_token_subject() -> IdentityResolver:
         if token is None:
             msg = "the request carries no verified access token"
             raise IdentityError(msg)
-        if not token.subject:
+        if not token.subject or not token.subject.strip():
             msg = "the access token has no subject to use as the Permit user key"
             raise IdentityError(msg)
         return token.subject

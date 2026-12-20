@@ -7,10 +7,10 @@ The first release on PyPI. To upgrade from the 0.1 server, follow the
 
 ### Compatibility
 
-- Python 3.11 to 3.14. Python 3.10 is no longer supported.
-- Runs on mcp 2 (`MCPServer`); bug fix, could never work before.
+- Python 3.11 to 3.15. Python 3.10 is no longer supported.
+- Runs on mcp 2 (`MCPServer`).
   With mcp 2 installed, the 0.1 server did not import, because it used `mcp.server.fastmcp`.
-- Runtime dependencies are aiohttp, mcp and pydantic. The Permit SDK, httpx, python-dotenv and
+- Runtime dependencies are aiohttp, certifi, mcp and pydantic. The Permit SDK, httpx, python-dotenv and
   aiosqlite are no longer dependencies.
 - Installs a `permit-mcp` command: `uvx permit-mcp`.
 - Published to PyPI by the release workflow with trusted publishing. Each file on PyPI carries
@@ -21,6 +21,10 @@ The first release on PyPI. To upgrade from the 0.1 server, follow the
   the user in, and every tool, its own included, acts as that user through `bound_user`.
 
 ### API
+
+- Tool calls reject undeclared arguments before executing. The host resolves the acting user.
+- Outbound requests use a per-session TLS context and a 30-second deadline including queueing.
+  Each session allows 16 simultaneous requests and limits decoded responses to 4 MiB.
 
 - The acting user is now bound in code; tools no longer take a user argument. The `permit-mcp`
   command acts as `PERMIT_MCP_USER`, a new setting it requires. A host passes an identity

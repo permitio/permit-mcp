@@ -1,64 +1,105 @@
 # Family food ordering
 
-A chat in the terminal where family members order food from restaurants through an LLM
-(Gemini). Parents and children sign in; the model works with the Permit MCP tools and two
-tools of the app's own, and every one of those tools acts as the signed-in user. The app's
-own tools and its seed command use the [Permit SDK](https://pypi.org/project/permit/) (`permit`)
-with the same `PERMIT_*` settings as the MCP tools.
+A parent and a child can use the same chat app with different permissions. Each signs in
+from a terminal. Gemini proposes tool calls, and the backend runs them through an in-process
+Permit MCP server. Orders are simulated. No money or food changes hands.
 
-- Restaurants are instances of a `restaurants` resource type in Permit, with ReBAC roles. A
-  child sees the menu of a restaurant only with the `child-can-view` role on it. For another
-  restaurant, the child files an access request, and a parent approves or denies it.
-- A child orders a dish above $10.00 only with a parent's one-time approval: an operation
-  approval request on the restaurant. The order uses the approval up.
-- Parents list, approve and deny the requests through the same chat.
+- A child can read menus at restaurants where they have the `child-can-view` role. A parent
+  can approve or deny a request to see another menu.
+- A child needs a separate, one-time approval for a dish over $10. The approval applies to
+  the **restaurant**, so it can cover any one qualifying dish there.
+- A parent can review requests from a second chat while the child's chat stays open.
+
+> [!IMPORTANT]
+> Use localhost and a disposable Permit environment. The passwords below are public. The
+> seed command writes users, roles and restaurants to that environment. Interactive chat
+> sends messages and tool results to Gemini. Use synthetic data.
+
+## Try the complete flow offline
+
+From this directory, use Python 3.11 or later and [uv](https://docs.astral.sh/uv/) 0.13.4
+or later. The example uses this checkout of `permit-mcp` and the repository's lockfile.
+
+```shell
+uv sync --locked
+uv run --locked --offline pytest -q tests/test_cli.py
+```
+
+After dependency installation, this test needs no keys, dashboard setup or external
+services. It signs in through the terminal client, opens a real WebSocket to Uvicorn on
+loopback, recovers from a simulated model error and orders a cheese pizza. It checks the
+user on the permission request and the order sent back to the model.
 
 ## How the signed-in user reaches the tools
 
-The backend authenticates the user, and the MCP tools act as that user through an identity
-resolver bound in code. The model never names the user: no tool takes a user argument, and
-the system instruction does not say who the user is.
+```mermaid
+flowchart TD
+    accTitle: Family food ordering
+    accDescr: The backend verifies the family member. Both sets of MCP tools recheck the session.
+    CLI["Terminal chat"] -->|"Sign in and open WebSocket"| App["FastAPI backend"]
+    App <-->|"Messages and tool calls"| Gemini["Gemini"]
+    subgraph session["One in-process MCP server per chat"]
+        Who["Identity resolver"] --> Permit["PermitTools"]
+        Who --> Food["Menu and order tools"]
+    end
+    App -->|"Verified JWT subject"| session
+    Who -->|"Check account and role"| DB[("SQLite")]
+    Food -->|"Read prices"| DB
+    Food --> SDK["Permit Python SDK"]
+    Permit -->|"Requests and reviews"| API["Permit API"]
+    Permit -->|"Check permission"| PDP["Policy decision point"]
+    SDK -->|"Consume an approval"| API
+    SDK -->|"Check read and operate"| PDP
+    classDef local fill:#e3edff,stroke:#3462a3,color:#132c4e
+    classDef service fill:#e0f7ec,stroke:#237552,color:#0d402b
+    classDef identity fill:#fff0d5,stroke:#9a5b09,color:#573507
+    class CLI,App,DB,Permit,Food,SDK local
+    class API,PDP,Gemini service
+    class Who identity
+```
 
-1. `food-ordering-chat` posts the username and password to `POST /token`. The backend checks
-   them against the database and returns a JWT, signed with `FOOD_ORDERING_JWT_SECRET`,
-   whose subject is the username. The username is the user's Permit user key.
-2. The chat opens the websocket `/ws/chat` with that token in the `Authorization` header. The
-   backend verifies the token (an HS256 signature with its key, expiry, a known user) before
-   it accepts the connection, and closes it with code 1008 otherwise. It also closes the
-   connection with code 1008 when the token expires, 30 minutes after sign-in; sign in again
-   to go on.
-3. For the accepted connection, the backend builds an MCP server of its own
-   (`food_ordering/session.py`), bound to that user:
+1. `food-ordering-chat` posts the username and password to `/token`. FastAPI checks the bcrypt
+   hash in SQLite and issues a 30-minute JWT. Its subject is the username, which doubles as
+   the Permit user key. The server signs tokens with `FOOD_ORDERING_JWT_SECRET`.
+2. The client sends the bearer token in the `Authorization` header when it opens `/ws/chat`.
+   FastAPI verifies the signature, expiry and account before accepting the connection.
+   An expired session closes with code 1008. Sign in again to continue.
+3. [The session](./src/food_ordering/session.py) gives both sets of tools the same identity
+   resolver. On every call it confirms the account and role still match the session. A
+   removed account or a changed role prevents further calls, including reviews.
+4. [The chat](./src/food_ordering/chat.py) gives Gemini the session's tool schemas. Neither the
+   system prompt nor a tool argument sets the caller. The chat requires a restaurant on
+   every new request and only allows access requests for the `child-can-view` role.
 
-   ```python
-   identity = bound_user(user.username)
-   PermitTools(settings, identity).register(server, exclude=...)
-   FoodTools(db, permit, identity).register(server)
-   ```
+`list_resource_instances` uses the environment key to list restaurants in the configured
+tenant, including restaurants whose menus the user cannot read. Both `list_dishes` and
+`order_dish` check `read` as the signed-in user before looking up a dish.
 
-   It talks to that server through an in-process MCP client (`mcp.client.Client`). A
-   child's server leaves out the reviewer tools.
-4. Gemini sees the server's tools and asks for tool calls; the backend makes them through the
-   session's client. Whatever arguments the model sends, a `user_id` included, every request
-   to Permit is made as the session's user.
+### How an order uses an approval
 
-The app's own tools, `list_dishes` and `order_dish`, follow the same rule as the Permit tools:
-they take the session's resolver, ask it for the caller on every call, and check permissions
-with `permit.check` as that user. A caller who is no longer in the database is refused, even
-in a session that is already open.
+```mermaid
+sequenceDiagram
+    participant Child as Child's chat
+    participant Tool as order_dish
+    participant PDP as Permit PDP
+    participant API as Permit API
+    Child->>Tool: Order a dish over $10
+    Tool->>PDP: Check read, then operate
+    alt Permission denied
+        Tool-->>Child: Request menu access or approval
+    else Both allowed
+        Tool->>API: Remove the child's _Approved_ role here
+        alt Removed
+            Tool-->>Child: Order confirmed
+        else Missing role or API error
+            Tool-->>Child: Order refused
+        end
+    end
+```
 
-`order_dish` uses up a child's one-time approval: after the PDP allows `operate`, it removes
-the `_Approved_` role with `permit.api.users.unassign_role`. The PDP can still allow `operate`
-for a moment after that, so the removal decides: when Permit answers that there is no
-approval to remove, the order is refused. One approval allows one order.
-
-Why a server per session and `bound_user`: the backend and the MCP server run in one process,
-and the backend already knows who the user is when the websocket opens. Binding the user when
-the session's server is built fixes it for the session's lifetime, and nothing per call has
-to carry it. The alternative, an MCP server over HTTP behind MCP authentication, where a
-`TokenVerifier` checks the app's JWT and `access_token_subject()` acts as its subject, fits
-when the MCP server runs apart from the backend; here it would add a network hop and a second
-check of the same token.
+The policy decision point can briefly allow `operate` after a role changes. The
+[order tool](./src/food_ordering/tools.py) therefore waits for the SDK to remove the
+approval. A missing assignment stops the order even when the policy check still passes.
 
 ## Set up Permit
 
@@ -102,13 +143,12 @@ $10.00 for a child, so without it every such order is refused, approved or not.
 Create an Approval Management element named "Dish requests". Its key, `dish-requests`, is the
 value of `PERMIT_OPERATION_APPROVAL_ELEMENT`.
 
-![The Approval Management element](./assets/approval-managment.png)
+![The Approval Management element](./assets/approval-management.png)
 
 ## Set up the app
 
-You need [uv](https://docs.astral.sh/uv/) 0.12.19 or newer and a
-[Gemini API key](https://aistudio.google.com/app/apikey). The example installs `permit-mcp`
-from this repository's checkout.
+For an interactive session, get a [Gemini API key](https://aistudio.google.com/app/apikey)
+and an API key from the disposable Permit environment you configured above.
 
 ```shell
 git clone https://github.com/permitio/permit-mcp
@@ -124,11 +164,12 @@ cp .env.example .env    # then fill it in
 | `PERMIT_ACCESS_REQUEST_ELEMENT` | required here | `restaurant-requests`, the User Management element. |
 | `PERMIT_OPERATION_APPROVAL_ELEMENT` | required here | `dish-requests`, the Approval Management element. |
 | `PERMIT_TENANT` | `default` | The tenant of the restaurants and users. |
+| `PERMIT_API_URL` | `https://api.permit.io` | Base URL for Permit API calls. |
 | `PERMIT_PDP_URL` | `https://cloudpdp.api.permit.io` | The PDP that answers permission checks. The cloud PDP evaluates ReBAC policies. |
 | `FOOD_ORDERING_JWT_SECRET` | required | The key that signs and verifies sign-in tokens, at least 32 bytes, such as the output of `openssl rand -hex 32`. There is no default: the server does not start without it. |
 | `FOOD_ORDERING_DB` | `food_ordering.db` | The SQLite database. |
 | `GEMINI_API_KEY` | required | The Gemini API key. |
-| `GEMINI_MODEL` | `gemini-3.8-flash` | The Gemini model. |
+| `GEMINI_MODEL` | `gemini-3.8-flash` | Set this to a model available to your Gemini project. |
 
 The `permit-mcp` settings are described in the
 [repository README](../../README.md#configuration). `PERMIT_MCP_USER` is not used: each
@@ -137,7 +178,7 @@ session binds its own user.
 Then create the database and the matching objects in Permit:
 
 ```shell
-uv run --env-file .env food-ordering-seed
+uv run --locked --env-file .env food-ordering-seed
 ```
 
 It creates the four restaurants as `restaurants` instances, with their names and whether
@@ -149,19 +190,18 @@ that are missing.
 
 ## Run it
 
-Start the backend, which listens on `http://127.0.0.1:8000` (`--host` and `--port` change
-that):
+Start the backend on `http://127.0.0.1:8000`.
 
 ```shell
-uv run --env-file .env food-ordering-server
+uv run --locked --env-file .env food-ordering-server
 ```
 
 It exits with status 2 and names the variable when the configuration is incomplete.
 
-In another terminal, start the chat and sign in:
+In another terminal in this directory, start the chat and sign in.
 
 ```shell
-uv run food-ordering-chat
+uv run --locked food-ordering-chat
 ```
 
 | Username | Password | Role |
@@ -191,17 +231,17 @@ role either way.
 
 ## Tests
 
-The tests run offline. The Permit API and PDP are a local stand-in that the MCP tools and the
-Permit SDK both talk to, which answers as Permit does and records every request; the language
-model is a scripted stand-in.
+The suite restricts sockets to loopback and local Unix sockets. It uses temporary SQLite
+databases and HTTP stand-ins for the Permit API, the policy decision point and Gemini.
+Run all the example checks from this directory after `uv sync --locked`.
 
 ```shell
-uv run pytest
-uv run mypy
-uv run ruff check . && uv run ruff format --check .
+uv run --locked --offline pytest -q
+uv run --locked --offline mypy
+uv run --locked --offline ruff check .
+uv run --locked --offline ruff format --check .
 ```
 
-They check that each tool acts as the session's user on the Permit wire, that a `user_id` or
-similar argument from the model changes nothing, that one approval allows one order, that
-the server does not start without `FOOD_ORDERING_JWT_SECRET`, and the sign-in and websocket
-authentication against a temporary database. ruff reads the repository root's configuration.
+The tests inspect requests for each tool, including calls with a model-supplied identity.
+They also exercise token expiry, account and role changes, repeated orders after an approval
+has been consumed and safe handling of provider errors.

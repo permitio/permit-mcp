@@ -9,15 +9,16 @@ connection when the JWT expires.
 import argparse
 import asyncio
 import contextlib
-import datetime
-import json
+import datetime as dt
 import sys
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, Sequence
 from typing import Annotated, Literal
 
 import httpx
 import uvicorn
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from google.genai import errors as genai_errors
 from pydantic import BaseModel, Field, ValidationError
 
@@ -56,15 +57,15 @@ class Token(BaseModel):
 class ChatMessage(BaseModel):
     """A message the user sends on the chat websocket."""
 
-    message: Annotated[str, Field(min_length=1)]
+    message: Annotated[str, Field(min_length=1, max_length=4096)]
 
 
-def create_app(config: Config, model: ChatModel) -> FastAPI:
+def create_app(config: Config, model: ChatModel | None = None) -> FastAPI:
     """Build the backend.
 
     Args:
         config: The validated configuration.
-        model: The language model the chat uses.
+        model: An injected model for local tests. The server uses Gemini by default.
 
     Returns:
         The app. Its lifespan creates the database.
@@ -74,11 +75,22 @@ def create_app(config: Config, model: ChatModel) -> FastAPI:
     permit = permit_sdk(config.permit)
 
     @contextlib.asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        await db.init()
-        yield
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[dict[str, ChatModel]]:
+        async with permit:
+            await db.init()
+            if model is not None:
+                yield {"model": model}
+                return
+            async with httpx.AsyncClient(timeout=GEMINI_TIMEOUT_SECONDS) as http:
+                with gemini_client(config.gemini_api_key, http) as provider:
+                    yield {"model": GeminiChatModel(provider, config.gemini_model)}
 
     app = FastAPI(title="Family food ordering", lifespan=lifespan)
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_credentials(_request: Request, _exc: RequestValidationError) -> JSONResponse:
+        # FastAPI's default validation response can include the password.
+        return JSONResponse(status_code=422, content={"detail": "Send a username and password."})
 
     @app.post("/token")
     async def sign_in(credentials: Credentials) -> Token:
@@ -100,10 +112,10 @@ def create_app(config: Config, model: ChatModel) -> FastAPI:
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION, reason="Not signed in")
             return
         await websocket.accept()
-        remaining = claims.expires - datetime.datetime.now(datetime.UTC)
         async with session.connect(config.permit, db, permit, user) as client:
             listed = await client.list_tools()
-            conversation = Chat(model, client, gemini_tools(listed.tools))
+            conversation = Chat(websocket.state.model, client, gemini_tools(listed.tools))
+            remaining = claims.expires - dt.datetime.now(dt.UTC)
             try:
                 async with asyncio.timeout(remaining.total_seconds()):
                     await _converse(websocket, conversation)
@@ -120,14 +132,25 @@ def create_app(config: Config, model: ChatModel) -> FastAPI:
 async def _converse(websocket: WebSocket, conversation: Chat) -> None:
     """Answer each message with the chat's events, then `done`, until the client leaves."""
     while True:
+        frame = await websocket.receive()
+        if frame["type"] == "websocket.disconnect":
+            return
         try:
-            received = ChatMessage.model_validate(await websocket.receive_json())
-            async for event in conversation.send(received.message):
-                await websocket.send_json(event)
-        except (json.JSONDecodeError, ValidationError):
-            await websocket.send_json({"type": "error", "content": 'Send {"message": "<text>"}.'})
-        except (ChatError, genai_errors.APIError) as exc:
-            await websocket.send_json({"type": "error", "content": str(exc)})
+            received = ChatMessage.model_validate_json(frame.get("text") or "")
+        except ValidationError:
+            await websocket.send_json(
+                {"type": "error", "content": 'Send {"message": "<text>"} (1-4096 characters).'}
+            )
+        else:
+            try:
+                async for event in conversation.send(received.message):
+                    await websocket.send_json(event)
+            except ChatError as exc:
+                await websocket.send_json({"type": "error", "content": str(exc)})
+            except (genai_errors.APIError, httpx.HTTPError, TimeoutError):
+                await websocket.send_json(
+                    {"type": "error", "content": "The model did not answer. Try again later."}
+                )
         await websocket.send_json({"type": "done", "content": ""})
 
 
@@ -146,7 +169,4 @@ def main(argv: Sequence[str] | None = None) -> None:
     except (ConfigError, permit_mcp.ConfigError) as exc:
         sys.stderr.write(f"food-ordering-server: configuration error: {exc}\n")
         sys.exit(CONFIG_ERROR_EXIT_CODE)
-    # Lives as long as the process.
-    http = httpx.AsyncClient(timeout=GEMINI_TIMEOUT_SECONDS)
-    model = GeminiChatModel(gemini_client(config.gemini_api_key, http), config.gemini_model)
-    uvicorn.run(create_app(config, model), host=args.host, port=args.port)
+    uvicorn.run(create_app(config), host=args.host, port=args.port)
