@@ -48,7 +48,10 @@ markdown_extensions:
   - toc:
       permalink: true
   - pymdownx.highlight
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
   - pymdownx.snippets:
       # docs/index.md includes README.md, which lives at the repository root.
       base_path: ["."]

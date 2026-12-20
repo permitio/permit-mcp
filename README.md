@@ -31,18 +31,18 @@ flowchart LR
         identity["Resolve the acting user"]
         tools["Validate tool arguments"]
         api["Shared HTTP session<br/>environment and tenant"]
-        identity --> tools --> api
+        tools --> identity --> api
     end
     subgraph permit["Permit"]
         direction TB
-        elements["Elements<br/>requests and approvals"]
-        facts["Facts<br/>resource instances"]
+        elements["Elements<br/>Look up or cancel role requests<br/>Manage operation approvals"]
+        facts["Facts<br/>List resource instances<br/>Create, list or review role requests"]
         pdp["PDP<br/>permission checks"]
     end
-    stdio -->|configured user| identity
-    http -->|token subject| identity
-    app -->|host resolver| identity
-    api -->|user session| elements
+    stdio -->|configured user| tools
+    http -->|token subject| tools
+    app -->|host resolver| tools
+    api -->|Elements token| elements
     api -->|environment key| facts
     api -->|acting user and action| pdp
     classDef boundary fill:#19334d,stroke:#6196bf,color:#fff
@@ -161,48 +161,180 @@ protocol. The API key and the Elements tokens are redacted from log records and 
 
 ## Tools
 
-The descriptions are the first sentence of what the model sees, with `PERMIT_RESOURCE=documents`
-and the default tenant.
+With both Elements configured, **6 tools read state and 8 write it**. Either Element alone
+gives you 8 tools, including `list_resource_instances` and `check_permission`. A host can
+[exclude individual tools](#embedding-the-tools).
 
-| Tool | Description |
+The table shows the usual call order. See [API paths and credentials](#api-paths-and-credentials)
+for the endpoints and login steps. **Mode** describes the effect of the tool. For example,
+the policy decision point (PDP) accepts a `POST` for a read-only check. Descriptions are the
+first sentence the model sees for `PERMIT_RESOURCE=documents` in the default tenant.
+
+| Tool | Mode | Permit API calls | Description |
+| --- | --- | --- | --- |
+| `list_resource_instances` | Read | Facts `GET` | List the instances of the 'documents' resource type in tenant 'default', with the ID and key of each. |
+| `check_permission` | Read | PDP `POST` | Ask Permit whether the acting user may perform an action on the 'documents' resource type in tenant 'default', or on one instance of it (the instance key, not the ID). |
+| `create_access_request` | Write | Facts `POST` | Request a role on the 'documents' resource type in tenant 'default', or on one instance of it. |
+| `list_access_requests` | Read | Facts `GET` | List the access requests of this server's access request element that Permit shows the acting user, each with the requesting user's email and name. |
+| `get_access_request` | Read | Elements `GET` | Get an access request by ID as a reviewer. |
+| `approve_access_request` | Write | Elements `GET` → Facts `PUT` | Approve an access request, which grants the requested role. |
+| `deny_access_request` | Write | Elements `GET` → Facts `PUT` | Deny an access request. |
+| `cancel_access_request` | Write | Elements `GET` → Elements `PUT` | Cancel an access request. |
+| `create_operation_approval` | Write | Elements `POST` | Request one-time approval for an operation on the 'documents' resource type in tenant 'default', or on one instance of it. |
+| `list_operation_approvals` | Read | Elements `GET` | List the operation approval requests on the 'documents' resource type in tenant 'default' that Permit shows the acting user, each with the requesting user's email and name. |
+| `get_operation_approval` | Read | Elements `GET` | Get an operation approval by ID as its requester or a reviewer. |
+| `approve_operation_approval` | Write | Elements `GET` → Elements `PUT` | Approve an operation approval request. |
+| `deny_operation_approval` | Write | Elements `GET` → Elements `PUT` | Deny an operation approval request. |
+| `cancel_operation_approval` | Write | Elements `GET` → Elements `PUT` | Cancel an operation approval request. |
+
+### API paths and credentials
+
+For a **role**, set `PERMIT_ACCESS_REQUEST_ELEMENT` to the **User Management** Element ID or
+key. A reviewer can see the same access request in that Element or through MCP.
+For a **single action**, set `PERMIT_OPERATION_APPROVAL_ELEMENT` to the **Approval Management**
+Element ID or key. Neither workflow requires embedding an iframe.
+
+| Target | Path under `PERMIT_API_URL` |
 | --- | --- |
-| `list_resource_instances` | List the instances of the 'documents' resource type in tenant 'default', with the ID and key of each. |
-| `check_permission` | Ask Permit whether the acting user may perform an action on the 'documents' resource type in tenant 'default', or on one instance of it (the instance key, not the ID). |
-| `create_access_request` | Request a role on the 'documents' resource type in tenant 'default', or on one instance of it. |
-| `list_access_requests` | List the access requests of this server's access request element that Permit shows the acting user, each with the requesting user's email and name. |
-| `get_access_request` | Get an access request by ID as a reviewer. |
-| `approve_access_request` | Approve an access request, which grants the requested role. |
-| `deny_access_request` | Deny an access request. |
-| `cancel_access_request` | Cancel an access request. |
-| `create_operation_approval` | Request one-time approval for an operation on the 'documents' resource type in tenant 'default', or on one instance of it. |
-| `list_operation_approvals` | List the operation approval requests on the 'documents' resource type in tenant 'default' that Permit shows the acting user, each with the requesting user's email and name. |
-| `get_operation_approval` | Get an operation approval by ID as its requester or a reviewer. |
-| `approve_operation_approval` | Approve an operation approval request. |
-| `deny_operation_approval` | Deny an operation approval request. |
-| `cancel_operation_approval` | Cancel an operation approval request. |
+| Facts · resource instances | `/v2/facts/{project}/{env}/resource_instances` |
+| Facts · access requests | `/v2/facts/{project}/{env}/access_requests/{element}/user/{user}/tenant/{tenant}` |
+| Elements · access requests | `/v2/elements/{project}/{env}/config/{element}/access_requests` |
+| Elements · operation approvals | `/v2/elements/{project}/{env}/config/{element}/operation_approval` |
 
-Which tools are registered depends on the elements you set:
+Create and list use the collection path. A lookup appends `/{id}`. A decision appends
+`/{id}/approve`, `/{id}/deny` or `/{id}/cancel` to the **write** API's collection path.
+Only `check_permission` goes to `PERMIT_PDP_URL`, at `POST /allowed`.
 
-- The access-request tools (`*_access_request` and `list_access_requests`) need
-  `PERMIT_ACCESS_REQUEST_ELEMENT`, a User Management element.
-- The operation-approval tools (`*_operation_approval` and `list_operation_approvals`) need
-  `PERMIT_OPERATION_APPROVAL_ELEMENT`, an Approval Management element.
-- `list_resource_instances` and `check_permission` need no element and are always registered.
+- **Facts and PDP** use the environment API key. The server learns the project and environment
+  from `GET /v2/api-key/scope` on the first call that needs them. In a Facts access request
+  URL, `{user}` is the caller, so a review uses the reviewer's key.
+- **Elements** request and approval calls each use a fresh bearer token. The server exchanges
+  the environment key, acting user and tenant for that token at `POST /v2/auth/elements_login_as`.
+  An Elements read followed by an Elements write requires two logins.
 
-Use the UUID from the list or creation result to approve, deny or cancel a request. Before
-each change, the server reads the pending request as the acting user and verifies its scope.
-Permit checks that the user can make the change. A cancellation withdraws the user's own
-request. If a response is lost, check the request's status before trying again.
+The examples below omit login and metadata exchanges. Each client call uses the identity of
+the signed-in user.
+
+### Find a document and check access
+
+Alice wants to edit `doc-1`. The inventory uses the server's credentials, so finding the
+document tells Alice its key. Only the permission check tells her whether she can edit it.
+
+```mermaid
+sequenceDiagram
+    actor A as Alice
+    participant M as Permit MCP
+    participant P as Permit
+    A->>M: list_resource_instances
+    M->>P: Facts GET resource_instances
+    P-->>M: Document IDs and keys
+    M-->>A: Page including doc-1
+    A->>M: check_permission for edit on doc-1
+    M->>P: PDP POST /allowed for Alice, edit, doc-1
+    P-->>M: allow = false
+    M-->>A: allowed = false
+```
+
+### Request a role
+
+Alice asks for the `editor` role on `doc-1` and gives a reason. A reviewer finds the
+pending request and opens it. The Facts and Elements APIs refer to the same request ID.
+
+```mermaid
+sequenceDiagram
+    participant C as MCP clients
+    participant M as Permit MCP
+    participant P as Permit API
+    Note over C,M: Alice requests the editor role
+    C->>M: create_access_request
+    M->>P: Facts POST for editor on doc-1
+    P-->>M: Pending request with ID
+    M-->>C: created + access_request
+    Note over C,M: The reviewer opens Alice's request
+    C->>M: list_access_requests
+    M->>P: Facts GET as reviewer
+    P-->>M: Visible requests
+    M-->>C: data including request ID
+    C->>M: get_access_request
+    M->>P: Elements GET by ID
+    P-->>M: Request and reason
+    M-->>C: access_request
+```
+
+### Request approval for one operation
+
+Alice wants to export `doc-1` once. She gives a reason and can check the status by ID.
+If the reviewer approves, Permit grants the `_Approved_` role on `doc-1`. The application
+must check `operate` before running the export and remove the role to enforce single use.
+
+```mermaid
+sequenceDiagram
+    participant C as MCP clients
+    participant M as Permit MCP
+    participant E as Elements
+    Note over C,M: Alice asks to export doc-1
+    C->>M: create_operation_approval
+    M->>E: POST for doc-1 with export reason
+    E-->>M: Pending approval with ID
+    M-->>C: created + operation_approval
+    Note over C,M: The reviewer checks the queue
+    C->>M: list_operation_approvals
+    M->>E: GET pending approvals
+    E-->>M: Visible approvals
+    M-->>C: data including approval ID
+    Note over C,M: Alice checks the status
+    C->>M: get_operation_approval
+    M->>E: GET by ID
+    E-->>M: Current approval record
+    M-->>C: operation_approval
+```
+
+### Approve, deny or cancel
+
+Use the UUID from a creation or list result. The reviewer can approve or deny either request.
+Alice can cancel her own pending request. The server reads the record again before every
+decision, even if the caller just opened it.
+
+```mermaid
+sequenceDiagram
+    actor C as Caller
+    participant M as Permit MCP
+    participant P as Permit API
+    C->>M: Approve, deny or cancel by ID
+    M->>P: Elements GET by ID as caller
+    P-->>M: Request, scope and status
+    Note over M: Verify ID, scope and status
+    alt Cannot verify a pending request
+        M-->>C: Error without a write
+    else Approve or deny a role request
+        M->>P: Facts PUT approve or deny
+        P-->>M: Decision confirmed
+        M-->>C: approved or denied
+    else Withdraw a role request
+        M->>P: Elements PUT cancel
+        P-->>M: Cancellation confirmed
+        M-->>C: canceled
+    else Review or withdraw an operation request
+        M->>P: Elements PUT approve, deny or cancel
+        P-->>M: Decision confirmed
+        M-->>C: approved, denied or canceled
+    end
+```
+
+Permit checks the caller's authority to make the change. Approving Alice's role request
+assigns her the role. Her application should check `edit` again before saving the document.
+If a response is lost, check the request's status before trying again.
 
 For an instance-based request, pass the same `resource_instance` key or ID to
 `cancel_access_request` that you supplied when creating it. If Permit restricts the single
-lookup to reviewers, the server searches up to five pages of 100 pending requests visible to
-the requester. It refuses the cancellation if it cannot verify the request.
+lookup to reviewers, the server falls back to Facts `GET` and searches up to five pages of
+100 pending requests visible to the requester. It refuses the cancellation if it cannot
+verify the request.
+
+### Read a single request
 
 The two request lists return a `data` array. Use `page` and `per_page` to retrieve more
 results. The server omits totals because Permit can count requests outside the user's scope.
-
-### Read a single request
 
 When you already have a request ID, use `get_access_request` with `access_request_id` or
 `get_operation_approval` with `operation_approval_id`. Both accept UUIDs. The result wraps

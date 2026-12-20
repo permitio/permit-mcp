@@ -23,9 +23,12 @@ from mcp.client import Client
 
 from permit_mcp import TOOL_NAMES, Settings, create_server
 from permit_mcp.config import ENV_VARS
+from tests.support import CASES, LOGIN_PATH
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+
+    from mcp.types import Tool
 
 ROOT = Path(__file__).resolve().parent.parent
 README = ROOT / "README.md"
@@ -41,7 +44,7 @@ OUTPUT_SCHEMA_CLAIM = (
     "Each tool lists an output schema; list items are Permit's own objects, which carry"
     " `requesting_user_email`, `requesting_user_first_name` and `requesting_user_last_name`."
 )
-TOOLS_HEADER = "| Tool | Description |"
+TOOLS_HEADER = "| Tool | Mode | Permit API calls | Description |"
 CONFIG_HEADER = "| Variable | Default | Meaning |"
 # The settings the README's tool descriptions are shown with.
 README_SETTINGS = {"resource": "documents", "tenant": "default"}
@@ -90,17 +93,34 @@ def first_sentence(description: str) -> str:
     return SENTENCE_END.split(description, maxsplit=1)[0]
 
 
-def tool_table_problems(text: str, descriptions: Mapping[str, str]) -> list[str]:
-    """Compare the tools table with the registered tools' descriptions, in TOOL_NAMES order."""
+def api_calls(name: str) -> str:
+    """Summarize the HTTP exchanges in the wire test, excluding Elements authentication."""
+    case = CASES[name]
+    calls = []
+    for call in case.calls:
+        if call.path == LOGIN_PATH:
+            continue
+        # Permit paths start with /v2/{api}/. The PDP has its own base URL.
+        api = "PDP" if case.pdp else call.path.split("/")[2].title()
+        calls.append(f"{api} `{call.method}`")
+    return " → ".join(calls)
+
+
+def tool_table_problems(text: str, tools: Mapping[str, Tool]) -> list[str]:
+    """Compare each row with MCP discovery and the calls exercised by the wire tests."""
     rows = table_rows(text, TOOLS_HEADER)
     names = [code_name(row[0]) for row in rows]
     if names != list(TOOL_NAMES):
         return [f"the tools table lists {names}, expected {list(TOOL_NAMES)}"]
-    return [
-        f"{name}: the README says {row[1]!r}, the tool says {first_sentence(descriptions[name])!r}"
-        for name, row in zip(names, rows, strict=True)
-        if row[1] != first_sentence(descriptions[name])
-    ]
+    problems = []
+    for name, row in zip(names, rows, strict=True):
+        tool = tools[name]
+        assert tool.annotations is not None
+        mode = "Read" if tool.annotations.read_only_hint else "Write"
+        expected = [mode, api_calls(name), first_sentence(tool.description or "")]
+        if row[1:] != expected:
+            problems.append(f"{name}: the README says {row[1:]!r}, expected {expected!r}")
+    return problems
 
 
 def setting_defaults() -> dict[str, object]:
@@ -216,7 +236,7 @@ def run_mypy(blocks: Mapping[str, str], directory: Path, cache: Path) -> tuple[i
     return result.returncode, result.stdout + result.stderr
 
 
-async def registered_descriptions() -> dict[str, str]:
+async def registered_tools() -> dict[str, Tool]:
     settings = Settings(
         api_key="docs-key",
         access_request_element="access-element",
@@ -226,7 +246,7 @@ async def registered_descriptions() -> dict[str, str]:
     )
     async with Client(create_server(settings)) as client:
         tools = (await client.list_tools()).tools
-    return {tool.name: tool.description or "" for tool in tools}
+    return {tool.name: tool for tool in tools}
 
 
 @pytest.fixture
@@ -241,7 +261,7 @@ def mypy_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 
 async def test_tools_table_matches_the_registered_tools(readme: str) -> None:
-    assert tool_table_problems(readme, await registered_descriptions()) == []
+    assert tool_table_problems(readme, await registered_tools()) == []
 
 
 def test_config_table_matches_the_settings(readme: str) -> None:
@@ -270,6 +290,9 @@ def _drop_line(text: str, prefix: str) -> str:
 
 
 TOOL_TABLE_BREAKS: dict[str, Callable[[str], str]] = {
+    "wrong-mode": lambda text: text.replace("| Read | PDP", "| Write | PDP"),
+    "missing-lookup": lambda text: text.replace("Elements `GET` → Facts `PUT`", "Facts `PUT`"),
+    "wrong-api": lambda text: text.replace("| Facts `POST` |", "| Elements `POST` |"),
     "row-missing": lambda text: _drop_line(text, "| `cancel_operation_approval` |"),
     "rows-out-of-order": _swap_first_two_tool_rows,
     "description-changed": lambda text: text.replace(
@@ -283,13 +306,15 @@ TOOL_TABLE_BREAKS: dict[str, Callable[[str], str]] = {
 async def test_tools_check_fails_when_the_readme_is_wrong(readme: str, name: str) -> None:
     broken = TOOL_TABLE_BREAKS[name](readme)
     assert broken != readme
-    assert tool_table_problems(broken, await registered_descriptions()) != []
+    assert tool_table_problems(broken, await registered_tools()) != []
 
 
 async def test_tools_check_fails_when_a_tool_description_changes(readme: str) -> None:
-    descriptions = await registered_descriptions()
-    descriptions["deny_access_request"] = "Reject an access request."
-    assert tool_table_problems(readme, descriptions) != []
+    tools = await registered_tools()
+    tools["deny_access_request"] = tools["deny_access_request"].model_copy(
+        update={"description": "Reject an access request."}
+    )
+    assert tool_table_problems(readme, tools) != []
 
 
 CONFIG_TABLE_BREAKS: dict[str, Callable[[str], str]] = {
