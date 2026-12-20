@@ -5,35 +5,19 @@
 > with Docker Compose, a web chat and the CLI. The copy here stays for the tutorials that link
 > its files.
 
-The Family Food-Ordering CLI is a simple command-line interface that lets authenticated family members browse restaurants, place orders, and manage access. 
+The Family Food-Ordering CLI is a simple command-line interface that lets authenticated family members browse restaurants, place orders, and manage access.
 It is powered by a Permit-based MCP server and an LLM backend.
 
-**How it works**:
-The system allows parents and children to order dishes from various restaurants, with some restrictions. 
+## How it works
+The system allows parents and children to order dishes from various restaurants, with some restrictions.
 Children can only access certain restaurants or dishes if they’ve been granted permission.
 
 - To access restricted restaurants, children must submit an access request.
 - For certain dishes, children must request one-time approval before they can order.
 
-## Overview
-
-This project is made up of three main layers:
-
-1. **Custom MCP Server**:
-A lightweight extension of the Permit MCP server that adds two tools:
-
-- `list_dishes` – shows available meals.
-- `order_dish` – places orders with permission checks and pricing rules.
-
-2. **FastAPI Backend**:
-The backend securely connects to the MCP server by spawning a subprocess. It passes user queries and the available tools to a language model (Gemini), which handles natural language queries like “I want to order a pizza.” It exposes a WebSocket endpoint for real-time chat.
-
-3. **CLI Tool**:
-A command-line chat interface where users can log in and talk to the system. It sends user messages to the backend over WebSocket and displays responses. 
-
 ## Prerequisites
 
-- Python >= 3.10
+- Python >= 3.11
 - `uv` >= 0.13.4 (older releases trust a compromised eMudhra root when downloading packages, GHSA-hq85-5cpj-mr62)
 - Running instance of the [Local Permit PDP](https://docs.permit.io/how-to/deploy/deploy-to-production/#installing-the-pdp)
 
@@ -56,7 +40,7 @@ In addition to being used as UI components, Permit Elements can also be interact
 
 For our food ordering system, we'll define:
 
-- A resource called "restaurant"
+- A resource with the key `restaurants`
 - Two roles, one for parents and the other for children who have access to a restaurant.
     - `parent`: Can create, read, update, and delete dishes in a restaurant.
     - `child-can-view`: Can only read dishes.
@@ -66,7 +50,7 @@ For our food ordering system, we'll define:
 
 ### Create a Resource
 
-In your Permit dashboard, navigate to Policy > Resources, then click on the **Create a Resource** button. Name the resource `restaurants` and add these two ReBAC roles: `parent` and `child-can-view`. 
+In your Permit dashboard, navigate to Policy > Resources, then click on the **Create a Resource** button. Name the resource `restaurants` and add these two ReBAC roles: `parent` and `child-can-view`.
 
 ![image info](./assets/create-resource.png)
 
@@ -74,13 +58,13 @@ In the **Policy Editor** tab, give the added ReBAC roles the following permissio
 
 ![image info](./assets/policy.png)
 
-### Create User Management Element 
-Navigate to elements in the sidebar and create a user management element with the following values: 
+### Create User Management Element
+Navigate to elements in the sidebar and create a user management element with the following values:
 
   - Name: Restaurant requests
   - Configure elements based on: ReBAC Resource Roles
   - Resource Type: restaurants
-  - Role permission levels: 
+  - Role permission levels:
     - Level 1 - Workspace Owner: parent
     - Assignable Roles: child-can-view
 
@@ -100,69 +84,35 @@ Create an operation approval element with the following values:
 
 ### Create Approval Management
 
-Create an approval management element called "Dish Requests". 
+Create an approval management element called "Dish Requests".
 
-![approval-managment-element](./assets/approval-managment.png)
+![Approval management](./assets/approval-management.png)
 
 Get the element config ID "dish-requests" and take note of it, as we will use it later on.
 
-## Setting up our CLI project
+## Run the local demo
 
-Enter the following commands in the terminal to clone the project, create a virtual environment, and install the dependencies:
+Use a disposable Permit environment. First startup creates resource instances, users
+and role assignments in that environment. The chat sends prompts and tool results to Gemini.
+Run the demo on localhost only.
 
-```shell
-git clone <repository_url>
+From the repository root, prepare the shared workspace and configure the example.
+
+```sh
+uv sync --locked --all-packages
 cd examples/food-ordering-system
-uv venv
-source .venv/bin/activate # For Windows: .venv\Scripts\activate
-uv pip install -e . 
+cp .env.example .env
 ```
 
-Create a `.env` file in the root directory and specify the following variables: 
+Set the Permit values in the example's `.env` using the resource and elements above.
+Set `GEMINI_API_KEY`, choose a Gemini model that supports tool calls in `GEMINI_MODEL`,
+and choose a local `DEMO_PASSWORD` of 1 to 72 bytes. The four local users share that
+password when the database is first created. Changing the variable leaves existing rows
+unchanged. The server creates a new signing key on each start, so sign in again after restarting.
 
-```shell
-TENANT=  # e.g default
-RESOURCE_KEY= # The key of the resource you want to manage access for.
-PERMIT_PDP_URL=  # The local Permit PDP URL http://localhost:7766
-PERMIT_API_KEY=
-PROJECT_ID=
-ENV_ID=
-ACCESS_ELEMENTS_CONFIG_ID=
-OPERATION_ELEMENTS_CONFIG_ID= 
-GEMINI_API_KEY=
-DB_NAME= # e.g food_ordering.db
+```sh
+uv run --locked uvicorn server:app --host 127.0.0.1
 ```
 
-You can use the following resources to help you do that: 
-- [PERMIT_PDP_URL](https://docs.permit.io/how-to/deploy/deploy-to-production/#installing-the-pdp)
-- [PERMIT_API_KEY](https://docs.permit.io/overview/use-the-permit-api-and-sdk#obtain-your-api-key)
-- [PROJECT_ID](https://docs.permit.io/api/examples/get-project-and-env#get-project-id-or-key)
-- [ENV_ID](https://docs.permit.io/api/examples/get-project-and-env#get-environment-id-or-key)
-- [GEMINI_API_KEY](https://aistudio.google.com/app/apikey)
-
-We will be using the local Permit PDP for this project instead of the cloud PDP, as it enables implementing ReBAC authorization, which is not yet available in the cloud PDP.
-
-## Running the Project
-To run the project, first start the FastAPI server using the following command: 
-
-```shell
-fastapi dev server.py
-```
-
-Next, run the CLI using the following command:
-
-```shell
-uv run client.py
-```
-
-You can log in with the following username and password: 
-
-```python
-[
-    {"username": "joe", "password": 'joe_password',  "role": "parent"},
-    {"username": "jane", "password": 'jane_password', "role": "parent"},
-    {"username": "henry",  "password": 'henry_password', "role": "child"},
-    {"username": "rose",  "password": 'rose_password', "role": "child"},
-]
-
-```
+Run `uv run --locked client.py` in a second terminal in this directory. Sign in as
+`joe` or `jane` for a parent, or `henry` or `rose` for a child. Type `exit` to quit.
