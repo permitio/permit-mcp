@@ -23,6 +23,7 @@ from tests.support import (
     payload,
     recorded,
     serve_json,
+    serve_metadata,
     settings_for,
 )
 
@@ -105,6 +106,7 @@ async def list_as(server: MCPServer[Any], token: str) -> Any:  # noqa: ANN401 - 
 
 
 def serve_listing(api: HTTPServer, user: str) -> None:
+    serve_metadata(api)
     serve_json(api, replace(LISTING.calls[-1], path=access_requests_path(user)), LISTING.response)
 
 

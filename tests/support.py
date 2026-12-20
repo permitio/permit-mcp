@@ -52,6 +52,37 @@ LOGIN_RESPONSE: dict[str, Any] = {
 }
 OA_PATH = f"/v2/elements/proj-id/env-id/config/{OA_ELEMENT}/operation_approval"
 AR_ELEMENTS_PATH = f"/v2/elements/proj-id/env-id/config/{AR_ELEMENT}/access_requests"
+AR_CONFIG_PATH = f"/v2/elements/proj-id/env-id/config/{AR_ELEMENT}"
+OA_CONFIG_PATH = f"/v2/elements/proj-id/env-id/config/{OA_ELEMENT}"
+TENANT_PATH = f"{FACTS}/tenants/{TENANT}"
+RESOURCE_PATH = f"/v2/schema/proj-id/env-id/resources/{RESOURCE}"
+RBAC_RESOURCE_PATH = "/v2/schema/proj-id/env-id/resources/__tenant"
+TENANT_ID = "f8a32b2d-7f14-4db9-b0ae-97458e3fce9f"
+RESOURCE_ID = "30a541bd-2498-463c-9e12-ca89e34067ed"
+AR_ELEMENT_ID = "9dce6f2c-99a8-43c7-883d-407820e3484a"
+OA_ELEMENT_ID = "431beedf-a7f9-45c2-9aa1-80c765045c77"
+RBAC_RESOURCE_ID = "3224ab92-904b-4bae-bb1c-9095bbc1a3a9"
+METADATA: dict[str, dict[str, Any]] = {
+    AR_CONFIG_PATH: {
+        **SCOPE,
+        "key": AR_ELEMENT,
+        "id": AR_ELEMENT_ID,
+        "elements_type": "user_management",
+        "settings": {"configureType": "REBAC", "resourceTypeSelected": RESOURCE_ID},
+        "is_active": True,
+    },
+    OA_CONFIG_PATH: {
+        **SCOPE,
+        "key": OA_ELEMENT,
+        "id": OA_ELEMENT_ID,
+        "elements_type": "approval_management",
+        "settings": {},
+        "is_active": True,
+    },
+    TENANT_PATH: {**SCOPE, "key": TENANT, "id": TENANT_ID},
+    RESOURCE_PATH: {**SCOPE, "key": RESOURCE, "id": RESOURCE_ID},
+    RBAC_RESOURCE_PATH: {**SCOPE, "key": "__tenant", "id": RBAC_RESOURCE_ID},
+}
 PDP_PATH = "/allowed"
 UNUSED_PDP_URL = "http://127.0.0.1:9"
 API_AUTH = f"Bearer {API_KEY}"
@@ -141,9 +172,18 @@ def to_call(request: Request) -> Call:
 
 
 def recorded(server: HTTPServer) -> list[Call]:
-    """Return the requests the server received, excluding the API-key scope lookup."""
-    calls = [to_call(request) for request, _ in server.log]
-    return [call for call in calls if call.path != SCOPE_PATH]
+    """Return the requests the server received, excluding the scope lookups."""
+    return [
+        to_call(request)
+        for request, _ in server.log
+        if request.path != SCOPE_PATH and request.path not in METADATA
+    ]
+
+
+def serve_metadata(server: HTTPServer) -> None:
+    """Serve the environment's configured tenant, resources and elements by key."""
+    for path, response in METADATA.items():
+        server.expect_request(path, method="GET").respond_with_json(response)
 
 
 def recorded_requests(server: HTTPServer) -> list[Request]:
@@ -219,8 +259,32 @@ REQUESTER = {
     "requesting_user_first_name": "Bob",
     "requesting_user_last_name": "Builder",
 }
-ENVELOPE_ITEMS = [{"id": AR_ID, "status": "pending", **REQUESTER}]
-LISTED_APPROVAL = {**OPERATION_APPROVAL, **REQUESTER}
+ACCESS_RECORD = {
+    **SCOPE,
+    "id": AR_ID,
+    "type": "access_request",
+    "status": "pending",
+    "access_request_details": {
+        "role": "editor",
+        "tenant": TENANT_ID.replace("-", ""),
+        "resource": RESOURCE_ID.replace("-", ""),
+        "element_config_id": AR_ELEMENT_ID.replace("-", ""),
+    },
+}
+APPROVAL_RECORD = {
+    **SCOPE,
+    "id": OA_ID,
+    "type": "operation_approval",
+    "status": "pending",
+    "access_request_details": {
+        "resource_instance": "doc-1",
+        "tenant": TENANT_ID.replace("-", ""),
+        "resource": RESOURCE_ID.replace("-", ""),
+        "element_config_id": OA_ELEMENT_ID.replace("-", ""),
+    },
+}
+ENVELOPE_ITEMS = [{**ACCESS_RECORD, **REQUESTER}]
+LISTED_APPROVAL = {**APPROVAL_RECORD, **REQUESTER}
 
 
 @dataclass(frozen=True)
@@ -329,6 +393,15 @@ CASES: dict[str, Case] = {
         response={"data": ENVELOPE_ITEMS, "total_count": 1, "page_count": 1},
         expected={"data": ENVELOPE_ITEMS, "total_count": 1, "page_count": 1},
     ),
+    "get_access_request": Case(
+        arguments={"access_request_id": AR_ID},
+        calls=(
+            login_call(),
+            Call("GET", f"{AR_ELEMENTS_PATH}/{AR_ID}", authorization=ELEMENT_AUTH),
+        ),
+        response=ACCESS_RECORD,
+        expected={"access_request": ACCESS_RECORD},
+    ),
     "approve_access_request": Case(
         arguments={"access_request_id": AR_ID, "reviewer_comment": "looks fine"},
         calls=(
@@ -411,6 +484,12 @@ CASES: dict[str, Case] = {
         response={"data": [LISTED_APPROVAL], "total_count": 1, "page_count": 1},
         expected={"data": [LISTED_APPROVAL], "total_count": 1, "page_count": 1},
     ),
+    "get_operation_approval": Case(
+        arguments={"operation_approval_id": OA_ID},
+        calls=(login_call(), Call("GET", f"{OA_PATH}/{OA_ID}", authorization=ELEMENT_AUTH)),
+        response=APPROVAL_RECORD,
+        expected={"operation_approval": APPROVAL_RECORD},
+    ),
     "approve_operation_approval": Case(
         arguments={"operation_approval_id": OA_ID, "reviewer_comment": "go ahead"},
         calls=(
@@ -462,11 +541,13 @@ CASES: dict[str, Case] = {
 ELEMENTS_TOKEN_TOOLS = sorted(name for name, case in CASES.items() if case.calls[0] == login_call())
 APPROVE_DENY_TOOLS = sorted(name for name in CASES if name.startswith(("approve_", "deny_")))
 # The tools that take the ID of one request.
-BY_ID_TOOLS = sorted(name for name in CASES if name.startswith(("approve_", "deny_", "cancel_")))
+CHANGE_BY_ID = sorted(name for name in CASES if name.startswith(("approve_", "deny_", "cancel_")))
+BY_ID_TOOLS = sorted([*CHANGE_BY_ID, "get_access_request", "get_operation_approval"])
 
 
 def serve_case(api: HTTPServer, case: Case, *, status: int = 200, response: object = None) -> None:
     """Register the login handler (if any) and the final handler of a case."""
+    serve_metadata(api)
     *before, last = case.calls
     for call in before:
         assert call.path == LOGIN_PATH

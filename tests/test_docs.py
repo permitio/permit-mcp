@@ -452,8 +452,15 @@ def kept_on_purpose() -> str:
 def test_the_kept_tool_names_and_variables_are_the_0_1_ones() -> None:
     kept = kept_on_purpose()
     assert set(TOOLS_0_1) <= set(TOOL_NAMES)
-    assert "The nine 0.1 tool names are unchanged; 1.0 adds three tools" in kept
-    assert (len(TOOLS_0_1), len(TOOL_NAMES) - len(TOOLS_0_1)) == (9, 3)
+    assert "Version 1.0 keeps all nine 0.1 tool names and adds five tools." in kept
+    assert len(TOOLS_0_1) == 9
+    assert set(TOOL_NAMES) - set(TOOLS_0_1) == {
+        "check_permission",
+        "get_access_request",
+        "get_operation_approval",
+        "cancel_access_request",
+        "cancel_operation_approval",
+    }
     assert "`PERMIT_API_KEY` and `PERMIT_PDP_URL` keep their 0.1 names." in kept
     assert {ENV_VARS["api_key"], ENV_VARS["pdp_url"]} == {"PERMIT_API_KEY", "PERMIT_PDP_URL"}
 

@@ -22,6 +22,9 @@ The first release on PyPI. To upgrade from the 0.1 server, follow the
 
 ### API
 
+- `get_access_request` and `get_operation_approval` read a single request by UUID through
+  the acting user's Elements session. Request listings and lookups reject out-of-scope records.
+
 - Tool calls reject undeclared arguments before executing. The host resolves the acting user.
 - Outbound requests use a per-session TLS context and a 30-second deadline including queueing.
   Each session allows 16 simultaneous requests and limits decoded responses to 4 MiB.
@@ -35,7 +38,7 @@ The first release on PyPI. To upgrade from the 0.1 server, follow the
   names its replacement.
 - New setting `PERMIT_API_URL`, the base URL of the Permit API.
 - The server no longer loads a `.env` file.
-- New tools: `check_permission`, `cancel_access_request` and `cancel_operation_approval`.
+- The server also adds `check_permission`, `cancel_access_request` and `cancel_operation_approval`.
 - The access-request tools are registered only when `PERMIT_ACCESS_REQUEST_ELEMENT` is set, and
   the operation-approval tools only when `PERMIT_OPERATION_APPROVAL_ELEMENT` is set. At least one
   must be set.
@@ -87,7 +90,7 @@ The first release on PyPI. To upgrade from the 0.1 server, follow the
 
 Breaks 1.0 could have made and did not:
 
-- The nine 0.1 tool names are unchanged; 1.0 adds three tools and renames none.
+- Version 1.0 keeps all nine 0.1 tool names and adds five tools.
 - `list_resource_instances` lists with the server's API key, as in 0.1, and is not filtered by
   the caller's permissions. It still requires an identified caller.
 - Creating, listing, approving and denying access requests use the same facts routes as 0.1

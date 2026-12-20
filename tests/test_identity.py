@@ -35,6 +35,7 @@ from tests.support import (
     recorded,
     serve_case,
     serve_json,
+    serve_metadata,
     server_of,
     text_of,
     wire_text,
@@ -53,11 +54,13 @@ ARGUMENTS_BY_TOOL = {
     "check_permission": {"action", "resource_instance"},
     "create_access_request": {"role", "reason", "resource_instance"},
     "list_access_requests": {"status", "role", "resource_instance", "page", "per_page"},
+    "get_access_request": {"access_request_id"},
     "approve_access_request": {"access_request_id", "reviewer_comment"},
     "deny_access_request": {"access_request_id", "reviewer_comment"},
     "cancel_access_request": {"access_request_id"},
     "create_operation_approval": {"reason", "resource_instance"},
     "list_operation_approvals": {"status", "resource_instance", "page", "per_page"},
+    "get_operation_approval": {"operation_approval_id"},
     "approve_operation_approval": {"operation_approval_id", "reviewer_comment"},
     "deny_operation_approval": {"operation_approval_id", "reviewer_comment"},
     "cancel_operation_approval": {"operation_approval_id"},
@@ -249,6 +252,7 @@ async def test_access_token_subject_returns_the_subject() -> None:
 
 
 async def test_tools_act_as_the_token_subject(api: HTTPServer, settings: Settings) -> None:
+    serve_metadata(api)
     case = CASES["list_access_requests"]
     listing = replace(case.calls[-1], path=access_requests_path("bob"))
     serve_json(api, listing, case.response)
@@ -350,6 +354,7 @@ def calls_as(case: Case, user: str) -> list[Call]:
 
 def serve_as_users(api: HTTPServer, pdp: HTTPServer, case: Case, users: tuple[str, ...]) -> None:
     """Serve the case for each of `users`, with logins that hand out per-user tokens."""
+    serve_metadata(api)
     api.expect_request(LOGIN_PATH, method="POST").respond_with_handler(login_per_user)
     for user in users:
         for call in calls_as(case, user):

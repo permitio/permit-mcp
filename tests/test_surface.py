@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 
 import permit_mcp
 from permit_mcp import PermitTools, Settings, access_token_subject, bound_user, create_server
+from scripts.docs_pages import without_titles
 from tests.support import connected
 
 if TYPE_CHECKING:
@@ -105,8 +106,9 @@ async def current_surface(settings: Settings) -> dict[str, Any]:
     tools = {
         tool.name: {
             "description": tool.description,
-            "input_schema": tool.input_schema,
-            "output_schema": tool.output_schema,
+            # MCP 2.4 omits Pydantic's generated titles. Compare the contract across 2.x.
+            "input_schema": without_titles(tool.input_schema),
+            "output_schema": without_titles(tool.output_schema),
             "annotations": (
                 None
                 if tool.annotations is None

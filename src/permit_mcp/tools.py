@@ -32,6 +32,7 @@ CHECK_PERMISSION = "check_permission"
 ACCESS_REQUEST_TOOLS = (
     "create_access_request",
     "list_access_requests",
+    "get_access_request",
     "approve_access_request",
     "deny_access_request",
     "cancel_access_request",
@@ -39,6 +40,7 @@ ACCESS_REQUEST_TOOLS = (
 OPERATION_APPROVAL_TOOLS = (
     "create_operation_approval",
     "list_operation_approvals",
+    "get_operation_approval",
     "approve_operation_approval",
     "deny_operation_approval",
     "cancel_operation_approval",
@@ -103,6 +105,18 @@ class PermissionResult(TypedDict):
     """What check_permission returns."""
 
     allowed: Annotated[bool, Field(description="Whether the acting user may do it.")]
+
+
+class AccessRequestResult(TypedDict):
+    """What get_access_request returns."""
+
+    access_request: dict[str, Any]
+
+
+class OperationApprovalResult(TypedDict):
+    """What get_operation_approval returns."""
+
+    operation_approval: dict[str, Any]
 
 
 class AccessRequestCreated(TypedDict):
@@ -315,6 +329,11 @@ class PermitTools:
                 ),
                 _READ,
             ),
+            "get_access_request": (
+                self._get_access_request,
+                f"Get an access request by ID as a reviewer. {acting}",
+                _READ,
+            ),
             "approve_access_request": (
                 self._approve_access_request,
                 (
@@ -354,6 +373,11 @@ class PermitTools:
                     f"List the operation approval requests on {target} that Permit shows the "
                     f"acting user, {with_requester}. {acting}"
                 ),
+                _READ,
+            ),
+            "get_operation_approval": (
+                self._get_operation_approval,
+                f"Get an operation approval by ID as its requester or a reviewer. {acting}",
                 _READ,
             ),
             "approve_operation_approval": (
@@ -462,6 +486,15 @@ class PermitTools:
         )
         return _request_page("list access requests", listed)
 
+    async def _get_access_request(
+        self, ctx: Context[Any, Any], *, access_request_id: AccessRequestId
+    ) -> AccessRequestResult:
+        user = await self._acting_user(ctx)
+        record = await _translate(
+            self._api.get_request(user, access_request_id, setting="access_request_element")
+        )
+        return {"access_request": record}
+
     async def _approve_access_request(
         self,
         ctx: Context[Any, Any],
@@ -540,6 +573,15 @@ class PermitTools:
             )
         )
         return _request_page("list operation approvals", listed)
+
+    async def _get_operation_approval(
+        self, ctx: Context[Any, Any], *, operation_approval_id: OperationApprovalId
+    ) -> OperationApprovalResult:
+        user = await self._acting_user(ctx)
+        record = await _translate(
+            self._api.get_request(user, operation_approval_id, setting="operation_approval_element")
+        )
+        return {"operation_approval": record}
 
     async def _approve_operation_approval(
         self,

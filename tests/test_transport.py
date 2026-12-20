@@ -29,6 +29,7 @@ from tests.support import (
     recorded_requests,
     serve_case,
     serve_json,
+    serve_metadata,
     settings_for,
 )
 
@@ -182,14 +183,15 @@ async def test_cookies_from_one_call_are_not_sent_by_the_next(api: HTTPServer) -
         return response
 
     api.expect_request(login_call().path, method="POST").respond_with_handler(login)
+    serve_metadata(api)
     serve_json(api, case.calls[-1], case.response)
 
     result = await call_tool(settings, "list_operation_approvals", case.arguments)
 
     assert payload(result) == case.expected
     requests = recorded_requests(api)
-    assert [request.path for request in requests][-1] == OA_PATH
-    assert requests[-1].headers.get("Authorization") == ELEMENT_AUTH
+    [approval] = [request for request in requests if request.path == OA_PATH]
+    assert approval.headers.get("Authorization") == ELEMENT_AUTH
     assert all("Cookie" not in request.headers for request in requests)
 
 

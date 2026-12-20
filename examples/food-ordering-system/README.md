@@ -222,7 +222,7 @@ access request. As joe: "Show me the pending requests" and "Approve it".
 | `list_resource_instances` | yes | yes |
 | `check_permission` | yes | no |
 | `create_access_request`, `create_operation_approval` | yes | yes |
-| `list_*`, `approve_*`, `deny_*`, `cancel_*` of both kinds | yes | no |
+| `get_*`, `list_*`, `approve_*`, `deny_*`, `cancel_*` of both kinds | yes | no |
 | `list_dishes`, `order_dish` | yes | yes |
 
 Permit decides what each user may do: a child's server leaves the reviewer tools out so that

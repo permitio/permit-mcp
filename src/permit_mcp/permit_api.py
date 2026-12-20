@@ -1,9 +1,9 @@
 """The Permit API and PDP calls the tools make. The only module that sends HTTP requests.
 
 The access-request and operation-approval calls both act with the permissions of the acting
-user. The access-request calls other than cancel name that user in the request path, and
+user. The access-request calls other than get and cancel name that user in the request path.
 Permit applies the user's Elements permissions: a reviewer must be allowed to review, and
-nobody approves their own request. Cancelling an access request and the operation-approval
+nobody approves their own request. Reading one access request, cancelling one, and all approval
 calls first log in to Elements as that user and send the Elements token the login returns.
 Listing resource instances uses the server's API key. The permission check asks the PDP about
 the acting user, and authenticates to the PDP with the server's API key.
@@ -18,6 +18,7 @@ import urllib.parse
 import urllib.request
 import weakref
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any, Literal, TypeVar
 from uuid import UUID
 
@@ -39,6 +40,8 @@ _T = TypeVar("_T")
 _API = "Permit API"
 _PDP = "PDP"
 _SCOPE_OPERATION = "resolve the API key's environment"
+_READ_SCOPE = "verify the configured request scope"
+_UNAVAILABLE = "the request is unavailable in the configured scope"
 
 # Put before the PDP's own answer in the error of a check the PDP answered with 404.
 _PDP_NOT_FOUND_HINT = (
@@ -102,6 +105,65 @@ class PermitApiError(Exception):
         super().__init__(message)
 
 
+@dataclass(frozen=True)
+class _Environment:
+    organization: str
+    project: str
+    environment: str
+
+    def contains(self, record: Mapping[str, object]) -> bool:
+        """Check the environment hierarchy returned by the API key scope endpoint."""
+        return (
+            _identifier_matches(record.get("organization_id"), self.organization)
+            and _identifier_matches(record.get("project_id"), self.project)
+            and _identifier_matches(record.get("environment_id"), self.environment)
+        )
+
+
+@dataclass(frozen=True, kw_only=True)
+class _ReadScope:
+    """Canonical identifiers for one element. Only configuration is shared across users."""
+
+    scope: _Environment
+    tenant: UUID
+    element: UUID
+    resource: UUID
+    kind: str
+
+    def includes(self, record: object) -> bool:
+        """Check the stored IDs, including the issuing element, before exposing a record."""
+        if not isinstance(record, dict):
+            return False
+        details = record.get("access_request_details")
+        return (
+            isinstance(details, dict)
+            and _uuid(record.get("id")) is not None
+            and record.get("type") == self.kind
+            and record.get("status") in ("pending", "approved", "denied", "canceled")
+            and self.scope.contains(record)
+            and _uuid(details.get("tenant")) == self.tenant
+            and _uuid(details.get("element_config_id")) == self.element
+            and _uuid(details.get("resource")) == self.resource
+        )
+
+
+def _uuid(value: object) -> UUID | None:
+    """Permit stores UUIDs inside request details as hex and returns dashed IDs elsewhere."""
+    if not isinstance(value, str):
+        return None
+    try:
+        return UUID(value)
+    except ValueError:
+        return None
+
+
+def _identifier_matches(actual: object, expected: str) -> bool:
+    if actual == expected:
+        return True
+    parsed = _uuid(actual)
+    return parsed is not None and parsed == _uuid(expected)
+
+
 class PermitApi:
     """Calls the Permit API for one server, through one HTTP session.
 
@@ -130,7 +192,9 @@ class PermitApi:
         self._session: aiohttp.ClientSession | None = None
         self._finalizer: weakref.finalize[[aiohttp.ClientSession], PermitApi] | None = None
         self._scope_lock = asyncio.Lock()
-        self._scope: tuple[str, str] | None = None
+        self._scope: _Environment | None = None
+        self._read_scopes: dict[ElementSetting, _ReadScope] = {}
+        self._read_scope_lock = asyncio.Lock()
 
     async def aclose(self) -> None:
         """Close the HTTP session. Calling it again, or before any call, does nothing.
@@ -139,6 +203,7 @@ class PermitApi:
         closes nothing.
         """
         session, self._session = self._session, None
+        self._read_scopes.clear()
         self._detach_finalizer()
         if session is not None and not session.closed:
             await session.close()
@@ -232,12 +297,13 @@ class PermitApi:
             "page": page,
             "per_page": per_page,
         }
-        return await self._call(
+        result = await self._call(
             "list access requests",
             "GET",
             await self._access_requests_url(user),
             params=_without_none(query),
         )
+        return await self._checked_page(result, "access_request_element")
 
     async def decide_access_request(
         self,
@@ -341,13 +407,110 @@ class PermitApi:
             "page": page,
             "per_page": per_page,
         }
-        return await self._elements_call(
+        result = await self._elements_call(
             user,
             "list operation approvals",
             "GET",
             await self._elements_config_url("operation_approval_element", "operation_approval"),
             params=_without_none(query),
         )
+        return await self._checked_page(result, "operation_approval_element")
+
+    async def get_request(
+        self, user: str, request_id: UUID, *, setting: ElementSetting
+    ) -> dict[str, Any]:
+        """Read one access request or operation approval through the caller's Elements login.
+
+        Args:
+            user: Key of the acting user.
+            request_id: ID of the request to retrieve.
+            setting: The configured element for this family of requests.
+
+        Returns:
+            The API's record after its ID and scope have been checked.
+
+        Raises:
+            PermitApiError: The caller cannot read this request or its scope cannot be verified.
+        """
+        if setting == "access_request_element":
+            operation, collection = "get access request", "access_requests"
+        else:
+            operation, collection = "get operation approval", "operation_approval"
+        url = await self._elements_config_url(setting, collection, str(request_id))
+        record = await self._elements_call(user, operation, "GET", url)
+        if not isinstance(record, dict) or _uuid(record.get("id")) != request_id:
+            raise PermitApiError(operation, None, _UNAVAILABLE)
+        scope = await self._read_scope(setting)
+        if not scope.includes(record):
+            raise PermitApiError(operation, None, _UNAVAILABLE)
+        return record
+
+    async def _checked_page(self, page: object, setting: ElementSetting) -> object:
+        # The facts listing can omit the tenant filter. The approval listing filters by
+        # tenant and resource, but can contain another element's approvals. Reject the
+        # whole page on any mismatch, including its count and other pagination metadata.
+        data = page.get("data") if isinstance(page, dict) else None
+        if isinstance(data, list) and data:
+            scope = await self._read_scope(setting)
+            if not all(scope.includes(item) for item in data):
+                operation = f"list {scope.kind.replace('_', ' ')}s"
+                raise PermitApiError(operation, None, _UNAVAILABLE)
+        return page
+
+    async def _read_scope(self, setting: ElementSetting) -> _ReadScope:
+        """Resolve only the server's configured keys once per element and session."""
+        if setting in self._read_scopes:
+            return self._read_scopes[setting]
+        try:
+            async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS), self._read_scope_lock:
+                if setting not in self._read_scopes:
+                    self._read_scopes[setting] = await self._fetch_read_scope(setting)
+                return self._read_scopes[setting]
+        except TimeoutError:
+            raise PermitApiError(_READ_SCOPE, None, "the lookup timed out") from None
+        except PermitApiError as exc:
+            # These lookups run with the server's key. Never relay privileged response bodies.
+            raise PermitApiError(_READ_SCOPE, exc.status, "cannot resolve metadata") from None
+
+    async def _fetch_read_scope(self, setting: ElementSetting) -> _ReadScope:
+        element = _element(getattr(self._settings, setting), setting)
+        config, element_id = await self._metadata("elements", "config", element)
+        access = setting == "access_request_element"
+        expected = "user_management" if access else "approval_management"
+        settings = config.get("settings")
+        if (
+            config.get("elements_type") != expected
+            or config.get("is_active") is not True
+            or not isinstance(settings, dict)
+        ):
+            raise PermitApiError(_READ_SCOPE, None, "unexpected element configuration")
+        # The API stores tenant-wide roles against the built-in tenant resource.
+        resource = self._settings.resource
+        if access and str(settings.get("configureType", "")).lower() != "rebac":
+            resource = "__tenant"
+        _, tenant_id = await self._metadata("facts", "tenants", self._settings.tenant)
+        _, resource_id = await self._metadata("schema", "resources", resource)
+        return _ReadScope(
+            scope=await self._key_scope(),
+            tenant=tenant_id,
+            element=element_id,
+            resource=resource_id,
+            kind="access_request" if access else "operation_approval",
+        )
+
+    async def _metadata(self, api: str, collection: str, key: str) -> tuple[dict[str, Any], UUID]:
+        url = await self._environment_url(api, collection, key)
+        response = await self._call(_READ_SCOPE, "GET", url)
+        scope = await self._key_scope()
+        if isinstance(response, dict):
+            identifier = _uuid(response.get("id"))
+            if (
+                identifier is not None
+                and (response.get("key") == key or identifier == _uuid(key))
+                and scope.contains(response)
+            ):
+                return response, identifier
+        raise PermitApiError(_READ_SCOPE, None, "unexpected metadata")
 
     async def decide_operation_approval(
         self,
@@ -452,8 +615,8 @@ class PermitApi:
             )
         return allow
 
-    async def _key_scope(self) -> tuple[str, str]:
-        """Return the project and environment IDs of the API key, asked for once."""
+    async def _key_scope(self) -> _Environment:
+        """Return the API key's environment hierarchy, asked for once."""
         if self._scope is not None:
             return self._scope
         try:
@@ -469,11 +632,14 @@ class PermitApi:
                 f"the lookup timed out after {REQUEST_TIMEOUT_SECONDS} seconds",
             ) from exc
 
-    async def _fetch_key_scope(self) -> tuple[str, str]:
+    async def _fetch_key_scope(self) -> _Environment:
         operation = _SCOPE_OPERATION
         scope = await self._call(operation, "GET", self._url("v2", "api-key", "scope"))
         if not isinstance(scope, dict):
             raise PermitApiError(operation, None, "the response is not a JSON object")
+        organization = scope.get("organization_id")
+        if not isinstance(organization, str) or not organization.strip():
+            raise PermitApiError(operation, None, "the response has no organization ID")
         project, environment = scope.get("project_id"), scope.get("environment_id")
         if not (isinstance(project, str) and project.strip()):
             level = "an organization"
@@ -481,7 +647,7 @@ class PermitApi:
             level = "a project"
         else:
             _check_segments((project, environment))
-            return project, environment
+            return _Environment(organization, project, environment)
         raise PermitApiError(
             operation,
             None,
@@ -510,8 +676,8 @@ class PermitApi:
         refused segment fails before any request is sent.
         """
         _check_segments(segments)
-        project, environment = await self._key_scope()
-        return self._url("v2", api, project, environment, *segments)
+        scope = await self._key_scope()
+        return self._url("v2", api, scope.project, scope.environment, *segments)
 
     def _url(self, *segments: str) -> str:
         """Return the API URL of the path of `segments`, each escaped as one path segment."""

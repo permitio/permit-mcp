@@ -196,6 +196,9 @@ async def test_rebac_access_requests_are_approved_cancelled_and_denied(
         assert_listed_as_created(only(mine, first["id"]), first, world.requester)
         to_review = await tool(reviewer, "list_access_requests", **listing)
         assert_listed_as_created(only(to_review, first["id"]), first, world.requester)
+        fetched = await tool(reviewer, "get_access_request", access_request_id=first["id"])
+        assert fetched["access_request"]["id"] == first["id"]
+        assert fetched["access_request"]["status"] == "pending"
 
         approved = assert_decided(
             await tool(
@@ -344,6 +347,9 @@ async def test_operation_approvals_are_approved_cancelled_and_denied(
         item = only(to_review, first["id"])
         assert_listed_as_created(item, first, world.requester)
         assert (item["resource_key"], item["resource_instance_key"]) == (RESOURCE, doc)
+        fetched = await tool(reviewer, "get_operation_approval", operation_approval_id=first["id"])
+        assert fetched["operation_approval"]["id"] == first["id"]
+        assert fetched["operation_approval"]["status"] == "pending"
 
         approved = assert_decided(
             await tool(

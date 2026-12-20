@@ -6,6 +6,7 @@ Authorization) and the value the MCP client receives back.
 
 from __future__ import annotations
 
+import asyncio
 import socket
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
@@ -15,26 +16,37 @@ import pytest
 from permit_mcp import TOOL_NAMES, bound_user
 from permit_mcp.permit_api import PermitApi, PermitApiError
 from tests.support import (
+    ACCESS_RECORD,
     API_KEY,
+    APPROVAL_RECORD,
     APPROVE_DENY_TOOLS,
+    AR_CONFIG_PATH,
     AR_ELEMENTS_PATH,
     AR_ID,
     AR_PATH,
     BY_ID_TOOLS,
     CASES,
+    CHANGE_BY_ID,
     ELEMENT_AUTH,
     ELEMENT_TOKEN,
     ELEMENTS_TOKEN_TOOLS,
     LOGIN_PATH,
     LOGIN_RESPONSE,
+    METADATA,
+    OA_CONFIG_PATH,
     OA_ID,
     OA_PATH,
     PDP_PATH,
+    RBAC_RESOURCE_ID,
+    RBAC_RESOURCE_PATH,
     REDIRECT_TOKEN,
     REQUESTER,
     RESOURCE,
+    RESOURCE_PATH,
+    SCOPE,
     SCOPE_PATH,
     TENANT,
+    TENANT_PATH,
     USER,
     Call,
     access_requests_path,
@@ -51,6 +63,7 @@ from tests.support import (
     serve_json,
     server_of,
     settings_for,
+    to_call,
 )
 
 if TYPE_CHECKING:
@@ -59,13 +72,14 @@ if TYPE_CHECKING:
     from permit_mcp import Settings
 
 LIST_TOOLS = ["list_access_requests", "list_operation_approvals"]
+GET_TOOLS = ["get_access_request", "get_operation_approval"]
 
 
 async def test_every_tool_has_a_case(settings: Settings) -> None:
     async with connected(settings) as client:
         registered = {tool.name for tool in (await client.list_tools()).tools}
     assert registered == set(CASES) == set(TOOL_NAMES)
-    assert len(TOOL_NAMES) == len(set(TOOL_NAMES)) == 12
+    assert len(TOOL_NAMES) == len(set(TOOL_NAMES)) == 14
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
@@ -80,6 +94,14 @@ async def test_tool_sends_exact_request_and_returns_api_json(
 
     assert payload(result) == case.expected
     assert recorded(target) == list(case.calls)
+    metadata = []
+    if name in LIST_TOOLS + GET_TOOLS:
+        path = AR_CONFIG_PATH if "access_request" in name else OA_CONFIG_PATH
+        metadata = [Call("GET", route) for route in (path, TENANT_PATH, RESOURCE_PATH)]
+    assert [to_call(r) for r in recorded_requests(target) if r.path != SCOPE_PATH] == [
+        *case.calls,
+        *metadata,
+    ]
     assert other.log == []
     for request in recorded_requests(target):
         if request.get_data():
@@ -100,6 +122,167 @@ async def test_api_error_reports_status_without_the_api_key(
     assert "403" in text
     assert API_KEY not in text
     assert recorded(target) == list(case.calls)
+
+
+@pytest.mark.parametrize("name", LIST_TOOLS + GET_TOOLS)
+@pytest.mark.parametrize(
+    "field",
+    [
+        "tenant",
+        "resource",
+        "element_config_id",
+        "organization_id",
+        "project_id",
+        "environment_id",
+        "type",
+    ],
+)
+async def test_foreign_records_are_never_exposed(
+    api: HTTPServer, settings: Settings, name: str, field: str
+) -> None:
+    case = CASES[name]
+    record = case.response if name in GET_TOOLS else case.response["data"][0]
+    foreign = {**record, "reason": "unrelated private request"}
+    if field in ("tenant", "resource", "element_config_id"):
+        foreign["access_request_details"] = {
+            **record["access_request_details"],
+            field: "9289fa53-21a6-4874-bd6d-b21b089d47a7",
+        }
+    else:
+        foreign[field] = "foreign"
+    response = foreign if name in GET_TOOLS else {"data": [record, foreign], "total_count": 739}
+    serve_case(api, case, response=response)
+
+    result = await call_tool(settings, name, case.arguments)
+
+    message = error_text(result)
+    assert "request is unavailable in the configured scope" in message
+    assert "unrelated private request" not in message
+    assert "739" not in message
+    assert result.structured_content is None
+
+
+@pytest.mark.parametrize("name", GET_TOOLS)
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"id": "a8ab8078-7261-4867-91c3-80ff591f54d9"},
+        {"access_request_details": None},
+        {"access_request_details": {}},
+        {"status": "unknown"},
+    ],
+)
+async def test_wrong_or_unverifiable_record_is_refused(
+    api: HTTPServer, settings: Settings, name: str, change: dict[str, Any]
+) -> None:
+    case = CASES[name]
+    serve_case(api, case, response={**case.response, **change})
+
+    result = await call_tool(settings, name, case.arguments)
+
+    assert "unavailable in the configured scope" in error_text(result)
+
+
+@pytest.mark.parametrize("name", GET_TOOLS)
+@pytest.mark.parametrize("status", [403, 404])
+async def test_denied_and_missing_reads_do_not_request_privileged_metadata(
+    api: HTTPServer, settings: Settings, name: str, status: int
+) -> None:
+    case = CASES[name]
+    serve_case(api, case, status=status, response={"detail": f"invalid {ELEMENT_TOKEN}"})
+
+    result = await call_tool(settings, name, case.arguments)
+
+    message = error_text(result)
+    assert f"{name.replace('_', ' ')} returned HTTP {status}" in message
+    assert ELEMENT_TOKEN not in message
+    assert not any(r.path in METADATA for r in recorded_requests(api))
+
+
+@pytest.mark.parametrize("name", ["list_access_requests", "get_access_request"])
+async def test_rbac_requests_use_the_tenant_resource(
+    api: HTTPServer, settings: Settings, name: str
+) -> None:
+    case = CASES[name]
+    config = {**METADATA[AR_CONFIG_PATH], "settings": {"configureType": "RBAC"}}
+    api.expect_oneshot_request(AR_CONFIG_PATH, method="GET").respond_with_json(config)
+    record = case.response if name in GET_TOOLS else case.response["data"][0]
+    details = {**record["access_request_details"], "resource": RBAC_RESOURCE_ID}
+    rbac = {**record, "access_request_details": details}
+    response = rbac if name in GET_TOOLS else {**case.response, "data": [rbac]}
+    serve_case(api, case, response=response)
+
+    result = await call_tool(settings, name, case.arguments)
+
+    assert payload(result) == ({"access_request": rbac} if name in GET_TOOLS else response)
+    paths = [r.path for r in recorded_requests(api)]
+    assert RBAC_RESOURCE_PATH in paths
+    assert RESOURCE_PATH not in paths
+
+
+@pytest.mark.parametrize("path", [AR_CONFIG_PATH, TENANT_PATH, RESOURCE_PATH])
+async def test_failed_scope_check_does_not_echo_privileged_data_or_poison_cache(
+    api: HTTPServer, settings: Settings, path: str
+) -> None:
+    case = CASES["get_access_request"]
+    api.expect_oneshot_request(path, method="GET").respond_with_json(
+        {"detail": "private metadata"}, status=403
+    )
+    serve_case(api, case)
+
+    async with connected(settings) as client:
+        denied = await client.call_tool("get_access_request", case.arguments)
+        successful = await client.call_tool("get_access_request", case.arguments)
+
+    assert "HTTP 403" in error_text(denied)
+    assert "private metadata" not in error_text(denied)
+    assert payload(successful) == case.expected
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"id": "invalid"},
+        {"key": "wrong"},
+        {"elements_type": "approval_management"},
+        {"settings": None},
+        {"is_active": False},
+        {"environment_id": "wrong"},
+        {"project_id": "wrong"},
+    ],
+)
+async def test_invalid_element_metadata_fails_closed(
+    api: HTTPServer, settings: Settings, change: dict[str, object]
+) -> None:
+    case = CASES["get_access_request"]
+    config = {**METADATA[AR_CONFIG_PATH], **change}
+    api.expect_oneshot_request(AR_CONFIG_PATH, method="GET").respond_with_json(config)
+    serve_case(api, case)
+
+    result = await call_tool(settings, "get_access_request", case.arguments)
+
+    assert "cannot resolve metadata" in error_text(result)
+
+
+async def test_scope_metadata_is_shared_but_reads_are_not(
+    api: HTTPServer, settings: Settings
+) -> None:
+    case = CASES["get_operation_approval"]
+    serve_case(api, case)
+
+    async with connected(settings) as client:
+        results = await asyncio.gather(
+            *(client.call_tool("get_operation_approval", case.arguments) for _ in range(3))
+        )
+
+    assert [payload(result) for result in results] == [case.expected] * 3
+    paths = [r.path for r in recorded_requests(api)]
+    assert [path for path in paths if path in METADATA] == [
+        OA_CONFIG_PATH,
+        TENANT_PATH,
+        RESOURCE_PATH,
+    ]
+    assert paths.count(LOGIN_PATH) == paths.count(case.calls[-1].path) == 3
 
 
 @pytest.mark.parametrize("name", ELEMENTS_TOKEN_TOOLS)
@@ -243,10 +426,11 @@ async def test_list_returns_requesters_as_permit_sends_them(
     api: HTTPServer, settings: Settings, name: str
 ) -> None:
     case = CASES[name]
+    record = ACCESS_RECORD if "access_request" in name else APPROVAL_RECORD
     items = [
-        {"id": AR_ID, "status": "pending", **REQUESTER},
-        {"id": OA_ID, "status": "approved", "requesting_user_id": "gone"},
-        {"id": "no-requester", "status": "pending"},
+        {**record, **REQUESTER},
+        {**record, "id": OA_ID, "status": "approved", "requesting_user_id": "gone"},
+        {**record, "id": "bdbda0cf-7e9a-4419-8768-102acea322f8"},
     ]
     listing = {"data": items, "total_count": 3, "page_count": 1, "extra": {"kept": True}}
     serve_case(api, case, response=listing)
@@ -323,7 +507,7 @@ async def test_review_without_comment_sends_an_empty_object(
     assert recorded(api) == list(case.calls)
 
 
-@pytest.mark.parametrize("name", BY_ID_TOOLS)
+@pytest.mark.parametrize("name", CHANGE_BY_ID)
 async def test_change_with_empty_response_returns_null(
     api: HTTPServer, settings: Settings, name: str
 ) -> None:
@@ -479,11 +663,9 @@ async def test_malformed_scope_does_not_poison_the_cache(
 ) -> None:
     api.clear()
     api.expect_oneshot_request(SCOPE_PATH, method="GET").respond_with_json(
-        {"project_id": "project", "environment_id": ".."}
+        {**SCOPE, "environment_id": ".."}
     )
-    api.expect_request(SCOPE_PATH, method="GET").respond_with_json(
-        {"project_id": "proj-id", "environment_id": "env-id"}
-    )
+    api.expect_request(SCOPE_PATH, method="GET").respond_with_json(SCOPE)
     case = CASES["list_resource_instances"]
     serve_case(api, case)
     async with connected(settings) as client:

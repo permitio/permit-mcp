@@ -165,11 +165,13 @@ and the default tenant.
 | `check_permission` | Ask Permit whether the acting user may perform an action on the 'documents' resource type in tenant 'default', or on one instance of it (the instance key, not the ID). |
 | `create_access_request` | Request a role on the 'documents' resource type in tenant 'default', or on one instance of it. |
 | `list_access_requests` | List the access requests of this server's access request element that Permit shows the acting user, each with the requesting user's email and name. |
+| `get_access_request` | Get an access request by ID as a reviewer. |
 | `approve_access_request` | Approve an access request, which grants the requested role. |
 | `deny_access_request` | Deny an access request. |
 | `cancel_access_request` | Cancel an access request. |
 | `create_operation_approval` | Request one-time approval for an operation on the 'documents' resource type in tenant 'default', or on one instance of it. |
 | `list_operation_approvals` | List the operation approval requests on the 'documents' resource type in tenant 'default' that Permit shows the acting user, each with the requesting user's email and name. |
+| `get_operation_approval` | Get an operation approval by ID as its requester or a reviewer. |
 | `approve_operation_approval` | Approve an operation approval request. |
 | `deny_operation_approval` | Deny an operation approval request. |
 | `cancel_operation_approval` | Cancel an operation approval request. |
@@ -184,6 +186,18 @@ Which tools are registered depends on the elements you set:
 
 Request IDs are UUIDs; the list tools return them. Cancel withdraws a pending request that the
 acting user filed; Permit refuses otherwise.
+
+### Read a single request
+
+When you already have a request ID, use `get_access_request` with `access_request_id` or
+`get_operation_approval` with `operation_approval_id`. Both accept UUIDs. The result wraps
+the record in `access_request` or `operation_approval`. A lookup does not change its status.
+
+The server checks each returned request against the configured environment, tenant, element
+and resource. It rejects a page if any record falls outside that scope. The environment key
+needs read access to element, tenant and resource metadata to resolve their IDs. A tenant-wide
+role uses the built-in tenant resource. The server caches scope IDs for the session. Restart
+the session after changing an element or replacing a tenant or resource.
 
 ### What `check_permission` evaluates
 

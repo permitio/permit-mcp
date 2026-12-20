@@ -14,6 +14,33 @@
     {
       "deprecated": false,
       "method": "GET",
+      "operationId": "get_elements_config",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "elements_config_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "env_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "proj_id",
+          "required": true
+        }
+      ],
+      "path": "/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}",
+      "requestBody": null,
+      "tags": [
+        "Elements Configs (EAP)"
+      ]
+    },
+    {
+      "deprecated": false,
+      "method": "GET",
       "operationId": "list_access_requests_v2_elements__proj_id___env_id__config__elements_config_id__access_requests_get",
       "parameters": [
         {
@@ -888,6 +915,60 @@
       "requestBody": null,
       "tags": [
         "Resource Instances"
+      ]
+    },
+    {
+      "deprecated": false,
+      "method": "GET",
+      "operationId": "get_tenant",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "env_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "proj_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "tenant_id",
+          "required": true
+        }
+      ],
+      "path": "/v2/facts/{proj_id}/{env_id}/tenants/{tenant_id}",
+      "requestBody": null,
+      "tags": [
+        "Tenants"
+      ]
+    },
+    {
+      "deprecated": false,
+      "method": "GET",
+      "operationId": "get_resource",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "env_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "proj_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "resource_id",
+          "required": true
+        }
+      ],
+      "path": "/v2/schema/{proj_id}/{env_id}/resources/{resource_id}",
+      "requestBody": null,
+      "tags": [
+        "Resources"
       ]
     }
   ]

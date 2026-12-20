@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 ACCESS_REQUEST_TOOLS = {
     "create_access_request",
     "list_access_requests",
+    "get_access_request",
     "approve_access_request",
     "deny_access_request",
     "cancel_access_request",
@@ -45,6 +46,7 @@ ACCESS_REQUEST_TOOLS = {
 OPERATION_APPROVAL_TOOLS = {
     "create_operation_approval",
     "list_operation_approvals",
+    "get_operation_approval",
     "approve_operation_approval",
     "deny_operation_approval",
     "cancel_operation_approval",
@@ -55,7 +57,7 @@ LIST_TOOLS = {
     "list_access_requests",
     "list_operation_approvals",
 }
-READ_ONLY_TOOLS = LIST_TOOLS | {"check_permission"}
+READ_ONLY_TOOLS = LIST_TOOLS | {"check_permission", "get_access_request", "get_operation_approval"}
 PUBLIC_NAMES = {
     "Settings",
     "ConfigError",

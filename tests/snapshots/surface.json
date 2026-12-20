@@ -186,7 +186,6 @@
           "access_request_id": {
             "description": "ID (a UUID) of the access request, from list_access_requests.",
             "format": "uuid",
-            "title": "Access Request Id",
             "type": "string"
           },
           "reviewer_comment": {
@@ -199,26 +198,22 @@
               }
             ],
             "default": null,
-            "description": "Stored with the decision.",
-            "title": "Reviewer Comment"
+            "description": "Stored with the decision."
           }
         },
         "required": [
           "access_request_id"
         ],
-        "title": "_approve_access_requestArguments",
         "type": "object"
       },
       "output_schema": {
         "description": "What approve_access_request returns.",
         "properties": {
           "access_request": {
-            "description": "The access request, as Permit returns it.",
-            "title": "Access Request"
+            "description": "The access request, as Permit returns it."
           },
           "status": {
             "const": "approved",
-            "title": "Status",
             "type": "string"
           }
         },
@@ -226,7 +221,6 @@
           "status",
           "access_request"
         ],
-        "title": "AccessRequestApproved",
         "type": "object"
       }
     },
@@ -243,7 +237,6 @@
           "operation_approval_id": {
             "description": "ID (a UUID) of the operation approval, from list_operation_approvals.",
             "format": "uuid",
-            "title": "Operation Approval Id",
             "type": "string"
           },
           "reviewer_comment": {
@@ -256,26 +249,22 @@
               }
             ],
             "default": null,
-            "description": "Stored with the decision.",
-            "title": "Reviewer Comment"
+            "description": "Stored with the decision."
           }
         },
         "required": [
           "operation_approval_id"
         ],
-        "title": "_approve_operation_approvalArguments",
         "type": "object"
       },
       "output_schema": {
         "description": "What approve_operation_approval returns.",
         "properties": {
           "operation_approval": {
-            "description": "The operation approval request, as Permit returns it.",
-            "title": "Operation Approval"
+            "description": "The operation approval request, as Permit returns it."
           },
           "status": {
             "const": "approved",
-            "title": "Status",
             "type": "string"
           }
         },
@@ -283,7 +272,6 @@
           "status",
           "operation_approval"
         ],
-        "title": "OperationApprovalApproved",
         "type": "object"
       }
     },
@@ -300,26 +288,22 @@
           "access_request_id": {
             "description": "ID (a UUID) of the access request, from list_access_requests.",
             "format": "uuid",
-            "title": "Access Request Id",
             "type": "string"
           }
         },
         "required": [
           "access_request_id"
         ],
-        "title": "_cancel_access_requestArguments",
         "type": "object"
       },
       "output_schema": {
         "description": "What cancel_access_request returns.",
         "properties": {
           "access_request": {
-            "description": "The access request, as Permit returns it.",
-            "title": "Access Request"
+            "description": "The access request, as Permit returns it."
           },
           "status": {
             "const": "canceled",
-            "title": "Status",
             "type": "string"
           }
         },
@@ -327,7 +311,6 @@
           "status",
           "access_request"
         ],
-        "title": "AccessRequestCanceled",
         "type": "object"
       }
     },
@@ -344,26 +327,22 @@
           "operation_approval_id": {
             "description": "ID (a UUID) of the operation approval, from list_operation_approvals.",
             "format": "uuid",
-            "title": "Operation Approval Id",
             "type": "string"
           }
         },
         "required": [
           "operation_approval_id"
         ],
-        "title": "_cancel_operation_approvalArguments",
         "type": "object"
       },
       "output_schema": {
         "description": "What cancel_operation_approval returns.",
         "properties": {
           "operation_approval": {
-            "description": "The operation approval request, as Permit returns it.",
-            "title": "Operation Approval"
+            "description": "The operation approval request, as Permit returns it."
           },
           "status": {
             "const": "canceled",
-            "title": "Status",
             "type": "string"
           }
         },
@@ -371,7 +350,6 @@
           "status",
           "operation_approval"
         ],
-        "title": "OperationApprovalCanceled",
         "type": "object"
       }
     },
@@ -386,7 +364,6 @@
           "action": {
             "description": "Key of the action, such as read or edit.",
             "minLength": 1,
-            "title": "Action",
             "type": "string"
           },
           "resource_instance": {
@@ -400,14 +377,12 @@
               }
             ],
             "default": null,
-            "description": "Instance key (not the ID). Optional; without it the check is on the resource type.",
-            "title": "Resource Instance"
+            "description": "Instance key (not the ID). Optional; without it the check is on the resource type."
           }
         },
         "required": [
           "action"
         ],
-        "title": "_check_permissionArguments",
         "type": "object"
       },
       "output_schema": {
@@ -415,14 +390,12 @@
         "properties": {
           "allowed": {
             "description": "Whether the acting user may do it.",
-            "title": "Allowed",
             "type": "boolean"
           }
         },
         "required": [
           "allowed"
         ],
-        "title": "PermissionResult",
         "type": "object"
       }
     },
@@ -439,7 +412,6 @@
           "reason": {
             "description": "Why it is needed; reviewers see it.",
             "minLength": 1,
-            "title": "Reason",
             "type": "string"
           },
           "resource_instance": {
@@ -453,13 +425,11 @@
               }
             ],
             "default": null,
-            "description": "Key or ID of one instance of the resource type. Optional. If Permit answers that an instance is required, get one from list_resource_instances.",
-            "title": "Resource Instance"
+            "description": "Key or ID of one instance of the resource type. Optional. If Permit answers that an instance is required, get one from list_resource_instances."
           },
           "role": {
             "description": "Key of the role to request.",
             "minLength": 1,
-            "title": "Role",
             "type": "string"
           }
         },
@@ -467,19 +437,16 @@
           "role",
           "reason"
         ],
-        "title": "_create_access_requestArguments",
         "type": "object"
       },
       "output_schema": {
         "description": "What create_access_request returns.",
         "properties": {
           "access_request": {
-            "description": "The access request, as Permit returns it.",
-            "title": "Access Request"
+            "description": "The access request, as Permit returns it."
           },
           "status": {
             "const": "created",
-            "title": "Status",
             "type": "string"
           }
         },
@@ -487,7 +454,6 @@
           "status",
           "access_request"
         ],
-        "title": "AccessRequestCreated",
         "type": "object"
       }
     },
@@ -504,7 +470,6 @@
           "reason": {
             "description": "Why it is needed; reviewers see it.",
             "minLength": 1,
-            "title": "Reason",
             "type": "string"
           },
           "resource_instance": {
@@ -518,26 +483,22 @@
               }
             ],
             "default": null,
-            "description": "Key or ID of one instance of the resource type. Optional. If Permit answers that an instance is required, get one from list_resource_instances.",
-            "title": "Resource Instance"
+            "description": "Key or ID of one instance of the resource type. Optional. If Permit answers that an instance is required, get one from list_resource_instances."
           }
         },
         "required": [
           "reason"
         ],
-        "title": "_create_operation_approvalArguments",
         "type": "object"
       },
       "output_schema": {
         "description": "What create_operation_approval returns.",
         "properties": {
           "operation_approval": {
-            "description": "The operation approval request, as Permit returns it.",
-            "title": "Operation Approval"
+            "description": "The operation approval request, as Permit returns it."
           },
           "status": {
             "const": "created",
-            "title": "Status",
             "type": "string"
           }
         },
@@ -545,7 +506,6 @@
           "status",
           "operation_approval"
         ],
-        "title": "OperationApprovalCreated",
         "type": "object"
       }
     },
@@ -562,7 +522,6 @@
           "access_request_id": {
             "description": "ID (a UUID) of the access request, from list_access_requests.",
             "format": "uuid",
-            "title": "Access Request Id",
             "type": "string"
           },
           "reviewer_comment": {
@@ -575,26 +534,22 @@
               }
             ],
             "default": null,
-            "description": "Stored with the decision.",
-            "title": "Reviewer Comment"
+            "description": "Stored with the decision."
           }
         },
         "required": [
           "access_request_id"
         ],
-        "title": "_deny_access_requestArguments",
         "type": "object"
       },
       "output_schema": {
         "description": "What deny_access_request returns.",
         "properties": {
           "access_request": {
-            "description": "The access request, as Permit returns it.",
-            "title": "Access Request"
+            "description": "The access request, as Permit returns it."
           },
           "status": {
             "const": "denied",
-            "title": "Status",
             "type": "string"
           }
         },
@@ -602,7 +557,6 @@
           "status",
           "access_request"
         ],
-        "title": "AccessRequestDenied",
         "type": "object"
       }
     },
@@ -619,7 +573,6 @@
           "operation_approval_id": {
             "description": "ID (a UUID) of the operation approval, from list_operation_approvals.",
             "format": "uuid",
-            "title": "Operation Approval Id",
             "type": "string"
           },
           "reviewer_comment": {
@@ -632,26 +585,22 @@
               }
             ],
             "default": null,
-            "description": "Stored with the decision.",
-            "title": "Reviewer Comment"
+            "description": "Stored with the decision."
           }
         },
         "required": [
           "operation_approval_id"
         ],
-        "title": "_deny_operation_approvalArguments",
         "type": "object"
       },
       "output_schema": {
         "description": "What deny_operation_approval returns.",
         "properties": {
           "operation_approval": {
-            "description": "The operation approval request, as Permit returns it.",
-            "title": "Operation Approval"
+            "description": "The operation approval request, as Permit returns it."
           },
           "status": {
             "const": "denied",
-            "title": "Status",
             "type": "string"
           }
         },
@@ -659,7 +608,72 @@
           "status",
           "operation_approval"
         ],
-        "title": "OperationApprovalDenied",
+        "type": "object"
+      }
+    },
+    "get_access_request": {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get an access request by ID as a reviewer. Acts as the caller's Permit user.",
+      "input_schema": {
+        "properties": {
+          "access_request_id": {
+            "description": "ID (a UUID) of the access request, from list_access_requests.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_request_id"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "description": "What get_access_request returns.",
+        "properties": {
+          "access_request": {
+            "additionalProperties": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "access_request"
+        ],
+        "type": "object"
+      }
+    },
+    "get_operation_approval": {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Get an operation approval by ID as its requester or a reviewer. Acts as the caller's Permit user.",
+      "input_schema": {
+        "properties": {
+          "operation_approval_id": {
+            "description": "ID (a UUID) of the operation approval, from list_operation_approvals.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation_approval_id"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "description": "What get_operation_approval returns.",
+        "properties": {
+          "operation_approval": {
+            "additionalProperties": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "operation_approval"
+        ],
         "type": "object"
       }
     },
@@ -675,7 +689,6 @@
             "default": 1,
             "description": "Page number of the results, starting at 1.",
             "minimum": 1,
-            "title": "Page",
             "type": "integer"
           },
           "per_page": {
@@ -683,7 +696,6 @@
             "description": "Results per page, from 1 to 100.",
             "maximum": 100,
             "minimum": 1,
-            "title": "Per Page",
             "type": "integer"
           },
           "resource_instance": {
@@ -697,8 +709,7 @@
               }
             ],
             "default": null,
-            "description": "Only requests on this resource instance (key or ID).",
-            "title": "Resource Instance"
+            "description": "Only requests on this resource instance (key or ID)."
           },
           "role": {
             "anyOf": [
@@ -711,8 +722,7 @@
               }
             ],
             "default": null,
-            "description": "Only requests for this role key.",
-            "title": "Role"
+            "description": "Only requests for this role key."
           },
           "status": {
             "anyOf": [
@@ -730,11 +740,9 @@
               }
             ],
             "default": null,
-            "description": "Only requests in this status.",
-            "title": "Status"
+            "description": "Only requests in this status."
           }
         },
-        "title": "_list_access_requestsArguments",
         "type": "object"
       },
       "output_schema": {
@@ -744,14 +752,12 @@
           "data": {
             "description": "The requests as Permit returns them. Each holds the requesting user's email and name in requesting_user_email, requesting_user_first_name and requesting_user_last_name.",
             "items": {},
-            "title": "Data",
             "type": "array"
           }
         },
         "required": [
           "data"
         ],
-        "title": "RequestPage",
         "type": "object"
       }
     },
@@ -767,7 +773,6 @@
             "default": 1,
             "description": "Page number of the results, starting at 1.",
             "minimum": 1,
-            "title": "Page",
             "type": "integer"
           },
           "per_page": {
@@ -775,7 +780,6 @@
             "description": "Results per page, from 1 to 100.",
             "maximum": 100,
             "minimum": 1,
-            "title": "Per Page",
             "type": "integer"
           },
           "resource_instance": {
@@ -789,8 +793,7 @@
               }
             ],
             "default": null,
-            "description": "Only requests on this resource instance (key or ID).",
-            "title": "Resource Instance"
+            "description": "Only requests on this resource instance (key or ID)."
           },
           "status": {
             "anyOf": [
@@ -808,11 +811,9 @@
               }
             ],
             "default": null,
-            "description": "Only requests in this status.",
-            "title": "Status"
+            "description": "Only requests in this status."
           }
         },
-        "title": "_list_operation_approvalsArguments",
         "type": "object"
       },
       "output_schema": {
@@ -822,14 +823,12 @@
           "data": {
             "description": "The requests as Permit returns them. Each holds the requesting user's email and name in requesting_user_email, requesting_user_first_name and requesting_user_last_name.",
             "items": {},
-            "title": "Data",
             "type": "array"
           }
         },
         "required": [
           "data"
         ],
-        "title": "RequestPage",
         "type": "object"
       }
     },
@@ -845,7 +844,6 @@
             "default": 1,
             "description": "Page number of the results, starting at 1.",
             "minimum": 1,
-            "title": "Page",
             "type": "integer"
           },
           "per_page": {
@@ -853,23 +851,18 @@
             "description": "Results per page, from 1 to 100.",
             "maximum": 100,
             "minimum": 1,
-            "title": "Per Page",
             "type": "integer"
           }
         },
-        "title": "_list_resource_instancesArguments",
         "type": "object"
       },
       "output_schema": {
         "properties": {
-          "result": {
-            "title": "Result"
-          }
+          "result": {}
         },
         "required": [
           "result"
         ],
-        "title": "_JsonResult",
         "type": "object"
       }
     }

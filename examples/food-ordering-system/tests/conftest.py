@@ -37,6 +37,12 @@ SCOPE = {"organization_id": ORGANIZATION, "project_id": PROJECT, "environment_id
 FACTS = f"/v2/facts/{PROJECT}/{ENVIRONMENT}"
 ELEMENT_TOKEN = "element_token_EXAMPLETESTS"  # noqa: S105 - a fake value the stand-in serves
 REQUEST_ID = "00000000-0000-4000-8000-000000000001"
+TENANT_ID = "00000000-0000-4000-8000-000000000010"
+RESOURCE_ID = "00000000-0000-4000-8000-000000000011"
+ELEMENTS = {
+    "restaurant-requests": ("user_management", "00000000-0000-4000-8000-000000000012"),
+    "dish-requests": ("approval_management", "00000000-0000-4000-8000-000000000013"),
+}
 RESOURCE = "restaurants"
 TENANT = "default"
 
@@ -196,6 +202,39 @@ class FakePermit:
 def _request_answer(request: Request) -> Response:
     """An access request or operation approval endpoint: a page, or the request."""
     if request.method == "GET":
+        if request.path == f"{FACTS}/tenants/{TENANT}":
+            return _json({**SCOPE, "key": TENANT, "id": TENANT_ID})
+        if request.path == f"/v2/schema/{PROJECT}/{ENVIRONMENT}/resources/{RESOURCE}":
+            return _json({**SCOPE, "key": RESOURCE, "id": RESOURCE_ID})
+        for key, (kind, element_id) in ELEMENTS.items():
+            base = f"/v2/elements/{PROJECT}/{ENVIRONMENT}/config/{key}"
+            if request.path == base:
+                return _json(
+                    {
+                        **SCOPE,
+                        "id": element_id,
+                        "key": key,
+                        "elements_type": kind,
+                        "is_active": True,
+                        "settings": {"configureType": "REBAC", "resourceTypeSelected": RESOURCE_ID},
+                    }
+                )
+            access = kind == "user_management"
+            collection = "access_requests" if access else "operation_approval"
+            if request.path == f"{base}/{collection}/{REQUEST_ID}":
+                return _json(
+                    {
+                        **SCOPE,
+                        "id": REQUEST_ID,
+                        "status": "pending",
+                        "type": "access_request" if access else "operation_approval",
+                        "access_request_details": {
+                            "resource": RESOURCE_ID,
+                            "tenant": TENANT_ID,
+                            "element_config_id": element_id,
+                        },
+                    }
+                )
         return _json({"data": [], "total_count": 0, "page_count": 0})
     return _json({"id": REQUEST_ID, "status": "pending"})
 
