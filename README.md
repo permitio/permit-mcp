@@ -1,16 +1,17 @@
 # Permit.io Access Request MCP Server
 
-An [MCP](https://modelcontextprotocol.io) server that lets an AI application work with
-[Permit.io](https://www.permit.io) access requests and operation approvals. Through its tools a
-model can:
+This [MCP](https://modelcontextprotocol.io) server lets AI applications use
+[Permit.io](https://www.permit.io) on behalf of the signed-in user. With both Elements
+configured, it offers [14 tools](#tools).
 
-- request a role on a resource, and list, approve, deny or cancel access requests;
-- request a one-time approval for an operation, and list, approve, deny or cancel those requests;
-- check whether the acting user may perform an action;
-- list the instances of the resource type, to find the keys the other tools take.
+- **Permissions and resources** — check an action or list resource instances.
+- **Access requests** — request a role, list requests, or cancel your own.
+  Reviewers can look up a request by ID and approve or deny it.
+- **Operation approvals** — request one-time approval, list requests, look one up by ID, or
+  cancel your own. Reviewers can approve or deny an operation.
 
-Reviewers approve or deny in your application, in Permit's
-[embeddable Elements](https://docs.permit.io/embeddable-uis/overview), or through the same tools.
+Reviewers can also decide requests in your application or in Permit’s
+[embeddable Elements](https://docs.permit.io/embeddable-uis/overview).
 
 Upgrading from the 0.1 server? Read the
 [upgrade guide](https://github.com/permitio/permit-mcp/blob/main/docs/upgrade-to-1.0.md).
@@ -78,17 +79,19 @@ When the caller cannot be identified, the call fails before anything is sent to 
 
 ## Quick start
 
-You need [uv](https://docs.astral.sh/uv/) and Python 3.11 to 3.15. In Permit, you need:
+Use Python 3.11 to 3.15 and [uv](https://docs.astral.sh/uv/) 0.13.4 or newer.
 
-- an environment-level [API key](https://docs.permit.io/overview/use-the-permit-api-and-sdk#obtain-your-api-key);
-- the key of the resource type the tools manage, such as `documents`;
-- a [User Management element](https://docs.permit.io/embeddable-uis/element/user-management) for
+Have these Permit settings ready.
+
+- An environment-level [API key](https://docs.permit.io/overview/use-the-permit-api-and-sdk#obtain-your-api-key).
+- The key of the resource type the tools manage, such as `documents`.
+- A [User Management element](https://docs.permit.io/embeddable-uis/element/user-management) for
   access requests, an
   [Approval Management element](https://docs.permit.io/embeddable-uis/element/approval-management)
-  for operation approvals, or both;
-- the key of the Permit user the server acts as.
+  for operation approvals, or both.
+- The key of the Permit user the server acts as.
 
-Run the server from PyPI:
+Start the server from PyPI with `uvx`.
 
 ```shell
 PERMIT_API_KEY=permit_key_... PERMIT_RESOURCE=documents \
@@ -121,8 +124,6 @@ The server does not read a `.env` file. Set the variables in the client's `env` 
 environment of the process.
 
 ### Run from a clone
-
-Running from a clone needs uv 0.13.4 or newer.
 
 ```shell
 git clone https://github.com/permitio/permit-mcp
