@@ -1,52 +1,42 @@
-from typing import List, Tuple
-import aiosqlite
-import sqlite3
-from mcp.server.fastmcp import FastMCP
-from dotenv import load_dotenv
+"""Run the local restaurant tools alongside the installed Permit tools."""
+
 import os
 import sys
-from permit_mcp import PermitServer
+from pathlib import Path
+
+import aiosqlite
+from dotenv import load_dotenv
+from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
-from permit_client import permit
+from permit.api.models import RoleAssignmentRemove
 
-load_dotenv()
+# The example's settings must be loaded before the server configures TLS.
+load_dotenv(Path(__file__).with_name(".env"))
 
-if len(sys.argv) > 1:
-    DB_NAME = sys.argv[1]
-else:
-    DB_NAME = "test.db"
+from permit_mcp.server import PermitServer  # noqa: E402
 
-TENANT = os.getenv("TENANT")
-
-conn = sqlite3.connect(DB_NAME)
-cursor = conn.cursor()
-
-# Initialize FastMCP instance and
-# the Permit MCP server  to make it's tools available.
+DB_NAME = sys.argv[1] if len(sys.argv) > 1 else os.getenv("DB_NAME", "food_ordering.db")
+TENANT = os.getenv("TENANT", "default")
+MAX_ALLOWED_DISH_PRICE = 10
 mcp = FastMCP("family_food_ordering_system")
-permit_server = PermitServer(mcp)
+permit = PermitServer(mcp).permit
 
 
 @mcp.tool()
-async def list_dishes(user_id: str, restaurant_id: str) -> List[Tuple[str, float]]:
-    """
-    Lists the dishes available at a given restaurant along with their prices in dollars.
-    Dishes are only listed when the user has access; otherwise and access request will need to be sent.
+async def list_dishes(user_id: str, restaurant_id: str) -> list[tuple[str, float]]:
+    """Lists the dishes available at a given restaurant along with their prices in dollars.
+
+    The user needs read access to the restaurant.
 
     Args:
         user_id: The ID of the user.
         restaurant_id: The key of the restaurant.
     """
-
-    # Check if user is permitted in the restaurant
-    permitted = await permit.check(user_id, 'read', f"restaurants:{restaurant_id}")
+    permitted = await permit.check(user_id, "read", f"restaurants:{restaurant_id}")
     if not permitted:
-        raise ToolError(
-            "Access denied. You are not permitted to view dishes from this restaurant."
-        )
+        raise ToolError("Access denied. You are not permitted to view dishes from this restaurant.")
 
     async with aiosqlite.connect(DB_NAME) as db:
-        # Fetch dishes
         dishes_query = """
             SELECT name, price FROM dishes
             WHERE restaurant_id = ?
@@ -54,23 +44,19 @@ async def list_dishes(user_id: str, restaurant_id: str) -> List[Tuple[str, float
         cursor = await db.execute(dishes_query, (restaurant_id,))
         dishes = await cursor.fetchall()
         await cursor.close()
-        return dishes
+        return [(str(row[0]), float(row[1])) for row in dishes]
 
 
 @mcp.tool()
 async def order_dish(user_id: str, restaurant_id: str, dish_name: str) -> str:
-    """
-    Processes an order for a dish.
+    """Processes an order for a dish.
 
     Args:
         user_id: The ID of the person ordering.
         restaurant_id: The key of the restaurant.
         dish_name: The name of the dish to order.
     """
-    MAX_ALLOWED_DISH_PRICE = 10  # 10 dollars
-
     async with aiosqlite.connect(DB_NAME) as db:
-        # Get dish price
         dish_cursor = await db.execute(
             "SELECT price FROM dishes WHERE name = ? AND restaurant_id = ?",
             (dish_name, restaurant_id),
@@ -79,11 +65,8 @@ async def order_dish(user_id: str, restaurant_id: str, dish_name: str) -> str:
         await dish_cursor.close()
 
         if dish is None:
-            raise ToolError(
-                f"Dish '{dish_name}' not found."
-            )
+            raise ToolError(f"Dish '{dish_name}' not found.")
 
-        # Get user role
         user_cursor = await db.execute(
             "SELECT role FROM users WHERE id = ?",
             (user_id,),
@@ -92,22 +75,15 @@ async def order_dish(user_id: str, restaurant_id: str, dish_name: str) -> str:
         await user_cursor.close()
 
     if user is None:
-        raise ToolError(
-            f"User with ID '{user_id}' not found. Please check the user ID."
-        )
+        raise ToolError(f"User with ID '{user_id}' not found. Please check the user ID.")
 
-    # Check if user is permitted in the restaurant that serves this dish.
     permitted = await permit.check(user_id, "read", f"restaurants:{restaurant_id}")
 
     if not permitted:
-        raise ToolError(
-            "Access denied. You are not permitted to order from this restaurant."
-        )
+        raise ToolError("Access denied. You are not permitted to order from this restaurant.")
 
-    # Check if user is permitted to order costly dishes.
     permitted = await permit.check(user_id, "operate", f"restaurants:{restaurant_id}")
 
-    # Apply price restriction for children
     if user[0] == "child" and dish[0] > MAX_ALLOWED_DISH_PRICE and not permitted:
         raise ToolError(
             f"This dish costs ${dish[0]:.2f}, and you can only order dishes less than "
@@ -115,12 +91,14 @@ async def order_dish(user_id: str, restaurant_id: str, dish_name: str) -> str:
         )
 
     if permitted:
-        await permit.api.users.unassign_role({
-            "user": user_id,
-            "role": "_Approved_",
-            "resource_instance": f"restaurants:{restaurant_id}",
-            "tenant": TENANT
-        })
+        await permit.api.users.unassign_role(
+            RoleAssignmentRemove(
+                user=user_id,
+                role="_Approved_",
+                resource_instance=f"restaurants:{restaurant_id}",
+                tenant=TENANT,
+            )
+        )
 
     return f"Order successfully placed for {dish_name}!"
 

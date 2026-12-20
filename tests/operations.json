@@ -1,0 +1,62 @@
+{
+  "GET /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval": {
+    "stage": "EAP",
+    "excluded": null
+  },
+  "POST /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval": {
+    "stage": "EAP",
+    "excluded": null
+  },
+  "GET /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}": {
+    "stage": "EAP",
+    "excluded": "0.1 lists requests without a single-record lookup."
+  },
+  "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/approve": {
+    "stage": "EAP",
+    "excluded": null
+  },
+  "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/cancel": {
+    "stage": "EAP",
+    "excluded": "0.1 supports review decisions only."
+  },
+  "PUT /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/deny": {
+    "stage": "EAP",
+    "excluded": null
+  },
+  "PATCH /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/reviewer": {
+    "stage": "EAP",
+    "excluded": "0.1 supports review decisions only."
+  },
+  "GET /v2/facts/{proj_id}/{env_id}/access_requests/{elements_config_id}/user/{user_id}/tenant/{tenant_id}": {
+    "stage": "EAP",
+    "excluded": null
+  },
+  "POST /v2/facts/{proj_id}/{env_id}/access_requests/{elements_config_id}/user/{user_id}/tenant/{tenant_id}": {
+    "stage": "EAP",
+    "excluded": null
+  },
+  "GET /v2/facts/{proj_id}/{env_id}/access_requests/{elements_config_id}/user/{user_id}/tenant/{tenant_id}/{access_request_id}": {
+    "stage": "EAP",
+    "excluded": "0.1 lists requests without a single-record lookup."
+  },
+  "PUT /v2/facts/{proj_id}/{env_id}/access_requests/{elements_config_id}/user/{user_id}/tenant/{tenant_id}/{access_request_id}/approve": {
+    "stage": "EAP",
+    "excluded": null
+  },
+  "PUT /v2/facts/{proj_id}/{env_id}/access_requests/{elements_config_id}/user/{user_id}/tenant/{tenant_id}/{access_request_id}/cancel": {
+    "stage": "EAP",
+    "excluded": "0.1 supports review decisions only."
+  },
+  "PUT /v2/facts/{proj_id}/{env_id}/access_requests/{elements_config_id}/user/{user_id}/tenant/{tenant_id}/{access_request_id}/deny": {
+    "stage": "EAP",
+    "excluded": null
+  },
+  "PATCH /v2/facts/{proj_id}/{env_id}/access_requests/{elements_config_id}/user/{user_id}/tenant/{tenant_id}/{access_request_id}/reviewer": {
+    "stage": "EAP",
+    "excluded": "0.1 supports review decisions only."
+  },
+  "GET /v2/facts/{proj_id}/{env_id}/resource_instances": {
+    "stage": "GA",
+    "excluded": null
+  }
+}
