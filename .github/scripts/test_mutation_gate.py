@@ -194,6 +194,34 @@ def test_changed_lines_with_nothing_to_mutate_pass(tmp_path: Path) -> None:
     assert "The changed lines hold nothing mutmut mutates." in completed.stdout
 
 
+def test_no_mutants_does_not_hide_a_failure_in_the_copied_suite(tmp_path: Path) -> None:
+    tests = """
+
+def test_needs_fixture() -> None:
+    from pathlib import Path
+    assert (Path(__file__).resolve().parents[1] / "fixture.txt").is_file()
+"""
+    repo = planted_repo(tmp_path, "\n# A comment.\n", tests)
+    (repo / "fixture.txt").touch()
+
+    completed = gate(repo, "--base", "HEAD~1", "--threshold", "80")
+
+    assert not mutant_names(repo)
+    assert completed.returncode == 2, completed.stdout + completed.stderr
+    assert "DID NOT RUN: mutmut exited 1" in completed.stdout
+    assert "test_needs_fixture" in completed.stdout
+
+
+def test_no_tests_covering_existing_mutants_is_not_an_empty_run(tmp_path: Path) -> None:
+    repo = planted_repo(tmp_path, SIGN, "")
+
+    completed = gate(repo, "--base", "HEAD~1", "--threshold", "80")
+
+    assert mutant_names(repo)
+    assert completed.returncode == 2, completed.stdout + completed.stderr
+    assert "could not find any test case for any mutant" in completed.stdout
+
+
 def test_a_failing_test_suite_exits_2(tmp_path: Path) -> None:
     failing = "\n\ndef test_broken() -> None:\n    raise AssertionError\n"
     repo = planted_repo(tmp_path, SIGN, STRONG_TESTS + failing)
@@ -308,7 +336,10 @@ def test_tests_that_fit_the_memory_limit_let_the_gate_run(tmp_path: Path) -> Non
         assert "pass --memory-mib 0" in completed.stdout
 
 
-@pytest.mark.parametrize(("exit_code", "status"), [(-11, "segfault"), (None, "not checked")])
+@pytest.mark.parametrize(
+    ("exit_code", "status"),
+    [(-11, "segfault"), (None, "not checked"), (3, "pytest internal error")],
+)
 def test_a_mutant_without_a_result_makes_the_gate_exit_2(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

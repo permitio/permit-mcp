@@ -20,6 +20,7 @@ proposes on its own:
 - `mutmut.__main__.store_lines_covered_by_tests`, which the gate replaces;
 - `mutmut.state.state()._covered_lines`, where it puts the changed lines;
 - `mutmut.stats.status_by_exit_code`, which names each recorded exit code;
+- the no-test-case diagnostic from `mutmut.__main__.run_stats_collection`;
 - the `exit_code_by_key` object in each `mutants/**/*.py.meta` file, which it reads;
 - `mutmut.__main__.cli.main`, which runs `mutmut run` in its subprocess.
 
@@ -28,9 +29,8 @@ repositories and fail when one of them changes what the gate sees.
 
 A mutant counts as caught when a test failed on it (killed) or it ran out of time; as
 missed when the tests passed (survived) or no test runs the function it is in (no tests).
-The score is caught / (caught + missed). A mutant whose test process crashed (mutmut's
-"segfault", a signal such as SIGSEGV or SIGKILL), or that mutmut did not run to a result,
-is neither: a crash says nothing about the tests, so the gate exits 2 then. The mutmut run
+The score is caught / (caught + missed). A crash, a pytest internal error or an incomplete
+run gives no evidence about the tests, so the gate exits 2 in those cases. The mutmut run
 is bounded: --workers test processes at a time, --memory-mib of address space for each
 process (RLIMIT_AS; 0 to run without, as on macOS, where the limit is not enforced), and
 --max-minutes for the whole run. Before mutmut starts, a probe checks that the limit is
@@ -66,6 +66,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import NoReturn
 
+import pytest
 from mutmut.stats import status_by_exit_code
 
 PASSED = 0
@@ -76,6 +77,10 @@ MUTANTS = Path("mutants")
 CAUGHT = ("killed", "timeout", "caught by type check")
 MISSED = ("survived", "no tests")
 SHOWN_SURVIVORS = 30
+_NO_TEST_CASES = (
+    "Stopping early, because we could not find any test case for any mutant. "
+    "It seems that the selected tests do not cover any code that we mutated."
+)
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -289,12 +294,15 @@ def run_mutmut(
             process.wait()
             msg = f"mutmut did not finish in {max_minutes:g} minutes"
             raise GateError(msg) from None
-    if status != 0 and not (lines and _hold_no_mutant(lines)):
-        tail = "".join(
-            log.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)[-40:]
-        )
-        msg = f"mutmut exited {status}; the end of its output:\n{tail}"
-        raise GateError(msg)
+    if status == 0:
+        return
+    tail = log.read_text(encoding="utf-8", errors="replace").rstrip().splitlines()[-40:]
+    # mutmut 3.10 ends this diagnostic with three lines of advice. It also emits it
+    # for uncovered mutants, so check the metadata before accepting an empty run.
+    if status == 1 and lines and _NO_TEST_CASES in tail[-4:] and _hold_no_mutant(lines):
+        return
+    msg = f"mutmut exited {status}; the end of its output:\n" + "\n".join(tail)
+    raise GateError(msg)
 
 
 def _hold_no_mutant(lines: dict[str, list[int]]) -> bool:
@@ -305,9 +313,9 @@ def _hold_no_mutant(lines: dict[str, list[int]]) -> bool:
     for path in lines:
         meta = MUTANTS / f"{path}.meta"
         try:
-            if json.loads(meta.read_text(encoding="utf-8"))["exit_code_by_key"]:
+            if json.loads(meta.read_text(encoding="utf-8"))["exit_code_by_key"] != {}:
                 return False
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, TypeError):
             return False
     return True
 
@@ -322,7 +330,12 @@ def read_score(package: str) -> Score:
             msg = f"cannot read mutmut's results in {meta}: {exc}"
             raise GateError(msg) from exc
         for name, exit_code in sorted(recorded.items()):
-            status = status_by_exit_code[exit_code]
+            # mutmut 3.10 treats pytest's internal errors as test failures.
+            status = (
+                "pytest internal error"
+                if exit_code == pytest.ExitCode.INTERNAL_ERROR
+                else status_by_exit_code[exit_code]
+            )
             score.by_status[status] += 1
             if status in MISSED:
                 score.missed.append((name, status))
