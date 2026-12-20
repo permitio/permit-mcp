@@ -13,7 +13,7 @@ dependencies = [
     # The SDK installs dnspython via email-validator. Keep existing environments patched too.
     "dnspython>=2.9.2",
     "httpx>=0.28.1,<1",
-    "mcp>=1.30.0,<2",
+    "mcp>=1.30.0,<3",
     "permit>=2.7.2,<3",
     "python-dotenv>=1.0.1",
 ]
