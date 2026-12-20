@@ -11,7 +11,7 @@ dependencies = [
     "google-genai>=1.12.0",
     "httpx>=0.28.1",
     "mcp>=1.30.0,<2",
-    "permit>=2.7.2,<3",
+    "permit>=2.7.2,<4",
     "permit-mcp",
     "python-dotenv>=1.0.1",
     "pyjwt==2.15.1",
