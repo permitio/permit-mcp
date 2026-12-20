@@ -209,8 +209,11 @@ PERMIT_E2E_PROJECT_API_KEY=permit_key_... PERMIT_E2E_PROJECT_ID=<project id or k
 - Before it creates its own, the suite deletes every `mcp-e2e-*` environment of the project
   older than an hour: what a run killed before its teardown left behind. A run lasts well
   under an hour, so it never deletes one in use.
-- `PERMIT_E2E_API_URL` points the suite at another Permit API; the default is
-  `https://api.permit.io`, and the container PDP fetches its policy from it too.
+- Set `PERMIT_E2E_API_URL` and `PERMIT_E2E_PDP_URL` together. Use two loopback addresses
+  for local fixtures or two custom HTTPS endpoints for a dedicated service. Leaving both
+  unset selects the Permit Cloud pair. The suite rejects mixed local and remote endpoints
+  before creating or cleaning up any environments. The container PDP also needs to reach
+  the API from inside its container.
 - `PERMIT_E2E_PDP_IMAGE` runs another PDP image than the pinned one, as the
   `e2e-pdp-latest` job does with `permitio/pdp-v2:latest`. Every test that uses the container
   PDP has `container_pdp` in its name, so `-k container_pdp` selects them;

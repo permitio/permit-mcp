@@ -54,7 +54,9 @@ if TYPE_CHECKING:
     from tests.e2e.pdp import ContainerPdp
     from tests.e2e.scratch import Person, ScratchWorld
 
-pytestmark = pytest.mark.e2e
+# pytest-timeout includes setup. Allow a 10-minute image pull, 5 minutes for container
+# readiness and two 2-minute policy syncs, within the 25-minute job.
+pytestmark = [pytest.mark.e2e, pytest.mark.timeout(1200)]
 
 ROOT = Path(__file__).resolve().parents[2]
 API_COVERAGE = ROOT / ".github" / "scripts" / "api_coverage.py"

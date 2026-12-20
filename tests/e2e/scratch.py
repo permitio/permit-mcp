@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
 from permit_mcp import Settings
 from permit_mcp._log import get_logger, redact, scrub
+from permit_mcp.config import BEARER_TOKEN
 from tests.support import text_of
 
 if TYPE_CHECKING:
@@ -64,10 +65,10 @@ _LOG = get_logger(__name__)
 # A JSON value as the API returns it; the tests index into it.
 Json = Any
 
-DEFAULT_API_URL = "https://api.permit.io"
 TENANT = "default"
 RESOURCE = "document"
 ENV_PREFIX = "mcp-e2e-"
+KEY_PATH = "/v2/api-key/"
 # An mcp-e2e-* environment older than this is a leftover; see the module docstring.
 STALE_AFTER = timedelta(hours=1)
 ENVS_PER_PAGE = 100
@@ -197,26 +198,41 @@ class AdminClient:
             data=data,
             method=method,
             headers={
-                "Authorization": f"Bearer {self.api_key}",
                 "Content-Type": "application/json",
                 "Accept": "application/json",
             },
         )
+        request.add_unredirected_header("Authorization", f"Bearer {self.api_key}")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         try:
-            opened = urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS)  # noqa: S310
+            opened = opener.open(request, timeout=REQUEST_TIMEOUT_SECONDS)
             with opened as response:
                 status = response.status
                 text = response.read().decode("utf-8", errors="replace")
         except urllib.error.HTTPError as error:
             # An HTTPError holds the open response; closed here, not left to the collector.
             with error:
-                detail = error.read().decode("utf-8", errors="replace")
                 if error.code == TOO_MANY_REQUESTS:
                     wait = retry_after(error.headers.get("Retry-After"))
-                    raise _RateLimitedError(wait) from error
+                    raise _RateLimitedError(wait) from None
+                if path.startswith(KEY_PATH):
+                    raise PermitAdminError(
+                        method, path, error.code, "key response omitted"
+                    ) from None
+                detail = error.read().decode("utf-8", errors="replace")
                 raise PermitAdminError(method, path, error.code, detail) from error
         except (urllib.error.URLError, TimeoutError) as error:
             raise PermitAdminError(method, path, None, str(error)) from error
+        if path.startswith(KEY_PATH):
+            # This body may hold a credential that has not been registered for redaction yet.
+            try:
+                result = json.loads(text)
+            except (ValueError, RecursionError):
+                raise PermitAdminError(method, path, status, "invalid key response") from None
+            secret = result.get("secret") if isinstance(result, dict) else None
+            if not isinstance(secret, str) or not BEARER_TOKEN.fullmatch(secret):
+                raise PermitAdminError(method, path, status, "invalid key response")
+            return result
         if not text.strip():
             return None
         try:
@@ -286,6 +302,7 @@ class ScratchWorld:
     """
 
     api_url: str
+    pdp_url: str
     api_key: str = field(repr=False)
     project_id: str
     environment_id: str
@@ -306,6 +323,7 @@ class ScratchWorld:
             resource=RESOURCE,
             tenant=TENANT,
             api_url=self.api_url,
+            pdp_url=self.pdp_url,
             access_request_element=REBAC_ELEMENT,
             operation_approval_element=APPROVAL_ELEMENT,
         )
@@ -317,6 +335,7 @@ class ScratchWorld:
             resource=RESOURCE,
             tenant=TENANT,
             api_url=self.api_url,
+            pdp_url=self.pdp_url,
             access_request_element=RBAC_ELEMENT,
         )
 
@@ -387,6 +406,8 @@ def scratch_world(
     project_id: str,
     run_id: str,
     on_env_key: Callable[[str], None] = redact,
+    *,
+    pdp_url: str,
 ) -> Generator[ScratchWorld, None, None]:
     """Sweep leftovers, build the scratch world in `project_id`, yield it, then delete it.
 
@@ -396,6 +417,7 @@ def scratch_world(
         run_id: Unique to the run; part of the environment's key and of the users' keys.
         on_env_key: Called with the scratch environment's API key as soon as it is read,
             before any request uses it, such as to mask it in a CI log.
+        pdp_url: The PDP selected for this Permit API before provisioning.
 
     Yields:
         The world. Its environment is deleted when the block ends, after a failed setup too.
@@ -421,7 +443,10 @@ def scratch_world(
     environment_id = str(created["id"])
     environment_path = f"/v2/projects/{project_id}/envs/{environment_id}"
     try:
-        yield _fill(project, project_id, environment_id, run_id, on_env_key)
+        env_key = project.request("GET", f"{KEY_PATH}{project_id}/{environment_id}")["secret"]
+        on_env_key(env_key)
+        env = AdminClient(project.api_url, env_key, project.rate_limit_budget, project.sleep)
+        yield _fill(env, project_id, environment_id, run_id, pdp_url)
     except BaseException as failure:
         _delete_after_failure(project, environment_path, environment_key, failure)
         raise
@@ -451,16 +476,12 @@ def _delete_after_failure(
 
 
 def _fill(
-    project: AdminClient,
+    env: AdminClient,
     project_id: str,
     environment_id: str,
     run_id: str,
-    on_env_key: Callable[[str], None],
+    pdp_url: str,
 ) -> ScratchWorld:
-    env_key = str(project.request("GET", f"/v2/api-key/{project_id}/{environment_id}")["secret"])
-    on_env_key(env_key)
-    env = AdminClient(project.api_url, env_key, project.rate_limit_budget, project.sleep)
-
     def path(api: str, *segments: str) -> str:
         return "/".join(("/v2", api, project_id, environment_id, *segments))
 
@@ -546,8 +567,9 @@ def _fill(
         env.request("POST", path("facts", "role_assignments"), assignment)
 
     return ScratchWorld(
-        api_url=project.api_url,
-        api_key=env_key,
+        api_url=env.api_url,
+        pdp_url=pdp_url,
+        api_key=env.api_key,
         project_id=project_id,
         environment_id=environment_id,
         environment_key=f"{ENV_PREFIX}{run_id}",
