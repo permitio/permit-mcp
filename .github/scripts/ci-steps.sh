@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# The steps of ci.yml that hold more than one command, one subcommand each, run
+# The CI and mutation steps that hold more than one command, one subcommand each, run
 # from the repository root. Inputs come from the environment the step sets;
 # RUNNER_TEMP holds what one step leaves for the next.
 #
@@ -38,7 +38,8 @@
 #   smoke DIST  Installs DIST's wheel in a fresh environment and runs
 #       permit-mcp with no configuration. Exits 1 unless it exits 2 with a
 #       configuration error.
-#   mutation  The mutation gate on the lines HEAD changes against HEAD^1. Exits 0
+#   mutation  Check changes against HEAD^1 on a labeled PR or the whole package
+#       on manual dispatch. GITHUB_EVENT_NAME selects the scope. Exits 0
 #       when the tests catch at least 80% of the mutants or no package line
 #       changed, 1 when they catch fewer, and 2 when the gate did not run.
 #   results  The CI job: reads the needed jobs' results from NEEDS (toJSON(needs))
@@ -233,11 +234,20 @@ smoke() {
 
 mutation() {
   local status=0
-  uv run --locked python .github/scripts/mutation_gate.py --base HEAD^1 --threshold 80 \
+  local -a scope
+  case ${GITHUB_EVENT_NAME:-} in
+  pull_request) scope=(--base HEAD^1) ;;
+  workflow_dispatch) scope=(--all) ;;
+  *)
+    echo "::error title=Mutation tests::Refusing to run on an unexpected event."
+    exit 2
+    ;;
+  esac
+  uv run --locked python .github/scripts/mutation_gate.py "${scope[@]}" --threshold 80 \
     --workers 4 --memory-mib 3072 --max-minutes 45 || status=$?
   case $status in
   0) ;;
-  1) echo "::error title=Mutation tests::The tests catch too few mutants of the changed lines;" \
+  1) echo "::error title=Mutation tests::The tests catch too few mutants;" \
     "see the job summary." ;;
   *)
     echo "::error title=Mutation tests::The mutation tests did not run; see the log."

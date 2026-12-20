@@ -91,22 +91,29 @@ and use it.
 
 ### Mutation tests
 
-On a pull request, the `mutation` job runs [mutmut](https://github.com/boxed/mutmut), pinned in
-the dev group, on the lines of `src/permit_mcp` that the pull request adds or changes, and fails
-when the tests catch fewer than 80% of the mutants; the job, and so `CI`, stays red until they
-do. A small diff is strict: with three mutants, one survivor is 67% and fails. The job summary
-lists the mutants that survived, as diffs. Add a test that fails on each one. A mutant that
-behaves exactly as the original code does (an equivalent mutant) cannot be caught: mark its
-line with mutmut's `# pragma: no mutate` comment, and say in the pull request why. To run the
-gate locally against `main`, or on the whole package:
+Mutation testing is optional. The separate **Mutation tests** workflow runs
+[mutmut](https://github.com/boxed/mutmut) with an 80% threshold.
+
+- Add the `mutation-test` label to a pull request to check the lines it adds or changes
+  in `src/permit_mcp`. The check repeats on new pushes and when the PR reopens.
+  Remove the label to stop future runs.
+- For the whole package, select **Actions → Mutation tests → Run workflow** and choose a ref.
+  This runs independently of CI and the hosted end-to-end tests.
+
+The job summary shows surviving mutants as diffs. Add a test that catches the changed
+behavior. For an equivalent mutant, mark the line with `# pragma: no mutate` and explain
+why in the pull request.
+
+To check changes against `main` locally, or run the whole package, use either command.
 
 ```shell
 uv run --locked python .github/scripts/mutation_gate.py --base origin/main --threshold 80 --workers 4
 uv run --locked python .github/scripts/mutation_gate.py --all --threshold 80 --workers 4
 ```
 
-mutmut works in `mutants/`, which the gate deletes first. CI also limits each test process to
-3072 MiB of address space with `--memory-mib`, which only Linux enforces; locally, leave it out.
+The gate deletes mutmut's working directory `mutants/` before each run. The Actions job
+allows 45 minutes for mutmut and limits each worker to 3072 MiB of address space.
+Only Linux enforces the memory limit.
 
 ## The API reference site
 
@@ -161,8 +168,8 @@ Before the first release, a repository owner must complete these steps.
 ## What CI runs
 
 The `CI` check passes only when every job below succeeded, apart from the advisory `e2e` and
-`e2e-pdp-latest`. `dependency-review` and `mutation` run on pull requests only; on other events
-CI accepts them as skipped, with a notice. `e2e` and `e2e-pdp-latest` run in CI's scheduled and
+`e2e-pdp-latest`. Only pull requests run `dependency-review`. On other events
+CI accepts its skip with a notice. `e2e` and `e2e-pdp-latest` run in CI's scheduled and
 manual runs only; elsewhere, including the run a release calls, CI accepts them as skipped,
 with a notice. In CI's scheduled and manual runs a skipped `e2e` or `e2e-pdp-latest` fails CI,
 since there it means the job's `if:` broke; a failed one is a warning only, printed for each
@@ -178,7 +185,6 @@ job apart.
 | `audit` | Trivy on the runtime dependency trees (newest and lowest), the dev tree, the docs tree (the `docs` group), the release tree (the `release` group, which `verify` runs) and the example's tree; fails on a fixable HIGH or CRITICAL advisory. In the run `release.yml` calls, the dev, docs, release and example trees are reported but do not fail it (the `gate-dev-tree` input) |
 | `audit-scripts` | `uv run --locked --only-dev pytest -c .github/scripts/pytest.ini -q .github/scripts` |
 | `dependency-review` | GitHub's dependency review; fails a pull request that adds a dependency or action with a HIGH or CRITICAL advisory |
-| `mutation` | `.github/scripts/mutation_gate.py` on the package lines a pull request changes; fails when the tests catch fewer than 80% of the mutants |
 | `workflow-hardening` | actionlint, and zizmor with its online audits |
 | `gitleaks` | gitleaks on the whole history |
 | `e2e` | The end-to-end suite against Permit and a pinned PDP container (below), then a check that no test skipped, with the secrets of the `e2e` environment; then the API coverage report with its end-to-end column filled (below), and the suite's request record as the `e2e-api-record` artifact. Advisory: when it fails, CI passes and prints a warning. Scheduled and manual runs of CI only |

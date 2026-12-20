@@ -1,4 +1,4 @@
-"""Tests for the bash scripts ci.yml runs.
+"""Tests for the Bash scripts in the CI and mutation workflows.
 
 ci-steps.sh, audit-report.sh, audit-deps.sh, gitleaks-scan.sh and build-docs.sh each
 run against planted job results, workflows, reports, checkouts or repositories, with
@@ -51,7 +51,7 @@ if TYPE_CHECKING:
 CI_ENV = {
     "EXPECTED_JOBS": str(len(NEEDED)),
     "ADVISORY_JOBS": "e2e e2e-pdp-latest",
-    "PULL_REQUEST_JOBS": "dependency-review mutation",
+    "PULL_REQUEST_JOBS": "dependency-review",
     "SCHEDULED_JOBS": "e2e e2e-pdp-latest",
 }
 TREES = [
@@ -166,11 +166,10 @@ def pr_only(job: str, event: str) -> str:
         ({"tests": "skipped"}, "CI pull_request", 1, [FAILED + "tests skipped"]),
         ({"audit": "failure", "docs": "cancelled"}, "CI push", 1,
          [FAILED + "audit failure, docs cancelled"]),
-        ({"mutation": "skipped"}, "CI push", 0, [pr_only("mutation", "push")]),
-        ({DR: "skipped", "mutation": "skipped"}, "CI schedule", 0,
-         [pr_only(DR, "schedule"), pr_only("mutation", "schedule")]),
+        ({DR: "skipped"}, "CI push", 0, [pr_only(DR, "push")]),
+        ({DR: "skipped"}, "CI schedule", 0, [pr_only(DR, "schedule")]),
         ({DR: "skipped"}, "Release workflow_dispatch", 0, [pr_only(DR, "workflow_dispatch")]),
-        ({"mutation": "skipped"}, "CI pull_request", 1, [FAILED + "mutation skipped"]),
+        ({DR: "skipped"}, "CI pull_request", 1, [FAILED + "dependency-review skipped"]),
         ({DR: "cancelled"}, "CI push", 1, [FAILED + "dependency-review cancelled"]),
         ({DR: "skipped", "audit": "skipped"}, "CI push", 1,
          [pr_only(DR, "push"), FAILED + "audit skipped"]),
@@ -280,9 +279,9 @@ def rename_ci_step(workflow: dict[str, Any]) -> None:
         (lambda w: ci_env(w, ADVISORY_JOBS="tests"), 0, "Advisory: tests."),
         (lambda w: ci_env(w, ADVISORY_JOBS="tests gone"), 1, "lists gone, which CI does not need"),
         (lambda w: ci_env(w, ADVISORY_JOBS="tests tests"), 1, "ADVISORY_JOBS lists tests twice"),
-        (lambda w: ci_env(w, EXPECTED_JOBS=12), 1, "CI job is 12, but CI needs 13 jobs"),
-        (lambda w: ci_env(w, EXPECTED_JOBS=14), 1, "CI job is 14, but CI needs 13 jobs"),
-        (rename_ci_step, 1, "EXPECTED_JOBS in the CI job is not set, but CI needs 13"),
+        (lambda w: ci_env(w, EXPECTED_JOBS=11), 1, "CI job is 11, but CI needs 12 jobs"),
+        (lambda w: ci_env(w, EXPECTED_JOBS=13), 1, "CI job is 13, but CI needs 12 jobs"),
+        (rename_ci_step, 1, "EXPECTED_JOBS in the CI job is not set, but CI needs 12"),
         (lambda w: w.clear(), 2, "No jobs read from"),
         (lambda w: w.update(jobs={"ci": {"steps": []}, "notify": {"steps": []}}), 2, "No jobs"),
     ],
@@ -650,7 +649,7 @@ def test_the_console_script_must_exit_2_on_a_missing_configuration(
         assert f"permit-mcp with no configuration exited {exit_code}" in completed.stdout
 
 
-TOO_FEW = "::error title=Mutation tests::The tests catch too few mutants of the changed lines;"
+TOO_FEW = "::error title=Mutation tests::The tests catch too few mutants;"
 DID_NOT_RUN = "::error title=Mutation tests::The mutation tests did not run; see the log."
 
 
@@ -663,17 +662,27 @@ DID_NOT_RUN = "::error title=Mutation tests::The mutation tests did not run; see
         (137, 2, [DID_NOT_RUN]),
     ],
 )
-def test_the_mutation_gate_runs_on_the_merge_base_and_keeps_its_exit(
-    tmp_path: Path, gate_status: int, status: int, says: list[str]
+@pytest.mark.parametrize("event", ["pull_request", "workflow_dispatch"])
+def test_mutation_scope_and_exit_status(
+    tmp_path: Path, gate_status: int, status: int, says: list[str], event: str
 ) -> None:
     stand_in(tmp_path, "uv", f'echo "$*" >"$RUNNER_TEMP/uv.log"\nexit {gate_status}')
-    completed = run_script(tmp_path, "ci-steps.sh", "mutation")
+    scope = "--all" if event == "workflow_dispatch" else "--base HEAD^1"
+    completed = run_script(tmp_path, "ci-steps.sh", "mutation", env={"GITHUB_EVENT_NAME": event})
     assert completed.returncode == status
     assert workflow_commands(completed) == says
     assert (tmp_path / "uv.log").read_text() == (
-        "run --locked python .github/scripts/mutation_gate.py --base HEAD^1 --threshold 80"
+        f"run --locked python .github/scripts/mutation_gate.py {scope} --threshold 80"
         " --workers 4 --memory-mib 3072 --max-minutes 45\n"
     )
+
+
+def test_unexpected_events_cannot_start_mutation_tests(tmp_path: Path) -> None:
+    stand_in(tmp_path, "uv", 'touch "$RUNNER_TEMP/ran"')
+    completed = run_script(tmp_path, "ci-steps.sh", "mutation", env={"GITHUB_EVENT_NAME": "push"})
+    assert completed.returncode == 2
+    assert "unexpected event" in completed.stdout
+    assert not (tmp_path / "ran").exists()
 
 
 # --- audit-report.sh ---------------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""Pins the facts of ci.yml, release.yml and pages.yml that actionlint and zizmor do not check.
+"""Pin CI, mutation, release and Pages behavior beyond actionlint and zizmor.
 
 When each workflow, job and step runs (triggers, `if:`s, needs, timeouts), what each
 step that runs a command runs and with which inputs, the tests matrix, that nothing
@@ -37,7 +37,6 @@ NEEDED = [
     "e2e-pdp-latest",
     "example",
     "gitleaks",
-    "mutation",
     "package",
     "prek",
     "tests",
@@ -58,7 +57,6 @@ JOBS: dict[str, tuple[list[str], dict[str, tuple[Any, ...]]]] = {
             "audit": (None, None, 15, {}),
             "audit-scripts": (None, None, 15, {}),
             "dependency-review": (PULL_REQUEST, None, 5, None),
-            "mutation": (PULL_REQUEST, None, 50, {"fetch-depth": 2}),
             "workflow-hardening": (None, None, 10, {}),
             "gitleaks": (None, None, 10, {"fetch-depth": 0}),
             "e2e": (OWN_RUN, None, 25, {}),
@@ -74,6 +72,22 @@ JOBS: dict[str, tuple[list[str], dict[str, tuple[Any, ...]]]] = {
                 ["audit", "ci", "e2e", "e2e-pdp-latest"],
                 5,
                 {},
+            ),
+        },
+    ),
+    "mutation.yml": (
+        ["workflow_dispatch", "pull_request"],
+        {
+            "mutation": (
+                (
+                    "github.event_name == 'workflow_dispatch' ||"
+                    " (contains(github.event.pull_request.labels.*.name, 'mutation-test') &&"
+                    " (github.event.action != 'labeled' ||"
+                    " github.event.label.name == 'mutation-test'))"
+                ),
+                None,
+                50,
+                {"fetch-depth": 2},
             ),
         },
     ),
@@ -205,11 +219,6 @@ ci.yml audit-scripts
   Check that every test ran
     run: uv run --no-project --python 3.11 python .github/scripts/check_junit.py
       "$RUNNER_TEMP/junit.xml"
-ci.yml mutation
-  Install from uv.lock
-    run: uv sync --locked
-  Run the mutation tests on the changed lines
-    run: .github/scripts/ci-steps.sh mutation
 ci.yml workflow-hardening
   Install actionlint
     run: .github/scripts/fetch-binary.sh "$ACTIONLINT_URL" "$ACTIONLINT_SHA256" actionlint
@@ -260,9 +269,9 @@ ci.yml ci
   Check the needed jobs
     env NEEDS: ${{ toJSON(needs) }}
     env EVENT: ${{ github.event_name }}
-    env EXPECTED_JOBS: 13
+    env EXPECTED_JOBS: 12
     env ADVISORY_JOBS: e2e e2e-pdp-latest
-    env PULL_REQUEST_JOBS: dependency-review mutation
+    env PULL_REQUEST_JOBS: dependency-review
     env SCHEDULED_JOBS: e2e e2e-pdp-latest
     env WORKFLOW: ${{ github.workflow }}
     run: .github/scripts/ci-steps.sh results
@@ -288,6 +297,11 @@ ci.yml notify
     run: .github/scripts/audit-report.sh slack
   slackapi/slack-github-action
     if: env.SLACK_WEBHOOK_URL != ''
+mutation.yml mutation
+  Install from uv.lock
+    run: uv sync --locked
+  Run mutation tests
+    run: .github/scripts/ci-steps.sh mutation
 release.yml tag
   Check the tag against the version
     env EVENT: ${{ github.event_name }}
@@ -350,7 +364,7 @@ CONCURRENCY: dict[tuple[str, str], tuple[str, str | bool] | None] = {
         PR_CANCELS,
     ),
     ("ci.yml", "dependency-review"): (f"{REF_GROUP}-dependency-review", PR_CANCELS),
-    ("ci.yml", "mutation"): (f"{REF_GROUP}-mutation", PR_CANCELS),
+    ("mutation.yml", "mutation"): (REF_GROUP, PR_CANCELS),
     ("ci.yml", "e2e"): ("${{ github.repository }}-permit-e2e-project", False),
     ("ci.yml", "e2e-pdp-latest"): ("${{ github.repository }}-permit-e2e-project", False),
     ("ci.yml", "notify"): (f"{REF_GROUP}-notify-${{{{ github.run_id }}}}", False),
@@ -424,6 +438,23 @@ def test_every_step_stops_on_an_error_an_unset_variable_and_a_failed_pipe(
     assert workflows[name]["defaults"] == {
         "run": {"shell": "bash --noprofile --norc -euo pipefail {0}"}
     }
+
+
+def test_mutation_is_independent_of_ci_and_uses_no_secrets(
+    workflows: dict[str, dict[str, Any]],
+) -> None:
+    workflow = workflows["mutation.yml"]
+    assert workflow["on"]["pull_request"]["types"] == [
+        "opened",
+        "reopened",
+        "synchronize",
+        "labeled",
+    ]
+    assert workflow["permissions"] == {}
+    assert workflow["jobs"]["mutation"]["permissions"] == {"contents": "read"}
+    assert "secrets." not in str(workflow)
+    assert "mutation" not in workflows["ci.yml"]["jobs"]
+    assert "mutation" not in workflows["ci.yml"]["jobs"]["ci"]["needs"]
 
 
 def test_each_action_is_pinned_to_one_commit_named_by_one_version() -> None:

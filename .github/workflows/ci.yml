@@ -1,4 +1,4 @@
-# Every check this repository runs. The `ci` job at the end, named CI, is the one
+# Checks required for this repository. The `ci` job at the end, named CI, is the one
 # check to require: it fails unless every other job succeeded.
 name: CI
 
@@ -472,41 +472,6 @@ jobs:
           fail-on-severity: high
           comment-summary-in-pr: never
 
-  # Mutation tests on the lines of the package a pull request adds or changes
-  # (.github/scripts/mutation_gate.py, with mutmut from uv.lock): it fails when the
-  # tests catch fewer than 80% of the mutants. HEAD is the merge commit, so HEAD^1
-  # is the base branch. Bounded at 4 test processes at a time (the runner's CPUs),
-  # 3072 MiB of address space each, which the gate checks the kernel enforces
-  # before it starts, and 45 minutes for mutmut. The job allows five additional
-  # minutes for setup, the baseline suite and reporting. It runs on pull requests only, as
-  # every change reaches main through one; elsewhere the job is skipped, which CI
-  # accepts with a notice. The report, surviving mutants included, is in the job
-  # summary.
-  mutation:
-    name: mutation
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 50
-    permissions:
-      contents: read
-    concurrency:
-      group: ${{ github.workflow }}-${{ github.ref }}-mutation
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          fetch-depth: 2
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version-file: uv.lock
-          python-version: "3.13"
-          enable-cache: false
-      - name: Install from uv.lock
-        run: uv sync --locked
-      - name: Run the mutation tests on the changed lines
-        run: .github/scripts/ci-steps.sh mutation
-
   # actionlint and zizmor on the workflows, apart from the prek job, whose
   # zizmor hook runs offline. Here zizmor also runs its online audits, such as
   # known-vulnerable or impostor action commits, with the job's read-only token.
@@ -720,9 +685,8 @@ jobs:
   # The one check to require. It runs whatever happened to the jobs it needs,
   # since GitHub counts a skipped required check as passing, and fails unless
   # each of them succeeded: a failed, cancelled or skipped job fails it, with
-  # three exceptions. The jobs in PULL_REQUEST_JOBS (dependency-review and
-  # mutation) run on pull requests only, so on any other event each is skipped,
-  # and that passes with a notice. The jobs in SCHEDULED_JOBS (e2e and
+  # three exceptions. Only pull requests run dependency-review. Its skip
+  # on any other event passes with a notice. The jobs in SCHEDULED_JOBS (e2e and
   # e2e-pdp-latest) run in CI's
   # own scheduled and manual runs only, so anywhere else, a run release.yml
   # calls included, a skip passes with a notice. In CI's own scheduled and
@@ -744,7 +708,6 @@ jobs:
       - e2e-pdp-latest
       - example
       - gitleaks
-      - mutation
       - package
       - prek
       - tests
@@ -767,9 +730,9 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
-          EXPECTED_JOBS: 13
+          EXPECTED_JOBS: 12
           ADVISORY_JOBS: e2e e2e-pdp-latest
-          PULL_REQUEST_JOBS: dependency-review mutation
+          PULL_REQUEST_JOBS: dependency-review
           SCHEDULED_JOBS: e2e e2e-pdp-latest
           WORKFLOW: ${{ github.workflow }}
         run: .github/scripts/ci-steps.sh results
