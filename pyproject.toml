@@ -1,35 +1,92 @@
 [project]
 name = "permit-mcp"
 version = "0.1.0"
-description = "Add your description here"
+description = "Permit.io access requests and operation approvals for MCP servers"
 readme = "README.md"
 requires-python = ">=3.10"
+license = "MIT"
 dependencies = [
-    "aiosqlite>=0.21.0",
-    "mcp>=1.2.1",
-    "permit>=2.7.2",
-    "httpx>=0.28.1",
-    # CVE-2026-111943 (PER-17672): certifi 2026.10.19 removes eMudhra's "emSign ECC
-    # Root CA - G3", whose intermediate CA keys are compromised. httpx verifies against
-    # certifi unless SSL_CERT_FILE or SSL_CERT_DIR is set, and server.py gives the permit
-    # SDK's aiohttp the same choice.
+    # Keep the SDK's aiohttp context aligned with httpx. Older certifi releases
+    # trust the revoked eMudhra chain (CVE-2026-111943).
+    "aiohttp>=3.14.4,<4",
     "certifi>=2026.10.19",
-    # server.py replaces aiohttp's default SSL context (above); the permit SDK requires it too.
-    "aiohttp>=3.14.3,<4",
+    "httpx>=0.28.1,<1",
+    "mcp>=1.30.0,<2",
+    "permit>=2.7.2,<3",
     "python-dotenv>=1.0.1",
 ]
 
-[dependency-groups]
-dev = ["pytest>=8", "cryptography>=50.0.2"]
+[build-system]
+requires = ["uv_build==0.13.15"]
+build-backend = "uv_build"
 
-[tool.pytest.ini_options]
-# No [build-system], so uv sync doesn't install the package itself.
-pythonpath = ["src"]
+[dependency-groups]
+dev = [
+    "cryptography==51.0.1",
+    "prek==0.6.1",
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "pytest-socket==0.8.1",
+    "pytest-timeout==2.4.0",
+    "pyyaml==6.0.4",
+    "ruff==0.17.7",
+    "ty==1.4.0",
+    "typos==1.53.0",
+    "zizmor==1.33.1; python_version >= '3.11'",
+]
 
 [tool.uv]
-# Older uv releases trust the compromised eMudhra root when they download packages
-# (GHSA-hq85-5cpj-mr62). Workspace members, the food-ordering example included, inherit this.
+# Earlier uv releases trust the compromised eMudhra root (GHSA-hq85-5cpj-mr62).
 required-version = ">=0.13.4"
+exclude-newer = "7 days"
 
 [tool.uv.workspace]
 members = ["examples/food-ordering-system"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = """
+--strict-markers --strict-config --timeout=30
+--disable-socket --allow-hosts=127.0.0.1,::1 --allow-unix-socket
+"""
+filterwarnings = [
+    "error",
+    # The final FastAPI for Python 3.10 imports the old OpenTelemetry module.
+    "ignore:The opentelemetry._logs module is deprecated:DeprecationWarning:fastapi.telemetry",
+    # Permit 2.x itself subclasses its deprecated exception and inspects sync wrappers.
+    "ignore:Use PermitError instead:DeprecationWarning:permit.exceptions",
+    "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:permit.utils",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "examples/food-ordering-system"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "CPY001", # The repository license covers all Python sources.
+    "COM812", "ISC001", # Handled by the formatter.
+    "D203", "D213", # Google docstrings.
+    "EM101", "EM102", "TRY003", # Keep one-use error messages at the raise site.
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/test_ci.py" = ["S603", "S607"] # Runs checked-in shell snippets with isolated fixture data.
+"tests/**" = [
+    "S101", "D", "PLR2004", # pytest assertions and descriptive test names.
+    "SLF001", # The trust-store tests target aiohttp's private default.
+    "S106", # Offline client tests pass fixed bearer token fixtures.
+]
+"examples/**" = [
+    "T201", # The interactive CLI prints prompts and responses.
+]
+
+[tool.ty.rules]
+all = "error"
+
+[tool.typos.default.extend-words]
+certifi = "certifi"

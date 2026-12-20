@@ -4,7 +4,7 @@ CVE-2026-111943, PER-17672.
 """
 
 import asyncio
-import datetime
+import datetime as dt
 import hashlib
 import ipaddress
 import os
@@ -34,8 +34,11 @@ class Pki(NamedTuple):
 
 def _subjects(context: ssl.SSLContext) -> list[str]:
     return [
-        dict(field[0] for field in cert["subject"]).get("commonName", "")
+        str(value)
         for cert in context.get_ca_certs()
+        for field in cert.get("subject", ())
+        for name, value in field
+        if name == "commonName"
     ]
 
 
@@ -63,7 +66,7 @@ def test_by_default_only_certifi_is_trusted() -> None:
 def test_ssl_cert_file_wins_as_in_httpx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bundle = tmp_path / "one.pem"
     certifi_context = ssl.create_default_context(cafile=certifi.where())
-    pem = ssl.DER_cert_to_PEM_cert(certifi_context.get_ca_certs(True)[0])
+    pem = ssl.DER_cert_to_PEM_cert(certifi_context.get_ca_certs(binary_form=True)[0])
     bundle.write_text(pem)
     monkeypatch.setenv("SSL_CERT_FILE", str(bundle))
     monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
@@ -110,15 +113,15 @@ def _certificate(
     ca_key: ec.EllipticCurvePrivateKey,
     extensions: list[tuple[x509.ExtensionType, bool]],
 ) -> x509.Certificate:
-    now = datetime.datetime.now(datetime.timezone.utc)
+    now = dt.datetime.now(dt.timezone.utc)
     builder = (
         x509.CertificateBuilder()
         .subject_name(subject)
         .issuer_name(_CA_NAME)
         .public_key(public_key)
         .serial_number(x509.random_serial_number())
-        .not_valid_before(now - datetime.timedelta(minutes=5))
-        .not_valid_after(now + datetime.timedelta(hours=1))
+        .not_valid_before(now - dt.timedelta(minutes=5))
+        .not_valid_after(now + dt.timedelta(hours=1))
         .add_extension(
             x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()),
             critical=False,
@@ -206,9 +209,12 @@ async def _aiohttp_get(server_context: ssl.SSLContext) -> int:
     tls_server = await asyncio.start_server(respond, "127.0.0.1", 0, ssl=server_context)
     port = tls_server.sockets[0].getsockname()[1]
     # No ssl= and no connector, as in the permit SDK's sessions.
-    async with tls_server, aiohttp.ClientSession() as session:
-        async with session.get(f"https://127.0.0.1:{port}/") as response:
-            return response.status
+    async with (
+        tls_server,
+        aiohttp.ClientSession() as session,
+        session.get(f"https://127.0.0.1:{port}/") as response,
+    ):
+        return response.status
 
 
 def _status_after_pinning(pki: Pki) -> int:

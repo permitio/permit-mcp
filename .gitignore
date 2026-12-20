@@ -1,14 +1,24 @@
-# Python-generated files
 __pycache__/
-*.py[oc]
+*.py[co]
 build/
 dist/
 wheels/
-*.egg-info
-
-# Virtual environments
-.venv
-.env
-
-food_ordering.db
-uv.lock
+*.egg-info/
+.venv/
+.coverage*
+htmlcov/
+.pytest_cache/
+.ruff_cache/
+*.db
+*.db-journal
+.env*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.tfstate*
+credentials*.json
+.pypirc
+.npmrc
+node_modules/
