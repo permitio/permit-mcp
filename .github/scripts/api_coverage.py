@@ -19,16 +19,18 @@ Where the numbers come from:
 * The in-scope operations are in two inventories under .github/api-specs/: the control
   plane's, taken from https://api.permit.io/v2/openapi.json, and the PDP's. For each
   operation an inventory keeps its method, path template, operationId, tags, deprecated
-  flag, parameters (name, in, required) and request body schema, which is what the
-  drift check compares. `snapshot` writes an inventory from a downloaded OpenAPI
-  document, with a .source.json file beside it that says where and when.
+  flag, parameters (name, in, required) and the first media type's request body schema
+  identifier (reference, title or type). Changes to schema contents, body requiredness
+  and other media types are outside the drift check. `snapshot` writes an inventory from
+  a downloaded OpenAPI document, with a .source.json file beside it that says where and
+  when.
 * What the server sends comes from a record of the requests the offline tests sent
   (tests/api_record.py writes it when PERMIT_MCP_API_RECORD is set): one JSON line per
   request with its method, origin, raw path, status and test id. The origins file beside
   it maps each test server's origin to the APIs it serves. A request is matched only
   against the inventories of its origin's APIs, to the path template of its method with
-  the most literal segments. A request that got no response (status null) counts for
-  nothing.
+  the most literal segments. Status must be an integer from 100 to 599 or null. A
+  request that got no response (status null) counts for nothing.
 
 Each in-scope operation is covered (a test got a response from it), untested (the server
 calls it but no test sent it) or missing (no tool calls it). The last two come from the
@@ -472,12 +474,17 @@ def _request(where: str, text: str) -> Request:
         raise CoverageError(msg)
     method, origin, request_path = line["method"], line["origin"], line["path"]
     status, test = line["status"], line["test"]
+    if status is not None and (not isinstance(status, int) or status not in range(100, 600)):
+        msg = (
+            f"{where} is not a well-formed request: "
+            "status must be null or an integer from 100 to 599"
+        )
+        raise CoverageError(msg)
     if (
         not isinstance(method, str)
         or not isinstance(origin, str)
         or not isinstance(request_path, str)
         or not request_path.startswith("/")
-        or not (status is None or (isinstance(status, int) and not isinstance(status, bool)))
         or not (test is None or isinstance(test, str))
     ):
         msg = f"{where} is not a well-formed request"
@@ -744,6 +751,7 @@ class Report:
     tests: int
     baselines: dict[str, Inventory]
     e2e: EndToEnd | None
+    e2e_matched: int
 
     @property
     def exit_code(self) -> int:
@@ -968,8 +976,12 @@ def build_report(  # noqa: PLR0913 - five inputs, and the optional e2e one keywo
     """
     sent, unmatched = _sent(inventories, origins, requests)
     exercised = None
+    e2e_matched = 0
     if e2e is not None:
-        exercised = set(_sent(inventories, e2e.origins, e2e.answered)[0])
+        answered = e2e.answered
+        e2e_sent, e2e_unmatched = _sent(inventories, e2e.origins, answered)
+        exercised = set(e2e_sent)
+        e2e_matched = len(answered) - len(e2e_unmatched)
     results, findings = _results(inventories, allowlist, sent, exercised)
     sdk_only, sdk_findings = _sdk_only(unmatched, origins, allowlist.sdk_only)
     for api, baseline in baselines.items():
@@ -985,6 +997,7 @@ def build_report(  # noqa: PLR0913 - five inputs, and the optional e2e one keywo
         tests=len({request.test for request in requests}),
         baselines=baselines,
         e2e=e2e,
+        e2e_matched=e2e_matched,
     )
 
 
@@ -1029,7 +1042,7 @@ def render(report: Report) -> str:
     record = f"{_plural(report.requests, 'request')} from {_plural(report.tests, 'test')}"
     unanswered = _plural(report.unanswered, "request")
     out.append(f"- Record: {record}; {unanswered} got no response and count for nothing.")
-    out.append(f"- End-to-end record: {_describe_e2e(report.e2e)}.")
+    out.append(f"- End-to-end record: {_describe_e2e(report)}.")
     out.append("")
     statuses = (COVERED, UNTESTED, MISSING)
     out += [
@@ -1051,7 +1064,9 @@ def render(report: Report) -> str:
                 counts = [sum(1 for r in results if r.status == s) for s in statuses]
                 e2e = NOT_RUN if report.e2e is None else sum(r.e2e == EXERCISED for r in results)
                 out.append(_row(TITLES[api], stage, len(results), *counts, e2e))
-    out += ["", f"SDK-only requests: {len(report.sdk_only)}.", ""]
+    sdk_requests = sum(len(group.requests) for group in report.sdk_only)
+    groups = _plural(len(report.sdk_only), "group")
+    out += ["", f"SDK-only requests: {sdk_requests} in {groups}.", ""]
     out += [f"Out of scope: {_cell(report.out_of_scope_reason)}", ""]
     for kind, title in FINDING_TITLES.items():
         listed = [f for f in report.findings if f.kind == kind]
@@ -1097,14 +1112,17 @@ def render(report: Report) -> str:
     return "\n".join(out)
 
 
-def _describe_e2e(e2e: EndToEnd | None) -> str:
+def _describe_e2e(report: Report) -> str:
+    e2e = report.e2e
     if e2e is None:
         return f"{NOT_RUN}, so the end-to-end column says {NOT_RUN}"
     tests = len({request.test for request in e2e.requests})
     answered = _plural(len(e2e.answered), "request")
+    exercised = sum(result.e2e == EXERCISED for result in report.results)
     return (
         f"{_plural(len(e2e.requests), 'request')} from {_plural(tests, 'test')}; "
-        f"{answered} got a 2xx answer and count"
+        f"{answered} got a 2xx answer. "
+        f"{report.e2e_matched} of those matched {_plural(exercised, 'in-scope operation')}"
     )
 
 

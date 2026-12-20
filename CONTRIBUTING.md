@@ -323,7 +323,13 @@ report flags the entry as stale.
 #### Refreshing the snapshots
 
 The inventories hold only the in-scope operations, each with its method, path template,
-operationId, tags, deprecated flag, parameters (name, in, required) and request body schema.
+operationId, tags, deprecation flag, parameter names, locations and required flags, plus
+the request body schema identifier for the first media type. This comparison cannot detect
+changes inside a referenced schema or changes to response shapes. The control-plane source
+file dates the base snapshot. Four additional metadata reads (`get_elements_config`,
+`get_resource`, `get_tenant` and `get_user`) use the December 8, 2026 inventory from
+[permit-python](https://github.com/permitio/permit-python/blob/6f05bc5e/.github/api-specs/control-plane.json)
+and the corresponding API route definitions.
 Pull requests read only the committed inventories. The weekly and manual runs download the live
 control-plane spec, write its in-scope inventory, fail on any in-scope operation that was added,
 removed or changed in any of those fields, and upload the new inventory as the

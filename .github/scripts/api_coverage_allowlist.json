@@ -77,7 +77,7 @@
     {
       "api": "control-plane",
       "request": "POST /v2/auth/elements_login_as",
-      "reason": "The Elements login that the operation-approval tools, get_access_request and cancel_access_request send first, to act as the acting user. The public spec does not list it."
+      "reason": "The Elements login authenticates the caller for operation approvals, individual access request reads, preflight checks and access request cancellation. The public spec does not list it."
     }
   ]
 }

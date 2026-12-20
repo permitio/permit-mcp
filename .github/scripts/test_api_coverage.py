@@ -69,15 +69,49 @@ WIRE_CASES: dict[str, list[tuple[str, str]]] = {
     "create_access_request": [("POST", AR)],
     "list_access_requests": [("GET", AR), *ACCESS_SCOPE],
     "get_access_request": [LOGIN, ("GET", f"{AR_ELEMENTS}/{AR_ID}"), *ACCESS_SCOPE],
-    "approve_access_request": [("PUT", f"{AR}/{AR_ID}/approve")],
-    "deny_access_request": [("PUT", f"{AR}/{AR_ID}/deny")],
-    "cancel_access_request": [LOGIN, ("PUT", f"{AR_ELEMENTS}/{AR_ID}/cancel")],
+    "approve_access_request": [
+        LOGIN,
+        ("GET", f"{AR_ELEMENTS}/{AR_ID}"),
+        *ACCESS_SCOPE,
+        ("PUT", f"{AR}/{AR_ID}/approve"),
+    ],
+    "deny_access_request": [
+        LOGIN,
+        ("GET", f"{AR_ELEMENTS}/{AR_ID}"),
+        *ACCESS_SCOPE,
+        ("PUT", f"{AR}/{AR_ID}/deny"),
+    ],
+    "cancel_access_request": [
+        LOGIN,
+        ("GET", f"{AR_ELEMENTS}/{AR_ID}"),
+        *ACCESS_SCOPE,
+        LOGIN,
+        ("PUT", f"{AR_ELEMENTS}/{AR_ID}/cancel"),
+    ],
     "create_operation_approval": [LOGIN, ("POST", OA)],
     "list_operation_approvals": [LOGIN, ("GET", OA), *APPROVAL_SCOPE],
     "get_operation_approval": [LOGIN, ("GET", f"{OA}/{OA_ID}"), *APPROVAL_SCOPE],
-    "approve_operation_approval": [LOGIN, ("PUT", f"{OA}/{OA_ID}/approve")],
-    "deny_operation_approval": [LOGIN, ("PUT", f"{OA}/{OA_ID}/deny")],
-    "cancel_operation_approval": [LOGIN, ("PUT", f"{OA}/{OA_ID}/cancel")],
+    "approve_operation_approval": [
+        LOGIN,
+        ("GET", f"{OA}/{OA_ID}"),
+        *APPROVAL_SCOPE,
+        LOGIN,
+        ("PUT", f"{OA}/{OA_ID}/approve"),
+    ],
+    "deny_operation_approval": [
+        LOGIN,
+        ("GET", f"{OA}/{OA_ID}"),
+        *APPROVAL_SCOPE,
+        LOGIN,
+        ("PUT", f"{OA}/{OA_ID}/deny"),
+    ],
+    "cancel_operation_approval": [
+        LOGIN,
+        ("GET", f"{OA}/{OA_ID}"),
+        *APPROVAL_SCOPE,
+        LOGIN,
+        ("PUT", f"{OA}/{OA_ID}/cancel"),
+    ],
 }
 OA_TEMPLATE = "/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval"
 DENY_OA = f"PUT {OA_TEMPLATE}/{{operation_approval_id}}/deny"
@@ -225,10 +259,10 @@ def test_the_wire_cases_cover_the_committed_scope(record: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     assert "| Control plane | 27 | 18 | 0 | 9 |" in result.stdout
     assert "| PDP | 1 | 1 | 0 | 0 |" in result.stdout
-    assert "SDK-only requests: 1." in result.stdout
+    assert "SDK-only requests: 14 in 1 group." in result.stdout
     assert "get access request on the facts route: get_access_request uses" in result.stdout
     assert "the facts route is used instead" in result.stdout
-    assert "| `Control plane POST /v2/auth/elements_login_as` | 8 | The Elements login" in (
+    assert "| `Control plane POST /v2/auth/elements_login_as` | 14 | The Elements login" in (
         result.stdout
     )
     assert "Out of scope: permit-mcp exposes" in result.stdout
@@ -635,6 +669,7 @@ def test_without_an_end_to_end_record_the_column_says_not_run(record: Path) -> N
 def test_an_end_to_end_record_fills_the_column(tmp_path: Path) -> None:
     lines = [
         e2e_line(*SCOPE, 200),
+        e2e_line(*SCOPE, 200),
         e2e_line("POST", AR, 201),
         e2e_line("PUT", f"{AR}/{AR_ID}/approve", 403),
         e2e_line("GET", OA, 302),
@@ -647,7 +682,8 @@ def test_an_end_to_end_record_fills_the_column(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout
     assert "::error" not in result.stdout
     assert (
-        "- End-to-end record: 8 requests from 1 test; 5 requests got a 2xx answer and count."
+        "- End-to-end record: 9 requests from 1 test; 6 requests got a 2xx answer. "
+        "4 of those matched 3 in-scope operations."
     ) in result.stdout
     column = {(row[0], row[1]): row[-1] for row in operation_rows(result.stdout)}
     assert column[("Control plane", f"`{SCOPE[0]} {SCOPE[1]}`")] == "yes"
@@ -679,6 +715,7 @@ def test_an_end_to_end_record_fills_the_column(tmp_path: Path) -> None:
         (403, "no"),
         (404, "no"),
         (500, "no"),
+        (599, "no"),
         (None, "no"),
     ],
 )
@@ -694,7 +731,15 @@ def test_only_a_2xx_end_to_end_answer_counts(
 def test_an_end_to_end_request_counts_only_against_its_origin_s_apis(tmp_path: Path) -> None:
     result = e2e_report(tmp_path, [e2e_line(*CHECK, 200, origin=E2E_API)])
     assert result.returncode == 0, result.stdout
+    assert "1 request got a 2xx answer. 0 of those matched 0 in-scope operations." in result.stdout
     assert operation_row(result.stdout, "PDP", CHECK)[-1] == "no"
+
+
+def test_an_invalid_end_to_end_status_exits_2(tmp_path: Path) -> None:
+    result = e2e_report(tmp_path, [e2e_line(*SCOPE, 600)])
+    assert result.returncode == 2
+    assert "line 1 of the end-to-end record" in result.stdout
+    assert "status must be null or an integer from 100 to 599" in result.stdout
 
 
 def test_the_end_to_end_record_makes_no_finding_and_hides_none(tmp_path: Path) -> None:
@@ -981,6 +1026,17 @@ def test_an_unusable_record_exits_2(tmp_path: Path, lines: str, message: str) ->
     result = report(record)
     assert result.returncode == 2
     assert message in result.stdout
+
+
+@pytest.mark.parametrize("status", [99, 600])
+def test_an_invalid_status_cannot_count_as_coverage(tmp_path: Path, status: int) -> None:
+    lines = wire_record()
+    for request in lines:
+        if request["path"] == CHECK[1]:
+            request["status"] = status
+    result = report(write_record(tmp_path / "record.jsonl", lines))
+    assert result.returncode == 2
+    assert "status must be null or an integer from 100 to 599" in result.stdout
 
 
 def test_a_missing_record_exits_2(tmp_path: Path) -> None:
