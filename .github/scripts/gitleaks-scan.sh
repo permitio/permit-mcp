@@ -19,10 +19,9 @@
 # fingerprint names one commit, so an entry can never hide a secret committed
 # later, and every entry is printed as a notice. On a pull request the list is
 # read from the base, HEAD^1 (the merge commit's first parent), so a pull
-# request cannot accept a secret it commits itself; an entry it adds counts once
-# it is merged. When the base has no list at all, as before the pull request
-# that adds the file merges, the pull request's own list is read, with a
-# warning. On other events the list is read from HEAD.
+# request cannot accept a secret it commits itself. If the base predates that
+# file, only its reviewed .github/gitleaks-history.ignore entries count.
+# On other events the list is read from HEAD.
 #
 # gitleaks's own commit count depends on the git log format and can read 0, so
 # the proof that it ran is the mirror's commit count and the bytes gitleaks
@@ -45,6 +44,7 @@ require() {
 require RUNNER_TEMP EVENT
 gitleaks=${1:?usage: gitleaks-scan.sh GITLEAKS}
 accept=.github/gitleaks-accept.txt
+historical=.github/gitleaks-history.ignore
 accept_line='^([0-9a-f]{40}:[^:[:space:]]+:[a-z0-9-]+:[0-9]+)[[:space:]]+#[[:space:]]*[^[:space:]]'
 
 if [[ $(git rev-parse --is-shallow-repository) != false ]]; then
@@ -79,22 +79,7 @@ if [[ $EVENT == pull_request ]]; then
     echo "::error title=gitleaks::HEAD has no parent, so there is no base to read ${accept} from."
     exit 2
   fi
-  # main already approved two exact historical fingerprints before the v1 migration.
-  # A fork cannot add a new fingerprint to this file on the base.
-  if [[ -n $(git ls-tree --name-only HEAD^1 -- .github/gitleaks-history.ignore) ]]; then
-    git show HEAD^1:.github/gitleaks-history.ignore >"$RUNNER_TEMP/historical"
-    while IFS= read -r entry || [[ -n $entry ]]; do
-      [[ $entry =~ ^# ]] && continue
-      [[ $entry =~ ^[0-9a-f]{40}:[^:]+:[a-z0-9-]+:[0-9]+$ ]] || exit 2
-      echo "$entry" >>"$ignores/.gitleaksignore"
-    done <"$RUNNER_TEMP/historical"
-  fi
-  if [[ -n $(git ls-tree --name-only HEAD^1 -- "$accept") ]]; then
-    source=HEAD^1
-  elif [[ -n $(git ls-tree --name-only HEAD -- "$accept") ]]; then
-    echo "::warning title=gitleaks::The base (HEAD^1) has no ${accept}, so the pull request's" \
-      "own list is read. Review every entry in it."
-  fi
+  source=HEAD^1
 fi
 if [[ -n $(git ls-tree --name-only "$source" -- "$accept") ]]; then
   echo "Reading ${accept} from ${source}."
@@ -111,11 +96,20 @@ if [[ -n $(git ls-tree --name-only "$source" -- "$accept") ]]; then
     echo "${BASH_REMATCH[1]}" >>"$ignores/.gitleaksignore"
     echo "::notice title=gitleaks::Accepted as a false positive: ${line}"
   done <"$RUNNER_TEMP/gitleaks-accept.txt"
+elif [[ $EVENT == pull_request && -n $(git ls-tree --name-only HEAD^1 -- "$historical") ]]; then
+  git show "HEAD^1:$historical" >"$RUNNER_TEMP/historical"
+  while IFS= read -r entry || [[ -n $entry ]]; do
+    [[ $entry =~ ^# ]] && continue
+    [[ $entry =~ ^[0-9a-f]{40}:[^:]+:[a-z0-9-]+:[0-9]+$ ]] || exit 2
+    echo "$entry" >>"$ignores/.gitleaksignore"
+    echo "::notice title=gitleaks::Accepted as a false positive: $entry"
+  done <"$RUNNER_TEMP/historical"
 fi
 
 status=0
 "$gitleaks" git --config "$config" --gitleaks-ignore-path "$ignores" --ignore-gitleaks-allow \
-  --redact --no-banner --no-color --verbose --exit-code 1 "$history" 2>&1 |
+  --log-opts='--pretty=medium --all' --redact --no-banner --no-color --verbose \
+  --exit-code 1 "$history" 2>&1 |
   tee "$RUNNER_TEMP/gitleaks.txt" || status=$?
 bytes=$(sed -nE 's/.* scanned ~([0-9]+) bytes.*/\1/p' "$RUNNER_TEMP/gitleaks.txt" | tail -n 1)
 if [[ ${bytes:-0} -eq 0 ]]; then

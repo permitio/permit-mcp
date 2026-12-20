@@ -62,18 +62,9 @@ def vuln(**overrides: str) -> dict[str, str]:
 
 
 def trivy_report(*vulns: dict[str, str]) -> dict[str, Any]:
-    packages = [{"Name": vuln["PkgName"], "Version": vuln["InstalledVersion"]} for vuln in vulns]
-    return {
-        "SchemaVersion": 2,
-        "Results": [
-            {
-                "Target": "requirements.txt",
-                "Type": "pip",
-                "Packages": packages or [{"Name": "aiohttp", "Version": "3.14.3"}],
-                "Vulnerabilities": list(vulns),
-            }
-        ],
-    }
+    report = clean_report()
+    report["Results"][0]["Vulnerabilities"] = list(vulns)
+    return report
 
 
 def clean_report() -> dict[str, Any]:
@@ -91,19 +82,15 @@ def clean_report() -> dict[str, Any]:
     }
 
 
-def write(tmp_path: Path, tree: str, content: object, pinned: int | None = None) -> str:
-    """Plant a tree as audit-deps.sh writes it: its requirements and its Trivy report.
-
-    The requirements pin as many packages as the report lists, unless `pinned` says.
-    """
+def write(
+    tmp_path: Path, tree: str, content: object, pins: tuple[str, ...] = ("aiohttp==3.14.3",)
+) -> str:
+    """Plant compiled requirements and their Trivy report independently."""
     report = tmp_path / f"trivy-{tree}.json"
     report.write_text(content if isinstance(content, str) else json.dumps(content))
-    if pinned is None:
-        results = content.get("Results") if isinstance(content, dict) else None
-        pinned = sum(len(result.get("Packages") or []) for result in results or [])
     (tmp_path / tree).mkdir(exist_ok=True)
-    pins = "".join(f"pkg{index}==1.0\n    # via permit-mcp\n" for index in range(pinned))
-    (tmp_path / tree / "requirements.txt").write_text(f"# compiled\n{pins}")
+    lines = "".join(f"{pin}\n    # via permit-mcp\n" for pin in pins)
+    (tmp_path / tree / "requirements.txt").write_text(f"# compiled\n{lines}")
     return tree
 
 
@@ -150,8 +137,8 @@ def test_gate_passes_a_high_finding_with_no_fix(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "content",
-    ["", "{{{ truncated", {"SchemaVersion": 2, "Results": None}, {"Results": []}],
-    ids=["empty file", "not json", "results null", "no results"],
+    ["", "{{{ truncated", {"SchemaVersion": 2, "Results": None}, {"Results": []}, {"Results": 1}],
+    ids=["empty file", "not json", "results null", "no results", "malformed results"],
 )
 def test_gate_exits_2_when_a_scan_did_not_complete(tmp_path: Path, content: object) -> None:
     clean = write(tmp_path, "ceiling", clean_report())
@@ -186,18 +173,63 @@ def test_gate_exits_2_rather_than_1_when_a_tree_is_missing_beside_a_finding(
 def test_gate_exits_2_when_trivy_listed_other_than_the_tree(tmp_path: Path, pinned: int) -> None:
     # A scan without --list-all-pkgs lists no package, and a scan of the wrong
     # file lists other packages: neither covered the tree.
-    result = audit(tmp_path, write(tmp_path, "floor", clean_report(), pinned=pinned), "--gate")
+    pins = tuple(f"pkg{index}==1.0" for index in range(pinned))
+    result = audit(tmp_path, write(tmp_path, "floor", clean_report(), pins), "--gate")
     assert result.returncode == 2
     assert "Trivy lists 1 packages but" in result.stderr
     assert f"pins {pinned}" in result.stderr
 
 
-def test_gate_exits_2_when_a_report_lists_no_packages(tmp_path: Path) -> None:
+@pytest.mark.parametrize("pin", ["other==3.14.3", "aiohttp==3.14.4"])
+def test_gate_rejects_the_right_count_of_wrong_packages(tmp_path: Path, pin: str) -> None:
+    result = audit(tmp_path, write(tmp_path, "floor", clean_report(), (pin,)), "--gate")
+    assert result.returncode == 2
+    assert pin in result.stderr
+    assert "aiohttp==3.14.3" in result.stderr
+
+
+def test_gate_rejects_a_duplicate_in_place_of_a_missing_pin(tmp_path: Path) -> None:
+    report = clean_report()
+    report["Results"][0]["Packages"] *= 2
+    pins = ("aiohttp==3.14.3", "other==1.0")
+    result = audit(tmp_path, write(tmp_path, "floor", report, pins), "--gate")
+    assert result.returncode == 2
+    assert "other==1.0" in result.stderr
+
+
+def test_gate_compares_normalized_names_in_any_order(tmp_path: Path) -> None:
+    report = clean_report()
+    report["Results"][0]["Packages"].append({"Name": "my_Pkg", "Version": "1.0"})
+    pins = ("-e file:///local/project", "My.-Pkg==1.0", "AIOHTTP==3.14.3")
+    result = audit(tmp_path, write(tmp_path, "floor", report, pins), "--gate")
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("packages", [[None], [{"Name": "aiohttp"}], [{"Version": "1"}], 1])
+def test_gate_rejects_malformed_packages(tmp_path: Path, packages: object) -> None:
+    report = clean_report()
+    report["Results"][0]["Packages"] = packages
+    result = audit(tmp_path, write(tmp_path, "floor", report), "--gate")
+    assert result.returncode == 2
+    assert "trivy:floor" in result.stderr
+
+
+@pytest.mark.parametrize("pins", [(), ("aiohttp==3.14.3",)])
+def test_gate_exits_2_when_a_report_lists_no_packages(
+    tmp_path: Path, pins: tuple[str, ...]
+) -> None:
     report = clean_report()
     del report["Results"][0]["Packages"]
-    result = audit(tmp_path, write(tmp_path, "floor", report, pinned=1), "--gate")
+    result = audit(tmp_path, write(tmp_path, "floor", report, pins), "--gate")
     assert result.returncode == 2
     assert "without --list-all-pkgs" in result.stderr
+
+
+def test_gate_rejects_a_tree_with_an_unpinned_dependency(tmp_path: Path) -> None:
+    pins = ("aiohttp==3.14.3", "other>=1.0")
+    result = audit(tmp_path, write(tmp_path, "floor", clean_report(), pins), "--gate")
+    assert result.returncode == 2
+    assert "expected a name==version pin" in result.stderr
 
 
 def test_gate_exits_2_when_the_tree_is_missing(tmp_path: Path) -> None:

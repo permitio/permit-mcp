@@ -5,7 +5,7 @@ Usage: format_audit.py --dir DIR TREE... [--gate | --annotations | --slack]
 
 Reads the layout audit-deps.sh writes: for each TREE, DIR/TREE/requirements.txt
 and its Trivy JSON report DIR/trivy-TREE.json. A report counts as complete only
-when it lists as many packages as the tree pins. The modes:
+when it lists exactly the package names and versions the tree pins. The modes:
 
 * default: the markdown job summary on stdout. Exits 0 whatever the reports
   hold, so the summary is written even when a report is broken; it says so.
@@ -27,8 +27,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from check_floors import normalize
 
 SEVERITY_ORDER = ("CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN")
 BLOCKING_SEVERITIES = frozenset({"CRITICAL", "HIGH"})
@@ -131,9 +134,9 @@ def trivy_scanned_nothing(doc: object) -> bool:
 def parse_trivy(doc: object, source: str = "trivy") -> list[Finding]:
     """Extract the findings of a Trivy JSON report, skipping malformed entries."""
     findings: list[Finding] = []
-    if not isinstance(doc, dict):
+    if not isinstance(doc, dict) or not isinstance(doc.get("Results"), list):
         return findings
-    for result in doc.get("Results") or []:
+    for result in doc["Results"]:
         if not isinstance(result, dict):
             continue
         for vuln in result.get("Vulnerabilities") or []:
@@ -178,19 +181,41 @@ def merge(groups: list[list[Finding]]) -> list[Finding]:
     )
 
 
-def _pinned_count(requirements: Path) -> int:
-    lines = requirements.read_text(encoding="utf-8").splitlines()
-    return sum(1 for line in lines if line[:1] not in {"", "#", " "} and "==" in line)
+def _pinned_packages(requirements: Path) -> Counter[str]:
+    pinned: Counter[str] = Counter()
+    for line in requirements.read_text(encoding="utf-8").splitlines():
+        pin = line.partition("#")[0].strip()
+        if not pin or pin.startswith("-e file://"):
+            continue
+        name, _, version = pin.partition("==")
+        if not name or not version:
+            msg = f"expected a name==version pin in {requirements}"
+            raise ValueError(msg)
+        pinned[f"{normalize(name)}=={version}"] += 1
+    return pinned
 
 
-def _scanned_count(doc: object) -> int:
+def _scanned_packages(doc: object) -> Counter[str]:
+    scanned: Counter[str] = Counter()
     if not isinstance(doc, dict):
-        return 0
-    return sum(
-        len(result.get("Packages") or [])
-        for result in doc.get("Results") or []
-        if isinstance(result, dict) and result.get("Target")
-    )
+        return scanned
+    for result in doc.get("Results") or []:
+        if not isinstance(result, dict) or not result.get("Target"):
+            continue
+        packages = result.get("Packages", [])
+        if not isinstance(packages, list):
+            msg = "expected a Trivy Packages list"
+            raise TypeError(msg)
+        for package in packages:
+            if not isinstance(package, dict):
+                msg = "invalid Trivy package entry"
+                raise TypeError(msg)
+            name, version = package.get("Name"), package.get("Version")
+            if not isinstance(name, str) or not isinstance(version, str):
+                msg = "expected a Trivy package Name and Version"
+                raise TypeError(msg)
+            scanned[f"{normalize(name)}=={version}"] += 1
+    return scanned
 
 
 def load_tree(directory: Path, tree: str) -> tuple[list[Finding], str | None]:
@@ -208,15 +233,19 @@ def load_tree(directory: Path, tree: str) -> tuple[list[Finding], str | None]:
             "it recognises nothing to scan, so this is an empty scan, not a clean one."
         )
     try:
-        pinned = _pinned_count(requirements)
-    except OSError as exc:
-        return findings, f"{label}: could not read {requirements}: {exc}"
-    scanned = _scanned_count(doc)
-    if scanned != pinned:
+        pinned = _pinned_packages(requirements)
+        scanned = _scanned_packages(doc)
+    except (OSError, TypeError, ValueError) as exc:
+        return findings, f"{label}: could not read the package list: {exc}"
+    if not scanned or scanned.total() != pinned.total():
         return findings, (
-            f"{label}: Trivy lists {scanned} packages but {requirements} pins {pinned}, "
-            "so the scan did not cover the tree (was it run without --list-all-pkgs?)."
+            f"{label}: Trivy lists {scanned.total()} packages but {requirements} pins "
+            f"{pinned.total()}. Was the scan run without --list-all-pkgs?"
         )
+    if scanned != pinned:
+        missing = _one_line(", ".join(sorted(pinned - scanned)), _CELL_MAX_CHARS)
+        extra = _one_line(", ".join(sorted(scanned - pinned)), _CELL_MAX_CHARS)
+        return findings, f"{label}: Trivy missed {missing} and listed {extra} instead."
     return findings, None
 
 

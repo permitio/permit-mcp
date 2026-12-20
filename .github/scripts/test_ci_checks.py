@@ -1042,6 +1042,7 @@ def test_the_scan_reads_no_configuration_from_the_checkout(tmp_path: Path) -> No
     listed = git(REPO_ROOT, "show", f"HEAD:{ACCEPT_FILE}").splitlines()
     assert accepted == [line.split()[0] for line in listed if line and not line.startswith("#")]
     assert {"--ignore-gitleaks-allow", "--redact", "--exit-code"} <= set(args)
+    assert "--log-opts=--pretty=medium --all" in args
     assert args[-1] == f"{tmp_path}/history.git", "the scan reads the mirror, not the checkout"
 
 
@@ -1076,10 +1077,6 @@ def merged_pull_request(tmp_path: Path, base: str | None, pull_request: str | No
 BASE_LIST = f"{BASE_ENTRY}  # reviewed on main\n"
 BOTH_LISTS = f"{BASE_LIST}{PULL_REQUEST_ENTRY}  # mine\n"
 FIRST_LIST = f"{PULL_REQUEST_ENTRY}  # the first list\n"
-OWN_LIST = (
-    "::warning title=gitleaks::The base (HEAD^1) has no .github/gitleaks-accept.txt, so the"
-    " pull request's own list is read. Review every entry in it."
-)
 
 
 @pytest.mark.parametrize(
@@ -1087,7 +1084,7 @@ OWN_LIST = (
     [
         (BASE_LIST, BOTH_LISTS, "pull_request", [BASE_ENTRY]),
         (BASE_LIST, "", "pull_request", [BASE_ENTRY]),
-        (None, FIRST_LIST, "pull_request", [OWN_LIST, PULL_REQUEST_ENTRY]),
+        (None, FIRST_LIST, "pull_request", []),
         (None, None, "pull_request", []),
         (BASE_LIST, BOTH_LISTS, "push", [BASE_ENTRY, PULL_REQUEST_ENTRY]),
         (BASE_LIST, BOTH_LISTS, "schedule", [BASE_ENTRY, PULL_REQUEST_ENTRY]),
@@ -1103,9 +1100,9 @@ def test_a_pull_request_reads_the_accept_list_from_its_base(
     (repo / ACCEPT_FILE).write_text("not committed, so not read\n")
     completed, accepted = scan(tmp_path, repo, event)
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert accepted == [entry for entry in says if entry != OWN_LIST]
+    assert accepted == says
     notice = "::notice title=gitleaks::Accepted as a false positive: "
-    expected = [entry if entry == OWN_LIST else notice + entry for entry in says]
+    expected = [notice + entry for entry in says]
     assert [line.split("  #")[0] for line in workflow_commands(completed)] == expected
 
 
@@ -1193,17 +1190,25 @@ def test_the_pinned_gitleaks_finds_a_token_despite_the_repository_s_suppressions
     assert "ghp_" not in completed.stdout, "findings are redacted"
 
 
+@pytest.mark.parametrize("migrating", [False, True], ids=["current", "historical list"])
 def test_an_accepted_fingerprint_hides_only_its_own_finding_and_only_once_merged(
-    tmp_path: Path,
+    tmp_path: Path, *, migrating: bool
 ) -> None:
     repo = tmp_path / "checkout"
     repo.mkdir()
     git(repo, "init", "--quiet", "--initial-branch=main")
     token_a = commit_token(repo, "a.txt")
-    commit_accept_list(repo, f"{token_a}  # reviewed on main\n", "accept a")
-    accepted_only = real_scan(tmp_path, repo)
-    assert accepted_only.returncode == 0, accepted_only.stdout + accepted_only.stderr
+    if migrating:
+        (repo / ".github").mkdir()
+        (repo / ".github/gitleaks-history.ignore").write_text(f"# reviewed on main\n{token_a}\n")
+        commit_accept_list(repo, None, "accept a")
+    else:
+        commit_accept_list(repo, f"{token_a}  # reviewed on main\n", "accept a")
+        accepted_only = real_scan(tmp_path, repo)
+        assert accepted_only.returncode == 0, accepted_only.stdout + accepted_only.stderr
     git(repo, "checkout", "--quiet", "-b", "pr")
+    if migrating:
+        git(repo, "rm", "--quiet", ".github/gitleaks-history.ignore")
     token_b = commit_token(repo, "b.txt")
     commit_accept_list(repo, f"{token_a}  # reviewed on main\n{token_b}  # mine\n", "accept b")
     git(repo, "checkout", "--quiet", "main")
