@@ -465,6 +465,13 @@ def test_the_kept_tool_names_and_variables_are_the_0_1_ones() -> None:
     assert {ENV_VARS["api_key"], ENV_VARS["pdp_url"]} == {"PERMIT_API_KEY", "PERMIT_PDP_URL"}
 
 
+def test_the_upgrade_guide_lists_all_new_tools_for_embedders() -> None:
+    guide = UPGRADE_GUIDE.read_text(encoding="utf-8")
+    checklist = guide.split("## Embedders", 1)[1].split("\n## ", 1)[0]
+
+    assert set(TOOL_NAMES) - set(TOOLS_0_1) <= set(re.findall(r"`(\w+)`", checklist))
+
+
 def test_the_readme_lists_the_deprecations(readme: str) -> None:
     assert "\n## Deprecations\n\nNone in 1.0." in readme
 

@@ -29,6 +29,9 @@ is bound in code; tools no longer take a user argument.
 | none | `PERMIT_MCP_USER`: the Permit user key the `permit-mcp` command acts as. Required by the command. |
 | none | `PERMIT_API_URL`: the base URL of the Permit API. Optional. |
 
+In shared files, confirm that each setting belongs to permit-mcp before renaming or deleting
+it. Other services may use names such as `PROJECT_ID` and `TENANT`.
+
 1.0 does not read the 0.1 names. When one is still set, the server logs a warning that names its
 replacement (unless the replacement is set too), or says that the variable is no longer needed.
 
@@ -145,12 +148,17 @@ complete examples, including one over HTTP with a `TokenVerifier`.
 Other changes for embedders:
 
 - An unknown name in `exclude` raises `ValueError`.
-- `check_permission`, `cancel_access_request` and `cancel_operation_approval` are new. Exclude
-  them if your application should not offer them.
+- Review the five new tools and exclude any your application should not offer.
+  They are `check_permission`, `get_access_request`, `get_operation_approval`,
+  `cancel_access_request` and `cancel_operation_approval`.
+- If the caller can list their requests but cannot fetch one by ID, pass the optional
+  `resource_instance` to `cancel_access_request` when canceling an instance request.
 - Tools whose element is not set are not registered.
 - Tool results are JSON objects; see the
   [changelog](https://github.com/permitio/permit-mcp/blob/main/CHANGELOG.md#api).
-- The list tools no longer add `requesting_user` to each item. Read Permit's
+- `list_access_requests` and `list_operation_approvals` return only `data`. Use `page` and
+  `per_page` to request pages and remove any dependency on `total_count` or `page_count`.
+  The server no longer adds `requesting_user` to each item. Read Permit's
   `requesting_user_email`, `requesting_user_first_name` and `requesting_user_last_name` on the
   item instead.
 - Remove any `user_id` your own code passed to the tools.

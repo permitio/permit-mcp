@@ -38,13 +38,13 @@ FINDING = re.compile(
 Finding = tuple[str, int, str, str]
 
 V0_1_FINDINGS: list[Finding] = [
-    (".env", 1, "E1", SAFE),
+    (".env", 1, "E1", REVIEW),
     (".env", 1, "E2", REVIEW),
-    (".env", 2, "E1", SAFE),
-    (".env", 5, "E1", SAFE),
-    (".env", 6, "E1", SAFE),
-    (".env", 7, "E1", SAFE),
-    (".env", 8, "E1", SAFE),
+    (".env", 2, "E1", REVIEW),
+    (".env", 5, "E1", REVIEW),
+    (".env", 6, "E1", REVIEW),
+    (".env", 7, "E1", REVIEW),
+    (".env", 8, "E1", REVIEW),
     ("README.md", 5, "C1", REVIEW),
     ("README.md", 7, "U2", REVIEW),
     ("app/chat.py", 7, "C1", REVIEW),
@@ -61,7 +61,7 @@ V0_1_FINDINGS: list[Finding] = [
     ("claude_desktop_config.json", 7, "C1", REVIEW),
     ("claude_desktop_config.json", 16, "E1", SAFE),
     ("pyproject.toml", 6, "D2", REVIEW),
-    ("pyproject.toml", 7, "D1", SAFE),
+    ("pyproject.toml", 7, "D1", REVIEW),
 ]
 
 
@@ -156,7 +156,7 @@ def test_1_0_project_is_clean_and_exits_0(tmp_path: Path) -> None:
 def test_each_variable_finding_names_its_fix(tmp_path: Path, line: int, expected: str) -> None:
     stdout = run_scanner(sample_project("v0_1", tmp_path)).stdout
 
-    assert f".env:{line}: E1 SAFE {expected}" in stdout
+    assert f".env:{line}: E1 NEEDS-REVIEW If this belongs to permit-mcp: {expected}" in stdout
 
 
 def test_messages_name_the_1_0_replacements(tmp_path: Path) -> None:
@@ -180,7 +180,7 @@ def test_messages_name_the_1_0_replacements(tmp_path: Path) -> None:
     )
     assert "Permit tool create_access_request" in message["app/chat.py", 22, "U1", REVIEW]
     assert "bound_user" in message["app/chat.py", 22, "U1", REVIEW]
-    assert "permit-mcp>=1.0,<2" in message["pyproject.toml", 7, "D1", SAFE]
+    assert "source and version" in message["pyproject.toml", 7, "D1", REVIEW]
     assert "mcp>=2.2.0,<3" in message["pyproject.toml", 6, "D2", REVIEW]
 
 
@@ -235,7 +235,7 @@ def test_python_that_does_not_parse_exits_2_and_still_reports_the_rest(tmp_path:
     result = run_scanner(tmp_path)
 
     assert result.returncode == 2
-    assert parse(result.stdout) == [(".env", 1, "E1", SAFE), (".env", 1, "E2", REVIEW)]
+    assert parse(result.stdout) == [(".env", 1, "E1", REVIEW), (".env", 1, "E2", REVIEW)]
     assert "broken.py: does not parse as Python" in result.stderr
     assert "review it by hand" in result.stderr
 
@@ -280,7 +280,7 @@ def test_an_unreadable_file_or_directory_exits_2(tmp_path: Path, unreadable: str
         locked.chmod(0o755)
 
     assert result.returncode == 2
-    assert parse(result.stdout) == [(".env", 1, "E1", SAFE), (".env", 1, "E2", REVIEW)]
+    assert parse(result.stdout) == [(".env", 1, "E1", REVIEW), (".env", 1, "E2", REVIEW)]
     shown = "app/host.py" if unreadable == "file" else "app"
     assert f"scan.py: {shown}: could not be read: Permission denied; review it" in result.stderr
 
@@ -318,9 +318,9 @@ def test_a_link_to_a_small_file_is_scanned(tmp_path: Path) -> None:
     (tmp_path / ".env").symlink_to(tmp_path / "real" / ".env")
 
     assert findings(tmp_path) == [
-        (".env", 1, "E1", SAFE),
+        (".env", 1, "E1", REVIEW),
         (".env", 1, "E2", REVIEW),
-        ("real/.env", 1, "E1", SAFE),
+        ("real/.env", 1, "E1", REVIEW),
         ("real/.env", 1, "E2", REVIEW),
     ]
 
@@ -511,7 +511,7 @@ def test_environment_reads_in_code(tmp_path: Path) -> None:
     ]
 
 
-def test_variables_are_safe_only_where_permit_mcp_is_named(tmp_path: Path) -> None:
+def test_shared_configuration_requires_review(tmp_path: Path) -> None:
     write(
         tmp_path,
         {
@@ -522,11 +522,15 @@ def test_variables_are_safe_only_where_permit_mcp_is_named(tmp_path: Path) -> No
                     environment:
                       RESOURCE_KEY: documents
                       PERMIT_TENANT: default
+                  billing:
+                    environment:
+                      - PROJECT_ID=billing-project
                       - TENANT=default
             """,
             ".env.local": "PERMIT_API_KEY=x\nexport PROJECT_ID=example\n",
             "Dockerfile": "FROM python:3.13\nENV PROJECT_ID=example\n",
             "deploy.sh": """\
+                # See permit-mcp configuration elsewhere.
                 export TENANT=acme
                 echo "$TENANT" $TENANT
                 region=${TENANT:-x}
@@ -545,13 +549,14 @@ def test_variables_are_safe_only_where_permit_mcp_is_named(tmp_path: Path) -> No
     found = messages(tmp_path)
 
     assert list(found) == [
-        (".env.local", 2, "E1", SAFE),
+        (".env.local", 2, "E1", REVIEW),
         (".envrc", 1, "E1", REVIEW),
         (".github/workflows/deploy.yml", 4, "E1", REVIEW),
         ("Dockerfile", 2, "E1", REVIEW),
-        ("compose.yaml", 5, "E1", SAFE),
-        ("compose.yaml", 7, "E1", SAFE),
-        ("deploy.sh", 1, "E1", REVIEW),
+        ("compose.yaml", 5, "E1", REVIEW),
+        ("compose.yaml", 9, "E1", REVIEW),
+        ("compose.yaml", 10, "E1", REVIEW),
+        ("deploy.sh", 2, "E1", REVIEW),
         ("run.sh", 1, "C1", REVIEW),
     ]
     assert found["Dockerfile", 2, "E1", REVIEW] == (
@@ -569,12 +574,8 @@ def test_variable_uses_in_shell_are_not_assignments(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("requirement", "expected"),
     [
-        ("permit-mcp==0.1.0", ["D1"]),
-        ("permit_mcp~=0.1", ["D1"]),
-        ("permit-mcp>=0.1,<1", ["D1"]),
-        ("-e ../permit-mcp", ["D1"]),
-        ("permit-mcp @ file:///ABSOLUTE/PATH/TO/permit-mcp", ["D1"]),
-        ("git+https://github.com/permitio/permit-mcp.git#egg=permit-mcp", ["D1"]),
+        ("# permit-mcp==0.1.0", []),
+        ("other==1.0 # permit-mcp==0.1.0", []),
         ("permit-mcp>=1.0,<2", []),
         ("permit-mcp", []),
         ("mcp==1.9.4", ["D2"]),
@@ -589,21 +590,55 @@ def test_requirements(tmp_path: Path, requirement: str, expected: list[str]) -> 
     assert [change for _, _, change, _ in findings(tmp_path)] == expected
 
 
-def test_uv_source_that_points_at_a_clone(tmp_path: Path) -> None:
+@pytest.mark.parametrize("pin", ["permit-mcp==0.1.0", "permit_mcp~=0.1", "permit-mcp>=0.1,<1"])
+def test_old_version_pins_are_safe(tmp_path: Path, pin: str) -> None:
+    write(tmp_path, {"requirements.txt": pin})
+
+    message = messages(tmp_path)
+
+    assert "permit-mcp>=1.0,<2" in message["requirements.txt", 1, "D1", SAFE]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "-e ../permit-mcp",
+        "../permit-mcp",
+        "vendor/permit-mcp",
+        "permit-mcp @ file:///ABSOLUTE/PATH/TO/permit-mcp",
+        "permit-mcp @ https://example.com/permit_mcp-1.0.tar.gz",
+        "git+https://github.com/permitio/permit-mcp.git#egg=permit-mcp",
+        "permit-mcp @ git+https://example.com/fork.git@v1.0",
+    ],
+)
+def test_direct_sources_require_review(tmp_path: Path, source: str) -> None:
+    write(tmp_path, {"requirements.txt": source})
+
+    assert findings(tmp_path) == [("requirements.txt", 1, "D1", REVIEW)]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'permit-mcp = { path = "../permit-mcp", editable = true }',
+        '"permit-mcp" = { git = "https://example.com/fork", tag = "1.0.0" }',
+    ],
+)
+def test_uv_source_that_points_at_a_clone(tmp_path: Path, source: str) -> None:
     write(
         tmp_path,
         {
-            "pyproject.toml": """\
+            "pyproject.toml": f"""\
                 [project]
                 dependencies = ["permit-mcp"]
 
                 [tool.uv.sources]
-                permit-mcp = { path = "../permit-mcp", editable = true }
+                {source}
             """
         },
     )
 
-    assert findings(tmp_path) == [("pyproject.toml", 5, "D1", SAFE)]
+    assert findings(tmp_path) == [("pyproject.toml", 5, "D1", REVIEW)]
 
 
 @pytest.mark.parametrize(
@@ -644,6 +679,18 @@ def test_skill_md_has_a_section_for_every_finding_id() -> None:
     headings = set(re.findall(r"^### ([A-Z]\d)\b", SKILL.read_text(), re.MULTILINE))
 
     assert headings == scanner_ids()
+
+
+def test_skill_lists_all_five_new_tools_for_embedders() -> None:
+    checklist = SKILL.read_text().split("### M1:", 1)[1].split("### M2:", 1)[0]
+
+    assert {
+        "check_permission",
+        "get_access_request",
+        "get_operation_approval",
+        "cancel_access_request",
+        "cancel_operation_approval",
+    } <= set(re.findall(r"`(\w+)`", checklist))
 
 
 def test_skill_md_frontmatter() -> None:

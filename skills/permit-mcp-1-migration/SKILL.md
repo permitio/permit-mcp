@@ -33,8 +33,9 @@ under [Changes](#3-changes) below.
    (step 5) is fine; a tool call reaches the Permit API with the user's key.
 4. **The 0.1 variable names are generic.** `TENANT`, `PROJECT_ID`, `ENV_ID` and
    `RESOURCE_KEY` can belong to anything. Confirm that a variable is the permit-mcp setting
-   before renaming or deleting it. The scanner marks them SAFE only next to `PERMIT_API_KEY`,
-   in a file that names permit-mcp, or in the `env` block of a permit-mcp server.
+   before renaming or deleting it. The scanner marks them SAFE only in the `env` block of
+   a permit-mcp server in a JSON client config. Other services can share a file that sets
+   `PERMIT_API_KEY` or mentions permit-mcp.
 
 ## 1. Scan
 
@@ -86,11 +87,16 @@ arguments (U1) needs a resolver that returns that same user from the host's own 
 
 ## 3. Changes
 
-### D1: permit-mcp 0.1 requirement
+### D1: permit-mcp dependency
 
-SAFE. Replace the clone, Git or path reference, or the 0.x pin with `permit-mcp>=1.0,<2`, and
-remove a `[tool.uv.sources]` entry that points at the clone. Regenerate the lock file with the
-project's tool (`uv lock`, `poetry lock`, `pip-compile`).
+- SAFE for an explicit version constraint below 1.0. Replace it with `permit-mcp>=1.0,<2`.
+- NEEDS-REVIEW for Git, path, URL and editable installs. Check the source and version with the
+  user. The project may already use 1.0 or depend on local changes. Only if the user agrees
+  to switch to PyPI, replace the reference with `permit-mcp>=1.0,<2` and remove any corresponding
+  `[tool.uv.sources]` entry.
+
+After changing dependencies, regenerate the lock file with the project's tool (`uv lock`,
+`poetry lock`, `pip-compile`).
 
 ### D2: mcp below 2
 
@@ -113,7 +119,7 @@ of their code uses mcp before raising it.
 environment-level key; 1.0 refuses an organization- or project-level key. 1.0 does not read the
 0.1 names; when one is still set, it logs a warning that names the replacement.
 
-- SAFE where the file is surely about permit-mcp (rule 4): rename or delete it.
+- SAFE in the permit-mcp server's JSON `env` block (rule 4). Rename or delete it.
 - NEEDS-REVIEW anywhere else, with a message that starts "If this belongs to permit-mcp".
   Confirm with the user first (rule 4).
 - NEEDS-REVIEW in code that reads it (`os.getenv("TENANT")`). If the host reads the variable
@@ -244,8 +250,10 @@ Also:
 
 - `exclude` takes a collection of names (a list works); an unknown name raises
   `ValueError`. `TOOL_NAMES` lists them.
-- `check_permission`, `cancel_access_request` and `cancel_operation_approval` are new and
-  registered by default. Ask whether the application should offer them; exclude them if not.
+- Review the five new tools with the user and exclude any the application should not offer.
+  They are `check_permission`, `get_access_request`, `get_operation_approval`,
+  `cancel_access_request` and `cancel_operation_approval`. Registration depends on which
+  elements are configured (E1).
 - 0.1 set each tool as an attribute of the `PermitServer` (`permit_server.create_access_request`).
   1.0 has no such attributes; call the tools through MCP.
 
@@ -281,18 +289,21 @@ The other argument changes, from the changelog:
 
 - `access_request_id` and `operation_approval_id` must be UUIDs, as the list tools return
   them. Other values are refused before anything is sent.
-- `resource_instance` is a string; 0.1 also took an integer.
+- Convert integer `resource_instance` values to strings. If the caller can list their requests
+  but cannot fetch one by ID, pass this optional argument to `cancel_access_request` for an
+  instance request.
 - `page` is at least 1, `per_page` is 1 to 100, and `status` is one of `pending`, `approved`,
   `denied` or `canceled`. `list_resource_instances` returns 30 results per page by default, not
   100.
 - Results are JSON objects. Create, approve, deny and cancel return `status` and the request,
   not a sentence such as `Your request has been successfully sent`; update code that checks
-  the old text. The list tools return Permit's paginated object as it is, without the
-  `requesting_user` 0.1 added to each item; code that read it reads Permit's
-  `requesting_user_email`, `requesting_user_first_name` and `requesting_user_last_name`
-  instead.
+  the old text.
+- `list_access_requests` and `list_operation_approvals` return only `data`. Use `page` and
+  `per_page` to request pages and remove any dependency on `total_count` or `page_count`.
+  Replace reads of the old `requesting_user` field with Permit's `requesting_user_email`,
+  `requesting_user_first_name` and `requesting_user_last_name`.
 
-The tool names are the same as in 0.1.
+1.0 keeps all nine 0.1 tool names and adds five tools (M1).
 
 ### U2: text for the model that mentions user_id
 
@@ -306,8 +317,8 @@ take a `user_id` from the model, tell the user; that is outside this migration.
 Don't guess. For each one, show `path:line`, the line (without secret values), what changed in
 1.0 and the recommendation from its section. Group the sites that share one decision: the
 acting user (C1, E3, M1, U1, U2), the `.env` (E2), the generic variable names (E1), the
-mcp 2 move (D2, M2), and the 0.1 copies to delete (M3). Apply what the user approves and
-list the rest in the report.
+dependency source (D1), the mcp 2 move (D2, M2), and the 0.1 copies to delete (M3). Apply
+what the user approves and list the rest in the report.
 
 ## 5. Verify
 

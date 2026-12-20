@@ -94,18 +94,13 @@ USER_ID = re.compile(r"\buser_id\b")
 # Text counts as written for the model when it also talks about tools or functions; that
 # leaves out SQL, log messages and API docs that name a user_id column or field.
 FOR_THE_MODEL = re.compile(r"\b(?:tool|function)", re.IGNORECASE)
-# The 0.1 names are generic. A file that sets the API key or names permit-mcp is a sign that
-# they are the permit-mcp settings there.
-PERMIT_CONTEXT = re.compile(r"\bPERMIT_API_KEY\s*[=:]|permit[-_]mcp", re.IGNORECASE)
 DOTENV_ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=")
 CONFIG_ASSIGNMENT = re.compile(r"(?<![\w${])(" + "|".join(OLD_VARIABLES) + r")(?=\s*[=:])")
 PERMIT_MCP = re.compile(r"(?<![\w.-])permit[-_]mcp(?![\w-])", re.IGNORECASE)
-OLD_PERMIT_MCP = re.compile(
-    r"^\s*(?:\[[^\]]*\]\s*)?@"  # a direct reference: permit-mcp @ git+https://...
-    r"|==\s*0\."
-    r"|~=\s*0\."
-    r"|<\s*1(?:\.0+)*(?![\d.])"
-    r"|^\s*=\s*\{.*\b(?:path|git|url)\s*="  # a [tool.uv.sources] entry
+OLD_PERMIT_MCP = re.compile(r"(?:==|~=)\s*0\.|<\s*1(?:\.0+)*(?![\d.])")
+PERMIT_SOURCE = re.compile(
+    r"\s*(?:\[[^\]]*\]\s*)?@"  # a direct reference: permit-mcp @ git+https://...
+    r"""|["']?\s*=\s*\{[^}]*\b(?:path|git|url)\s*="""  # a [tool.uv.sources] entry
 )
 MCP = re.compile(r"(?<![\w.-])mcp(?![\w.-])", re.IGNORECASE)
 OLD_MCP = re.compile(r"==\s*1\.|~=\s*1\.|<=\s*1\.|<\s*2(?:\.0+)*(?![\d.])")
@@ -120,9 +115,10 @@ MESSAGES = {
         "Runs the 0.1 server from a clone. Run `uvx permit-mcp` instead, with the 1.0 "
         "variables and PERMIT_MCP_USER in its environment."
     ),
-    "D1": (
-        "Requires permit-mcp 0.1 (a clone, a Git or path reference, or a version below 1.0). "
-        "Require `permit-mcp>=1.0,<2` from PyPI."
+    "D1": "Replace the pin below 1.0 with `permit-mcp>=1.0,<2` from PyPI.",
+    "D1-source": (
+        "Check the permit-mcp source and version with the user before replacing it. "
+        "It may already be 1.0 or have local changes."
     ),
     "D2": (
         "Keeps mcp below 2. permit-mcp 1.0 runs on mcp 2: require `mcp>=2.2.0,<3`, and move "
@@ -450,12 +446,20 @@ def specifiers(line: str, package: re.Pattern[str]) -> list[str]:
     ]
 
 
-def requires_old_permit_mcp(line: str) -> bool:
-    """Return True for a requirement on permit-mcp 0.1: a clone, a reference, or a 0.x pin."""
-    found = specifiers(line, PERMIT_MCP)
-    if found and (re.match(r"\s*-e\s", line) or re.search(r"\b(?:git\+|file:)", line)):
-        return True
-    return any(OLD_PERMIT_MCP.search(rest) for rest in found)
+def permit_requirement(path: str, number: int, line: str) -> Finding | None:
+    """Flag direct sources for review even when their names suggest an old version."""
+    found = list(PERMIT_MCP.finditer(line))
+    if not found:
+        return None
+    if (
+        re.match(r"\s*(?:-e\s|--editable[\s=]|(?:[\w.~-]+|[A-Za-z]:)?[/\\])", line)
+        or re.search(r"\b(?:git\+|file:)", line)
+        or any(PERMIT_SOURCE.match(line, match.end()) for match in found)
+    ):
+        return finding(path, number, "D1-source")
+    if any(OLD_PERMIT_MCP.search(rest) for rest in specifiers(line, PERMIT_MCP)):
+        return finding(path, number, "D1", SAFE)
+    return None
 
 
 def scan_text(path: str, text: str) -> list[Finding]:
@@ -465,25 +469,27 @@ def scan_text(path: str, text: str) -> list[Finding]:
     dotenv = is_dotenv(name)
     dependencies = is_dependency_file(name)
     config = not dotenv and suffix not in PROSE_SUFFIXES | TEMPLATE_SUFFIXES
-    sure = bool(PERMIT_CONTEXT.search(text))
     findings = []
     for number, line in enumerate(text.splitlines(), 1):
+        if dependencies:
+            # Preserve URL fragments such as #egg=permit-mcp.
+            specification = re.split(r"(?:^|\s)#", line, maxsplit=1)[0]
+            if requirement := permit_requirement(path, number, specification):
+                findings.append(requirement)
+            if any(OLD_MCP.search(rest) for rest in specifiers(specification, MCP)):
+                findings.append(finding(path, number, "D2"))
         if CLONE.search(line):
             findings.append(finding(path, number, "C1"))
-        if dependencies and requires_old_permit_mcp(line):
-            findings.append(finding(path, number, "D1", SAFE))
-        if dependencies and any(OLD_MCP.search(rest) for rest in specifiers(line, MCP)):
-            findings.append(finding(path, number, "D2"))
         if USER_ID.search(line) and (
             suffix in TEMPLATE_SUFFIXES or (suffix in PROSE_SUFFIXES and FOR_THE_MODEL.search(line))
         ):
             findings.append(finding(path, number, "U2"))
         assignment = DOTENV_ASSIGNMENT.match(line) if dotenv else None
         if assignment and assignment.group(1) in OLD_VARIABLES:
-            findings.append(variable_finding(path, number, assignment.group(1), sure=sure))
+            findings.append(variable_finding(path, number, assignment.group(1), sure=False))
         if config:
             findings.extend(
-                variable_finding(path, number, match.group(1), sure=sure)
+                variable_finding(path, number, match.group(1), sure=False)
                 for match in CONFIG_ASSIGNMENT.finditer(line)
             )
     variables = [item.line for item in findings if item.change == "E1"]
