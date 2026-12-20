@@ -1,0 +1,58 @@
+version: 2
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule: {interval: weekly, day: monday}
+    open-pull-requests-limit: 5
+    cooldown: {default-days: 7, semver-major-days: 14}
+    commit-message: {prefix: deps, prefix-development: deps-dev}
+    versioning-strategy: increase
+    groups:
+      tooling:
+        patterns: ["ruff", "ty", "typos", "prek", "zizmor", "pytest*"]
+        update-types: [minor, patch]
+      minor-and-patch:
+        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+  - package-ecosystem: "npm"
+    directory: "/.github/scripts"
+    schedule: {interval: weekly, day: monday}
+    open-pull-requests-limit: 5
+    cooldown: {default-days: 7, semver-major-days: 14}
+    commit-message: {prefix: deps, prefix-development: deps-dev}
+    versioning-strategy: increase
+    groups:
+      tooling:
+        patterns: ["oxfmt", "oxlint", "typescript", "@types/*"]
+        update-types: [minor, patch]
+      minor-and-patch:
+        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule: {interval: weekly, day: monday}
+    open-pull-requests-limit: 5
+    cooldown: {default-days: 7}
+    commit-message: {prefix: deps, prefix-development: deps-dev}
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    schedule: {interval: weekly, day: monday}
+    open-pull-requests-limit: 5
+    cooldown: {default-days: 7}
+    commit-message: {prefix: deps, prefix-development: deps-dev}
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
