@@ -1,0 +1,4 @@
+# The migration scanner's sample access request ID is a UUID.
+f9ed0182d930f4e67f4ee45627b1f00ce74258ad:tests/test_migration_skill.py:generic-api-key:448
+# The mock Permit server uses a synthetic key to test redaction.
+45a0da6e184c32e05e8e1deb6043901604c7c6a5:tests/support.py:permit-api-key:29

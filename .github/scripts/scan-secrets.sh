@@ -7,6 +7,7 @@ work=$(mktemp -d)
 test "$(git rev-parse --is-shallow-repository)" = false
 git clone --quiet --mirror --no-local . "$work/history.git"
 range=--all
+touch "$work/accepted"
 if [[ ${GITHUB_EVENT_NAME:-} == pull_request ]]; then
   git rev-parse --verify "${BASE_SHA:?}^{commit}" >/dev/null
   git rev-parse --verify "${HEAD_SHA:?}^{commit}" >/dev/null
@@ -26,12 +27,18 @@ TOML
   fi
 else
   git show HEAD:.gitleaks.toml >"$work/config.toml"
+  git show HEAD:.github/gitleaks-history.ignore >"$work/accepted"
+  if grep -Evq '^(#.*|[0-9a-f]{40}:[^:]+:[a-z0-9-]+:[0-9]+)$' "$work/accepted"; then
+    echo "::error::Expected a commit, path, rule and line number for each historical exception"
+    exit 2
+  fi
 fi
 cd "$work/history.git"
 test "$(git rev-list --count "$range")" -gt 0
 status=0
 gitleaks git --config "$work/config.toml" --redact --no-banner --ignore-gitleaks-allow \
-  --log-opts="$range" --report-format json --report-path "$work/report.json" \
+  --gitleaks-ignore-path="$work/accepted" --log-opts="--pretty=medium $range" \
+  --report-format json --report-path "$work/report.json" \
   --exit-code 10 . >"$work/scan.log" 2>&1 || status=$?
 if [[ $status != 0 && $status != 10 ]]; then
   echo "::error::Gitleaks did not complete"
