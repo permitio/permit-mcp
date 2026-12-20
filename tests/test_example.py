@@ -62,5 +62,5 @@ def test_local_auth(demo: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
         AsyncMock(),
     )
     assert demo.get_current_websocket_user(socket)["username"] == "jane"
-    monkeypatch.setattr(demo, "SECRET_KEY", "different-process")
+    monkeypatch.setattr(demo, "SECRET_KEY", "different-process" * 2)
     assert demo.get_current_websocket_user(socket) is None

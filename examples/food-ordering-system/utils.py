@@ -9,9 +9,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import bcrypt
+import jwt
 from dotenv import load_dotenv
 from fastapi import WebSocket
-from jose import JWTError, jwt
 from mcp.types import Tool
 from permit.api.models import ResourceInstanceCreate, RoleAssignmentCreate
 
@@ -236,7 +236,7 @@ def get_user(username: str) -> sqlite3.Row | None:
 def create_access_token(username: str) -> str:
     """Issue a short-lived token for the local chat session."""
     expires = datetime.now(UTC) + timedelta(minutes=30)
-    return str(jwt.encode({"sub": username, "exp": expires}, SECRET_KEY, algorithm=ALGORITHM))
+    return jwt.encode({"sub": username, "exp": expires}, SECRET_KEY, algorithm=ALGORITHM)
 
 
 def get_current_websocket_user(websocket: WebSocket) -> sqlite3.Row | None:
@@ -246,7 +246,7 @@ def get_current_websocket_user(websocket: WebSocket) -> sqlite3.Row | None:
         return None
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-    except JWTError:
+    except jwt.InvalidTokenError:
         return None
     username = payload.get("sub")
     return get_user(username) if isinstance(username, str) else None

@@ -14,7 +14,7 @@ dependencies = [
     "permit>=2.7.2,<3",
     "permit-mcp",
     "python-dotenv>=1.0.1",
-    "python-jose[cryptography]>=3.4.0",
+    "pyjwt==2.15.1",
     "python-multipart>=0.0.32",
     "uvicorn>=0.54.0",
     "websockets>=15.0.1",
