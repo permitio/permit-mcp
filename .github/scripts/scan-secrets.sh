@@ -27,11 +27,17 @@ TOML
   fi
 else
   git show HEAD:.gitleaks.toml >"$work/config.toml"
-  git show HEAD:.github/gitleaks-history.ignore >"$work/accepted"
-  if grep -Evq '^(#.*|[0-9a-f]{40}:[^:]+:[a-z0-9-]+:[0-9]+)$' "$work/accepted"; then
-    echo "::error::Expected a commit, path, rule and line number for each historical exception"
-    exit 2
-  fi
+  # Use the same exact commit, path, rule and line as the main CI history scan.
+  git show HEAD:.github/gitleaks-accept.txt >"$work/reviewed"
+  fingerprint='^([0-9a-f]{40}:[^:[:space:]]+:[a-z0-9-]+:[0-9]+)[[:space:]]+#[[:space:]]*[^[:space:]]'
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ $line =~ ^[[:space:]]*(#|$) ]] && continue
+    if [[ ! $line =~ $fingerprint ]]; then
+      echo "::error::Expected an exact Gitleaks fingerprint and a reason"
+      exit 2
+    fi
+    echo "${BASH_REMATCH[1]}" >>"$work/accepted"
+  done <"$work/reviewed"
 fi
 cd "$work/history.git"
 test "$(git rev-list --count "$range")" -gt 0

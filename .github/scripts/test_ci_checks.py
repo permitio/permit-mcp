@@ -1252,6 +1252,32 @@ def test_an_accepted_fingerprint_hides_only_its_own_finding_and_only_once_merged
     assert merged.returncode == 0, merged.stdout + merged.stderr
 
 
+def test_weekly_scan_uses_the_reviewed_list_and_reports_new_findings(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "--quiet")
+    (repo / ".gitleaks.toml").write_text("[extend]\nuseDefault = true\n")
+    git(repo, "add", ".gitleaks.toml")
+    reviewed = commit_token(repo, "example.txt")
+    commit_accept_list(repo, f"# Reviewed examples\n{reviewed}  # fixture\n", "review")
+    output = tmp_path / "output"
+    env = {"GITHUB_OUTPUT": str(output), "GITHUB_EVENT_NAME": "schedule"}
+    clean = run_script(tmp_path, "scan-secrets.sh", env=env, cwd=repo)
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+    assert output.read_text().splitlines() == ["leaks=0"]
+
+    commit_token(repo, "example.txt")
+    found = run_script(tmp_path, "scan-secrets.sh", env=env, cwd=repo)
+    assert found.returncode == 1
+    assert output.read_text().splitlines() == ["leaks=0", "leaks=1"]
+    assert "ghp_" not in found.stdout + found.stderr
+
+    commit_accept_list(repo, "*  # invalid\n", "invalid fingerprint")
+    invalid = run_script(tmp_path, "scan-secrets.sh", env=env, cwd=repo)
+    assert invalid.returncode == 2
+    assert "leaks=0" not in invalid.stdout
+
+
 # --- build-docs.sh -----------------------------------------------------------------------
 
 CLEAN_BUILD = "Build started\nNo issues found\nBuild finished in 0.35s\n"
