@@ -221,11 +221,11 @@ esac
     return run_script(tmp_path, "release-checks.sh", "ref", env=env)
 
 
-def test_a_published_release_s_tag_passes(tmp_path: Path) -> None:
-    completed = check_ref(tmp_path, "v1.2.3")
+def test_a_published_release_s_tag_passes(verified_release: Path) -> None:
+    completed = check_ref(verified_release, "v1.2.3")
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert "Deploying the site of the published release v1.2.3." in completed.stdout
-    gh = (tmp_path / "gh.txt").read_text().strip()
+    gh = (verified_release / "gh.txt").read_text().strip()
     assert gh == "release view v1.2.3 --json isPrerelease,isDraft"
 
 
@@ -276,6 +276,7 @@ def test_redeploy_requires_verification_of_the_same_release(
     assert "verification" in completed.stdout
 
 
+@pytest.mark.parametrize("event", ["release", "workflow_dispatch"])
 @pytest.mark.parametrize(
     "files",
     [
@@ -289,8 +290,8 @@ def test_redeploy_requires_verification_of_the_same_release(
     ],
     ids=["unpublished", "empty", "no wheel", "no sdist", "extra", "yanked sdist", "yanked wheel"],
 )
-def test_redeploy_requires_a_current_pypi_release(
-    verified_release: Path, files: list[dict[str, object]] | None
+def test_pages_requires_a_current_pypi_release(
+    verified_release: Path, event: str, files: list[dict[str, object]] | None
 ) -> None:
     path = verified_release / "pypi.json"
     if files is None:
@@ -299,7 +300,7 @@ def test_redeploy_requires_a_current_pypi_release(
         release = json.loads(path.read_text())
         release["urls"] = files
         path.write_text(json.dumps(release))
-    completed = check_ref(verified_release, "v1.2.3", event="workflow_dispatch")
+    completed = check_ref(verified_release, "v1.2.3", event=event)
     assert completed.returncode == 1
     assert "PyPI" in completed.stdout
 

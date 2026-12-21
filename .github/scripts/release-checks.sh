@@ -16,8 +16,9 @@
 #       sdist of TAG's version, and nothing else. Exits 1 otherwise.
 #   ref  pages.yml's build job: the run's ref (REF_TYPE, TAG) is a version tag
 #       of a published release that is neither a draft nor a pre-release, as
-#       `gh release view` shows it. Manual runs also need a successful verify
-#       job for the tag and commit, and both files still on PyPI. Exits 1 otherwise.
+#       `gh release view` shows it. Both files must still be on PyPI and not
+#       yanked. Manual runs also need a successful verify job for the tag and
+#       commit. Exits 1 otherwise.
 set -euo pipefail
 
 # Exits 2, as a check that did not run, when a variable it reads is unset.
@@ -89,9 +90,9 @@ files() {
   echo "Uploading ${found//$'\n'/ and }."
 }
 
-redeploy() {
+check_verification() {
   require GITHUB_SHA
-  local version=${TAG#v} actions="repos/$GH_REPO/actions" run
+  local actions="repos/$GH_REPO/actions" run
   # A release can fail in Pages after verification. Require the successful job,
   # not the conclusion of the whole workflow, so a maintainer can retry Pages.
   if ! run=$(gh api "$actions/workflows/release.yml/runs?event=release&head_sha=$GITHUB_SHA" |
@@ -105,6 +106,10 @@ redeploy() {
       "at $GITHUB_SHA."
     exit 1
   fi
+}
+
+check_pypi_files() {
+  local version=${TAG#v}
   if ! curl --fail --silent --show-error --max-time 30 --retry 2 \
     "https://pypi.org/pypi/permit-mcp/$version/json" |
     jq -e --arg version "$version" '
@@ -141,8 +146,9 @@ ref() {
     exit 1
   fi
   if [[ $GITHUB_EVENT_NAME != release ]]; then
-    redeploy
+    check_verification
   fi
+  check_pypi_files
   echo "Deploying the site of the published release ${TAG}."
 }
 

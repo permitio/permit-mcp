@@ -348,6 +348,11 @@ pages.yml build
     run: .github/scripts/release-checks.sh ref
   Build the docs site
     run: .github/scripts/build-docs.sh
+pages.yml deploy
+  Require fresh release checks
+    if: needs.build.outputs.attempt != github.run_attempt
+    run: echo "::error title=Pages::Start a new Pages run on the release tag to recheck PyPI."
+      exit 1
 """
 
 RUN_GROUP = (
@@ -637,6 +642,17 @@ RELEASE_GRANTS = {
     "verify": {"contents": "read"},
     "docs": {"actions": "read", "contents": "read", "pages": "write", "id-token": "write"},
 }
+
+
+def test_pages_requires_release_checks_from_this_attempt_before_deploy(
+    workflows: dict[str, dict[str, Any]],
+) -> None:
+    jobs = workflows["pages.yml"]["jobs"]
+    assert jobs["build"]["outputs"]["attempt"] == "${{ github.run_attempt }}"
+    guard, deploy = jobs["deploy"]["steps"]
+    assert guard["if"] == "needs.build.outputs.attempt != github.run_attempt"
+    assert guard["run"].strip().endswith("exit 1")
+    assert step_key(deploy) == "actions/deploy-pages"
 
 
 def test_manual_pages_verification_matches_the_release_job(

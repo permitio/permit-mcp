@@ -152,10 +152,10 @@ page documents every name the package exports.
 `.github/workflows/pages.yml` builds and deploys the site after `release.yml` verifies the
 release on PyPI. Pages requires a `vX.Y.Z` tag for a published full GitHub release.
 
-To retry a failed deployment, open Actions, select Pages and run the workflow on the release
-tag. Pages checks that the `verify` job succeeded for that tag and commit and that PyPI still
-serves both the wheel and sdist. A missing verification record or a yanked file blocks the
-deployment.
+To retry a failed deployment, open Actions, select Pages and start a new run on the release
+tag. This checks that the `verify` job succeeded for that tag and commit. Every Pages build
+checks that PyPI still serves both the wheel and sdist and neither file is yanked. Rerunning
+only the deploy job fails because it would reuse the previous attempt's checks.
 
 Before the first release, a repository owner must complete these steps.
 

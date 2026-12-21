@@ -6,9 +6,9 @@ name: Pages
 # release.yml calls this workflow after verification on PyPI. A called run
 # inherits the release event, its tag and the permissions of the docs job.
 # test_workflows.py checks those grants against the permissions requested here.
-# workflow_dispatch redeploys a verified release on its tag only if both files
-# are still available on PyPI. Either way the ref check requires a published,
-# non-prerelease vMAJOR.MINOR.PATCH release.
+# workflow_dispatch redeploys a verified release on its tag. Every build checks
+# for a published, non-prerelease vMAJOR.MINOR.PATCH release with both files
+# still available on PyPI.
 #
 # It builds the site itself rather than calling ci.yml: release.yml has already
 # run ci.yml on the tag, the CI docs job runs the same build script, and what
@@ -30,6 +30,8 @@ jobs:
     name: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      attempt: ${{ github.run_attempt }}
     permissions:
       actions: read  # check the verification job on manual redeployments
       contents: read  # the checkout, and gh release view
@@ -44,8 +46,8 @@ jobs:
       # pattern release.yml's tag check uses, and name a published release that
       # is not a pre-release. A draft is not visible to this job's token, so gh
       # fails on it as on a tag with no release.
-      # Manual redeployments also check release.yml's verify job for this tag
-      # and commit, and that neither file has been removed or yanked on PyPI.
+      # Check PyPI even on release events, since retries may reuse a previous
+      # verification. Manual runs also look up the verify job for this tag and commit.
       - name: Check that the ref is a published release
         env:
           REF_TYPE: ${{ github.ref_type }}
@@ -84,5 +86,11 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      # A deploy-only retry would reuse the release checks from an earlier attempt.
+      - name: Require fresh release checks
+        if: needs.build.outputs.attempt != github.run_attempt
+        run: |
+          echo "::error title=Pages::Start a new Pages run on the release tag to recheck PyPI."
+          exit 1
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
