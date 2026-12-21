@@ -337,6 +337,79 @@ def test_tests_that_fit_the_memory_limit_let_the_gate_run(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize(
+    "data", [[], {"exit_code_by_key": None}, {"exit_code_by_key": {"x": True}}]
+)
+def test_malformed_source_metadata_reports_a_gate_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, data: object
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    meta = Path("mutants/module.py.meta")
+    meta.parent.mkdir()
+    meta.write_text(json.dumps(data))
+
+    with pytest.raises(mutation_gate.GateError, match=r"module\.py\.meta"):
+        mutation_gate.read_score([Path("module.py")])
+
+
+@pytest.mark.parametrize("scope", [("--all",), ("--base", "HEAD~1")], ids=["all", "base"])
+@pytest.mark.parametrize("partial", [False, True], ids=["no results", "partial results"])
+def test_missing_source_metadata_exits_2(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    scope: tuple[str, ...],
+    *,
+    partial: bool,
+) -> None:
+    repo = planted_repo(tmp_path, SIGN, STRONG_TESTS)
+    nested = Path("src/calc/nested/double.py")
+    (repo / nested).parent.mkdir()
+    (repo / nested).write_text(BASE_SOURCE)
+    git(repo, "add", str(nested))
+
+    def plant_results(*_args: object, **_kwargs: object) -> None:
+        if partial:
+            meta = repo / "mutants/src/calc/__init__.py.meta"
+            meta.parent.mkdir(parents=True)
+            meta.write_text(json.dumps({"exit_code_by_key": {"calc.x_sign__mutmut_1": 1}}))
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(mutation_gate, "run_mutmut", plant_results)
+
+    status = mutation_gate.main([*scope, "--threshold", "100"])
+
+    out = capsys.readouterr().out
+    assert status == 2, out
+    assert "DID NOT RUN: cannot read mutmut's results in" in out
+    if partial:
+        assert f"{nested}.meta" in out
+
+
+@pytest.mark.parametrize("scope", [("--all",), ("--base", "HEAD~1")], ids=["all", "base"])
+def test_empty_source_metadata_passes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    scope: tuple[str, ...],
+) -> None:
+    repo = planted_repo(tmp_path, "", "\n")
+    (repo / "src/calc/__init__.py").write_text("# A comment.\n")
+    if "--base" in scope:
+        (repo / "src/calc/outside_diff.py").write_text(BASE_SOURCE)
+
+    def plant_results(*_args: object, **_kwargs: object) -> None:
+        meta = repo / "mutants/src/calc/__init__.py.meta"
+        meta.parent.mkdir(parents=True)
+        meta.write_text(json.dumps({"exit_code_by_key": {}}))
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(mutation_gate, "run_mutmut", plant_results)
+
+    assert mutation_gate.main([*scope, "--threshold", "100"]) == 0
+    assert "0 mutants on" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
     ("exit_code", "status"),
     [(-11, "segfault"), (None, "not checked"), (3, "pytest internal error")],
 )

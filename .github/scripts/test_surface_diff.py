@@ -605,6 +605,22 @@ def test_a_new_validator_on_a_real_argument_is_breaking(tmp_path: Path) -> None:
     assert 'argument "reason" maxLength tightened (none -> 500)' in completed.stdout
 
 
+@pytest.mark.parametrize("kind", ["optional", "required"])
+def test_adding_a_field_to_a_closed_result_is_breaking(tmp_path: Path, kind: str) -> None:
+    head = committed()
+    output = head["tools"]["list_access_requests"]["output_schema"]
+    assert output["additionalProperties"] is False
+    output["properties"]["total"] = {"type": "integer"}
+    if kind == "required":
+        output["required"].append("total")
+    completed = run(COMMITTED, write(tmp_path, "head.json", head))
+    assert completed.returncode == 3, completed.stdout
+    assert (
+        f'BREAKING      tool list_access_requests: result field "total" added ({kind})'
+        in completed.stdout
+    )
+
+
 def test_a_renamed_result_field_on_a_real_tool_is_breaking(tmp_path: Path) -> None:
     head = committed()
     output = head["tools"]["check_permission"]["output_schema"]
@@ -635,6 +651,22 @@ def nested_case(direction: str, before: dict[str, Any], after: dict[str, Any]) -
 
 
 NESTED: list[tuple[str, str, dict[str, Any], dict[str, Any], bool, str]] = [
+    (
+        "optional argument added to a closed object",
+        "input",
+        {"type": "object", "additionalProperties": False},
+        {"type": "object", "additionalProperties": False, "properties": {"extra": {}}},
+        NON_BREAKING,
+        '"nested".extra added (optional)',
+    ),
+    (
+        "result field added to a previously open object",
+        "output",
+        {"type": "object"},
+        {"type": "object", "additionalProperties": False, "properties": {"extra": {}}},
+        NON_BREAKING,
+        '"nested".extra added (optional)',
+    ),
     (
         "result values boolean to string",
         "output",

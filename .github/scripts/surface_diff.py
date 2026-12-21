@@ -12,9 +12,9 @@ A change is breaking when a client or a host written for BASE can fail under HEA
 - an argument removed, newly required, no longer accepting a type it accepted, or
   given new validation: an enum or a constraint (minLength, maximum, pattern,
   format, ...) added, an enum value removed, or a bound tightened;
-- a result field removed or made optional, a result type widened, an output schema
-  removed, or a constraint on a result loosened (the mirror image of arguments:
-  clients read results);
+- a result field removed, made optional or added to an object that forbade extra
+  properties, a result type widened, an output schema removed, or a constraint on a
+  result loosened (the mirror image of arguments: clients read results);
 - a public name removed from `permit_mcp.__all__`, or a public signature removed or
   changed: a parameter removed, newly required, retyped, or no longer passable as
   it was; positional parameters reordered; a return type changed; sync made async
@@ -263,7 +263,11 @@ def _properties_changes(
             continue
         required = name in new.required
         if name not in old.properties:
-            breaking = direction == "input" and required
+            breaking = (
+                required
+                if direction == "input"
+                else old.constraints.get("additionalProperties") is False
+            )
             kind = "required" if required else "optional"
             differ.add(breaking=breaking, detail=f"{path} added ({kind})")
             continue

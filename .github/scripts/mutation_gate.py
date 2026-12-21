@@ -45,7 +45,7 @@ Exits 0 when the score is at least --threshold, no package line changed, or the 
 lines hold nothing mutmut mutates (docstrings, imports, module-level code); 1 when the
 score is below --threshold; and 2 when the gate did not run: wrong arguments, a base that
 is not a commit, git or mutmut failing, the memory limit not enforced or too low for the
-test suite, the time limit reached, or a mutant left without a result.
+test suite, the time limit reached, missing source metadata, or a mutant left without a result.
 """
 
 from __future__ import annotations
@@ -320,15 +320,22 @@ def _hold_no_mutant(lines: dict[str, list[int]]) -> bool:
     return True
 
 
-def read_score(package: str) -> Score:
-    """Count the mutants mutmut recorded under mutants/, by status."""
+def read_score(sources: list[Path]) -> Score:
+    """Count mutants by status, requiring a result file even for sources with no mutants."""
     score = Score()
-    for meta in sorted((MUTANTS / package).rglob("*.py.meta")):
+    for source in sources:
+        meta = MUTANTS / f"{source}.meta"
         try:
             recorded = json.loads(meta.read_text(encoding="utf-8"))["exit_code_by_key"]
-        except (OSError, ValueError, KeyError) as exc:
+        except (OSError, ValueError, KeyError, TypeError) as exc:
             msg = f"cannot read mutmut's results in {meta}: {exc}"
             raise GateError(msg) from exc
+        if not isinstance(recorded, dict) or any(
+            code is not None and (type(code) is not int or code not in status_by_exit_code)
+            for code in recorded.values()
+        ):
+            msg = f"invalid mutmut exit codes in {meta}"
+            raise GateError(msg)
         for name, exit_code in sorted(recorded.items()):
             # mutmut 3.10 treats pytest's internal errors as test failures.
             status = (
@@ -388,6 +395,7 @@ def gate(args: argparse.Namespace) -> tuple[int, list[str], list[str]]:
     package, pytest_args = mutmut_config(Path("pyproject.toml"))
     if args.all:
         lines = None
+        sources = sorted(path for path in Path(package).rglob("*.py") if path.is_file())
         scope = f"every line of {package}"
     else:
         lines = changed_lines(args.base, package)
@@ -395,6 +403,7 @@ def gate(args: argparse.Namespace) -> tuple[int, list[str], list[str]]:
         if not count:
             unchanged = f"No line of {package} changed against {args.base}: nothing to mutate."
             return PASSED, [unchanged], []
+        sources = [Path(path) for path in lines]
         scope = f"{count} changed lines in {len(lines)} files against {args.base}"
     if args.memory_mib:
         check_memory_limit(args.memory_mib)
@@ -402,7 +411,7 @@ def gate(args: argparse.Namespace) -> tuple[int, list[str], list[str]]:
     run_mutmut(
         lines, workers=args.workers, memory_mib=args.memory_mib, max_minutes=args.max_minutes
     )
-    score = read_score(package)
+    score = read_score(sources)
     report = describe(score, scope, args.threshold)
     if len(score.missed) > SHOWN_SURVIVORS:
         missed = len(score.missed)
