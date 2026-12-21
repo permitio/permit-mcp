@@ -7,7 +7,8 @@ contributing guide. Open an issue before a large change.
 ## Setup
 
 You need Go 1.27 or newer (the `toolchain` line of `go.mod` picks the exact release), `jq`, `curl`
-and a Unix shell. Install the pinned tools into `bin/` and the Git hooks:
+and a Unix shell. On Linux, the race detector also needs a C compiler. Install the pinned tools
+into `bin/` and the Git hooks:
 
 ```sh
 for tool in prek golangci-lint gitleaks trivy; do .github/scripts/fetch-tool.sh "$tool"; done
@@ -27,11 +28,22 @@ bin/prek install
 | Vulnerabilities | `.github/scripts/scan-vulnerabilities.sh` |
 
 New dependencies are also reviewed by GitHub's dependency review, which runs in CI only. The `CI`
-job fails unless every other job succeeded; it is the one check that a merge requires.
+job fails unless every other job succeeded. Start `ci.yml` by hand on `main` only: on another branch
+no dependency review runs, so `CI` fails.
+
+A merge into `main` requires:
+
+- `CI` to pass on a branch that is up to date with `main`;
+- CodeQL to find no error and no security alert of high severity or above;
+- every secret scanning alert of the change to be resolved;
+- one approval, and every review conversation to be resolved.
+
+About the commands:
 
 - zizmor runs its online audits only with `GH_TOKEN` set, as CI does.
 - The tests must cover 90% of the statements of the root module. No test may skip.
 - The scripts exit 0 when they pass, 1 on a finding and 2 when they did not complete.
+- A vulnerability without a fix is a warning. Once a release fixes it, it fails the scan.
 
 The scripts that post to Slack are TypeScript. Checking them takes the Node version of `.nvmrc`:
 
@@ -53,7 +65,9 @@ cd .github/scripts
   `v1-weekly.yml` starts the workflows of those names on `release/v1`.
 
 A reviewed false positive of gitleaks goes into `.github/gitleaks-accept.txt`, with its reason. The
-entry takes effect once it is merged. A real secret is revoked, never accepted.
+entry takes effect once it is merged. `main` and `release/v1` each have a list of their own, and
+the scheduled scan of either reads the history of every branch, so add the entry to both lists. A
+real secret is revoked, never accepted.
 
 ## Updating versions
 

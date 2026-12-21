@@ -11,7 +11,8 @@ checks and a `permit-mcp` command that prints its version.
 
 ## Development
 
-You need Go 1.27 or newer, `jq`, `curl` and a Unix shell.
+You need Go 1.27 or newer, `jq`, `curl` and a Unix shell. On Linux, the race detector
+also needs a C compiler.
 
 ```sh
 go run ./cmd/permit-mcp version
