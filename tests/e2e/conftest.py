@@ -1,7 +1,7 @@
 """The scratch world of the end-to-end suite, built once per session from the environment.
 
-The suite runs only when selected (`-m e2e`; pyproject.toml's addopts deselects it
-otherwise) and needs PERMIT_E2E_PROJECT_API_KEY and PERMIT_E2E_PROJECT_ID. A custom
+tests/conftest.py deselects the suite unless `-m e2e` is explicit. A selected run
+needs PERMIT_E2E_PROJECT_API_KEY and PERMIT_E2E_PROJECT_ID. A custom
 PERMIT_E2E_API_URL needs its own PERMIT_E2E_PDP_URL. PERMIT_E2E_PDP_IMAGE selects a
 container image other than the pinned one.
 The container PDP's tests also need docker on PATH. When a selected run

@@ -449,18 +449,34 @@ def test_other_reports_get_no_log(
     assert fake_docker.calls() == []
 
 
-def run_selected_e2e(environ: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    """Run `pytest -m e2e tests/e2e` in a fresh process with only `environ` and HOME."""
+def run_selected_e2e(
+    environ: dict[str, str], *, options: str = "-m e2e"
+) -> subprocess.CompletedProcess[str]:
+    """Run pytest on tests/e2e with isolated settings and the given selection."""
     keep = {name: os.environ[name] for name in ("HOME",) if name in os.environ}
     return subprocess.run(
-        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-m", "e2e", "tests/e2e"],
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/e2e"],
         cwd=ROOT,
-        env={**keep, **environ},
+        env={**keep, **environ, "PYTEST_ADDOPTS": options},
         capture_output=True,
         text=True,
         timeout=120,
         check=False,
     )
+
+
+@pytest.mark.parametrize("marker", ["not parametrize", "e2e or parametrize", ""])
+def test_other_marker_expressions_cannot_select_hosted_tests(marker: str) -> None:
+    completed = run_selected_e2e(
+        {
+            "PERMIT_E2E_PROJECT_API_KEY": "offline-project-key",
+            "PERMIT_E2E_PROJECT_ID": "proj",
+        },
+        options=f"--collect-only -m '{marker}'",
+    )
+    output = completed.stdout + completed.stderr
+    assert completed.returncode == pytest.ExitCode.NO_TESTS_COLLECTED, output
+    assert "deselected" in output
 
 
 def test_a_run_without_credentials_exits_2_before_starting_any_container(
@@ -482,7 +498,8 @@ def test_a_run_without_docker_exits_2_before_any_request(tmp_path: Path) -> None
             "PERMIT_E2E_PROJECT_ID": "proj",
             # Were a request sent, it would be refused here, not reach Permit.
             "PERMIT_E2E_API_URL": closed_port_url(),
-        }
+        },
+        options="-m e2e -k container_pdp",
     )
     output = completed.stdout + completed.stderr
     assert completed.returncode == 2, output

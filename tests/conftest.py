@@ -47,10 +47,16 @@ def pytest_configure(config: pytest.Config) -> None:
     api_record.start(config)
 
 
-def pytest_itemcollected(item: pytest.Item) -> None:
-    """Allow only the opt-in e2e suite to connect beyond loopback."""
-    if item.get_closest_marker("e2e"):
-        item.add_marker(pytest.mark.enable_socket)
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Require `-m e2e` before running hosted tests or allowing their outbound sockets."""
+    hosted = [item for item in items if item.get_closest_marker("e2e")]
+    if config.option.markexpr.strip() == "e2e":
+        for item in hosted:
+            item.add_marker(pytest.mark.enable_socket)
+    elif hosted:
+        # Any -m expression replaces pyproject.toml's default exclusion, even "not slow".
+        config.hook.pytest_deselected(items=hosted)
+        items[:] = [item for item in items if item not in hosted]
 
 
 @pytest.fixture(autouse=True)
