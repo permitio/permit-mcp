@@ -519,6 +519,7 @@ printf '%s' "$TRIVY" >"$2"
 `, 0o700)
 			stubs := t.TempDir()
 			write(t, filepath.Join(stubs, "go"), `#!/usr/bin/env bash
+[[ $1 != env ]] || exit 0
 printf '#!/usr/bin/env bash\nprintf "%%s" "$GOVULNCHECK"\n' >"$5"
 chmod +x "$5"
 `, 0o700)

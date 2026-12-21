@@ -32,12 +32,15 @@ grep -qx go.mod "$work/manifests" || fail "git lists no go.mod"
 
 go -C tools build -o "$work/govulncheck" golang.org/x/vuln/cmd/govulncheck ||
   fail "building govulncheck failed"
+# govulncheck asks the go on PATH for its version outside the module, where an older go does not
+# switch to the toolchain of go.mod and the standard library then fails to load.
+goroot=$(go env GOROOT) || fail "go env failed"
 : >"$work/vulnerable"
 while IFS= read -r manifest; do
   [[ $manifest == *go.mod ]] || continue
   module=$(dirname "$manifest")
   # With -format json, govulncheck exits 0 whatever it finds.
-  (cd "$module" && "$work/govulncheck" -format json ./...) >"$work/govulncheck.json" ||
+  (cd "$module" && PATH=$goroot/bin:$PATH "$work/govulncheck" -format json ./...) >"$work/govulncheck.json" ||
     fail "govulncheck failed on module $module"
   jq -es 'any(.[]; .config.scan_level == "symbol") and any(.[]; .SBOM.modules | length > 0)' \
     "$work/govulncheck.json" >/dev/null || fail "govulncheck did not scan module $module"
