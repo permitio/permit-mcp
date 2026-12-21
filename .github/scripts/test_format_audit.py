@@ -214,6 +214,50 @@ def test_gate_rejects_malformed_packages(tmp_path: Path, packages: object) -> No
     assert "trivy:floor" in result.stderr
 
 
+@pytest.mark.parametrize(
+    "vulnerabilities",
+    [
+        vuln(),
+        None,
+        "unexpected",
+        1,
+        [None],
+        [{}],
+        [vuln(), "unexpected"],
+        [vuln(VulnerabilityID="")],
+        [vuln(PkgName=" ")],
+        [vuln(Severity="")],
+        [{**vuln(), "Severity": ["HIGH"]}],
+        [{**vuln(), "InstalledVersion": []}],
+        [{**vuln(), "FixedVersion": False}],
+        [vuln(FixedVersion=" ")],
+    ],
+)
+def test_gate_rejects_malformed_vulnerabilities(tmp_path: Path, vulnerabilities: object) -> None:
+    report = clean_report()
+    report["Results"][0]["Vulnerabilities"] = vulnerabilities
+    result = audit(tmp_path, write(tmp_path, "floor", report), "--gate")
+    assert result.returncode == 2
+    assert "trivy:floor" in result.stderr
+    assert "Vulnerabilities" in result.stderr
+
+
+@pytest.mark.parametrize("malformed", [None, {}, {"Target": " "}])
+def test_a_malformed_result_alongside_a_clean_one_is_incomplete(
+    tmp_path: Path, malformed: object
+) -> None:
+    report = clean_report()
+    report["Results"].append(malformed)
+    tree = write(tmp_path, "floor", report)
+    assert audit(tmp_path, tree, "--gate").returncode == 2
+    assert "The audit did not complete" in audit(tmp_path, tree).stdout
+    assert "dependency audit did not complete" in audit(tmp_path, tree, "--slack").stdout
+
+
+def test_gate_passes_an_empty_vulnerability_list(tmp_path: Path) -> None:
+    assert audit(tmp_path, write(tmp_path, "floor", trivy_report()), "--gate").returncode == 0
+
+
 @pytest.mark.parametrize("pins", [(), ("aiohttp==3.14.3",)])
 def test_gate_exits_2_when_a_report_lists_no_packages(
     tmp_path: Path, pins: tuple[str, ...]
@@ -349,10 +393,10 @@ def test_annotations_cover_blocking_findings_only() -> None:
 
 
 def test_slack_text_is_entity_escaped() -> None:
-    out = render_slack(
-        [finding(package="<!channel>&")], [], repo="o/r", run_url="", ci_result="success"
-    )
+    advisory = finding(package="<!channel>&", vuln_id="<!here>", fixed="2&3")
+    out = render_slack([advisory], [], repo="o/r", run_url="", ci_result="success")
     assert "`&lt;!channel&gt;&amp;`" in out
+    assert "&lt;!here&gt; fixed in `2&amp;3`" in out
 
 
 # --- the Slack message ---------------------------------------------------------
@@ -438,16 +482,17 @@ def test_slack_says_the_audit_did_not_complete(tmp_path: Path) -> None:
     assert "clean" not in result.stdout.split("\n")[0]
 
 
-def test_slack_lists_each_package_once_with_its_highest_fix(tmp_path: Path) -> None:
+def test_slack_lists_each_package_once_with_the_fix_for_each_advisory(tmp_path: Path) -> None:
     report = trivy_report(
-        vuln(),
+        vuln(FixedVersion="3.14.10"),
         vuln(VulnerabilityID="CVE-2026-0002", FixedVersion="3.14.9", Severity="CRITICAL"),
     )
     result = audit(tmp_path, write(tmp_path, "floor", report), "--slack", "--ci-result", "failure")
     assert "*2 fixable HIGH/CRITICAL* advisories" in result.stdout
-    assert ">• `aiohttp` 3.14.3: 2 advisories (CRITICAL worst), upgrade to `3.14.9`" in (
-        result.stdout
-    )
+    assert result.stdout.count(">• `aiohttp`") == 1
+    assert "3.14.3: 2 advisories (CRITICAL worst)" in result.stdout
+    assert "CVE-2026-0001 fixed in `3.14.10`" in result.stdout
+    assert "CVE-2026-0002 fixed in `3.14.9`" in result.stdout
     assert ">CI: failure" in result.stdout
 
 
@@ -461,15 +506,15 @@ def test_slack_caps_the_package_list() -> None:
 # --- parsing and merging -------------------------------------------------------
 
 
-def test_parse_trivy_tolerates_malformed_nodes() -> None:
+def test_parse_trivy_handles_missing_results() -> None:
     assert parse_trivy(None) == []
     assert parse_trivy({"Results": None}) == []
-    assert parse_trivy({"Results": ["not a dict"]}) == []
-    assert parse_trivy({"Results": [{"Vulnerabilities": ["not a dict"]}]}) == []
 
 
 def test_a_missing_fixed_version_reads_as_no_fix() -> None:
-    assert parse_trivy(trivy_report(vuln(FixedVersion="")))[0].fixed == NO_FIX
+    advisory = vuln()
+    del advisory["FixedVersion"]
+    assert parse_trivy(trivy_report(advisory))[0].fixed == NO_FIX
 
 
 def test_an_unknown_severity_is_kept_as_unknown() -> None:

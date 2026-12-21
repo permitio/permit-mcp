@@ -131,29 +131,57 @@ def trivy_scanned_nothing(doc: object) -> bool:
     return not any(isinstance(result, dict) and result.get("Target") for result in results)
 
 
+def _parse_vulnerability(vuln: object, source: str) -> Finding:
+    if not isinstance(vuln, dict):
+        msg = "expected an object in Trivy Vulnerabilities"
+        raise TypeError(msg)
+    for key in ("VulnerabilityID", "PkgName", "Severity"):
+        value = vuln.get(key)
+        if not isinstance(value, str) or not value.strip():
+            msg = f"expected a non-empty {key} string in Trivy Vulnerabilities"
+            raise TypeError(msg)
+    installed = vuln.get("InstalledVersion", "?")
+    if not isinstance(installed, str) or not installed.strip():
+        msg = "expected an InstalledVersion string in Trivy Vulnerabilities"
+        raise TypeError(msg)
+    fixed = vuln.get("FixedVersion", "")
+    if not isinstance(fixed, str) or fixed.isspace():
+        msg = "expected a FixedVersion string in Trivy Vulnerabilities"
+        raise TypeError(msg)
+    return Finding(
+        vuln_id=vuln["VulnerabilityID"],
+        package=vuln["PkgName"],
+        installed=installed,
+        severity=vuln["Severity"].strip().upper(),
+        fixed=fixed.strip() or NO_FIX,
+        title=str(vuln.get("Title") or vuln.get("Description") or ""),
+        url=str(vuln.get("PrimaryURL") or ""),
+        sources={source},
+    )
+
+
 def parse_trivy(doc: object, source: str = "trivy") -> list[Finding]:
-    """Extract the findings of a Trivy JSON report, skipping malformed entries."""
+    """Extract Trivy findings.
+
+    Raises:
+        TypeError: A result or advisory is malformed and cannot be safely gated.
+    """
     findings: list[Finding] = []
     if not isinstance(doc, dict) or not isinstance(doc.get("Results"), list):
         return findings
     for result in doc["Results"]:
-        if not isinstance(result, dict):
-            continue
-        for vuln in result.get("Vulnerabilities") or []:
-            if not isinstance(vuln, dict):
-                continue
-            findings.append(
-                Finding(
-                    vuln_id=str(vuln.get("VulnerabilityID") or "UNKNOWN"),
-                    package=str(vuln.get("PkgName") or "unknown"),
-                    installed=str(vuln.get("InstalledVersion") or "?"),
-                    severity=str(vuln.get("Severity") or "UNKNOWN").upper(),
-                    fixed=str(vuln.get("FixedVersion") or "") or NO_FIX,
-                    title=str(vuln.get("Title") or vuln.get("Description") or ""),
-                    url=str(vuln.get("PrimaryURL") or ""),
-                    sources={source},
-                )
-            )
+        if (
+            not isinstance(result, dict)
+            or not isinstance(result.get("Target"), str)
+            or not result["Target"].strip()
+        ):
+            msg = "expected a Trivy result with a Target"
+            raise TypeError(msg)
+        vulnerabilities = result.get("Vulnerabilities", [])
+        if not isinstance(vulnerabilities, list):
+            msg = "expected a Trivy Vulnerabilities list"
+            raise TypeError(msg)
+        findings.extend(_parse_vulnerability(vuln, source) for vuln in vulnerabilities)
     return findings
 
 
@@ -226,17 +254,18 @@ def load_tree(directory: Path, tree: str) -> tuple[list[Finding], str | None]:
     doc, error = _load(str(report), label)
     if error:
         return [], error
-    findings = parse_trivy(doc, source=label)
     if trivy_scanned_nothing(doc):
-        return findings, (
+        return [], (
             f"{label}: the report holds no scanned package file. Trivy exits 0 when "
             "it recognises nothing to scan, so this is an empty scan, not a clean one."
         )
+    findings: list[Finding] = []
     try:
+        findings = parse_trivy(doc, source=label)
         pinned = _pinned_packages(requirements)
         scanned = _scanned_packages(doc)
     except (OSError, TypeError, ValueError) as exc:
-        return findings, f"{label}: could not read the package list: {exc}"
+        return findings, f"{label}: could not read the report or package list: {exc}"
     if not scanned or scanned.total() != pinned.total():
         return findings, (
             f"{label}: Trivy lists {scanned.total()} packages but {requirements} pins "
@@ -321,12 +350,15 @@ def _slack_findings(findings: list[Finding], repo: str) -> list[str]:
     for package in sorted(by_package)[:_SLACK_MAX_PACKAGES]:
         group = by_package[package]
         worst = min(group, key=lambda finding: SEVERITY_ORDER.index(finding.severity))
-        targets = sorted({finding.fixed for finding in group if finding.fixed != NO_FIX})
-        target = f"upgrade to `{_slack_escape(targets[-1])}`" if targets else "no fix available"
+        fixes = ", ".join(
+            f"{_slack_escape(finding.vuln_id)} fixed in `{_slack_escape(finding.fixed)}`"
+            for finding in group
+            if finding.fixed != NO_FIX
+        )
         noun = "advisory" if len(group) == 1 else "advisories"
         lines.append(
             f">• `{_slack_escape(package)}` {_slack_escape(worst.installed)}: "
-            f"{len(group)} {noun} ({worst.severity} worst), {target}"
+            f"{len(group)} {noun} ({worst.severity} worst), {fixes or 'no fix available'}"
         )
     if len(by_package) > _SLACK_MAX_PACKAGES:
         lines.append(f">…and {len(by_package) - _SLACK_MAX_PACKAGES} more packages.")
