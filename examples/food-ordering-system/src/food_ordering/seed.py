@@ -35,7 +35,7 @@ async def seed(db: Database, permit: Permit, settings: Settings, console: Consol
     """Create the database, then the restaurants, users and roles in Permit.
 
     Raises:
-        ConfigError: The settings use discovery mode.
+        ConfigError: The settings use discovery or mixed mode.
         PermitAlreadyExistsError: An existing instance does not match the restaurant key,
             resource type and tenant.
 

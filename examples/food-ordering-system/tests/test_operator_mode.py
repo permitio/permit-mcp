@@ -20,14 +20,19 @@ if TYPE_CHECKING:
 
     from permit import Permit
 
+    from permit_mcp import Settings
     from tests.conftest import FakePermit
 
 
-def test_direct_config_requires_standard_mode(permit: FakePermit, tmp_path: Path) -> None:
-    settings = replace(permit.settings, mode="discovery")
+@pytest.fixture(params=["discovery", "mixed"])
+def operator_settings(permit: FakePermit, request: pytest.FixtureRequest) -> Settings:
+    return replace(permit.settings, mode=request.param)
+
+
+def test_direct_config_requires_standard_mode(operator_settings: Settings, tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="PERMIT_MCP_MODE=standard"):
         Config(
-            permit=settings,
+            permit=operator_settings,
             jwt_secret="s" * 32,
             db_path=tmp_path / "family.db",
             gemini_api_key="unused",
@@ -35,36 +40,32 @@ def test_direct_config_requires_standard_mode(permit: FakePermit, tmp_path: Path
         )
 
 
-def test_sdk_requires_standard_mode(permit: FakePermit) -> None:
-    settings = replace(permit.settings, mode="discovery")
+def test_sdk_requires_standard_mode(operator_settings: Settings) -> None:
     with pytest.raises(ConfigError, match="PERMIT_MCP_MODE=standard"):
-        permit_sdk(settings)
+        permit_sdk(operator_settings)
 
 
 @pytest.mark.parametrize("user", [User("joe", "parent"), User("henry", "child")])
-async def test_session_rejects_discovery_before_registration(
-    permit: FakePermit, permit_client: Permit, db: Database, user: User
+async def test_session_rejects_operator_modes_before_registration(
+    operator_settings: Settings, permit: FakePermit, permit_client: Permit, db: Database, user: User
 ) -> None:
-    settings = replace(permit.settings, mode="discovery")
     with pytest.raises(ConfigError, match="PERMIT_MCP_MODE=standard"):
-        build_server(settings, db, permit_client, user)
+        build_server(operator_settings, db, permit_client, user)
     assert permit.requests() == []
 
 
 async def test_food_tools_require_standard_mode(
-    permit: FakePermit, permit_client: Permit, db: Database
+    operator_settings: Settings, permit_client: Permit, db: Database
 ) -> None:
-    settings = replace(permit.settings, mode="discovery")
     with pytest.raises(ConfigError, match="PERMIT_MCP_MODE=standard"):
-        FoodTools(db, permit_client, settings, bound_user("joe"), role="parent")
+        FoodTools(db, permit_client, operator_settings, bound_user("joe"), role="parent")
 
 
-async def test_seed_rejects_discovery_before_writing(
-    permit: FakePermit, permit_client: Permit, tmp_path: Path
+async def test_seed_rejects_operator_modes_before_writing(
+    operator_settings: Settings, permit: FakePermit, permit_client: Permit, tmp_path: Path
 ) -> None:
-    settings = replace(permit.settings, mode="discovery")
     path = tmp_path / "family.db"
     with pytest.raises(ConfigError, match="PERMIT_MCP_MODE=standard"):
-        await seed(Database(path), permit_client, settings, Console())
+        await seed(Database(path), permit_client, operator_settings, Console())
     assert not path.exists()
     assert permit.requests() == []

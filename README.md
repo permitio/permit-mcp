@@ -2,8 +2,9 @@
 
 This [MCP](https://modelcontextprotocol.io) server lets AI applications use
 [Permit.io](https://www.permit.io) on behalf of the signed-in user. With both Elements
-configured, standard mode offers [14 tools](#tools). Trusted operators can run a separate
-[read-only discovery server](#read-only-discovery) with four tools.
+configured, standard mode offers [14 tools](#tools). Trusted operators can use four
+[read-only discovery tools](#read-only-discovery) alone or [enable all 18 tools in one
+server](#choose-a-mode).
 
 - **Permissions and resources** — check an action or list resource instances.
 - **Access requests** — request a role, list requests, or cancel your own.
@@ -17,10 +18,40 @@ Reviewers can also decide requests in your application or in Permit’s
 Upgrading from the 0.1 server? Read the
 [upgrade guide](https://github.com/permitio/permit-mcp/blob/main/docs/upgrade-to-1.0.md).
 
+## Choose a mode
+
+One `permit-mcp` process can serve both access workflows and discovery. Choose the tools
+at startup with `PERMIT_MCP_MODE`.
+
+| Mode | Tools | Who should use it |
+| --- | --- | --- |
+| `standard` (default) | 8 with one Element, 14 with both | Applications that check permissions and manage requests for their users. |
+| `discovery` | 4 read-only tools | Operators who only need to inspect configuration and grants. |
+| `mixed` | 12 with one Element, 18 with both | Trusted operators who need discovery and access workflows in the same session. |
+
+For **mixed mode**, export your [standard settings](#quick-start) in the shell and run
+the command below from the root of a [clone](#run-from-a-clone). If you keep the settings
+in a file, use `uv run --locked --env-file .env permit-mcp` and set the mode in that file.
+
+```sh
+PERMIT_MCP_MODE=mixed uv run --locked permit-mcp
+```
+
+By default the four discovery tools read from the same environment as your access
+workflows. To browse other projects, set `PERMIT_DISCOVERY_API_KEY` to a separate key
+with the narrowest read access you need. Only discovery GETs use it. Mixed mode requires an
+environment key in `PERMIT_API_KEY`. It checks that key's scope before the first PDP call
+even when a separate discovery key is configured.
+
+**Browsing never switches the target of a write.** For example, if your environment key
+belongs to development, viewing a production role leaves requests and permission checks
+in development. The discovery tools can show information across tenants. Only give a
+mixed or discovery session to people allowed to read everything its discovery key covers.
+
 ## How a call reaches Permit
 
-This diagram shows standard mode. [Discovery](#read-only-discovery) uses only `GET` requests
-with the server's API key.
+This diagram shows mixed mode. Standard mode omits the discovery path. Discovery mode
+exposes only the [read-only path](#discovery-api-paths).
 
 ```mermaid
 flowchart LR
@@ -34,11 +65,15 @@ flowchart LR
         direction TB
         identity["Resolve the acting user"]
         tools["Validate tool arguments"]
-        api["Shared HTTP session<br/>environment and tenant"]
-        tools --> identity --> api
+        api["Access workflows<br/>configured environment and tenant"]
+        browse["Discovery<br/>resolve scope per call"]
+        tools --> identity
+        identity --> api
+        identity --> browse
     end
     subgraph permit["Permit"]
         direction TB
+        catalog["Catalog and grants<br/>GET requests only"]
         elements["Elements<br/>Look up or cancel role requests<br/>Manage operation approvals"]
         facts["Facts<br/>List resource instances<br/>Create, list or review role requests"]
         pdp["PDP<br/>permission checks"]
@@ -46,22 +81,23 @@ flowchart LR
     stdio -->|configured user| tools
     http -->|token subject| tools
     app -->|host resolver| tools
+    browse -->|discovery key or environment key| catalog
     api -->|Elements token| elements
     api -->|environment key| facts
     api -->|acting user and action| pdp
     classDef boundary fill:#19334d,stroke:#6196bf,color:#fff
     classDef service fill:#155e56,stroke:#41b69e,color:#fff
-    class identity,tools,api boundary
-    class elements,facts,pdp service
+    class identity,tools,api,browse boundary
+    class elements,facts,pdp,catalog service
 ```
 
 ## Who the acting user is
 
 The server binds the acting user in code. A prompt or tool argument cannot change that
-identity. In discovery mode the caller must be identified, and the server reads with its
-own API key. The optional user filter in a grant search selects a recipient.
+identity. Discovery tools require an identified caller and read with the server’s
+API key. The optional user filter in a grant search selects a recipient.
 
-In standard mode, bind the exact Permit user key. For a UUID-shaped key, the server needs permission
+For access workflows, bind the exact Permit user key. For a UUID-shaped key, the server needs permission
 to read users. Before an Elements login or a user-specific facts request it checks that
 the key resolves to the intended user and refuses ambiguous ID matches.
 
@@ -147,17 +183,18 @@ The `permit-mcp` command reads these environment variables. An empty variable co
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `PERMIT_API_KEY` | required | Use an environment key for standard mode. Discovery also accepts project and organization keys. |
-| `PERMIT_MCP_MODE` | `standard` | Use `discovery` for the four read-only operator tools. |
-| `PERMIT_RESOURCE` | required | Standard mode only. Key of the managed resource type, such as `documents`. |
-| `PERMIT_MCP_USER` | unset | Fixed user key required by the command in both modes. |
+| `PERMIT_API_KEY` | required | Environment key for standard and mixed modes. Discovery mode also accepts project and organization keys. |
+| `PERMIT_MCP_MODE` | `standard` | Choose [`standard`, `discovery` or `mixed`](#choose-a-mode). |
+| `PERMIT_DISCOVERY_API_KEY` | unset | Mixed mode only. Optional key for the four discovery tools. Defaults to `PERMIT_API_KEY`. |
+| `PERMIT_RESOURCE` | required | Standard and mixed modes only. Key of the managed resource type, such as `documents`. |
+| `PERMIT_MCP_USER` | unset | Fixed user key required by the command in all modes. |
 | `PERMIT_ACCESS_REQUEST_ELEMENT` | unset | ID or key of the User Management element. Set it to register the access-request tools. |
 | `PERMIT_OPERATION_APPROVAL_ELEMENT` | unset | ID or key of the Approval Management element. Set it to register the operation-approval tools. |
-| `PERMIT_TENANT` | `default` | Key of the tenant for standard mode. |
+| `PERMIT_TENANT` | `default` | Tenant for access workflows in standard and mixed modes. |
 | `PERMIT_API_URL` | `https://api.permit.io` | Base URL of the Permit API. |
 | `PERMIT_PDP_URL` | `https://cloudpdp.api.permit.io` | Base URL of the PDP that answers `check_permission`: the cloud PDP, or a [container PDP](https://docs.permit.io/how-to/deploy/deploy-to-production/#installing-the-pdp). |
 
-Standard mode requires at least one of the two element variables. A missing or invalid value stops the
+Standard and mixed modes require at least one Element. A missing or invalid value stops the
 command with exit status 2 and a message that names the variable.
 
 Use HTTPS for `PERMIT_API_URL` unless it points to `localhost` or a loopback IP. A container
@@ -220,6 +257,10 @@ Only `check_permission` goes to `PERMIT_PDP_URL`, at `POST /allowed`.
 - **Elements** request and approval calls each use a fresh bearer token. The server exchanges
   the environment key, acting user and tenant for that token at `POST /v2/auth/elements_login_as`.
   An Elements read followed by an Elements write requires two logins.
+
+In mixed mode, the first `check_permission` also looks up the environment key's scope
+if an earlier access workflow has not cached it. Discovery calls always check their own
+key's scope and never update that cache.
 
 The examples below omit login and metadata exchanges. Each client call uses the identity of
 the signed-in user.
@@ -356,7 +397,7 @@ list the requests before retrying to avoid duplicates.
 The server checks each returned request against the configured environment, tenant, element
 and resource. It rejects a page if any record falls outside that scope. The environment key
 needs read access to element, tenant and resource metadata to resolve their IDs. A tenant-wide
-role uses the built-in tenant resource. Standard mode caches scope IDs for the session. Restart
+role uses the built-in tenant resource. Access workflows cache scope IDs for the session. Restart
 the session after changing an element or replacing a tenant or resource.
 
 ### What `check_permission` evaluates
@@ -369,9 +410,10 @@ and set `PERMIT_PDP_URL` to it.
 
 ## Read-only discovery
 
-Start a separate `permit-mcp` process for a trusted operator. Set `PERMIT_MCP_MODE=discovery`,
-`PERMIT_API_KEY` and `PERMIT_MCP_USER`. No Element or resource setting is needed. Discovery
-exposes only the four tools below, even when the shell has standard-mode settings.
+For read-only access, set `PERMIT_MCP_MODE=discovery`, `PERMIT_API_KEY` and
+`PERMIT_MCP_USER`. The server offers only the four tools below, even if Elements are
+configured. To add them to the same session as your access workflows, choose
+[`mixed` mode](#choose-a-mode).
 
 **Every discovery call requires an identity, but the server's API key determines what it can
 read.** `PERMIT_MCP_USER` supplies a fixed identity and does not authenticate HTTP requests.
@@ -382,7 +424,7 @@ can identify people even though the server omits profile fields and attributes.
 
 | Tool | What it reads |
 | --- | --- |
-| `get_permit_scope` | Organization, project and environment IDs from the API key. Unbound levels are null. |
+| `get_permit_scope` | Organization, project and environment IDs for discovery. Unbound levels are null. In mixed mode these IDs can differ from the target of writes and permission checks. |
 | `list_permit_catalog` | One page of `projects`, `environments`, `tenants`, `resources`, `roles` or `resource_instances`, selected by `kind`. |
 | `get_permit_object` | One `user`, `tenant` or top-level `role` by `kind` and `key` (key or ID). Users return only ID and key. |
 | `list_role_assignments` | Grants in one environment. Optional `user`, `tenant` and `role` filters select recipients and grants. |
@@ -400,18 +442,55 @@ and makes one extra metadata `GET` for each unbound level you select, even by ID
 resolved IDs for that call alone. With mcp 2.3, the server rejects the literal string `"null"`
 in optional selectors and filters because the SDK would silently drop it. Use another key or ID.
 
-For example, with an organization key, call `list_permit_catalog` three times to find the
-projects, the environments in `billing` and the roles for `invoice` in `dev`.
+### Trace a user's grant
+
+Suppose you want to know whether Alice holds the `viewer` role in the `acme` tenant.
+From the root of a clone, start a local operator session with `PERMIT_API_KEY` exported
+and `PERMIT_DISCOVERY_API_KEY` unset.
+
+```sh
+PERMIT_MCP_MODE=discovery PERMIT_MCP_USER=operator uv run --locked permit-mcp
+```
+
+These example arguments assume an organization key. Use keys from your own results in
+later calls. For an environment key, skip the two hierarchy lists and omit both selectors.
+
+| Tool | Example arguments | What to look for |
+| --- | --- | --- |
+| `get_permit_scope` | `{}` | Null project and environment IDs let you select both levels. |
+| `list_permit_catalog` | `{"kind":"projects"}` | Find `billing`. |
+| `list_permit_catalog` | `{"kind":"environments","project":"billing"}` | Find `dev` in that project. |
+| `list_permit_catalog` | `{"kind":"tenants","project":"billing","environment":"dev"}` | Find `acme` in that environment. |
+| `list_permit_catalog` | `{"kind":"resources","project":"billing","environment":"dev","key_contains":"invoice"}` | Inspect action and role keys for `invoice`. |
+| `list_permit_catalog` | `{"kind":"roles","project":"billing","environment":"dev","resource":"invoice"}` | Check the scope and direct permissions of each matching role. |
+| `list_permit_catalog` | `{"kind":"resource_instances","project":"billing","environment":"dev","tenant":"acme","resource":"invoice"}` | Find invoices in this tenant. |
+| `get_permit_object` | `{"kind":"tenant","key":"acme","project":"billing","environment":"dev"}` | Confirm the tenant ID. |
+| `get_permit_object` | `{"kind":"user","key":"alice","project":"billing","environment":"dev"}` | Confirm the recipient's ID. |
+| `get_permit_object` | `{"kind":"role","key":"viewer","project":"billing","environment":"dev"}` | Read a top-level role's direct permissions. |
+| `list_role_assignments` | `{"project":"billing","environment":"dev","tenant":"acme","user":"alice","role":"viewer"}` | Inspect the matching grants. |
+
+For example, this result shows one tenant grant with no resource instance.
 
 ```json
-{"kind": "projects"}
+{
+  "items": [{
+    "id": "00000000-0000-4000-8000-000000000001",
+    "user": "alice",
+    "tenant": "acme",
+    "role": "viewer",
+    "resource_instance": null
+  }],
+  "page": 1,
+  "per_page": 30,
+  "may_have_more": false
+}
 ```
-```json
-{"kind": "environments", "project": "billing"}
-```
-```json
-{"kind": "roles", "project": "billing", "environment": "dev", "resource": "invoice"}
-```
+
+A grant alone cannot tell you whether Alice can read a particular invoice. For that
+decision, use [`check_permission`](#what-check_permission-evaluates) in a standard or mixed session
+authenticated as Alice in the target environment, or ask the PDP from your application.
+
+### Filters and pagination
 
 Lists return `items`, `page`, `per_page` and `may_have_more`. Pages start at 1 and default to
 30 results per source (maximum 100). Continue while `may_have_more` is true, even if a
@@ -426,14 +505,60 @@ filter leaves an empty page. A full final page can lead to one empty call.
 - For instances, use `tenant` and `resource` to narrow the request. Unsupported filter
   combinations fail before the server contacts Permit.
 
+### Discovery API paths
+
+Every valid read starts by checking the key's scope. The example below uses an
+organization key. A project key skips the project lookup and an environment key skips
+both lookups. A conflicting selector stops the call before it can read grants.
+
+```mermaid
+sequenceDiagram
+    actor Operator
+    participant MCP as Discovery server
+    participant API as Permit API
+    Operator->>MCP: List Alice's viewer grants in billing / dev / acme
+    MCP->>API: GET key scope
+    API-->>MCP: Organization ID
+    MCP->>API: GET project billing
+    API-->>MCP: Project ID
+    MCP->>API: GET environment dev in that project
+    API-->>MCP: Environment ID
+    MCP->>API: GET role assignments for alice, viewer and acme
+    API-->>MCP: One page of grants
+    MCP->>MCP: Check scope and filters, select output fields
+    MCP-->>Operator: Matching grants and pagination
+```
+
+| Read | GET path under `PERMIT_API_URL` |
+| --- | --- |
+| API key scope | `/v2/api-key/scope` |
+| Projects | `/v2/projects` |
+| One project | `/v2/projects/{proj_id}` |
+| Environments | `/v2/projects/{proj_id}/envs` |
+| One environment | `/v2/projects/{proj_id}/envs/{env_id}` |
+| Tenants | `/v2/facts/{proj_id}/{env_id}/tenants` |
+| One tenant | `/v2/facts/{proj_id}/{env_id}/tenants/{tenant_id}` |
+| One user | `/v2/facts/{proj_id}/{env_id}/users/{user_id}` |
+| Resources | `/v2/schema/{proj_id}/{env_id}/resources` |
+| Resource key for a UUID filter | `/v2/schema/{proj_id}/{env_id}/resources/{resource_id}` |
+| Top-level roles | `/v2/schema/{proj_id}/{env_id}/roles` |
+| One top-level role | `/v2/schema/{proj_id}/{env_id}/roles/{role_id}` |
+| Resource roles | `/v2/schema/{proj_id}/{env_id}/resources/{resource_id}/roles` |
+| Resource instances | `/v2/facts/{proj_id}/{env_id}/resource_instances` |
+| Role assignments | `/v2/facts/{proj_id}/{env_id}/role_assignments` |
+
+When the API key fixes the level you list, the server reads that single project or
+environment by ID on page 1. Later pages are empty. If a selector fails, check the key's
+scope again and use the exact bound ID or omit the selector.
+
 ## Embedding the tools
 
 The package exports `create_server`, `PermitTools`, `Settings`, `TOOL_NAMES`, the resolvers
 `bound_user` and `access_token_subject`, the `IdentityResolver` protocol, and the errors
 `ConfigError` and `IdentityError`. The server runs on `MCPServer` from mcp 2. The
 [API reference](https://permitio.github.io/permit-mcp/) documents each of them, and lists every
-tool's input and output schemas. `TOOL_NAMES` lists all 18 names across both modes.
-Standard mode offers up to 14 tools and discovery offers four. Use the names returned by
+tool's input and output schemas. `TOOL_NAMES` lists all 18 names across all modes.
+Mixed mode combines the two tool groups. Use the names returned by
 `register()` to see which tools were added to a particular server.
 
 ### A server for one user
@@ -580,7 +705,7 @@ server.run("stdio")
   - `Permit API call to <operation> failed: <reason>` when Permit is unreachable, does not answer
     within 30 seconds, or refuses the Elements login of the acting user;
   - a 404 from the PDP says to set `PERMIT_PDP_URL` to a PDP rather than the Permit API;
-  - in standard mode, a scope lookup with an organization or project key fails with a message
+  - for access workflows, a scope lookup with an organization or project key fails with a message
     that the server needs an environment-level key.
 
   Arguments that fail validation, such as a request ID that is not a UUID, and IDs or keys that
@@ -589,7 +714,7 @@ server.run("stdio")
 
 ## Running a shared server
 
-Use a verified identity for each call. In standard mode, run one server per environment and tenant.
+Use a verified identity for each call. Keep access workflows scoped to one environment and tenant.
 Keep the environment key on the server. Only expose instance listing to callers who may see
 the entire configured resource inventory. A successful permission check describes the decision
 at that moment. Enforce authorization again where the protected operation takes place.

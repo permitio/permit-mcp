@@ -105,6 +105,12 @@
             "default": "'standard'",
             "kind": "keyword-only",
             "name": "mode"
+          },
+          {
+            "annotation": "str | None",
+            "default": "None",
+            "kind": "keyword-only",
+            "name": "discovery_api_key"
           }
         ]
       },
@@ -772,7 +778,7 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
-      "description": "Show the organization, project and environment IDs bound to the API key. Use this to determine which project and environment to supply.",
+      "description": "Show the discovery key's organization, project and environment IDs. This scope applies only to discovery. Access workflows can use a different environment.",
       "input_schema": {
         "properties": {},
         "type": "object"

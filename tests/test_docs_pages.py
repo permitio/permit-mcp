@@ -96,6 +96,7 @@ def test_the_script_writes_the_tools_page_and_llms_txt(tmp_path: Path) -> None:
 async def test_the_tools_page_shows_what_the_server_lists(docs_pages: ModuleType) -> None:
     tools = await listed_tools(resource="documents", tenant="default")
     tools += await listed_tools(mode="discovery")
+    assert tools == await docs_pages.list_tools("mixed")
     page = docs_pages.tools_page(
         await docs_pages.list_tools("standard"), await docs_pages.list_tools("discovery")
     )
@@ -168,6 +169,7 @@ def test_the_settings_docstring_states_the_default_urls() -> None:
 def test_the_tools_page_says_which_settings_it_shows(docs_pages: ModuleType) -> None:
     page = docs_pages.tools_page([], [])
     standard, discovery = page.split("## Discovery mode")
+    assert "`PERMIT_MCP_MODE=mixed`" in standard
     assert "## Standard mode" in standard
     assert "`PERMIT_RESOURCE=documents`" in standard
     assert "the `default` tenant" in standard

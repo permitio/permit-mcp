@@ -273,6 +273,27 @@ async def test_discovery_table_lists_only_the_operator_tools(readme: str) -> Non
     assert [code_name(row[0]) for row in rows] == [tool.name for tool in listed]
 
 
+async def test_discovery_examples_cover_the_advertised_inputs(readme: str) -> None:
+    settings = Settings(api_key="docs-key", mode="discovery", user="operator")
+    async with Client(create_server(settings)) as client:
+        schemas = {tool.name: tool.input_schema for tool in (await client.list_tools()).tools}
+
+    examples = table_rows(readme, "| Tool | Example arguments | What to look for |")
+    covered: set[tuple[str, str | None]] = set()
+    for name, arguments, _ in examples:
+        tool = code_name(name)
+        schema = schemas[tool]
+        args = json.loads(code_name(arguments))
+        assert set(schema.get("required", [])) <= args.keys() <= schema["properties"].keys()
+        covered.add((tool, args.get("kind")))
+
+    assert covered == {
+        (name, kind)
+        for name, schema in schemas.items()
+        for kind in schema["properties"].get("kind", {}).get("enum", [None])
+    }
+
+
 def test_config_table_matches_the_settings(readme: str) -> None:
     assert config_table_problems(readme, setting_defaults()) == []
 

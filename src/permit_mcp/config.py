@@ -18,6 +18,7 @@ BEARER_TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+=*")
 
 ENV_VARS: Mapping[str, str] = {
     "api_key": "PERMIT_API_KEY",
+    "discovery_api_key": "PERMIT_DISCOVERY_API_KEY",
     "resource": "PERMIT_RESOURCE",
     "tenant": "PERMIT_TENANT",
     "api_url": "PERMIT_API_URL",
@@ -57,8 +58,9 @@ class Settings:
     key is left out of `repr()` too.
 
     Attributes:
-        api_key: Permit API key (`PERMIT_API_KEY`). Standard mode needs an environment key.
-        resource: Key of the resource type managed in standard mode, such as "documents"
+        api_key: Permit API key (`PERMIT_API_KEY`). Use an environment key for
+            standard or mixed mode.
+        resource: Key of the resource type managed by access workflows, such as "documents"
             (`PERMIT_RESOURCE`).
         tenant: Key of the tenant the tools work in (`PERMIT_TENANT`).
         api_url: Base URL of the Permit API (`PERMIT_API_URL`), `https://api.permit.io` by
@@ -73,8 +75,10 @@ class Settings:
             operation approvals the operation-approval tools manage
             (`PERMIT_OPERATION_APPROVAL_ELEMENT`). When unset, those tools are not registered.
         user: Key of the caller identified by the `permit-mcp` command (`PERMIT_MCP_USER`).
-        mode: `standard` for access workflows or `discovery` for trusted operators
-            (`PERMIT_MCP_MODE`). Discovery exposes only reads with the server's credentials.
+        mode: `standard` for access workflows, `discovery` for read-only catalog tools or
+            `mixed` for both (`PERMIT_MCP_MODE`). Restrict the latter two to trusted operators.
+        discovery_api_key: Optional key used only for discovery GETs in mixed mode
+            (`PERMIT_DISCOVERY_API_KEY`). When unset, discovery uses `api_key`.
 
     """
 
@@ -87,25 +91,19 @@ class Settings:
     operation_approval_element: str | None = None
     user: str | None = None
     mode: str = "standard"
+    discovery_api_key: str | None = dataclasses.field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         """Validate every value and normalize the URLs.
 
         Raises:
             ConfigError: A required value is empty, a value is invalid, or neither element
-                is set in standard mode. The message never contains a URL value.
+                is set in standard or mixed mode. The message never contains a URL value.
 
         """
-        redact(self.api_key)
-        if self.mode not in ("standard", "discovery"):
-            msg = f"Set {_describe('mode')} to 'standard' or 'discovery'."
-            raise ConfigError(msg)
-        for name in ("api_key", "tenant"):
-            if not getattr(self, name).strip():
-                msg = f"{_describe(name)} is empty. Set it to a non-empty value."
-                raise ConfigError(msg)
-        if not BEARER_TOKEN.fullmatch(self.api_key):
-            msg = f"{_describe('api_key')} must be a single valid Bearer token."
+        self._validate_credentials()
+        if not self.tenant.strip():
+            msg = f"{_describe('tenant')} is empty. Set it to a non-empty value."
             raise ConfigError(msg)
         for name in ("access_request_element", "operation_approval_element", "user"):
             value = getattr(self, name)
@@ -131,6 +129,21 @@ class Settings:
                 "requests, Approval Management element for operation approvals)."
             )
             raise ConfigError(msg)
+
+    def _validate_credentials(self) -> None:
+        redact(self.api_key)
+        if self.discovery_api_key is not None:
+            redact(self.discovery_api_key)
+        if self.mode not in ("standard", "discovery", "mixed"):
+            msg = f"Set {_describe('mode')} to 'standard', 'discovery' or 'mixed'."
+            raise ConfigError(msg)
+        if self.discovery_api_key is not None and self.mode != "mixed":
+            msg = "Set PERMIT_DISCOVERY_API_KEY only with PERMIT_MCP_MODE=mixed."
+            raise ConfigError(msg)
+        for name, key in (("api_key", self.api_key), ("discovery_api_key", self.discovery_api_key)):
+            if key is not None and not BEARER_TOKEN.fullmatch(key):
+                msg = f"{_describe(name)} must be a single valid Bearer token."
+                raise ConfigError(msg)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None, **overrides: str | None) -> Self:

@@ -158,8 +158,9 @@ class _Page:
 class Discovery:
     """GET-only operations. Each call resolves its own scope and shares no selection state."""
 
-    def __init__(self, api: PermitApi) -> None:
+    def __init__(self, api: PermitApi, *, require_environment: bool) -> None:
         self._api = api
+        self._require_environment = require_environment
 
     async def _scope(self) -> _Scope:
         data = await self._api.discovery_get("api-key", "scope")
@@ -171,6 +172,12 @@ class Discovery:
             msg = "Permit returned an incomplete API key scope."
             raise _invalid(msg)
         project, environment = data["project_id"], data["environment_id"]
+        if self._require_environment and environment is None:
+            msg = (
+                "Mixed mode requires an environment-level PERMIT_API_KEY. "
+                "For broader reads, supply a separate PERMIT_DISCOVERY_API_KEY."
+            )
+            raise _invalid(msg)
         if environment is not None and project is None:
             msg = "An environment must belong to a project."
             raise _invalid(msg)

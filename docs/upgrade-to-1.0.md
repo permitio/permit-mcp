@@ -19,19 +19,24 @@ identity for every call. No tool takes an acting user argument.
 
 | 0.1 | 1.0 |
 | --- | --- |
-| `PERMIT_API_KEY` | `PERMIT_API_KEY`, unchanged. Standard mode requires an environment key. |
+| `PERMIT_API_KEY` | `PERMIT_API_KEY`, unchanged. Standard and mixed modes require an environment key. |
 | `RESOURCE_KEY` | `PERMIT_RESOURCE` |
 | `TENANT` | `PERMIT_TENANT` |
 | `ACCESS_ELEMENTS_CONFIG_ID` | `PERMIT_ACCESS_REQUEST_ELEMENT` |
 | `OPERATION_ELEMENTS_CONFIG_ID` | `PERMIT_OPERATION_APPROVAL_ELEMENT` |
 | `PERMIT_API_URL` | `PERMIT_API_URL`, unchanged. Keep your custom HTTPS endpoint. |
 | `PERMIT_PDP_URL` | `PERMIT_PDP_URL`, unchanged. `check_permission` uses it. |
-| `PROJECT_ID` | Removed. Standard mode reads the project from the API key. |
-| `ENV_ID` | Removed. Standard mode reads the environment from the API key. |
-| none | `PERMIT_MCP_USER` supplies the fixed user key required by the command in both modes. |
+| `PROJECT_ID` | Removed. Access workflows read the project from the API key. |
+| `ENV_ID` | Removed. Access workflows read the environment from the API key. |
+| none | `PERMIT_MCP_USER` supplies the fixed user key required by the command in all three modes. |
 | none | `PERMIT_MCP_MODE` defaults to `standard`. Keep this default for existing applications. |
 
-Run `PERMIT_MCP_MODE=discovery` separately for trusted operators. Discovery requires a caller
+Use `PERMIT_MCP_MODE=mixed` to add the four discovery tools to your current server.
+Keep the environment key, resource and Elements for access workflows. Set the optional
+`PERMIT_DISCOVERY_API_KEY` only in mixed mode to use another key for discovery GETs.
+Selecting a project or environment during discovery never redirects an access workflow.
+
+Choose `PERMIT_MCP_MODE=discovery` for read-only access. Discovery requires a caller
 identity but reads with the server's API key, which can cover an organization, project or
 environment. Each call selects any required levels the key leaves unbound. `PERMIT_MCP_USER`
 does not authenticate HTTP callers. Authenticate them and restrict access to operators who
@@ -166,7 +171,7 @@ Other changes for embedders:
   `cancel_access_request` and `cancel_operation_approval`.
 - `TOOL_NAMES` lists all 18 names. Standard mode registers up to 14. Discovery offers only
   `get_permit_scope`, `list_permit_catalog`, `get_permit_object` and `list_role_assignments`.
-  Use the return value of `register()` for the names actually registered.
+  Mixed mode combines both groups. Use the return value of `register()` for the active names.
 - If the caller can list their requests but cannot fetch one by ID, pass the optional
   `resource_instance` to `cancel_access_request` when canceling an instance request.
 - Tools whose element is not set are not registered.

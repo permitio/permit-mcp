@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import uvicorn
 from food_ordering import app, seed
 from food_ordering.config import DEFAULT_GEMINI_MODEL, Config, ConfigError
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+    from tests.conftest import FakePermit
 
 COMPLETE = {
     "PERMIT_API_KEY": "offline-example-key",
@@ -153,18 +158,51 @@ def test_the_jwt_secret_has_no_default(monkeypatch: pytest.MonkeyPatch) -> None:
         Config.from_env()
 
 
-@pytest.mark.parametrize("seed_command", [True, False])
-def test_operator_mode_cannot_start_the_example(
+@pytest.fixture
+def local_settings(
+    monkeypatch: pytest.MonkeyPatch, permit: FakePermit, tmp_path: Path
+) -> Iterator[None]:
+    """Keep both commands local even if they accept the wrong settings."""
+    path = tmp_path / "family.db"
+    set_environment(
+        monkeypatch,
+        {
+            **COMPLETE,
+            "PERMIT_API_URL": permit.settings.api_url,
+            "FOOD_ORDERING_DB": str(path),
+        },
+    )
+    yield
+    assert not path.exists()
+    assert permit.requests() == []
+
+
+@pytest.mark.usefixtures("local_settings")
+@pytest.mark.parametrize(
+    ("operator_env", "error"),
+    [
+        ({"PERMIT_MCP_MODE": "discovery"}, "PERMIT_MCP_MODE=standard"),
+        ({"PERMIT_MCP_MODE": "mixed"}, "PERMIT_MCP_MODE=standard"),
+        (
+            {"PERMIT_MCP_MODE": "mixed", "PERMIT_DISCOVERY_API_KEY": "offline-operator-key"},
+            "PERMIT_MCP_MODE=standard",
+        ),
+        ({"PERMIT_DISCOVERY_API_KEY": "offline-operator-key"}, "PERMIT_DISCOVERY_API_KEY"),
+    ],
+)
+def test_operator_settings_cannot_start_the_example(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     served: list[dict[str, Any]],
-    *,
-    seed_command: bool,
+    operator_env: dict[str, str],
+    error: str,
 ) -> None:
-    set_environment(monkeypatch, {**COMPLETE, "PERMIT_MCP_MODE": "discovery"})
-    command = seed.main if seed_command else lambda: app.main([])
-    with pytest.raises(SystemExit) as exited:
-        command()
-    assert exited.value.code == 2
-    assert "PERMIT_MCP_MODE" in capsys.readouterr().err
+    set_environment(monkeypatch, operator_env)
+    for command in (seed.main, lambda: app.main([])):
+        with pytest.raises(SystemExit) as exited:
+            command()
+        assert exited.value.code == 2
+        stderr = capsys.readouterr().err
+        assert error in stderr
+        assert "offline-operator-key" not in stderr
     assert served == []

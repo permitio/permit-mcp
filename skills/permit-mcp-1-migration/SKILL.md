@@ -17,7 +17,7 @@ In 0.1, the model supplied `user_id` to the access request and operation approva
 `list_resource_instances` took only pagination arguments. In 1.0, code binds the acting user
 for every call. No tool accepts the acting user as an argument. The `permit-mcp` command acts
 as `PERMIT_MCP_USER`. A host that embeds the tools passes an identity resolver. In discovery
-mode, the optional `user` filter on `list_role_assignments` selects a grant recipient. It
+and mixed modes, the optional `user` filter on `list_role_assignments` selects a grant recipient. It
 never changes the acting user.
 
 This migration uses standard mode, the default. Keep it for access requests and approvals.
@@ -121,7 +121,8 @@ of their code uses mcp before raising it.
 | `PROJECT_ID`, `ENV_ID` | Removed: delete them. The server reads the project and environment from the API key. |
 
 `PERMIT_API_KEY`, `PERMIT_API_URL` and `PERMIT_PDP_URL` keep their names. Use an environment-level
-API key. 1.0 refuses an organization- or project-level key. It ignores renamed and removed
+API key for access workflows. Discovery also accepts organization and project keys.
+The server ignores renamed and removed
 variables and warns when a legacy name is still set without its replacement.
 
 - SAFE in the permit-mcp server's JSON `env` block (rule 4) if the replacement name is absent.
@@ -260,7 +261,7 @@ is given the host's `auth=` and `token_verifier=`, and as `PERMIT_MCP_USER` othe
 Also:
 
 - `exclude` takes a collection of names (a list works). An unknown name raises `ValueError`.
-  `TOOL_NAMES` lists all 18 names across both modes. Use the names returned by
+  `TOOL_NAMES` lists all 18 names across all three modes. Use the names returned by
   `tools.register()` to check what this server actually offers.
 - Standard mode keeps the nine 0.1 tools and adds five. Review the additions with the user
   and exclude any the application should not offer.
@@ -268,7 +269,9 @@ Also:
   `cancel_access_request` and `cancel_operation_approval`. Registration depends on which
   elements are configured (E1).
 - Discovery mode registers only `get_permit_scope`, `list_permit_catalog`, `get_permit_object`
-  and `list_role_assignments` before exclusions. Keep discovery separate from end-user apps.
+  and `list_role_assignments` before exclusions. Mixed mode combines these tools
+  and the configured standard tools. Reserve both operator modes for trusted callers.
+  Only mixed mode accepts `PERMIT_DISCOVERY_API_KEY`, used exclusively for discovery GETs.
   Every identified caller can read the catalog within the server key's scope.
 - 0.1 set each tool as an attribute of the `PermitServer` (`permit_server.create_access_request`).
   1.0 has no such attributes; call the tools through MCP.

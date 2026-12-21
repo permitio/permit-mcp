@@ -56,8 +56,8 @@ class Config:
         The JWT secret has no default: a known key would let anyone sign in as anyone.
 
         Raises:
-            ConfigError: An element, the JWT secret or the Gemini API key is missing,
-                the secret is shorter than 32 bytes, or the database is in memory.
+            ConfigError: The mode is discovery or mixed, an element, the JWT secret or the
+                Gemini API key is missing, the secret is too short, or the database is in memory.
             permit_mcp.ConfigError: A `PERMIT_*` variable is missing or invalid.
 
         """
@@ -92,7 +92,7 @@ def standard_settings() -> Settings:
 
 
 def require_standard_mode(settings: Settings) -> None:
-    """Reject operator settings before exposing tools or writing data for a family."""
+    """Reject discovery and mixed modes before exposing tools or writing family data."""
     if settings.mode != "standard":
         msg = "The food-ordering example requires PERMIT_MCP_MODE=standard."
         raise ConfigError(msg)

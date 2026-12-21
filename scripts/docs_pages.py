@@ -81,7 +81,7 @@ RELATIVE_PAGE_LINK = re.compile(
 async def list_tools(mode: str) -> list[dict[str, Any]]:
     """Read the full tool list from a server configured for the given mode."""
     options: dict[str, str] = {}
-    if mode == "standard":
+    if mode != "discovery":
         options = {
             **SHOWN_SETTINGS,
             "access_request_element": "access-request-element",
@@ -127,7 +127,14 @@ def tools_page(standard: list[dict[str, Any]], discovery: list[dict[str, Any]]) 
         "",
         GENERATED_NOTE,
         "",
-        "Each server runs in one mode. These are the tools returned by `tools/list` in each mode.",
+        "## Mixed mode",
+        "",
+        (
+            "Set `PERMIT_MCP_MODE=mixed` to serve both groups below in one operator session. "
+            "Only discovery GETs use `PERMIT_DISCOVERY_API_KEY` when supplied. Access workflows "
+            "keep their configured environment and tenant. "
+            "See [Choose a mode](../index.md#choose-a-mode) before granting access."
+        ),
         "",
         "## Standard mode",
         "",

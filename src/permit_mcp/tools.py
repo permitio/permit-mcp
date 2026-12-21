@@ -257,7 +257,12 @@ class PermitTools:
         self._settings = settings
         self._identity = identity
         self._api = PermitApi(settings)
-        self._discovery = Discovery(self._api)
+        self._discovery = Discovery(
+            self._api,
+            require_environment=(
+                settings.mode == "mixed" and settings.discovery_api_key in (None, settings.api_key)
+            ),
+        )
 
     def register(self, server: MCPServer[Any], *, exclude: Collection[str] = ()) -> list[str]:
         """Register the tools on `server`, leaving out those in `exclude`.
@@ -265,6 +270,7 @@ class PermitTools:
         Standard mode includes list_resource_instances and check_permission and registers
         the access-request and operation-approval tools for each configured element.
         Discovery mode includes only read-only discovery tools, even with elements set.
+        Mixed mode adds those reads to the configured standard tools.
 
         Args:
             server: The server to register on, such as one a host application built.
@@ -284,14 +290,7 @@ class PermitTools:
                 f"Valid names: {', '.join(TOOL_NAMES)}."
             )
             raise ValueError(msg)
-        if self._settings.mode == "discovery":
-            available = set(DISCOVERY_TOOLS)
-        else:
-            available = {LIST_RESOURCE_INSTANCES, CHECK_PERMISSION}
-            if self._settings.access_request_element is not None:
-                available.update(ACCESS_REQUEST_TOOLS)
-            if self._settings.operation_approval_element is not None:
-                available.update(OPERATION_APPROVAL_TOOLS)
+        available = self._available_tools()
         arguments: dict[str, set[str]] = {}
         for name, (fn, description, annotations) in self._tools().items():
             if name in available and name not in exclude:
@@ -330,44 +329,19 @@ class PermitTools:
         """
         await self._api.aclose()
 
+    def _available_tools(self) -> set[str]:
+        available: set[str] = set()
+        if self._settings.mode != "standard":
+            available.update(DISCOVERY_TOOLS)
+        if self._settings.mode != "discovery":
+            available.update((LIST_RESOURCE_INSTANCES, CHECK_PERMISSION))
+            if self._settings.access_request_element is not None:
+                available.update(ACCESS_REQUEST_TOOLS)
+            if self._settings.operation_approval_element is not None:
+                available.update(OPERATION_APPROVAL_TOOLS)
+        return available
+
     def _tools(self) -> dict[str, tuple[Callable[..., Any], str, ToolAnnotations]]:
-        if self._settings.mode == "discovery":
-            return {
-                "get_permit_scope": (
-                    self._get_permit_scope,
-                    (
-                        "Show the organization, project and environment IDs bound to the API key. "
-                        "Use this to determine which project and environment to supply."
-                    ),
-                    _READ,
-                ),
-                "list_permit_catalog": (
-                    self._list_permit_catalog,
-                    (
-                        "List one page of projects, environments, tenants, resources, roles or "
-                        "resource instances. Supply project for environments and both project and "
-                        "environment for deeper lists when the API key does not fix them. "
-                        "Filter resources by key_contains on the returned page. For roles, "
-                        "resource combines top-level and resource roles, per_page per source. "
-                        "Filter instances by tenant and resource. If may_have_more is true, "
-                        "advance page even if a filter returned no matches."
-                    ),
-                    _READ,
-                ),
-                "get_permit_object": (
-                    self._get_permit_object,
-                    "Look up one user, tenant or top-level role by key or ID in an environment.",
-                    _READ,
-                ),
-                "list_role_assignments": (
-                    self._list_role_assignments,
-                    (
-                        "List one page of role grants in an environment. Filter by tenant, role or "
-                        "recipient user. A user filter never changes the caller's identity."
-                    ),
-                    _READ,
-                ),
-            }
         target = (
             f"the '{self._settings.resource}' resource type in tenant '{self._settings.tenant}'"
         )
@@ -488,6 +462,41 @@ class PermitTools:
                     f"acting user filed; Permit refuses otherwise. {acting}"
                 ),
                 _DECISION,
+            ),
+            "get_permit_scope": (
+                self._get_permit_scope,
+                (
+                    "Show the discovery key's organization, project and environment IDs. "
+                    "This scope applies only to discovery. Access workflows can use a different "
+                    "environment."
+                ),
+                _READ,
+            ),
+            "list_permit_catalog": (
+                self._list_permit_catalog,
+                (
+                    "List one page of projects, environments, tenants, resources, roles or "
+                    "resource instances. Supply project for environments and both project and "
+                    "environment for deeper lists when the API key does not fix them. "
+                    "Filter resources by key_contains on the returned page. For roles, "
+                    "resource combines top-level and resource roles, per_page per source. "
+                    "Filter instances by tenant and resource. If may_have_more is true, "
+                    "advance page even if a filter returned no matches."
+                ),
+                _READ,
+            ),
+            "get_permit_object": (
+                self._get_permit_object,
+                "Look up one user, tenant or top-level role by key or ID in an environment.",
+                _READ,
+            ),
+            "list_role_assignments": (
+                self._list_role_assignments,
+                (
+                    "List one page of role grants in an environment. Filter by tenant, role or "
+                    "recipient user. A user filter never changes the caller's identity."
+                ),
+                _READ,
             ),
         }
 
