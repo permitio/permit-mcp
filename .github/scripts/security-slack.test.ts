@@ -49,8 +49,10 @@ for (const [name, change, expected] of REPORTS) {
     assert.equal(await main(io), 0);
     const posts = posted(recorded);
     assert.equal(posts.length, 1);
+    assert.ok(posts[0]?.text.includes("security scan of `main` needs attention"));
     const body = JSON.stringify(validatePayload(posts[0]));
     assert.ok(body.includes(expected), body);
+    assert.ok(body.includes("security scan of main needs attention"));
     assert.ok(body.includes("actions/runs/42"));
     assert.ok(!body.includes(TRUNCATED));
   });

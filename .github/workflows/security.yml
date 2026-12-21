@@ -11,8 +11,9 @@ on:
 
 permissions: {}
 
+# release/v1 has the group security-report, which this one must not match.
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 defaults:
@@ -145,7 +146,7 @@ jobs:
           fi
           run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
           jq -n --arg repo "$GITHUB_REPOSITORY" --arg run "$run_url" \
-            '{text: ":warning: \($repo) security scan: no report. <\($run)|View the run>"}' |
+            '{text: ":warning: \($repo) security scan of main: no report. <\($run)|View the run>"}' |
             curl --fail --silent --show-error --max-time 10 --retry 2 --output /dev/null \
               --header 'Content-Type: application/json' --data-binary @- \
               --config <(printf 'url = "%s"\n' "$SLACK_WEBHOOK_URL")

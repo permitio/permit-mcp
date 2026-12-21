@@ -114,6 +114,13 @@ func TestV1WeeklyRuns(t *testing.T) {
 	for _, s := range found["v1-weekly.yml"].Jobs["start"].Steps {
 		commands.WriteString(s.Run + "\n")
 	}
+	// release/v1 uses the group security-report, so a shared one would make the runs wait.
+	if got := found["security.yml"].Concurrency["group"]; !strings.HasSuffix(
+		got,
+		"-${{ github.ref }}",
+	) {
+		t.Errorf("security.yml has the concurrency group %q, which does not name its branch", got)
+	}
 	for _, name := range []string{"ci.yml", "security.yml"} {
 		if !strings.Contains(commands.String(), "gh workflow run "+name) {
 			t.Errorf("v1-weekly.yml does not start %s", name)

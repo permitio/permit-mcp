@@ -3,6 +3,7 @@
 // overdue. Exit codes are those of runStep (slack.ts).
 import { pathToFileURL } from "node:url";
 import {
+  codeSpan,
   contextBlock,
   ended,
   header,
@@ -93,15 +94,14 @@ export function buildMessage(env: Env): Message | { nothing: string } {
   if (!lines.some(({ attention }) => attention)) {
     return { nothing: "Every scan completed and found nothing." };
   }
-  const title = "Permit MCP security scan needs attention";
   return {
     what: "the security report",
     secretName: SECRET_NAME,
     notConfigured: "Set the security webhook to receive the report.",
     payload: {
-      text: `${title}. ${run.runUrl}`,
+      text: `Permit MCP security scan of ${codeSpan(run.branch)} needs attention. ${run.runUrl}`,
       blocks: [
-        header(`:rotating_light: ${title}`),
+        header(`:rotating_light: Permit MCP security scan of ${run.branch} needs attention`),
         section(lines.map(({ text }) => text).join("\n")),
         contextBlock(run),
       ],
