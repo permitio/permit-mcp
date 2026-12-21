@@ -40,8 +40,8 @@ job, and how to take a dependency release younger than the 7-day cooldown. In sh
   (`.github/scripts/check-consumer-types.sh`). Update it with any intended public API change
   (see CONTRIBUTING.md).
 - **Optional mutation tests.** The `mutation-test` label checks changed package lines on a PR.
-  Manually dispatch **Mutation tests** for the whole package. Both use an 80% threshold
-  independently of CI (see CONTRIBUTING.md).
+  Run `.github/scripts/mutation_gate.py --all` locally for the whole package. Both use an 80%
+  threshold independently of CI (see CONTRIBUTING.md).
 - **Wire cases.** Every tool has a case in `CASES` in `tests/support.py` that pins the exact
   requests it sends and what it returns; `test_every_tool_has_a_case` in
   `tests/test_tools_wire.py` fails when a tool has none. A new tool also needs a row in the

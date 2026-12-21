@@ -1,5 +1,7 @@
 name: Mutation tests
 
+# GitHub offers workflow_dispatch only while the default branch has a mutation.yml
+# too, so not on 1.x: run mutation_gate.py --all locally (CONTRIBUTING.md).
 on:
   workflow_dispatch:
   pull_request:

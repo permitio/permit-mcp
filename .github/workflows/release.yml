@@ -10,7 +10,8 @@ name: Release
 
 # published, not created: created also fires when a draft is saved, published
 # only when a release is made public. workflow_dispatch is a dry run through
-# scan. Publishing, verifying and deploying the site require a release event.
+# scan, which GitHub offers only while the default branch has a release.yml too, so
+# not on 1.x. Publishing, verifying and deploying the site require a release event.
 on:
   release:
     types: [published]

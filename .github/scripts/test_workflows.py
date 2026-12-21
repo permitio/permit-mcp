@@ -352,8 +352,8 @@ pages.yml build
 pages.yml deploy
   Require fresh release checks
     if: needs.build.outputs.attempt != github.run_attempt
-    run: echo "::error title=Pages::Start a new Pages run on the release tag to recheck PyPI."
-      exit 1
+    run: echo "::error title=Pages::Re-run this run's build job, not deploy alone, to recheck
+      PyPI." exit 1
 """
 
 RUN_GROUP = (
@@ -654,6 +654,11 @@ def test_pages_requires_release_checks_from_this_attempt_before_deploy(
     assert guard["if"] == "needs.build.outputs.attempt != github.run_attempt"
     assert guard["run"].strip().endswith("exit 1")
     assert step_key(deploy) == "actions/deploy-pages"
+    # A second attempt uploads a second artifact, and deploy-pages refuses two of one name.
+    upload = jobs["build"]["steps"][-1]
+    assert step_key(upload) == "actions/upload-pages-artifact"
+    assert upload["with"]["name"] == "github-pages-${{ github.run_attempt }}"
+    assert deploy["with"]["artifact_name"] == upload["with"]["name"]
 
 
 def test_manual_pages_verification_matches_the_release_job(

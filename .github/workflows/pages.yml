@@ -6,7 +6,9 @@ name: Pages
 # release.yml calls this workflow after verification on PyPI. A called run
 # inherits the release event, its tag and the permissions of the docs job.
 # test_workflows.py checks those grants against the permissions requested here.
-# workflow_dispatch redeploys a verified release on its tag. Every build checks
+# workflow_dispatch redeploys a verified release on its tag, but GitHub offers it
+# only while the default branch has a pages.yml too, so not on 1.x: there, re-run
+# the build job of the release's run (CONTRIBUTING.md). Every build checks
 # for a published, non-prerelease vMAJOR.MINOR.PATCH release with both files
 # still available on PyPI.
 #
@@ -65,6 +67,8 @@ jobs:
         run: .github/scripts/build-docs.sh
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9  # v5.0.0
         with:
+          # deploy-pages fails when two attempts of a run uploaded the same name.
+          name: github-pages-${{ github.run_attempt }}
           path: site/
 
   # The only job with write access, and the only one in the github-pages
@@ -90,7 +94,9 @@ jobs:
       - name: Require fresh release checks
         if: needs.build.outputs.attempt != github.run_attempt
         run: |
-          echo "::error title=Pages::Start a new Pages run on the release tag to recheck PyPI."
+          echo "::error title=Pages::Re-run this run's build job, not deploy alone, to recheck PyPI."
           exit 1
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346  # v5.0.1
+        with:
+          artifact_name: github-pages-${{ github.run_attempt }}

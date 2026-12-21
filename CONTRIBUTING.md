@@ -97,8 +97,8 @@ Mutation testing is optional. The separate **Mutation tests** workflow runs
 - Add the `mutation-test` label to a pull request to check the lines it adds or changes
   in `src/permit_mcp`. The check repeats on new pushes and when the PR reopens.
   Remove the label to stop future runs.
-- For the whole package, select **Actions → Mutation tests → Run workflow** and choose a ref.
-  This runs independently of CI and the hosted end-to-end tests.
+- For the whole package, run the gate locally, as shown below. The workflow cannot be started
+  by hand on this branch (see [the `release/v1` branch](#the-releasev1-branch)).
 
 The job summary shows surviving mutants as diffs. Add a test that catches the changed
 behavior. For an equivalent mutant, mark the line with `# pragma: no mutate` and explain
@@ -152,10 +152,13 @@ page documents every name the package exports.
 `.github/workflows/pages.yml` builds and deploys the site after `release.yml` verifies the
 release on PyPI. Pages requires a `vX.Y.Z` tag for a published full GitHub release.
 
-To retry a failed deployment, open Actions, select Pages and start a new run on the release
-tag. This checks that the `verify` job succeeded for that tag and commit. Every Pages build
-checks that PyPI still serves both the wheel and sdist and neither file is yanked. Rerunning
-only the deploy job fails because it would reuse the previous attempt's checks.
+To retry a failed deployment, open the release's run in Actions and re-run the `build` job under
+`Publish the API reference`; GitHub then re-runs `deploy` too. Every Pages build checks that
+PyPI still serves both the wheel and sdist and neither file is yanked. When `deploy` failed,
+"Re-run failed jobs" is not enough: it re-runs `deploy` alone, which fails because it would reuse
+the previous attempt's checks. GitHub allows re-runs for 30 days after the run. After that there
+is no way to redeploy that release's site; the next release deploys its own. The Pages workflow
+cannot be started by hand on this branch (see [the `release/v1` branch](#the-releasev1-branch)).
 
 Before the first release, a repository owner must complete these steps.
 
@@ -169,9 +172,9 @@ Before the first release, a repository owner must complete these steps.
 
 The `CI` check passes only when every job below succeeded, apart from the advisory `e2e` and
 `e2e-pdp-latest`. Only pull requests run `dependency-review`. On other events
-CI accepts its skip with a notice. `e2e` and `e2e-pdp-latest` run in CI's scheduled and
+CI accepts its skip with a notice. `e2e` and `e2e-pdp-latest` run in CI's weekly and
 manual runs only; elsewhere, including the run a release calls, CI accepts them as skipped,
-with a notice. In CI's scheduled and manual runs a skipped `e2e` or `e2e-pdp-latest` fails CI,
+with a notice. In CI's weekly and manual runs a skipped `e2e` or `e2e-pdp-latest` fails CI,
 since there it means the job's `if:` broke; a failed one is a warning only, printed for each
 job apart.
 
@@ -187,10 +190,10 @@ job apart.
 | `dependency-review` | GitHub's dependency review; fails a pull request that adds a dependency or action with a HIGH or CRITICAL advisory |
 | `workflow-hardening` | actionlint, and zizmor with its online audits |
 | `gitleaks` | gitleaks on the whole history |
-| `e2e` | The end-to-end suite against Permit and a pinned PDP container (below), then a check that no test skipped, with the secrets of the `e2e` environment; then the API coverage report with its end-to-end column filled (below), and the suite's request record as the `e2e-api-record` artifact. Advisory: when it fails, CI passes and prints a warning. Scheduled and manual runs of CI only |
-| `e2e-pdp-latest` | The container PDP's tests (`-m e2e -k container_pdp`) against `permitio/pdp-v2:latest` instead of the pinned image (`PERMIT_E2E_PDP_IMAGE`), then a check that no test skipped, with the same secrets. It shows a PDP release that breaks them, or changes `POST /allowed` in its spec, before the pin moves. A job of its own, so CI and Slack report its result apart from `e2e`'s; it waits for `e2e` (one concurrency group). Advisory, scheduled and manual runs of CI only |
+| `e2e` | The end-to-end suite against Permit and a pinned PDP container (below), then a check that no test skipped, with the secrets of the `e2e` environment; then the API coverage report with its end-to-end column filled (below), and the suite's request record as the `e2e-api-record` artifact. Advisory: when it fails, CI passes and prints a warning. Weekly and manual runs of CI only |
+| `e2e-pdp-latest` | The container PDP's tests (`-m e2e -k container_pdp`) against `permitio/pdp-v2:latest` instead of the pinned image (`PERMIT_E2E_PDP_IMAGE`), then a check that no test skipped, with the same secrets. It shows a PDP release that breaks them, or changes `POST /allowed` in its spec, before the pin moves. A job of its own, so CI and Slack report its result apart from `e2e`'s; it waits for `e2e` (one concurrency group). Advisory, weekly and manual runs of CI only |
 
-CI's scheduled run each Monday, and a manual run, also post to Slack: the audit result, CI's
+CI's weekly run each Monday, and a manual run, also post to Slack: the audit result, CI's
 result, and the `e2e` and `e2e-pdp-latest` results, each on its own line.
 
 ### End-to-end tests
@@ -259,12 +262,12 @@ PERMIT_E2E_PROJECT_API_KEY=permit_key_... PERMIT_E2E_PROJECT_ID=<project id or k
 
 In CI the `e2e` and `e2e-pdp-latest` jobs read the two variables from the secrets of the `e2e`
 GitHub environment, which only `main` and `release/v1` may deploy to (see
-[Repository setup](#repository-setup)), so a workflow pushed on any other branch never receives them. Pull requests never run them:
-their code would run with the project's key. Runs and the two jobs wait for each other, so one
-project is never used by two runs at a time; in CI the run id in the environment's key is the
-workflow run's id, attempt and job. `e2e` and `e2e-pdp-latest` share that one concurrency
-group, and GitHub keeps one pending job per group, so a manual run that overlaps the weekly run
-can cancel a job that was waiting; that job then shows as cancelled, which CI reports as an
+[Repository setup](#repository-setup)), so a workflow pushed on any other branch never receives
+them. Pull requests never run them: their code would run with the project's
+key. Runs and the two jobs wait for each other, so one project is never used by two runs at a
+time; in CI the run id in the environment's key is the workflow run's id, attempt and job. `e2e`
+and `e2e-pdp-latest` share that one concurrency group, and GitHub keeps one pending
+job per group, so a manual run that overlaps the weekly run can cancel a job that was waiting; that job then shows as cancelled, which CI reports as an
 advisory warning, not as a skip. The scratch environment's API key is masked in the log as
 soon as it is read.
 
@@ -432,10 +435,14 @@ This is the 1.x line. Version 2.0 is being built on `main`, the default branch, 
 shares no code with it. Branch from `release/v1` and open pull requests into it.
 GitHub limits what runs on a branch that is not the default one:
 
-- The `schedule` triggers in `ci.yml` and `security.yml` do not fire here. Where this
-  guide says weekly or scheduled, start the run by hand on `release/v1`.
+- The `schedule` triggers in `ci.yml` and `security.yml` do not fire here. `v1-weekly.yml` on
+  `main` starts both workflows on `release/v1` every Monday; that is the weekly run this guide
+  means. To start one yourself, use Actions, CI or Security report, Run workflow, and choose
+  `release/v1`.
 - A workflow can be started by hand only while `main` has a workflow file with the same
-  name and a `workflow_dispatch` trigger. The run then uses this branch's file.
+  name and a `workflow_dispatch` trigger. `main` has no `release.yml`, `pages.yml` or
+  `mutation.yml`, so those three cannot be started by hand. Their other triggers work: a
+  published release, the release's own call to Pages, and the `mutation-test` label.
 - Dependabot reads its configuration from `main` only, where the entries for this branch
   set `target-branch: release/v1`. It raises security updates for the default branch
   only, so the audit in CI is what reports an advisory in this branch's dependencies.
@@ -465,11 +472,12 @@ it, so a failure stops the release before anything is uploaded.
 | `verify` | After `publish`: waits up to 15 minutes for PyPI to serve the version, downloads its wheel and sdist, checks that they are the files `build` made (SHA-256), verifies the PEP 740 attestations PyPI holds for each against this repository, `release.yml` and the `pypi` environment with `pypi-attestations verify pypi` (the `release` dependency group in `uv.lock`), and runs `permit-mcp` from PyPI's wheel in a fresh environment with an empty environment, which must exit 2 (`.github/scripts/verify-release.sh`) |
 | `docs` | After `verify` passes, runs `pages.yml` to build the API reference site from the tag and deploy it to GitHub Pages (see [the API reference site](#the-api-reference-site)) |
 
-Running the workflow by hand (Actions, Release, Run workflow) is a dry run: every job but
-`publish`, `verify` and `docs`. `publish` and `verify` run on release events only, and `docs`
-needs `verify`. In a called run `github.workflow` is the caller's name, so `ci.yml`'s
-live-spec drift check and Slack notification, which run when it is `CI`, do not run in a release
-or a dry run.
+There is no dry run of this workflow on 1.x, because it cannot be started by hand (see
+[the `release/v1` branch](#the-releasev1-branch)). A CI run on `release/v1` covers the same build
+and scan: `package` builds the files and runs `check_dist.py`, and `audit` scans the dependency
+trees. Only a release runs the `tag` check and builds with the uv that `release.yml` pins by
+checksum. In a called run `github.workflow` is the caller's name, so `ci.yml`'s live-spec drift
+check and Slack notification, which run when it is `CI`, do not run in a release.
 
 `release.yml` calls `ci.yml` and `pages.yml`, and GitHub refuses the whole release run when a
 called job asks for a permission the calling job does not grant. `test_workflows.py` fails when
@@ -481,17 +489,23 @@ version in `release.yml` is the one `uv.lock` pins; change them together.
 1. In a pull request, set the version with `uv version X.Y.Z` (it updates `uv.lock` too), and
    change the `CHANGELOG.md` heading from `X.Y.Z (unreleased)` to `X.Y.Z (YYYY-MM-DD)`, the
    release day. Merge it.
-2. Optionally, dry-run the release workflow on `release/v1`.
+2. Wait for `CI` to pass on `release/v1`. To check the files yourself first, build them locally:
+
+   ```shell
+   uv build --no-sources --out-dir /tmp/release-dist
+   uv run --no-project --python 3.11 python .github/scripts/check_dist.py /tmp/release-dist pyproject.toml
+   ```
+
 3. Create a GitHub release from `release/v1` with a new tag `vX.Y.Z`, the `CHANGELOG.md`
-   section as its notes, and publish it as a full release. A draft starts nothing, and `tag` fails a
-   pre-release.
+   section as its notes, and publish it as a full release. A draft starts nothing, and `tag`
+   fails a pre-release.
 4. When `tag`, `CI`, `build` and `scan` have passed, a reviewer approves the `pypi` deployment
    in the run. Rejecting it ends the release with nothing uploaded.
 
 A published tag is not moved. When a job before `publish` fails for a reason a re-run fixes,
 re-run it from the Actions page. When the release itself is wrong, fix it on `release/v1` and
-release the next patch version. Do the same when `publish` fails part-way, after uploading one of the
-two files: PyPI never accepts a file name twice, even after the file is deleted.
+release the next patch version. Do the same when `publish` fails part-way, after uploading one
+of the two files: PyPI never accepts a file name twice, even after the file is deleted.
 
 `verify` runs once the files are public, so it cannot hold them back. When it exits 2, PyPI did
 not serve the version within 15 minutes, or a download or a tool failed: that is no verdict, so
@@ -521,8 +535,8 @@ Done once by a repository owner, outside this repository:
   [the API reference site](#the-api-reference-site).
 - **The `e2e` environment** (Settings, Environments, new environment `e2e`): deployment
   branches set to selected ones, with the rules `main` and `release/v1`, and no required
-  reviewers (a reviewer would hold every weekly run, and CI and its Slack report with it). Create a Permit
-  project for the end-to-end suite that holds nothing else: before each run the suite deletes
+  reviewers (a reviewer would hold every weekly run, and CI and its Slack report with it). Create a
+  Permit project for the end-to-end suite that holds nothing else: before each run the suite deletes
   every `mcp-e2e-*` environment in it older than an hour. Then create a project-level API key in
   it with write access (editor). Anyone with write access to this repository can run CI by hand
   on `release/v1` (Actions, CI, Run workflow), and that run runs the suite against the project with

@@ -1,7 +1,8 @@
 name: Security report
 
-# GitHub runs a schedule from the default branch only, so on release/v1 this is a
-# manual run.
+# GitHub runs a schedule from the default branch only, so the one below never fires
+# on release/v1: v1-weekly.yml on main starts this workflow there every Monday, as a
+# workflow_dispatch.
 on:
   schedule:
     - cron: "17 6 * * 1"
