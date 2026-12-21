@@ -3,7 +3,7 @@
 // The webhook is never printed: only an https://hooks.slack.com/services/ URL with no
 // user, password or port is posted to, and an error names the secret, never its value.
 
-export const SLACK_TIMEOUT_MS = 10_000;
+const SLACK_TIMEOUT_MS = 10_000;
 const SLACK_ATTEMPTS = 3;
 const SLACK_RETRY_DELAY_MS = 2000;
 // The longest a 429's Retry-After makes the next attempt wait.
@@ -19,7 +19,7 @@ const SLACK_ERROR_CODE = /^[a-z_]{1,64}$/;
 // - .../reference/block-kit/blocks/header-block: a plain_text object of at most 150
 //   characters.
 // - .../reference/block-kit/blocks/section-block: a text object of 1 to 3000
-//   characters, or 1 to 10 fields of at most 2000 each, or both.
+//   characters.
 // - .../reference/block-kit/blocks/context-block: 1 to 10 elements.
 // - .../reference/block-kit/composition-objects/text-object: 1 to 3000 characters.
 // - .../reference/methods/chat.postMessage: the top-level text is what notifications and
@@ -34,12 +34,8 @@ const SLACK_ERROR_CODE = /^[a-z_]{1,64}$/;
 const MAX_BLOCKS = 50;
 const MAX_HEADER_CHARS = 150;
 const MAX_TEXT_OBJECT_CHARS = 3000;
-const MAX_FIELDS = 10;
-const MAX_FIELD_CHARS = 2000;
 const MAX_CONTEXT_ELEMENTS = 10;
 const MAX_FALLBACK_CHARS = 4000;
-// What fitLines fills: a section's text, less room for its title line.
-const SECTION_MAX_CHARS = MAX_TEXT_OBJECT_CHARS - 100;
 const VALUE_MAX_CHARS = 100;
 
 export const JOB_RESULTS = ["success", "failure", "cancelled", "skipped"] as const;
@@ -56,7 +52,6 @@ export type Block =
       readonly text: { readonly type: "plain_text"; readonly text: string; readonly emoji: true };
     }
   | { readonly type: "section"; readonly text: MrkdwnText }
-  | { readonly type: "section"; readonly fields: readonly MrkdwnText[] }
   | { readonly type: "context"; readonly elements: readonly MrkdwnText[] };
 
 export interface SlackPayload {
@@ -87,14 +82,7 @@ export class SlackFormatError extends Error {
 
 const WHITESPACE_CONTROLS = /[\t\n\v\f\r\u0085\u2028\u2029]+/g;
 const INVISIBLE_CHARS = /[\p{Cc}\p{Cf}]/gu;
-const MRKDWN_FORMATTING = /[`*_~]/g;
 const BACKTICK_LOOKALIKE = "\u2019";
-const MRKDWN_LOOKALIKES: Readonly<Record<string, string>> = {
-  "`": BACKTICK_LOOKALIKE,
-  "*": "\u2217",
-  _: "\uFF3F",
-  "~": "\uFF5E",
-};
 const BROADCAST_MENTION = /@(channel|here|everyone)/gi;
 
 /** Untrusted text on one line, with control and format characters dropped, cut at maxChars. */
@@ -122,17 +110,6 @@ function inertText(value: string, maxChars: number): string {
 }
 
 /**
- * Makes untrusted text inert in Slack mrkdwn: {@link inertText}, and `` ` ``, `*`, `_`
- * and `~` become lookalikes, so the text cannot format itself.
- */
-export function escapeMrkdwn(value: string, maxChars = VALUE_MAX_CHARS): string {
-  return inertText(value, maxChars).replaceAll(
-    MRKDWN_FORMATTING,
-    (char) => MRKDWN_LOOKALIKES[char] ?? char,
-  );
-}
-
-/**
  * Untrusted text as an inline code span: {@link inertText}, and each backtick, which
  * would close the span, becomes a lookalike. Slack does not format the text of a code
  * span, so `_`, `*` and `~` stay as they are: `typing_extensions` reads as it is spelled.
@@ -154,25 +131,6 @@ export function header(text: string): Block {
 
 export function section(text: string): Block {
   return { type: "section", text: { type: "mrkdwn", text } };
-}
-
-export function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
-
-/** The lines that fit in one section, at most `maxLines`, then how many were left out. */
-export function fitLines(lines: readonly string[], maxLines: number): string {
-  const kept: string[] = [];
-  let length = 0;
-  for (const line of lines.slice(0, maxLines)) {
-    if (length + line.length + 1 > SECTION_MAX_CHARS - 40) {
-      break;
-    }
-    kept.push(line);
-    length += line.length + 1;
-  }
-  const left = lines.length - kept.length;
-  return left > 0 ? [...kept, `…and ${left} more.`].join("\n") : kept.join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -288,7 +246,7 @@ function checkMrkdwn(text: string, path: string): void {
     invalid(path, "has an & that is not &amp;, &lt; or &gt;; escape it as &amp;");
   }
   if (PINGS.test(text)) {
-    invalid(path, "has @channel, @here or @everyone, which pings; use escapeMrkdwn");
+    invalid(path, "has @channel, @here or @everyone, which pings; use codeSpan");
   }
 }
 
@@ -320,26 +278,6 @@ function headerAt(block: JsonObject, path: string): Block {
   };
 }
 
-function sectionAt(block: JsonObject, path: string): Block {
-  const hasText = "text" in block;
-  if (hasText === "fields" in block) {
-    invalid(path, hasText ? "has both text and fields" : "has neither text nor fields");
-  }
-  if (hasText) {
-    return {
-      type: "section",
-      text: mrkdwnAt(block["text"], `${path}.text`, MAX_TEXT_OBJECT_CHARS),
-    };
-  }
-  const fields = listAt(block["fields"], `${path}.fields`, MAX_FIELDS);
-  return {
-    type: "section",
-    fields: fields.map((field, index) =>
-      mrkdwnAt(field, `${path}.fields[${index}]`, MAX_FIELD_CHARS),
-    ),
-  };
-}
-
 function contextAt(block: JsonObject, path: string): Block {
   const elements = listAt(block["elements"], `${path}.elements`, MAX_CONTEXT_ELEMENTS);
   return {
@@ -351,13 +289,17 @@ function contextAt(block: JsonObject, path: string): Block {
 }
 
 function blockAt(value: unknown, path: string): Block {
-  const type = objectAt(value, path, ["type", "text", "fields", "elements"])["type"];
+  const type = objectAt(value, path, ["type", "text", "elements"])["type"];
   switch (type) {
     case "header": {
       return headerAt(objectAt(value, path, ["type", "text"]), path);
     }
     case "section": {
-      return sectionAt(objectAt(value, path, ["type", "text", "fields"]), path);
+      const block = objectAt(value, path, ["type", "text"]);
+      return {
+        type: "section",
+        text: mrkdwnAt(block["text"], `${path}.text`, MAX_TEXT_OBJECT_CHARS),
+      };
     }
     case "context": {
       return contextAt(objectAt(value, path, ["type", "elements"]), path);
@@ -372,7 +314,7 @@ function blockAt(value: unknown, path: string): Block {
  * The payload as this poster sends it: Block Kit that Slack takes from an incoming
  * webhook and renders as written. A text over Slack's limit is cut, ending with
  * {@link TRUNCATED}; anything else Slack would refuse or render wrong (an unknown block
- * or key, too many blocks, fields or elements, an empty text, an unescaped `&`, `<` or
+ * or key, too many blocks or elements, an empty text, an unescaped `&`, `<` or
  * `>`, a link that is not https, a ping) throws a {@link SlackFormatError}.
  */
 export function validatePayload(payload: unknown): SlackPayload {
@@ -407,8 +349,6 @@ export interface RunContext {
   readonly sha: string;
   readonly runUrl: string;
   readonly commitUrl: string;
-  /** `https://github.com/owner/name`. */
-  readonly repoUrl: string;
 }
 
 /** The repository, branch, commit and run, as the closing line of every message. */
@@ -499,7 +439,6 @@ export function runContext(env: Env): RunContext {
     repo,
     branch,
     sha,
-    repoUrl,
     runUrl: `${repoUrl}/actions/runs/${runId}`,
     commitUrl: `${repoUrl}/commit/${sha}`,
   };
@@ -530,7 +469,6 @@ export interface PostOptions {
   readonly sleep: (ms: number) => Promise<void>;
   /** The secret that holds the webhook, which an error tells the reader to check. */
   readonly secretName: string;
-  readonly timeoutMs?: number;
 }
 
 async function slackErrorCode(response: Response): Promise<string | null> {
@@ -574,7 +512,6 @@ export async function postToSlack(
   options: PostOptions,
 ): Promise<void> {
   const body = JSON.stringify(validatePayload(payload));
-  const timeoutMs = options.timeoutMs ?? SLACK_TIMEOUT_MS;
   let failure = "";
   let delayMs = SLACK_RETRY_DELAY_MS;
   for (let attempt = 1; attempt <= SLACK_ATTEMPTS; attempt += 1) {
@@ -588,14 +525,14 @@ export async function postToSlack(
         method: "POST",
         // The payload must not leave hooks.slack.com.
         redirect: "error",
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(SLACK_TIMEOUT_MS),
         headers: { "Content-Type": "application/json" },
         body,
       });
     } catch (error) {
       failure =
         error instanceof Error && error.name === "TimeoutError"
-          ? `Slack did not answer within ${timeoutMs / 1000} s`
+          ? `Slack did not answer within ${SLACK_TIMEOUT_MS / 1000} s`
           : `the request to Slack failed: ${describeError(error)}`;
       continue;
     }
@@ -624,11 +561,7 @@ export interface Io {
 }
 
 /** A workflow command's data, with the characters that would end it escaped. */
-export function annotation(
-  kind: "error" | "warning" | "notice",
-  title: string,
-  message: string,
-): string {
+export function annotation(kind: "error" | "notice", title: string, message: string): string {
   const data = message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
   return `::${kind} title=${title}::${data}`;
 }
