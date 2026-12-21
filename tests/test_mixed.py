@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
+from uuid import uuid4
 
 import pytest
 from mcp.client import Client
 from mcp.server.mcpserver import MCPServer
 
 from permit_mcp import TOOL_NAMES, ConfigError, PermitTools, Settings, bound_user, create_server
+from permit_mcp._log import REDACTED, scrub
 from permit_mcp.tools import DISCOVERY_TOOLS
 from tests.support import (
     API_AUTH,
@@ -38,8 +39,6 @@ from tests.support import (
 
 if TYPE_CHECKING:
     from pytest_httpserver import HTTPServer
-
-    from tests.conftest import RecordList
 
 DISCOVERY_KEY = "test-discovery-credential"
 DISCOVERY_AUTH = f"Bearer {DISCOVERY_KEY}"
@@ -71,17 +70,20 @@ def test_discovery_key_requires_mixed_mode(mode: str) -> None:
     assert DISCOVERY_KEY not in str(caught.value)
 
 
-def test_mixed_keys_are_validated_and_redacted(permit_logs: RecordList) -> None:
-    settings = Settings.from_env(MIXED_ENV)
+def test_mixed_keys_are_validated_and_redacted() -> None:
+    primary, discovery = uuid4().hex, uuid4().hex
+    settings = Settings.from_env(
+        {**MIXED_ENV, "PERMIT_API_KEY": primary, "PERMIT_DISCOVERY_API_KEY": discovery}
+    )
     assert settings.mode == "mixed"
-    assert settings.discovery_api_key == DISCOVERY_KEY
-    logging.getLogger("permit_mcp").warning("keys %s %s", API_KEY, DISCOVERY_KEY)
-    with pytest.raises(ConfigError, match="PERMIT_DISCOVERY_API_KEY") as caught:
-        replace(settings, discovery_api_key=f"{DISCOVERY_KEY} extra")
-    assert "keys [REDACTED] [REDACTED]" in permit_logs.text
-    for key in (API_KEY, DISCOVERY_KEY):
+    assert settings.discovery_api_key == discovery
+    for key in (primary, discovery):
         assert key not in repr(settings)
-        assert key not in str(caught.value)
+        assert scrub(key) == REDACTED
+    with pytest.raises(ConfigError, match="PERMIT_DISCOVERY_API_KEY") as caught:
+        replace(settings, discovery_api_key=f"{discovery} extra")
+    assert primary not in str(caught.value)
+    assert discovery not in str(caught.value)
 
 
 @pytest.mark.parametrize(
