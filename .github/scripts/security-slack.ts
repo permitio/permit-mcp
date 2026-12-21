@@ -1,3 +1,6 @@
+// Posts the result of security.yml to Slack: which scans found something or did not complete.
+// Nothing is posted when every scan completed and found nothing and no Dependabot pull request is
+// overdue. Exit codes are those of runStep (slack.ts).
 import { pathToFileURL } from "node:url";
 import {
   contextBlock,
@@ -17,42 +20,89 @@ import {
 
 export const SECRET_NAME = "SECURITY_SLACK_WEBHOOK_URL";
 
-export function buildWeeklyMessage(env: Env): Message | { nothing: string } {
-  const run = runContext(env);
-  const dependencies = jobResult(env, "DEPENDENCIES");
-  const secrets = jobResult(env, "SECRETS");
-  const queue = jobResult(env, "QUEUE");
+/** An open Dependabot pull request of this age is overdue. */
+const OVERDUE_DAYS = 14;
+
+interface Source {
+  readonly name: string;
+  /** The variable that holds the result of the scan's job. */
+  readonly result: string;
+  /** The variables that hold the job's counts, each with what it counts. */
+  readonly counts: Readonly<Record<string, string>>;
+}
+
+const SOURCES: readonly Source[] = [
+  {
+    name: "Vulnerabilities",
+    result: "VULNERABILITIES",
+    counts: { CALLED: "called", CRITICAL: "critical", HIGH: "high" },
+  },
+  { name: "Secrets in the history", result: "SECRETS", counts: { LEAKS: "found" } },
+  {
+    name: "Secrets that still work",
+    result: "WORKING_SECRETS",
+    counts: { VERIFIED: "verified" },
+  },
+];
+
+interface Line {
+  readonly text: string;
+  readonly attention: boolean;
+}
+
+function sourceLine(env: Env, source: Source): Line {
+  const result = jobResult(env, source.result);
+  const counts = Object.entries(source.counts).map(([variable, unit]) => ({
+    unit,
+    count: optionalCount(env, variable),
+  }));
+  const known = counts.every(({ count }) => count !== null);
+  if (result === "success" && !known) {
+    throw new InputError(`${source.result} passed, but it reported no counts.`);
+  }
+  const found = known
+    ? counts.map(({ unit, count }) => `${count} ${unit}`).join(", ")
+    : "did not complete";
+  return {
+    text: `• *${source.name}*: ${ended(result)}, ${found}`,
+    attention: result !== "success" || counts.some(({ count }) => count !== 0),
+  };
+}
+
+function queueLine(env: Env): Line {
+  const name = "• *Dependabot pull requests*:";
+  if (jobResult(env, "QUEUE") !== "success") {
+    return { text: `${name} not counted`, attention: true };
+  }
   const open = optionalCount(env, "OPEN");
   const oldest = optionalCount(env, "OLDEST_DAYS");
-  const high = optionalCount(env, "HIGH");
-  const critical = optionalCount(env, "CRITICAL");
-  const leaked = optionalCount(env, "LEAKS");
-  if (queue === "success" && (open === null || (open > 0 && oldest === null))) {
-    throw new InputError("Incomplete Dependabot queue.");
+  if (open === null || (open > 0 && oldest === null)) {
+    throw new InputError("The Dependabot queue was counted, but a count is missing.");
   }
-  if (dependencies === "success" && (high === null || critical === null)) {
-    throw new InputError("Missing Trivy results.");
+  if (oldest === null) {
+    return { text: `${name} none open`, attention: false };
   }
-  if (secrets === "success" && leaked === null) throw new InputError("Missing Gitleaks results.");
-  const failed = [dependencies, secrets, queue].some((result) => result !== "success");
-  if (!failed && !high && !critical && !leaked) return { nothing: "All security checks passed." };
-  const title = "Permit MCP security checks need attention";
-  const age = oldest === null ? "" : `, oldest ${oldest} days${oldest > 7 ? " (overdue)" : ""}`;
-  const audit =
-    high === null || critical === null ? "no report" : `${critical} critical, ${high} high`;
-  const findings = leaked === null ? "no report" : `${leaked} matches`;
-  const prs = queue === "success" ? `${open} open${age}` : "queue unavailable";
+  const overdue = oldest >= OVERDUE_DAYS;
+  const age = `the oldest for ${oldest} days${overdue ? " (overdue)" : ""}`;
+  return { text: `${name} ${open} open, ${age}`, attention: overdue };
+}
+
+export function buildMessage(env: Env): Message | { nothing: string } {
+  const run = runContext(env);
+  const lines = [...SOURCES.map((source) => sourceLine(env, source)), queueLine(env)];
+  if (!lines.some(({ attention }) => attention)) {
+    return { nothing: "Every scan completed and found nothing." };
+  }
+  const title = "Permit MCP security scan needs attention";
   return {
     what: "the security report",
     secretName: SECRET_NAME,
-    notConfigured: "Set the security webhook to receive the weekly report.",
+    notConfigured: "Set the security webhook to receive the report.",
     payload: {
       text: `${title}. ${run.runUrl}`,
       blocks: [
-        header(title),
-        section(
-          `Trivy ${ended(dependencies)} · ${audit}\nGitleaks ${ended(secrets)} · ${findings}\nDependabot count ${ended(queue)} · ${prs}`,
-        ),
+        header(`:rotating_light: ${title}`),
+        section(lines.map(({ text }) => text).join("\n")),
         contextBlock(run),
       ],
       unfurl_links: false,
@@ -62,7 +112,7 @@ export function buildWeeklyMessage(env: Env): Message | { nothing: string } {
 }
 
 export async function main(io: Io): Promise<number> {
-  return runStep(io, async () => buildWeeklyMessage(io.env));
+  return runStep(io, async () => buildMessage(io.env));
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -1,105 +1,83 @@
+# Git hooks, run by prek (https://prek.j178.dev) on each commit and by CI on every file. Each rev is
+# a commit SHA, and its "# frozen:" comment names the tag; Dependabot and prek update move both.
 minimum_prek_version: "0.6.1"
 update:
   cooldown_days: 7
   freeze: true
+
 repos:
   - repo: builtin
     hooks:
-      - id: trailing-whitespace
-      - id: end-of-file-fixer
       - id: check-added-large-files
-        exclude: ^uv\.lock$
       - id: check-case-conflict
       - id: check-executables-have-shebangs
-      - id: check-shebang-scripts-are-executable
       - id: check-json
+        # tsconfig.json has comments.
+        exclude: ^\.github/scripts/tsconfig\.json$
       - id: check-merge-conflict
+      - id: check-shebang-scripts-are-executable
       - id: check-toml
       - id: check-yaml
-        # pnpm 12 records its toolchain and dependencies in separate documents.
+        # pnpm writes its lockfile as two YAML documents.
         args: [--allow-multiple-documents]
       - id: detect-private-key
+      - id: end-of-file-fixer
       - id: mixed-line-ending
         args: [--fix=lf]
-  - repo: https://github.com/gitleaks/gitleaks
-    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
-    hooks:
-      - id: gitleaks
+      - id: trailing-whitespace
+
   - repo: local
     hooks:
-      - id: uv-lock
-        name: Verify workspace lock
-        entry: uv lock --check
+      - id: go-mod-tidy
+        name: go mod tidy -diff
+        entry: go mod tidy -diff
         language: system
+        files: ^(go\.(mod|sum)|.*\.go)$
         pass_filenames: false
-        always_run: true
-      - id: ruff
-        name: Lint Python
-        entry: uv run --locked --all-packages ruff check
+      - id: go-mod-tidy-tools
+        name: go mod tidy -diff (tools)
+        entry: go -C tools mod tidy -diff
         language: system
-        types: [python]
-      - id: ruff-format
-        name: Check Python formatting
-        entry: uv run --locked --all-packages ruff format --check
-        language: system
-        types: [python]
-      - id: ty
-        name: Type check workspace
-        entry: uv run --locked --all-packages ty check
-        language: system
+        files: ^tools/(go\.(mod|sum)|.*\.go)$
         pass_filenames: false
-        always_run: true
-      - id: ty-example
-        name: Type check food ordering
-        entry: uv run --locked --all-packages ty check --project examples/food-ordering-system
-        language: system
-        pass_filenames: false
-        always_run: true
-      - id: mypy
-        name: mypy
-        # No file names: mypy checks the `files` set in pyproject.toml as a whole.
-        entry: uv run --locked --all-packages mypy
-        language: system
-        files: (\.pyi?|^pyproject\.toml|^uv\.lock)$
+      - id: golangci-lint
+        name: golangci-lint (format and lint, every module)
+        entry: .github/scripts/golangci.sh
+        language: script
+        files: (^|/)go\.(mod|sum)$|\.go$|^\.golangci\.yml$|^tools/binaries\.lock$
         pass_filenames: false
         require_serial: true
-      # The CI scripts, which the `files` set in pyproject.toml leaves out: they
-      # are standalone programs run by path, not part of the package.
-      - id: mypy-ci-scripts
-        name: mypy (.github/scripts)
-        entry: uv run --locked --all-packages mypy .github/scripts
-        language: system
-        files: ^(\.github/scripts/.*\.py|pyproject\.toml|uv\.lock)$
-        pass_filenames: false
-        require_serial: true
-      - id: typos
-        name: Check spelling
-        entry: uv run --locked --all-packages typos
-        language: system
-        types: [text]
-        exclude: ^uv\.lock$
-      - id: zizmor
-        name: Audit workflows
-        entry: uv run --locked --all-packages zizmor --offline
-        language: system
-        files: ^\.github/workflows/.*\.ya?ml$
-      - id: notification-checks
-        name: Lint and type check notifications
-        entry: bash -c 'set -euo pipefail; cd .github/scripts; pnpm run check'
-        language: system
-        files: ^\.github/scripts/.*\.(ts|json|yaml)$
-        pass_filenames: false
-      - id: shfmt
-        name: Check shell formatting
-        entry: shfmt -i 2 -d
-        language: system
-        types: [shell]
-      - id: shellcheck
-        name: Lint shell scripts
-        entry: shellcheck
-        language: system
-        types: [shell]
+
   - repo: https://github.com/rhysd/actionlint
     rev: 914e7df21a07ef503a81201c76d2b11c789d3fca  # frozen: v1.7.12
     hooks:
       - id: actionlint
+
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: c7d31dc612dffdd4d3b2f2b88b9660d3ab057ee8  # frozen: v1.33.1
+    hooks:
+      # The online audits run when GH_TOKEN is set, as it is in CI.
+      - id: zizmor
+        args: [--no-progress]
+
+  - repo: https://github.com/shellcheck-py/shellcheck-py
+    rev: a6564f5d57444e123433a5c9af733e3975c77229  # frozen: v0.11.0.1-1
+    hooks:
+      - id: shellcheck
+
+  - repo: https://github.com/scop/pre-commit-shfmt
+    rev: f610ff2b04f2e83e576ee003a985cff981e338fe  # frozen: v3.15.0-1
+    hooks:
+      - id: shfmt
+        args: [--write, -i, "2"]
+
+  - repo: https://github.com/crate-ci/typos
+    rev: 530a344fe896d73d3051f14d9985d10463c95fba  # frozen: v1.53.0
+    hooks:
+      - id: typos
+
+  # Scans the staged changes only; the secrets job of CI scans the commits.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
+    hooks:
+      - id: gitleaks
