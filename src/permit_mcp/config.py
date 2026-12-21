@@ -25,6 +25,7 @@ ENV_VARS: Mapping[str, str] = {
     "access_request_element": "PERMIT_ACCESS_REQUEST_ELEMENT",
     "operation_approval_element": "PERMIT_OPERATION_APPROVAL_ELEMENT",
     "user": "PERMIT_MCP_USER",
+    "mode": "PERMIT_MCP_MODE",
 }
 
 # The 0.1 variables, which are no longer read, and the setting that replaced each.
@@ -50,14 +51,14 @@ class ConfigError(Exception):
 class Settings:
     """What the server needs to reach Permit and which objects its tools manage.
 
-    The project and environment are not settings: the server asks the Permit API which
-    ones the API key belongs to. Construction validates every value and registers the API
+    The server asks the Permit API for the key's scope. Discovery calls can select
+    projects and environments within that scope. Construction validates and registers the API
     key for redaction, so the key never appears in a log record or an error message. The
     key is left out of `repr()` too.
 
     Attributes:
-        api_key: An environment-level Permit API key (`PERMIT_API_KEY`).
-        resource: Key of the resource type the tools manage, such as "documents"
+        api_key: Permit API key (`PERMIT_API_KEY`). Standard mode needs an environment key.
+        resource: Key of the resource type managed in standard mode, such as "documents"
             (`PERMIT_RESOURCE`).
         tenant: Key of the tenant the tools work in (`PERMIT_TENANT`).
         api_url: Base URL of the Permit API (`PERMIT_API_URL`), `https://api.permit.io` by
@@ -71,30 +72,35 @@ class Settings:
         operation_approval_element: ID or key of the Approval Management element whose
             operation approvals the operation-approval tools manage
             (`PERMIT_OPERATION_APPROVAL_ELEMENT`). When unset, those tools are not registered.
-        user: Key of the Permit user that the `permit-mcp` command acts as
-            (`PERMIT_MCP_USER`). Every tool call is made as this user.
+        user: Key of the caller identified by the `permit-mcp` command (`PERMIT_MCP_USER`).
+        mode: `standard` for access workflows or `discovery` for trusted operators
+            (`PERMIT_MCP_MODE`). Discovery exposes only reads with the server's credentials.
 
     """
 
     api_key: str = dataclasses.field(repr=False)
-    resource: str
+    resource: str = ""
     tenant: str = "default"
     api_url: str = DEFAULT_API_URL
     pdp_url: str = DEFAULT_PDP_URL
     access_request_element: str | None = None
     operation_approval_element: str | None = None
     user: str | None = None
+    mode: str = "standard"
 
     def __post_init__(self) -> None:
         """Validate every value and normalize the URLs.
 
         Raises:
-            ConfigError: A value is empty or invalid, or neither element is set. The message
-                never contains the value of a URL, which could hold a secret.
+            ConfigError: A required value is empty, a value is invalid, or neither element
+                is set in standard mode. The message never contains a URL value.
 
         """
         redact(self.api_key)
-        for name in ("api_key", "resource", "tenant"):
+        if self.mode not in ("standard", "discovery"):
+            msg = f"Set {_describe('mode')} to 'standard' or 'discovery'."
+            raise ConfigError(msg)
+        for name in ("api_key", "tenant"):
             if not getattr(self, name).strip():
                 msg = f"{_describe(name)} is empty. Set it to a non-empty value."
                 raise ConfigError(msg)
@@ -111,6 +117,11 @@ class Settings:
                 raise ConfigError(msg)
         object.__setattr__(self, "api_url", _validate_url("api_url", self.api_url, DEFAULT_API_URL))
         object.__setattr__(self, "pdp_url", _validate_url("pdp_url", self.pdp_url, DEFAULT_PDP_URL))
+        if self.mode == "discovery":
+            return
+        if not self.resource.strip():
+            msg = f"{_describe('resource')} is empty. Set it to a non-empty value."
+            raise ConfigError(msg)
         if self.access_request_element is None and self.operation_approval_element is None:
             msg = (
                 f"Neither {ENV_VARS['access_request_element']} nor "
@@ -140,7 +151,7 @@ class Settings:
             The validated settings.
 
         Raises:
-            ConfigError: PERMIT_API_KEY or PERMIT_RESOURCE is missing, or a value is invalid.
+            ConfigError: A required setting is missing or a value is invalid.
             TypeError: An override names no setting.
 
         """
@@ -157,13 +168,11 @@ class Settings:
             elif (from_env := env.get(variable, "").strip()) != "":
                 values[name] = from_env
         _warn_about_legacy_vars(env, values)
-        for name in ("api_key", "resource"):
-            if name not in values:
-                msg = (
-                    f"{ENV_VARS[name]} is not set. Set the environment variable, or pass "
-                    f"{name}= in code."
-                )
-                raise ConfigError(msg)
+        if "api_key" not in values:
+            msg = (
+                "PERMIT_API_KEY is not set. Set the environment variable, or pass api_key= in code."
+            )
+            raise ConfigError(msg)
         return cls(**values)
 
 

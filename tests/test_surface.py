@@ -1,7 +1,7 @@
 """The surface clients and hosts build on, pinned in tests/snapshots/surface.json.
 
-The snapshot holds every tool as an MCP client lists it (with both elements set, so every
-tool is registered): its description, input and output schemas and annotations. It also
+The snapshot holds every tool as an MCP client lists it in standard mode with both
+elements and in discovery mode: its description, input and output schemas and annotations. It also
 holds `permit_mcp.__all__` and the signatures of the public functions and classes. Any
 difference fails the test with a diff. After an intended change, rewrite the snapshot with
 
@@ -18,11 +18,13 @@ import inspect
 import json
 import os
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import permit_mcp
 from permit_mcp import PermitTools, Settings, access_token_subject, bound_user, create_server
+from permit_mcp.tools import DISCOVERY_TOOLS
 from scripts.docs_pages import without_titles
 from tests.support import connected
 
@@ -103,6 +105,8 @@ async def current_surface(settings: Settings) -> dict[str, Any]:
     """Return the surface as an MCP client and an importer of permit_mcp see it."""
     async with connected(settings) as client:
         listed = (await client.list_tools()).tools
+    async with connected(replace(settings, mode="discovery")) as client:
+        listed.extend((await client.list_tools()).tools)
     tools = {
         tool.name: {
             "description": tool.description,
@@ -153,7 +157,7 @@ async def test_the_surface_matches_the_snapshot(settings: Settings) -> None:
 def test_the_snapshot_holds_every_tool_and_public_name() -> None:
     snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
 
-    assert set(snapshot["tools"]) == set(permit_mcp.TOOL_NAMES)
+    assert set(snapshot["tools"]) == {*permit_mcp.TOOL_NAMES, *DISCOVERY_TOOLS}
     assert snapshot["public"]["__all__"] == sorted(permit_mcp.__all__)
     for tool in snapshot["tools"].values():
         assert set(tool) == {"description", "input_schema", "output_schema", "annotations"}

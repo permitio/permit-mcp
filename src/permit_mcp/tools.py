@@ -1,9 +1,9 @@
-"""The MCP tools for Permit access requests, operation approvals and permission checks.
+"""The MCP tools for Permit access workflows and read-only discovery.
 
-No tool takes a user argument. Every call asks the server's identity resolver for the
-caller's Permit user, and fails before any Permit request when there is none. The
+Every call asks the identity resolver for the caller's Permit user and fails before
+any Permit request when there is none. The
 access-request and operation-approval tools act as that user, check_permission asks the PDP
-about that user, and list_resource_instances lists with the server's credentials.
+about that user, and list_resource_instances and discovery read with the server's credentials.
 """
 
 import inspect
@@ -20,6 +20,14 @@ from pydantic import ConfigDict, Field, with_config
 
 from permit_mcp._log import get_logger
 from permit_mcp.config import Settings
+from permit_mcp.discovery import (
+    CatalogKind,
+    CatalogPage,
+    Discovery,
+    ObjectKind,
+    ObjectResult,
+    ScopeResult,
+)
 from permit_mcp.identity import IdentityError, IdentityResolver
 from permit_mcp.permit_api import PermitApi, PermitApiError
 
@@ -51,12 +59,29 @@ TOOL_NAMES: tuple[str, ...] = (
     *ACCESS_REQUEST_TOOLS,
     *OPERATION_APPROVAL_TOOLS,
 )
-"""The names of all tools, in the order `PermitTools.register` registers them."""
+"""Standard mode tool names in registration order."""
+
+DISCOVERY_TOOLS = (
+    "get_permit_scope",
+    "list_permit_catalog",
+    "get_permit_object",
+    "list_role_assignments",
+)
+"""Read-only discovery mode tool names in registration order."""
 
 RequestStatus = Literal["pending", "approved", "denied", "canceled"]
 
 Page = Annotated[int, Field(ge=1, description="Page number of the results, starting at 1.")]
 PerPage = Annotated[int, Field(ge=1, le=100, description="Results per page, from 1 to 100.")]
+_Identifier = Annotated[str, Field(min_length=1, pattern=r"\S")]
+_Project = Annotated[_Identifier | None, Field(description="Project key or ID. Omit if bound.")]
+_Environment = Annotated[
+    _Identifier | None, Field(description="Environment key or ID. Omit if bound.")
+]
+_Tenant = Annotated[_Identifier | None, Field(description="Filter by tenant key or ID.")]
+_Subject = Annotated[
+    _Identifier | None, Field(description="Filter by the assigned user's key or ID.")
+]
 ResourceInstance = Annotated[
     str | None,
     Field(
@@ -204,38 +229,42 @@ class PermitTools:
         self._settings = settings
         self._identity = identity
         self._api = PermitApi(settings)
+        self._discovery = Discovery(self._api)
 
     def register(self, server: MCPServer[Any], *, exclude: Collection[str] = ()) -> list[str]:
         """Register the tools on `server`, leaving out those in `exclude`.
 
-        The access-request tools are registered only when `access_request_element` is set,
-        and the operation-approval tools only when `operation_approval_element` is set.
-        list_resource_instances and check_permission need no element and are registered
-        unless excluded.
+        Standard mode includes list_resource_instances and check_permission and registers
+        the access-request and operation-approval tools for each configured element.
+        Discovery mode includes only read-only discovery tools, even with elements set.
 
         Args:
             server: The server to register on, such as one a host application built.
             exclude: Names of tools to leave out.
 
         Returns:
-            The names of the registered tools, in `TOOL_NAMES` order.
+            The registered names in `TOOL_NAMES` or `DISCOVERY_TOOLS` order for this mode.
 
         Raises:
             ValueError: `exclude` names a tool that does not exist.
 
         """
-        unknown = sorted(set(exclude) - set(TOOL_NAMES))
+        known = (*TOOL_NAMES, *DISCOVERY_TOOLS)
+        unknown = sorted(set(exclude) - set(known))
         if unknown:
             msg = (
                 f"Unknown tool name(s) to exclude: {', '.join(unknown)}. "
-                f"Valid names: {', '.join(TOOL_NAMES)}."
+                f"Valid names: {', '.join(known)}."
             )
             raise ValueError(msg)
-        available = {LIST_RESOURCE_INSTANCES, CHECK_PERMISSION}
-        if self._settings.access_request_element is not None:
-            available.update(ACCESS_REQUEST_TOOLS)
-        if self._settings.operation_approval_element is not None:
-            available.update(OPERATION_APPROVAL_TOOLS)
+        if self._settings.mode == "discovery":
+            available = set(DISCOVERY_TOOLS)
+        else:
+            available = {LIST_RESOURCE_INSTANCES, CHECK_PERMISSION}
+            if self._settings.access_request_element is not None:
+                available.update(ACCESS_REQUEST_TOOLS)
+            if self._settings.operation_approval_element is not None:
+                available.update(OPERATION_APPROVAL_TOOLS)
         arguments: dict[str, set[str]] = {}
         for name, (fn, description, annotations) in self._tools().items():
             if name in available and name not in exclude:
@@ -276,6 +305,43 @@ class PermitTools:
         await self._api.aclose()
 
     def _tools(self) -> dict[str, tuple[Callable[..., Any], str, ToolAnnotations]]:
+        if self._settings.mode == "discovery":
+            return {
+                "get_permit_scope": (
+                    self._get_permit_scope,
+                    (
+                        "Show the organization, project and environment IDs bound to the API key. "
+                        "Use this to determine which project and environment to supply."
+                    ),
+                    _READ,
+                ),
+                "list_permit_catalog": (
+                    self._list_permit_catalog,
+                    (
+                        "List one page of projects, environments, tenants, resources, roles or "
+                        "resource instances. Supply project for environments and both project and "
+                        "environment for deeper lists when the API key does not fix them. "
+                        "Filter resources by key_contains on the returned page. For roles, "
+                        "resource combines top-level and resource roles, per_page per source. "
+                        "Filter instances by tenant and resource. If may_have_more is true, "
+                        "advance page even if a filter returned no matches."
+                    ),
+                    _READ,
+                ),
+                "get_permit_object": (
+                    self._get_permit_object,
+                    "Look up one user, tenant or top-level role by key or ID in an environment.",
+                    _READ,
+                ),
+                "list_role_assignments": (
+                    self._list_role_assignments,
+                    (
+                        "List one page of role grants in an environment. Filter by tenant, role or "
+                        "recipient user. A user filter never changes the caller's identity."
+                    ),
+                    _READ,
+                ),
+            }
         target = (
             f"the '{self._settings.resource}' resource type in tenant '{self._settings.tenant}'"
         )
@@ -398,6 +464,76 @@ class PermitTools:
                 _DECISION,
             ),
         }
+
+    async def _get_permit_scope(self, ctx: Context[Any, Any]) -> ScopeResult:
+        await self._acting_user(ctx)
+        return await _translate(self._discovery.scope())
+
+    async def _list_permit_catalog(  # noqa: PLR0913 - keyword-only catalog filters
+        self,
+        ctx: Context[Any, Any],
+        *,
+        kind: CatalogKind,
+        project: _Project = None,
+        environment: _Environment = None,
+        tenant: _Tenant = None,
+        resource: _Identifier | None = None,
+        key_contains: _Identifier | None = None,
+        page: Page = 1,
+        per_page: PerPage = 30,
+    ) -> CatalogPage:
+        await self._acting_user(ctx)
+        return await _translate(
+            self._discovery.catalog(
+                kind=kind,
+                project=project,
+                environment=environment,
+                tenant=tenant,
+                resource=resource,
+                key_contains=key_contains,
+                page=page,
+                per_page=per_page,
+            )
+        )
+
+    async def _get_permit_object(
+        self,
+        ctx: Context[Any, Any],
+        *,
+        kind: ObjectKind,
+        key: _Identifier,
+        project: _Project = None,
+        environment: _Environment = None,
+    ) -> ObjectResult:
+        await self._acting_user(ctx)
+        return await _translate(
+            self._discovery.lookup(kind=kind, key=key, project=project, environment=environment)
+        )
+
+    async def _list_role_assignments(  # noqa: PLR0913 - keyword-only assignment filters
+        self,
+        ctx: Context[Any, Any],
+        *,
+        project: _Project = None,
+        environment: _Environment = None,
+        tenant: _Tenant = None,
+        user: _Subject = None,
+        role: _Identifier | None = None,
+        page: Page = 1,
+        per_page: PerPage = 30,
+    ) -> CatalogPage:
+        await self._acting_user(ctx)
+        return await _translate(
+            self._discovery.assignments(
+                project=project,
+                environment=environment,
+                tenant=tenant,
+                user=user,
+                role=role,
+                page=page,
+                per_page=per_page,
+            )
+        )
 
     async def _list_resource_instances(
         self, ctx: Context[Any, Any], *, page: Page = 1, per_page: PerPage = 30

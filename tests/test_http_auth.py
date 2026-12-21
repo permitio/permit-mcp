@@ -316,8 +316,8 @@ def test_without_any_identity_the_error_names_every_way_to_set_one(
         create_server(settings, auth=AUTH)
 
     assert str(caught.value) == (
-        "Set PERMIT_MCP_USER to the Permit user key this server acts as: every tool call is "
-        "made as that user. A host that identifies each caller passes identity= to "
+        "Set PERMIT_MCP_USER to the caller's Permit user key. "
+        "A host that identifies each caller passes identity= to "
         "create_server() instead, or token_verifier= and auth= to act as the subject of each "
         "caller's access token."
     )

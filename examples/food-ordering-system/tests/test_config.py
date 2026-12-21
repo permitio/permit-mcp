@@ -151,3 +151,20 @@ def test_the_jwt_secret_has_no_default(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     with pytest.raises(ConfigError, match="FOOD_ORDERING_JWT_SECRET is not set"):
         Config.from_env()
+
+
+@pytest.mark.parametrize("seed_command", [True, False])
+def test_operator_mode_cannot_start_the_example(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    served: list[dict[str, Any]],
+    *,
+    seed_command: bool,
+) -> None:
+    set_environment(monkeypatch, {**COMPLETE, "PERMIT_MCP_MODE": "discovery"})
+    command = seed.main if seed_command else lambda: app.main([])
+    with pytest.raises(SystemExit) as exited:
+        command()
+    assert exited.value.code == 2
+    assert "PERMIT_MCP_MODE" in capsys.readouterr().err
+    assert served == []

@@ -6,7 +6,7 @@ Usage: docs_pages.py pages [--docs-dir DIR]
 `pages`, before the site is built, writes into the docs directory (docs/ by default):
 
 - reference/tools.md: every tool with its description, annotations, and input and output
-  schemas, as a server built by `create_server` lists them over MCP;
+  schemas, as listed over MCP in standard and discovery modes;
 - llms.txt: the site's pages, in the format of https://llmstxt.org, each linked by its
   Markdown copy, or the Embedding API page by its HTML.
 
@@ -33,6 +33,7 @@ from typing import Any
 from mcp.client import Client
 
 from permit_mcp import TOOL_NAMES, Settings, create_server
+from permit_mcp.tools import DISCOVERY_TOOLS
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE_URL = "https://permitio.github.io/permit-mcp/"
@@ -61,7 +62,7 @@ PAGES = (
     (
         "reference/tools.md",
         "Tools",
-        "Every tool's description, annotations, and input and output JSON schemas.",
+        "Descriptions, annotations and JSON schemas for standard and discovery tools.",
     ),
     ("upgrade-to-1.0.md", "Upgrading to 1.0", "What to change when moving from 0.1 to 1.0."),
 )
@@ -77,15 +78,16 @@ RELATIVE_PAGE_LINK = re.compile(
 )
 
 
-async def list_tools() -> list[dict[str, Any]]:
-    """Return the tools a server with every tool registered lists, as MCP sends them."""
-    settings = Settings(
-        api_key="docs-placeholder-key",
-        access_request_element="access-request-element",
-        operation_approval_element="operation-approval-element",
-        user="docs",
-        **SHOWN_SETTINGS,
-    )
+async def list_tools(mode: str) -> list[dict[str, Any]]:
+    """Read the full tool list from a server configured for the given mode."""
+    options: dict[str, str] = {}
+    if mode == "standard":
+        options = {
+            **SHOWN_SETTINGS,
+            "access_request_element": "access-request-element",
+            "operation_approval_element": "operation-approval-element",
+        }
+    settings = Settings(api_key="docs-placeholder-key", user="docs", mode=mode, **options)
     async with Client(create_server(settings)) as client:
         tools = (await client.list_tools()).tools
     return [tool.model_dump(by_alias=True, exclude_none=True, mode="json") for tool in tools]
@@ -118,22 +120,39 @@ def json_block(value: object) -> str:
     return "```json\n" + json.dumps(value, indent=2, sort_keys=True) + "\n```"
 
 
-def tools_page(tools: list[dict[str, Any]]) -> str:
-    """Render the Tools page from the tools as MCP lists them."""
+def tools_page(standard: list[dict[str, Any]], discovery: list[dict[str, Any]]) -> str:
+    """Render both tool lists in MCP registration order, grouped by mode."""
     lines = [
         "# Tools",
         "",
         GENERATED_NOTE,
         "",
+        "Each server runs in one mode. These are the tools returned by `tools/list` in each mode.",
+        "",
+        "## Standard mode",
+        "",
         (
-            "The tools as a server lists them over MCP (`tools/list`), in that order. This "
-            "server was built with both elements set, "
+            "The server shown here uses both Elements, "
             f"`PERMIT_RESOURCE={SHOWN_SETTINGS['resource']}` and the "
-            f"`{SHOWN_SETTINGS['tenant']}` tenant, which the descriptions name. Which tools a "
-            "server registers depends on the elements it is given; see the "
-            "[README](../index.md#tools)."
+            f"`{SHOWN_SETTINGS['tenant']}` tenant. The configured Elements determine which "
+            "request and approval tools are available. See the [README](../index.md#tools)."
         ),
+        *_tool_sections(standard),
+        "",
+        "## Discovery mode",
+        "",
+        (
+            "Set `PERMIT_MCP_MODE=discovery` for a read-only server. Restrict access to trusted "
+            "operators. Each call requires an identified caller and reads with the server's API "
+            "key. The caller's individual permissions do not filter the results."
+        ),
+        *_tool_sections(discovery),
     ]
+    return "\n".join(lines) + "\n"
+
+
+def _tool_sections(tools: list[dict[str, Any]]) -> list[str]:
+    lines: list[str] = []
     for tool in tools:
         annotations = ", ".join(
             f"`{name}: {json.dumps(value)}`"
@@ -141,19 +160,24 @@ def tools_page(tools: list[dict[str, Any]]) -> str:
         )
         lines += [
             "",
-            f"## `{tool['name']}`",
+            f"### `{tool['name']}`",
             "",
             tool.get("description", ""),
             "",
             f"Annotations: {annotations or 'none'}.",
             "",
-            "### Input schema",
+            "#### Input schema",
             "",
             json_block(without_titles(tool["inputSchema"])),
         ]
         if "outputSchema" in tool:
-            lines += ["", "### Output schema", "", json_block(without_titles(tool["outputSchema"]))]
-    return "\n".join(lines) + "\n"
+            lines += [
+                "",
+                "#### Output schema",
+                "",
+                json_block(without_titles(tool["outputSchema"])),
+            ]
+    return lines
 
 
 def page_dir(source: str) -> str:
@@ -191,8 +215,9 @@ def llms_txt() -> str:
         "# permit-mcp",
         "",
         (
-            "> An MCP server for Permit.io access requests, operation approvals and permission "
-            "checks. This site is its reference: the tools and the Python API for embedding them."
+            "> An MCP server for Permit.io access requests, operation approvals, permission "
+            "checks and read-only discovery. This reference covers the tools in each mode "
+            "and the Python API for embedding them."
         ),
         "",
         f"Guides are on docs.permit.io: {GUIDES_URL}",
@@ -239,14 +264,16 @@ def write_pages(docs_dir: Path) -> None:
     """Write the Tools page and llms.txt into `docs_dir`."""
     tools_md = docs_dir / "reference" / "tools.md"
     tools_md.parent.mkdir(parents=True, exist_ok=True)
-    tools = asyncio.run(list_tools())
-    listed = tuple(tool["name"] for tool in tools)
-    if listed != TOOL_NAMES:
-        sys.exit(
-            f"docs_pages.py: the server listed the tools {listed}, not TOOL_NAMES {TOOL_NAMES};"
-            " the Tools page would not document every tool."
-        )
-    tools_md.write_text(tools_page(tools), encoding="utf-8")
+    standard = asyncio.run(list_tools("standard"))
+    discovery = asyncio.run(list_tools("discovery"))
+    for mode, tools, expected in (
+        ("standard", standard, TOOL_NAMES),
+        ("discovery", discovery, DISCOVERY_TOOLS),
+    ):
+        listed = tuple(tool["name"] for tool in tools)
+        if listed != expected:
+            sys.exit(f"docs_pages.py: {mode} mode listed {listed}, expected {expected}.")
+    tools_md.write_text(tools_page(standard, discovery), encoding="utf-8")
     (docs_dir / "llms.txt").write_text(llms_txt(), encoding="utf-8")
 
 

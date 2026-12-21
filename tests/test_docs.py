@@ -131,7 +131,7 @@ def setting_defaults() -> dict[str, object]:
 
 def default_cell(default: object) -> str:
     """Return the Default cell for a field default: required, unset, or the value as code."""
-    if default is dataclasses.MISSING:
+    if default is dataclasses.MISSING or default == "":
         return REQUIRED
     if default is None:
         return UNSET
@@ -262,6 +262,14 @@ def mypy_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 async def test_tools_table_matches_the_registered_tools(readme: str) -> None:
     assert tool_table_problems(readme, await registered_tools()) == []
+
+
+async def test_discovery_table_lists_only_the_operator_tools(readme: str) -> None:
+    settings = Settings(api_key="docs-key", mode="discovery", user="operator")
+    async with Client(create_server(settings)) as client:
+        listed = (await client.list_tools()).tools
+    rows = table_rows(readme, "| Tool | What it reads |")
+    assert [code_name(row[0]) for row in rows] == [tool.name for tool in listed]
 
 
 def test_config_table_matches_the_settings(readme: str) -> None:

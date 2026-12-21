@@ -2,7 +2,9 @@
 
 What the `permit_mcp` package exports, for hosts that build the server in code. The
 [README](../index.md#embedding-the-tools) has complete examples, and
-[Tools](tools.md) lists what each tool takes and returns.
+[Tools](tools.md) lists the schemas for each mode. Set `mode="discovery"` in `Settings` only
+for trusted operators who may read data within the scope of the server's API key.
+To see which tools a particular server exposes, use MCP `tools/list`.
 
 ::: permit_mcp.create_server
 

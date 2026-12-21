@@ -65,7 +65,7 @@ class Config:
                 f"Set it to {_RANDOM_KEY}."
             )
             raise ConfigError(msg)
-        settings = Settings.from_env()
+        settings = standard_settings()
         if settings.access_request_element is None:
             msg = "PERMIT_ACCESS_REQUEST_ELEMENT is not set. Set the User Management element key."
             raise ConfigError(msg)
@@ -79,6 +79,15 @@ class Config:
             gemini_api_key=_required(GEMINI_KEY_VAR, "the API key of your Gemini project"),
             gemini_model=os.environ.get(GEMINI_MODEL_VAR, "").strip() or DEFAULT_GEMINI_MODEL,
         )
+
+
+def standard_settings() -> Settings:
+    """Load the example's access workflows and refuse operator credentials."""
+    settings = Settings.from_env()
+    if settings.mode != "standard":
+        msg = "The food-ordering example requires PERMIT_MCP_MODE=standard."
+        raise ConfigError(msg)
+    return settings
 
 
 def db_path_from_env() -> Path:

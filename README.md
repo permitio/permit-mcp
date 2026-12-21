@@ -2,7 +2,8 @@
 
 This [MCP](https://modelcontextprotocol.io) server lets AI applications use
 [Permit.io](https://www.permit.io) on behalf of the signed-in user. With both Elements
-configured, it offers [14 tools](#tools).
+configured, standard mode offers [14 tools](#tools). Trusted operators can run a separate
+[read-only discovery server](#read-only-discovery) with four tools.
 
 - **Permissions and resources** — check an action or list resource instances.
 - **Access requests** — request a role, list requests, or cancel your own.
@@ -53,9 +54,9 @@ flowchart LR
 
 ## Who the acting user is
 
-Every tool call acts as one Permit user: the acting user. The server binds that user in code.
-No tool takes a user argument, and the model cannot change the acting user: a user named in a
-prompt or a tool argument has no effect.
+The server binds the acting user in code. A prompt or tool argument cannot change that
+identity. In discovery mode the caller must be identified, and the server reads with its
+own API key. The optional user filter in a grant search selects a recipient.
 
 Bind the exact Permit user key. For a UUID-shaped key, the server also needs permission
 to read users. Before an Elements login or a user-specific facts request it checks that
@@ -143,8 +144,9 @@ The `permit-mcp` command reads these environment variables. An empty variable co
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `PERMIT_API_KEY` | required | An environment-level Permit API key. The server asks Permit which project and environment the key belongs to. |
-| `PERMIT_RESOURCE` | required | Key of the resource type the tools manage, such as `documents`. |
+| `PERMIT_API_KEY` | required | Use an environment key for standard mode. Discovery also accepts project and organization keys. |
+| `PERMIT_MCP_MODE` | `standard` | Use `discovery` for the four read-only operator tools. |
+| `PERMIT_RESOURCE` | required | Standard mode only. Key of the managed resource type, such as `documents`. |
 | `PERMIT_MCP_USER` | unset | Key of the Permit user every tool call acts as. The `permit-mcp` command requires it; hosts that pass an identity resolver do not need it. |
 | `PERMIT_ACCESS_REQUEST_ELEMENT` | unset | ID or key of the User Management element. Set it to register the access-request tools. |
 | `PERMIT_OPERATION_APPROVAL_ELEMENT` | unset | ID or key of the Approval Management element. Set it to register the operation-approval tools. |
@@ -152,7 +154,7 @@ The `permit-mcp` command reads these environment variables. An empty variable co
 | `PERMIT_API_URL` | `https://api.permit.io` | Base URL of the Permit API. |
 | `PERMIT_PDP_URL` | `https://cloudpdp.api.permit.io` | Base URL of the PDP that answers `check_permission`: the cloud PDP, or a [container PDP](https://docs.permit.io/how-to/deploy/deploy-to-production/#installing-the-pdp). |
 
-At least one of the two element variables must be set. A missing or invalid value stops the
+Standard mode requires at least one of the two element variables. A missing or invalid value stops the
 command with exit status 2 and a message that names the variable.
 
 Use HTTPS for `PERMIT_API_URL` unless it points to `localhost` or a loopback IP. A container
@@ -361,6 +363,52 @@ key) in the configured tenant to `PERMIT_PDP_URL`, with an empty context. It ret
 `allowed: true` or `false`. On the cloud PDP, RBAC and ReBAC policies are evaluated; a permission
 that only an ABAC policy grants comes back false. To evaluate ABAC policies, run a container PDP
 and set `PERMIT_PDP_URL` to it.
+
+## Read-only discovery
+
+Start a separate `permit-mcp` process for a trusted operator. Set `PERMIT_MCP_MODE=discovery`,
+`PERMIT_API_KEY` and `PERMIT_MCP_USER`. No Element or resource setting is needed. Discovery
+exposes only the four tools below, even when the shell has standard-mode settings.
+
+**Every identified caller can read the catalog within the server key's scope.** Use the
+narrowest key that covers the task. Keep discovery separate from end-user applications.
+`PERMIT_TENANT` and `PERMIT_RESOURCE` do not constrain it. Grant recipients and user keys
+can identify people even though the server omits profile fields and attributes.
+
+| Tool | What it reads |
+| --- | --- |
+| `get_permit_scope` | Organization, project and environment IDs from the API key. Unbound levels are null. |
+| `list_permit_catalog` | One page of `projects`, `environments`, `tenants`, `resources`, `roles` or `resource_instances`, selected by `kind`. |
+| `get_permit_object` | One `user`, `tenant` or top-level `role` by `kind` and `key` (key or ID). Users return only ID and key. |
+| `list_role_assignments` | Grants in one environment. Optional `user`, `tenant` and `role` filters select recipients and grants. |
+
+Start with `get_permit_scope`. An organization contains projects, each project contains
+environments, and each environment has its own tenants, schema and facts. Omit levels fixed
+by the key or use their exact IDs. For unbound levels, pass a key or ID on each call. No
+selection changes the next call. With an organization key, a typical sequence of
+`list_permit_catalog` arguments is
+
+```json
+{"kind": "projects"}
+```
+```json
+{"kind": "environments", "project": "billing"}
+```
+```json
+{"kind": "roles", "project": "billing", "environment": "dev", "resource": "invoice"}
+```
+
+Lists return `items`, `page`, `per_page` and `may_have_more`. Pages start at 1 and default to
+30 results per source (maximum 100). Continue while `may_have_more` is true, even if a
+filter leaves an empty page. A full final page can lead to one empty call.
+
+- For resources, `key_contains` filters keys on the fetched page. Results include action
+  and resource-role keys.
+- For roles, `resource` takes a resource key. The server reads the same page from two
+  sources and returns direct top-level permissions on that resource plus its resource
+  roles. The combined result can contain up to twice `per_page` items.
+- For instances, use `tenant` and `resource` to narrow the request. Unsupported filter
+  combinations fail before the server contacts Permit.
 
 ## Embedding the tools
 

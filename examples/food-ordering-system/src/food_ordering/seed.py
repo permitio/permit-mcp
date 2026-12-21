@@ -16,7 +16,7 @@ from permit.exceptions import PermitAlreadyExistsError
 from rich.console import Console
 
 import permit_mcp
-from food_ordering.config import ConfigError, db_path_from_env, permit_sdk
+from food_ordering.config import ConfigError, db_path_from_env, permit_sdk, standard_settings
 from food_ordering.db import Database
 from food_ordering.tools import CHILD_ROLE
 from permit_mcp import Settings
@@ -105,7 +105,7 @@ def main() -> None:
     """
     console = Console(stderr=True)
     try:
-        settings = Settings.from_env()
+        settings = standard_settings()
         db = Database(db_path_from_env())
     except (ConfigError, permit_mcp.ConfigError) as exc:
         console.print(f"food-ordering-seed: configuration error: {exc}", markup=False)

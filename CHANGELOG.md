@@ -22,6 +22,11 @@ The first release on PyPI. To upgrade from the 0.1 server, follow the
 
 ### API
 
+- Set `PERMIT_MCP_MODE=discovery` for a trusted operator server with four read-only tools.
+  `get_permit_scope`, `list_permit_catalog`, `get_permit_object` and `list_role_assignments`
+  use the server key. Discovery requires no Elements or resource configuration. Thanks to
+  [mertemr](https://github.com/mertemr) for the original [catalog tools](https://github.com/permitio/permit-mcp/pull/4).
+
 - `get_access_request` and `get_operation_approval` read a single request by UUID through
   the acting user's Elements session. Request listings and lookups reject out-of-scope records.
 
@@ -29,7 +34,7 @@ The first release on PyPI. To upgrade from the 0.1 server, follow the
 - Outbound requests use a per-session TLS context and a 30-second deadline including queueing.
   Each session allows 16 simultaneous requests and limits decoded responses to 4 MiB.
 
-- The acting user is now bound in code; tools no longer take a user argument. The `permit-mcp`
+- The acting user is now bound in code; tools no longer take an acting user argument. The `permit-mcp`
   command acts as `PERMIT_MCP_USER`, a new setting it requires. A host passes an identity
   resolver instead.
 - Four settings now use `PERMIT_*` names. The server ignores their old names and the removed
@@ -39,8 +44,8 @@ The first release on PyPI. To upgrade from the 0.1 server, follow the
 - The server no longer loads a `.env` file.
 - The server also adds `check_permission`, `cancel_access_request` and `cancel_operation_approval`.
 - The access-request tools are registered only when `PERMIT_ACCESS_REQUEST_ELEMENT` is set, and
-  the operation-approval tools only when `PERMIT_OPERATION_APPROVAL_ELEMENT` is set. At least one
-  must be set.
+  the operation-approval tools only when `PERMIT_OPERATION_APPROVAL_ELEMENT` is set. Standard mode
+  requires at least one.
 - Tools return JSON objects. Create, approve, deny and cancel return `status` and the request as
   Permit returns it, instead of a sentence. Request lists return scoped records in `data`
   without aggregate counts or an extra `requesting_user` field. Before approving, denying

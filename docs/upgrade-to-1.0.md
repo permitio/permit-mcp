@@ -8,7 +8,7 @@ Version 0.1 was run from a clone of this repository. Version 1.0 is published on
 
 In 0.1, the model supplied `user_id` to the access request and operation approval tools.
 `list_resource_instances` took only pagination arguments. In 1.0, code binds the acting user
-for every call. No tool takes a user argument.
+for every call. No tool takes an acting user argument.
 
 - The `permit-mcp` command acts as `PERMIT_MCP_USER` for every call. One process serves one
   person.
@@ -92,7 +92,7 @@ After, with 1.0 from PyPI:
 ## Hosts that put the user in the system prompt
 
 Some 0.1 hosts told the model who the user was in the system prompt, so that it would pass that
-key as `user_id`. Remove that. 1.0 tools have no user argument, and the model cannot change the
+key as `user_id`. Remove that. 1.0 tools have no acting user argument, and the model cannot change the
 acting user. Bind the identity in code instead: an identity resolver, or `access_token_subject()`
 when your server uses the MCP SDK's authentication.
 

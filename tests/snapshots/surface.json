@@ -60,6 +60,7 @@
           },
           {
             "annotation": "str",
+            "default": "''",
             "kind": "keyword-only",
             "name": "resource"
           },
@@ -98,6 +99,12 @@
             "default": "None",
             "kind": "keyword-only",
             "name": "user"
+          },
+          {
+            "annotation": "str",
+            "default": "'standard'",
+            "kind": "keyword-only",
+            "name": "mode"
           }
         ]
       },
@@ -690,6 +697,121 @@
         "type": "object"
       }
     },
+    "get_permit_object": {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Look up one user, tenant or top-level role by key or ID in an environment.",
+      "input_schema": {
+        "properties": {
+          "environment": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Environment key or ID. Omit if bound."
+          },
+          "key": {
+            "minLength": 1,
+            "pattern": "\\S",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "user",
+              "tenant",
+              "role"
+            ],
+            "type": "string"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project key or ID. Omit if bound."
+          }
+        },
+        "required": [
+          "kind",
+          "key"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "description": "One user, tenant or role with only its discovery fields.",
+        "properties": {
+          "item": {
+            "additionalProperties": true,
+            "type": "object"
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "type": "object"
+      }
+    },
+    "get_permit_scope": {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Show the organization, project and environment IDs bound to the API key. Use this to determine which project and environment to supply.",
+      "input_schema": {
+        "properties": {},
+        "type": "object"
+      },
+      "output_schema": {
+        "description": "The API key's fixed IDs. A null value requires a selection for deeper reads.",
+        "properties": {
+          "environment_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "organization_id": {
+            "type": "string"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "organization_id",
+          "project_id",
+          "environment_id"
+        ],
+        "type": "object"
+      }
+    },
     "list_access_requests": {
       "annotations": {
         "openWorldHint": false,
@@ -845,6 +967,141 @@
         "type": "object"
       }
     },
+    "list_permit_catalog": {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List one page of projects, environments, tenants, resources, roles or resource instances. Supply project for environments and both project and environment for deeper lists when the API key does not fix them. Filter resources by key_contains on the returned page. For roles, resource combines top-level and resource roles, per_page per source. Filter instances by tenant and resource. If may_have_more is true, advance page even if a filter returned no matches.",
+      "input_schema": {
+        "properties": {
+          "environment": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Environment key or ID. Omit if bound."
+          },
+          "key_contains": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "kind": {
+            "enum": [
+              "projects",
+              "environments",
+              "tenants",
+              "resources",
+              "roles",
+              "resource_instances"
+            ],
+            "type": "string"
+          },
+          "page": {
+            "default": 1,
+            "description": "Page number of the results, starting at 1.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "per_page": {
+            "default": 30,
+            "description": "Results per page, from 1 to 100.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project key or ID. Omit if bound."
+          },
+          "resource": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Filter by tenant key or ID."
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "description": "One page per source. A full source may have another page, even after filtering.",
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "may_have_more": {
+            "type": "boolean"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "per_page": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "may_have_more"
+        ],
+        "type": "object"
+      }
+    },
     "list_resource_instances": {
       "annotations": {
         "openWorldHint": false,
@@ -875,6 +1132,128 @@
         },
         "required": [
           "result"
+        ],
+        "type": "object"
+      }
+    },
+    "list_role_assignments": {
+      "annotations": {
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "List one page of role grants in an environment. Filter by tenant, role or recipient user. A user filter never changes the caller's identity.",
+      "input_schema": {
+        "properties": {
+          "environment": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Environment key or ID. Omit if bound."
+          },
+          "page": {
+            "default": 1,
+            "description": "Page number of the results, starting at 1.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "per_page": {
+            "default": 30,
+            "description": "Results per page, from 1 to 100.",
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "project": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Project key or ID. Omit if bound."
+          },
+          "role": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "tenant": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Filter by tenant key or ID."
+          },
+          "user": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "pattern": "\\S",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Filter by the assigned user's key or ID."
+          }
+        },
+        "type": "object"
+      },
+      "output_schema": {
+        "description": "One page per source. A full source may have another page, even after filtering.",
+        "properties": {
+          "items": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "may_have_more": {
+            "type": "boolean"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "per_page": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "per_page",
+          "may_have_more"
         ],
         "type": "object"
       }
