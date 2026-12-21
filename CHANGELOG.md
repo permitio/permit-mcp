@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (unreleased)
+## 1.0.0 (2026-12-22)
 
 The first release on PyPI. To upgrade from the 0.1 server, follow the
 [upgrade guide](docs/upgrade-to-1.0.md).

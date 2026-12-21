@@ -165,7 +165,7 @@ Before the first release, a repository owner must complete these steps.
 1. In Settings, Pages, set the source to "GitHub Actions". That creates the `github-pages`
    environment with a deployment rule for the default branch.
 2. In Settings, Environments, `github-pages`, under deployment branches and tags, REMOVE that
-   default-branch rule, and add the one tag rule `v*`. No other rule: the site deploys from
+   default-branch rule, and add the one tag rule `v[0-9]*`. No other rule: the site deploys from
    release tags only.
 
 ## What CI runs
@@ -505,21 +505,21 @@ find out why, and release the next patch version.
 
 Done once by a repository owner, outside this repository:
 
-- **PyPI trusted publisher.** permit-mcp is not on PyPI yet, so add a pending publisher in the
-  PyPI account's Publishing settings: project `permit-mcp`, owner `permitio`, repository
+- **PyPI trusted publisher.** Until the first release, permit-mcp has a pending publisher in
+  a PyPI account's Publishing settings: project `permit-mcp`, owner `permitio`, repository
   `permit-mcp`, workflow `release.yml`, environment `pypi`. A pending publisher does not
-  reserve the name: anyone can register `permit-mcp` until the first upload, so cut 1.0.0
-  soon after registering it. The first upload creates the project with this as its trusted
-  publisher, and makes the account that registered it the project's sole owner. Then add the
-  project to the Permit.io organization on PyPI (or add the other maintainers as owners), and
-  keep 2FA required on every owner account; uploads come from trusted publishing only, so no
+  reserve the name: anyone can register `permit-mcp` until the first upload. That
+  upload creates the project with this as its trusted publisher, and makes the account that
+  registered it the project's sole owner. Then add the project to the Permit.io organization on
+  PyPI (or add the other maintainers as owners), and keep 2FA required on every owner account; uploads come from trusted publishing only, so no
   API token is needed. Renaming the repository, the workflow file or the environment stops
   releases until the publisher is changed to match.
-- **The `pypi` environment** (Settings, Environments): required reviewers (the maintainers),
-  with self-review prevented and administrator bypass off; deployment branches and tags set to
-  selected ones, with the one tag rule `v*`. It holds no secrets.
+- **The `pypi` environment** (Settings, Environments): required reviewers (the
+  R&D team), with self-review allowed, so whoever publishes the release can approve its upload, and
+  administrator bypass off; deployment branches and tags set to selected ones, with the one tag
+  rule `v[0-9]*`. It holds no secrets.
 - **GitHub Pages and the `github-pages` environment**: see
   [the API reference site](#the-api-reference-site).
 - **A release-tag ruleset** (Settings, Rules, Rulesets, new tag ruleset): active, targeting
-  `v*`, restricting creations, updates and deletions, with the maintainers on the bypass list.
-  Only they can create, move or delete a version tag.
+  `v[0-9]*` and `[0-9]*`, restricting creations, updates and deletions, with organization and
+  repository admins on the bypass list. Only they can create, move or delete a version tag.
