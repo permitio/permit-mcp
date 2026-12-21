@@ -904,6 +904,7 @@ dependencies = [
     { name = "pydantic" },
     { name = "pyjwt" },
     { name = "rich" },
+    { name = "typing-extensions" },
     { name = "uvicorn" },
     { name = "websockets" },
 ]
@@ -933,6 +934,7 @@ requires-dist = [
     { name = "pydantic", specifier = "==2.14.4" },
     { name = "pyjwt", specifier = "==2.15.1" },
     { name = "rich", specifier = "==15.0.0" },
+    { name = "typing-extensions", specifier = "==4.16.0" },
     { name = "uvicorn", specifier = "==0.56.0" },
     { name = "websockets", specifier = "==17.4" },
 ]

@@ -5,7 +5,7 @@ resolver who the caller is, so the model cannot order or read a menu as someone 
 ask Permit through the Permit SDK, with the settings the MCP tools use.
 """
 
-from typing import Annotated, Any, Literal, TypedDict
+from typing import Annotated, Any, Literal
 
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -13,6 +13,7 @@ from mcp.types import ToolAnnotations
 from permit import Permit, PermitError
 from permit.exceptions import PermitNotFoundError
 from pydantic import Field
+from typing_extensions import TypedDict
 
 from food_ordering.db import Database, Role
 from permit_mcp import IdentityError, IdentityResolver, Settings

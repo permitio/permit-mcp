@@ -5,6 +5,7 @@ signed-in user, so the model never needs, or gets, a user ID to pass along.
 """
 
 import json
+import math
 import re
 import secrets
 from collections import deque
@@ -105,12 +106,22 @@ def gemini_client(
 
     Args:
         api_key: The Gemini API key.
-        http: The HTTP client.
+        http: The HTTP client. Gemini uses its read timeout for all request phases.
         base_url: Another endpoint for the Gemini API, such as a gateway; the public one
             when None.
 
+    Raises:
+        ValueError: The HTTP read timeout is missing, nonpositive, or not finite.
+
     """
-    options = types.HttpOptions(base_url=base_url, httpx_async_client=http)
+    timeout = http.timeout.read
+    if timeout is None or not math.isfinite(timeout) or timeout <= 0:
+        msg = "Gemini requires a finite, positive HTTP read timeout."
+        raise ValueError(msg)
+    # google-genai overrides HTTPX's timeout even when its own timeout is unset.
+    options = types.HttpOptions(
+        base_url=base_url, httpx_async_client=http, timeout=math.ceil(timeout * 1000)
+    )
     return genai.Client(api_key=api_key, http_options=options)
 
 

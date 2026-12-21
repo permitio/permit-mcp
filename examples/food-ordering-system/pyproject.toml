@@ -24,6 +24,7 @@ dependencies = [
     "pydantic==2.14.4",
     "pyjwt==2.15.1",
     "rich==15.0.0",
+    "typing-extensions==4.16.0",
     "uvicorn==0.56.0",
     "websockets==17.4",
 ]
@@ -54,6 +55,9 @@ addopts = ["--allow-hosts=127.0.0.1,::1", "--allow-unix-socket"]
 filterwarnings = ["error"]
 
 # ruff has no section here: it reads the repository root's pyproject.toml, as prek does.
+
+[tool.ty.src]
+include = ["src", "tests"]
 
 [tool.mypy]
 python_version = "3.11"

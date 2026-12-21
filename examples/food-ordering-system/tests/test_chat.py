@@ -45,6 +45,24 @@ async def client(gemini: HTTPServer) -> AsyncIterator[genai.Client]:
             yield provider
 
 
+async def test_gemini_preserves_the_http_read_timeout() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert request.extensions["timeout"]["read"] == 2.5
+        return httpx.Response(200, json=ANSWER)
+
+    question = types.Content(role="user", parts=[types.Part(text="Hi")])
+    async with httpx.AsyncClient(timeout=2.5, transport=httpx.MockTransport(respond)) as http:
+        with gemini_client("gemini-test-key", http) as provider:
+            await GeminiChatModel(provider, MODEL).generate([question], [])
+
+
+@pytest.mark.parametrize("read_timeout", [None, 0.0, -1.0, float("inf")])
+async def test_gemini_requires_a_bounded_read_timeout(read_timeout: float | None) -> None:
+    async with httpx.AsyncClient(timeout=read_timeout) as http:
+        with pytest.raises(ValueError, match="read timeout"):
+            gemini_client("gemini-test-key", http)
+
+
 async def test_gemini_gets_the_tools_schemas_and_no_user(
     gemini: HTTPServer,
     client: genai.Client,
