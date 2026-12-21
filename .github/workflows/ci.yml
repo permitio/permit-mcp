@@ -94,7 +94,7 @@ jobs:
       - name: Check the types, format and lint
         run: ./guard.sh ../../bin/pnpm run check
       - name: Test
-        run: ./guard.sh ../../bin/pnpm test
+        run: ../../bin/pnpm test
 
   # A pull request: its own commits. Any other run: the history of the commit.
   secrets:
@@ -166,7 +166,7 @@ jobs:
       - name: Check the results of the other jobs
         env:
           NEEDS: ${{ toJSON(needs) }}
-          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
           EXPECTED_JOBS: 6
         run: .github/scripts/ci-aggregate.sh
 

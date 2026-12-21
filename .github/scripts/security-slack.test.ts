@@ -11,6 +11,7 @@ const CLEAN = {
   CALLED: "0",
   HIGH: "0",
   CRITICAL: "0",
+  UNFIXED: "0",
   SECRETS: "success",
   LEAKS: "0",
   WORKING_SECRETS: "success",
@@ -34,6 +35,7 @@ for (const [name, change] of Object.entries({
 const REPORTS: [string, Record<string, string>, string][] = [
   ["a called vulnerability", { CALLED: "1" }, "1 called, 0 critical, 0 high"],
   ["a vulnerable dependency", { HIGH: "3" }, "0 called, 0 critical, 3 high"],
+  ["a vulnerability without a fix", { UNFIXED: "1" }, "0 high, 1 without a fix"],
   ["a secret in the history", { LEAKS: "2" }, "2 found"],
   ["a working secret", { WORKING_SECRETS: "failure", VERIFIED: "1" }, "failed, 1 verified"],
   ["a failed scan", { VULNERABILITIES: "failure", HIGH: "" }, "failed, did not complete"],

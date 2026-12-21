@@ -35,7 +35,7 @@ const SOURCES: readonly Source[] = [
   {
     name: "Vulnerabilities",
     result: "VULNERABILITIES",
-    counts: { CALLED: "called", CRITICAL: "critical", HIGH: "high" },
+    counts: { CALLED: "called", CRITICAL: "critical", HIGH: "high", UNFIXED: "without a fix" },
   },
   { name: "Secrets in the history", result: "SECRETS", counts: { LEAKS: "found" } },
   {

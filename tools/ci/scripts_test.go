@@ -139,24 +139,32 @@ func TestAllowFindings(t *testing.T) {
 
 func TestCIAggregate(t *testing.T) {
 	script := filepath.Join(repoRoot(t), ".github", "scripts", "ci-aggregate.sh")
-	const jobs = `{"test":{"result":"%"},"dependency-review":{"result":"#"}}`
+	const (
+		trunk = "refs/heads/main"
+		pull  = "refs/pull/1/merge"
+		jobs  = `{"test":{"result":"%"},"dependency-review":{"result":"#"}}`
+	)
 	tests := []struct {
-		name, needs, event, expected string
-		wantCode                     int
-		wantOutput                   string
+		name, needs, ref, expected string
+		wantCode                   int
+		wantOutput                 string
 	}{
-		{"all succeeded", "success success", "pull_request", "2", 0, "test success"},
-		{"review skipped on a push", "success skipped", "push", "2", 0, ""},
+		{"all succeeded", "success success", pull, "2", 0, "test success"},
+		{"review skipped on the default branch", "success skipped", trunk, "2", 0, ""},
 		{
-			"review skipped on a pull request", "success skipped", "pull_request", "2", 1,
+			"review skipped on a pull request", "success skipped", pull, "2", 1,
 			"dependency-review skipped",
 		},
-		{"review failed", "success failure", "push", "2", 1, "dependency-review failure"},
-		{"a job failed", "failure success", "pull_request", "2", 1, "succeed: test failure"},
-		{"a job was cancelled", "cancelled success", "push", "2", 1, "test cancelled"},
-		{"a job was skipped", "skipped success", "push", "2", 1, "test skipped"},
-		{"a job is missing", "success success", "push", "3", 2, "2 job results, expected 3"},
-		{"no JSON", "", "push", "2", 2, "Could not read"},
+		{
+			"review skipped on another branch", "success skipped", "refs/heads/other", "2", 1,
+			"dependency-review skipped",
+		},
+		{"review failed", "success failure", trunk, "2", 1, "dependency-review failure"},
+		{"a job failed", "failure success", pull, "2", 1, "succeed: test failure"},
+		{"a job was cancelled", "cancelled success", trunk, "2", 1, "test cancelled"},
+		{"a job was skipped", "skipped success", trunk, "2", 1, "test skipped"},
+		{"a job is missing", "success success", trunk, "3", 2, "2 job results, expected 3"},
+		{"no JSON", "", trunk, "2", 2, "Could not read"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -165,12 +173,57 @@ func TestCIAggregate(t *testing.T) {
 				needs = strings.NewReplacer("%", test, "#", review).Replace(jobs)
 			}
 			run(t, t.TempDir(), []string{
-				"NEEDS=" + needs, "EVENT=" + tt.event, "EXPECTED_JOBS=" + tt.expected,
+				"NEEDS=" + needs, "REF=" + tt.ref, "EXPECTED_JOBS=" + tt.expected,
 			}, script).want(t, tt.wantCode, tt.wantOutput)
 		})
 	}
-	run(t, t.TempDir(), []string{"NEEDS={}", "EVENT=push", "EXPECTED_JOBS=6"}, script).
+	run(t, t.TempDir(), []string{"NEEDS={}", "REF=" + trunk, "EXPECTED_JOBS=6"}, script).
 		want(t, 2, "Could not read")
+}
+
+// TestSlackTests runs test-slack.sh with a stand-in for node, which writes a report in the form of
+// Node's.
+func TestSlackTests(t *testing.T) {
+	manifest := read(t, filepath.Join(repoRoot(t), ".github", "scripts", "package.json"))
+	if !strings.Contains(manifest, `"test": "./test-slack.sh"`) {
+		t.Error("the test script of package.json is not ./test-slack.sh")
+	}
+	tests := []struct {
+		name, report, exit string
+		wantCode           int
+		wantOutput         string
+	}{
+		{"passed", "# Subtest: a \\# SKIP\nok 1 - a \\# SKIP\n# tests 1\n", "0", 0, ""},
+		{"failed", "# Subtest: a\nnot ok 1 - a\n# tests 1\n", "1", 1, "exited 1"},
+		{"no test file", "1..0\n# tests 0\n", "0", 2, "No test ran"},
+		{
+			"a file without tests",
+			"# Subtest: a\nok 1 - a\n# Subtest: b.test.ts\nok 2 - b.test.ts\n# tests 2\n",
+			"0", 2, "a file holds none",
+		},
+		{"an empty suite", "# Subtest: a\nok 1 - a\n# tests 0\n", "0", 2, "No test ran"},
+		{
+			"a skipped test",
+			"# Subtest: a\n    ok 1 - b # SKIP slow\n    ok 2 - c\nok 1 - a\n# tests 2\n",
+			"0", 1, "1 tests are marked skip or todo",
+		},
+		{"a skipped suite", "ok 1 - a # SKIP\nok 2 - b\n# tests 1\n", "0", 1, "marked skip"},
+		{"a failed todo", "not ok 1 - a # TODO\n# tests 1\n", "0", 1, "marked skip or todo"},
+		{"no report", "", "0", 2, "No test ran"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRepository(t)
+			stubs := t.TempDir()
+			write(t, filepath.Join(stubs, "node"), `#!/usr/bin/env bash
+for arg; do [[ $arg != *=*report.tap ]] || printf '%s' "$REPORT" >"${arg#*=}"; done
+exit "$EXIT"
+`, 0o700)
+			r.script([]string{
+				"PATH=" + stubs + ":" + os.Getenv("PATH"), "REPORT=" + tt.report, "EXIT=" + tt.exit,
+			}, "test-slack.sh").want(t, tt.wantCode, tt.wantOutput)
+		})
+	}
 }
 
 func TestFetchTool(t *testing.T) {
@@ -391,6 +444,11 @@ func TestScanVulnerabilities(t *testing.T) {
 			`"FixedVersion":"2"},{"Severity":"CRITICAL","VulnerabilityID":"CVE-2","PkgName":"p",` +
 			`"InstalledVersion":"1","FixedVersion":"2"}]},{"Target":"pnpm-lock.yaml",` +
 			packages + `}]}`
+		calledUnfixed = `{"finding":{"osv":"GO-3",` +
+			`"trace":[{"module":"m","version":"v1.0.0","function":"F"}]}}`
+		unfixed = `{"Results":[{"Target":"go.mod",` + packages + `,"Vulnerabilities":[` +
+			`{"Severity":"HIGH","VulnerabilityID":"CVE-3","PkgName":"p",` +
+			`"InstalledVersion":"1"}]},{"Target":"pnpm-lock.yaml",` + packages + `}]}`
 		partial = `{"Results":[{"Target":"go.mod",` + packages + `}]}`
 	)
 	tests := []struct {
@@ -398,22 +456,43 @@ func TestScanVulnerabilities(t *testing.T) {
 		wantCode                 int
 		wantOutput, wantStep     string
 	}{
-		{"clean", scanned, clean, 0, "0 called, 0 high", "called=0\nhigh=0\ncritical=0\n"},
+		{
+			"clean",
+			scanned,
+			clean,
+			0,
+			"0 called, 0 high",
+			"called=0\nhigh=0\ncritical=0\nunfixed=0\n",
+		},
 		{
 			"imported only",
 			scanned + imported,
 			clean,
 			0,
 			"0 called",
-			"called=0\nhigh=0\ncritical=0\n",
+			"called=0\nhigh=0\ncritical=0\nunfixed=0\n",
 		},
 		{
 			"called", scanned + called, clean, 1, ".: GO-1 m v1.0.0, fixed in v1.1.0",
-			"called=1\nhigh=0\ncritical=0\n",
+			"called=1\nhigh=0\ncritical=0\nunfixed=0\n",
+		},
+		{
+			"called, without a fix", scanned + calledUnfixed, clean, 0,
+			"::warning title=Vulnerability scan::1 vulnerabilities have no fix",
+			"called=0\nhigh=0\ncritical=0\nunfixed=1\n",
+		},
+		{
+			"a dependency without a fix", scanned, unfixed, 0,
+			"HIGH go.mod: CVE-3 p 1, no fix yet", "called=0\nhigh=0\ncritical=0\nunfixed=1\n",
+		},
+		{
+			"one with a fix and one without", scanned + called, unfixed, 1,
+			"CALLED .: GO-1 m v1.0.0, fixed in v1.1.0",
+			"called=1\nhigh=0\ncritical=0\nunfixed=1\n",
 		},
 		{
 			"a dependency", scanned, vulnerable, 1, "CRITICAL go.mod: CVE-2 p 1, fixed in 2",
-			"called=0\nhigh=1\ncritical=1\n",
+			"called=0\nhigh=1\ncritical=1\nunfixed=0\n",
 		},
 		{
 			"govulncheck found no module",

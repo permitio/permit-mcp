@@ -13,11 +13,12 @@ import (
 )
 
 type step struct {
-	Uses string            `yaml:"uses"`
-	Run  string            `yaml:"run"`
-	If   string            `yaml:"if"`
-	With map[string]any    `yaml:"with"`
-	Env  map[string]string `yaml:"env"`
+	Uses     string            `yaml:"uses"`
+	Run      string            `yaml:"run"`
+	If       string            `yaml:"if"`
+	With     map[string]any    `yaml:"with"`
+	Env      map[string]string `yaml:"env"`
+	Continue any               `yaml:"continue-on-error"`
 }
 
 type job struct {
@@ -26,6 +27,7 @@ type job struct {
 	Permissions yaml.Node `yaml:"permissions"`
 	If          string    `yaml:"if"`
 	Needs       yaml.Node `yaml:"needs"`
+	Continue    any       `yaml:"continue-on-error"`
 	Steps       []step    `yaml:"steps"`
 }
 
@@ -139,7 +141,14 @@ func TestWorkflowRules(t *testing.T) {
 				t.Errorf("%s: runs on %s, which gives pull request code secrets", name, trigger)
 			}
 		}
+		// The required check waits for the jobs of ci.yml only.
+		if _, ok := w.On["pull_request"]; ok && name != "ci.yml" {
+			t.Errorf("%s: runs on pull_request; add its jobs to ci.yml", name)
+		}
 		for id, j := range w.Jobs {
+			if j.Continue != nil {
+				t.Errorf("%s: %s has continue-on-error, which hides its failure", name, id)
+			}
 			if j.RunsOn != "ubuntu-24.04" || j.Timeout == 0 || j.Permissions.IsZero() {
 				t.Errorf("%s: %s needs runs-on ubuntu-24.04, timeout-minutes and permissions",
 					name, id)
@@ -149,6 +158,9 @@ func TestWorkflowRules(t *testing.T) {
 				t.Errorf("%s: %s runs if always(); use !cancelled()", name, id)
 			}
 			for _, s := range j.Steps {
+				if s.Continue != nil && name == "ci.yml" {
+					t.Errorf("%s: a step of %s has continue-on-error", name, id)
+				}
 				if s.Uses != "" && !pinned.MatchString(s.Uses) {
 					t.Errorf("%s: %s uses %s, which is not pinned to a commit", name, id, s.Uses)
 				}

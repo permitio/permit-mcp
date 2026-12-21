@@ -30,6 +30,7 @@ jobs:
       called: ${{ steps.scan.outputs.called }}
       high: ${{ steps.scan.outputs.high }}
       critical: ${{ steps.scan.outputs.critical }}
+      unfixed: ${{ steps.scan.outputs.unfixed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -123,6 +124,7 @@ jobs:
           CALLED: ${{ needs.vulnerabilities.outputs.called }}
           HIGH: ${{ needs.vulnerabilities.outputs.high }}
           CRITICAL: ${{ needs.vulnerabilities.outputs.critical }}
+          UNFIXED: ${{ needs.vulnerabilities.outputs.unfixed }}
           SECRETS: ${{ needs.secrets.result }}
           LEAKS: ${{ needs.secrets.outputs.leaks }}
           WORKING_SECRETS: ${{ needs.working-secrets.result }}

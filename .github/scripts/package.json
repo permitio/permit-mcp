@@ -8,7 +8,7 @@
   "packageManager": "pnpm@12.29.0",
   "scripts": {
     "check": "tsc -p . && oxfmt --check './*.ts' && oxlint --deny-warnings .",
-    "test": "node --test './*.test.ts'"
+    "test": "./test-slack.sh"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
