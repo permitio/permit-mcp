@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from typing import Literal
 
 SAFE = "SAFE"
 REVIEW = "NEEDS-REVIEW"
@@ -47,7 +48,7 @@ RENAMED = {
     "OPERATION_ELEMENTS_CONFIG_ID": "PERMIT_OPERATION_APPROVAL_ELEMENT",
 }
 OLD_VARIABLES = (*RENAMED, "PROJECT_ID", "ENV_ID")
-# The 0.1 tools. Each took a user_id argument.
+# The 0.1 tools. Only list_resource_instances already omitted user_id.
 OLD_TOOLS = frozenset(
     {
         "list_resource_instances",
@@ -103,6 +104,16 @@ PERMIT_SOURCE = re.compile(
     r"""|["']?\s*=\s*\{[^}]*\b(?:path|git|url)\s*="""  # a [tool.uv.sources] entry
 )
 MCP = re.compile(r"(?<![\w.-])mcp(?![\w.-])", re.IGNORECASE)
+POETRY_DEPENDENCIES = re.compile(r"\[tool\.poetry\.(?:dev-|group\.[^.]+\.)?dependencies\]")
+POETRY_MCP = re.compile(
+    r"""["']?mcp["']?\s*=\s*(?:\{[^}]*\bversion\s*=\s*)?["']([^"']+)["']""",
+    re.IGNORECASE,
+)
+OLD_POETRY_MCP = re.compile(
+    r"[~^]?1(?:\.|$)"  # A caret on 1.x allows minor upgrades within 1.x.
+    r"|~?2\.[012](?!\d)"  # ~2.2 stays on 2.2.x, but ^2.2 allows 2.3.
+    r"|2$"  # A bare version is an exact pin.
+)
 OLD_MCP = re.compile(
     r"(?:==|~=|<=|<)\s*1(?:\.|$)"
     r"|(?:==|<=|<)\s*2(?:\.[012](?!\d)|(?![\d.]))"
@@ -134,6 +145,10 @@ MESSAGES = {
     "E1-removed": (
         "{name} is removed in 1.0; delete it (the server reads the project and environment "
         "from the API key)."
+    ),
+    "E1-conflict": (
+        "Both {name} and {new} are set. Confirm which value to keep in {new} before "
+        "removing {name}."
     ),
     "E1-unsure": "If this belongs to permit-mcp: {message}",
     "E2": (
@@ -391,23 +406,66 @@ def json_key_line(text: str, keys: tuple[str, ...]) -> int:
     return text.count("\n", 0, found) + 1
 
 
-def runs_old_server(words: list[str]) -> bool:
-    """Return True for a command line that runs the 0.1 server.py from a clone."""
-    return any(CLONE.search(word) for word in words) or (
-        any(word.endswith("server.py") for word in words)
-        and any("permit" in word for word in words)
-    )
+def uv_command(words: list[str]) -> tuple[Path, list[str]]:
+    """Unwrap uv and uvx, keeping the working directory separate from the command."""
+    launcher = Path(words[0]).name.removesuffix(".exe")
+    directory = Path()
+    if launcher not in ("uv", "uvx"):
+        return directory, words
+    tool_run = launcher == "uv" and words[1:3] == ["tool", "run"]
+    args = iter(words[3:] if tool_run else words[1:])
+    running = launcher == "uvx" or tool_run
+    for word in args:
+        option, equals, value = word.partition("=")
+        if option in ("--directory", "--env-file", "--from", "--python"):
+            if not equals:
+                value = next(args, "")
+            if option == "--directory":
+                directory = Path(value)
+        elif word == "--locked":
+            continue
+        elif word == "run" and not running:
+            running = True
+        elif running and not word.startswith("-"):
+            return directory, [word, *args]
+        else:
+            break
+    return directory, []
 
 
-def runs_new_server(words: list[str]) -> bool:
-    """Return True for a command line that runs the permit-mcp command or module."""
-    for index, word in enumerate(words):
-        name = word.replace("\\", "/").rsplit("/", 1)[-1]
-        if re.fullmatch(r"permit-mcp(?:[@=<>~].*)?", name):
-            return True
-        if word == "permit_mcp" and index > 0 and words[index - 1] == "-m":
-            return True
-    return False
+def server_kind(words: list[str]) -> Literal["clone", "command"] | None:
+    """Recognize the executable or Python target, never a path passed as data."""
+    directory, command = uv_command([word.replace("\\", "/") for word in words])
+    if not command:
+        return None
+    target = Path(command[0])
+    name = target.name.removesuffix(".exe")
+    if re.fullmatch(r"permit-mcp(?:[@=<>~].*)?", name):
+        return "command"
+    if re.fullmatch(r"python(?:3(?:\.\d+)?)?", name) and len(command) > 1:
+        if command[1:3] == ["-m", "permit_mcp"]:
+            return "command"
+        if command[1].startswith("-"):
+            return None
+        target = Path(command[1])
+    script = directory / target
+    if script.name == "server.py" and script.parent.name in ("permit_mcp", "permit-mcp"):
+        return "clone"
+    return None
+
+
+def server_variables(
+    path: str, text: str, keys: tuple[str, ...], env: dict[str, object]
+) -> Iterator[Finding]:
+    """Report old settings in a Permit server entry without overwriting existing settings."""
+    for name in OLD_VARIABLES:
+        if name not in env:
+            continue
+        line = json_key_line(text, (*keys, "env", name))
+        if name in RENAMED and RENAMED[name] in env:
+            yield finding(path, line, "E1-conflict", name=name, new=RENAMED[name])
+        else:
+            yield variable_finding(path, line, name, sure=True)
 
 
 def scan_client_config(path: str, text: str) -> list[Finding]:
@@ -427,21 +485,19 @@ def scan_client_config(path: str, text: str) -> list[Finding]:
         words = [str(entry["command"])]
         if isinstance(args, list):
             words.extend(str(arg) for arg in args)
-        old = runs_old_server(words)
-        if not old and not runs_new_server(words):
+        kind = server_kind(words)
+        if kind is None:
             continue
         line = json_key_line(text, keys)
         env = entry.get("env")
         env = env if isinstance(env, dict) else {}
-        if old:
+        if kind == "clone":
             findings.append(finding(path, line, "C1-config"))
-        elif "PERMIT_MCP_USER" not in env and "--env-file" not in words:
+        elif "PERMIT_MCP_USER" not in env and not any(
+            word.partition("=")[0] == "--env-file" for word in words
+        ):
             findings.append(finding(path, line, "E3"))
-        findings.extend(
-            variable_finding(path, json_key_line(text, (*keys, "env", name)), name, sure=True)
-            for name in env
-            if name in OLD_VARIABLES
-        )
+        findings.extend(server_variables(path, text, keys, env))
     return findings
 
 
@@ -468,22 +524,43 @@ def permit_requirement(path: str, number: int, line: str) -> Finding | None:
     return None
 
 
+def old_poetry_mcp(constraint: str) -> bool:
+    """Report a Poetry constraint only if every alternative keeps mcp below 2.3."""
+    for alternative in constraint.split("||"):
+        version = alternative.strip()
+        if not (OLD_MCP.search(version) or OLD_POETRY_MCP.match(version)):
+            return False
+    return True
+
+
+def dependency_findings(path: str, lines: list[str]) -> Iterator[Finding]:
+    """Scan requirement strings and Poetry dependency tables, including dependency groups."""
+    pyproject = Path(path).name == "pyproject.toml"
+    poetry = False
+    for number, line in enumerate(lines, 1):
+        # Preserve URL fragments such as #egg=permit-mcp.
+        specification = re.split(r"(?:^|\s)#", line, maxsplit=1)[0].strip()
+        if pyproject and specification.startswith("["):
+            poetry = POETRY_DEPENDENCIES.fullmatch(specification) is not None
+        if requirement := permit_requirement(path, number, specification):
+            yield requirement
+        if poetry and (match := POETRY_MCP.match(specification)):
+            old_mcp = old_poetry_mcp(match[1])
+        else:
+            old_mcp = any(OLD_MCP.search(rest) for rest in specifiers(specification, MCP))
+        if old_mcp:
+            yield finding(path, number, "D2")
+
+
 def scan_text(path: str, text: str) -> list[Finding]:
     """Scan a dotenv, dependency, config, prose or template file line by line."""
     name = Path(path).name
     suffix = Path(name).suffix
     dotenv = is_dotenv(name)
-    dependencies = is_dependency_file(name)
     config = not dotenv and suffix not in PROSE_SUFFIXES | TEMPLATE_SUFFIXES
-    findings = []
-    for number, line in enumerate(text.splitlines(), 1):
-        if dependencies:
-            # Preserve URL fragments such as #egg=permit-mcp.
-            specification = re.split(r"(?:^|\s)#", line, maxsplit=1)[0]
-            if requirement := permit_requirement(path, number, specification):
-                findings.append(requirement)
-            if any(OLD_MCP.search(rest) for rest in specifiers(specification, MCP)):
-                findings.append(finding(path, number, "D2"))
+    lines = text.splitlines()
+    findings = list(dependency_findings(path, lines)) if is_dependency_file(name) else []
+    for number, line in enumerate(lines, 1):
         if CLONE.search(line):
             findings.append(finding(path, number, "C1"))
         if USER_ID.search(line) and (

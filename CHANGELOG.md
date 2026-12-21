@@ -32,11 +32,10 @@ The first release on PyPI. To upgrade from the 0.1 server, follow the
 - The acting user is now bound in code; tools no longer take a user argument. The `permit-mcp`
   command acts as `PERMIT_MCP_USER`, a new setting it requires. A host passes an identity
   resolver instead.
-- The environment variables are renamed to `PERMIT_*` names, and `PROJECT_ID` and `ENV_ID` are
-  removed. The [upgrade guide](docs/upgrade-to-1.0.md#environment-variables) maps each 0.1 name
-  to its 1.0 name. The 0.1 names are not read; when one is set, the server logs one warning that
-  names its replacement.
-- New setting `PERMIT_API_URL`, the base URL of the Permit API.
+- Four settings now use `PERMIT_*` names. The server ignores their old names and the removed
+  `PROJECT_ID` and `ENV_ID` variables. The
+  [upgrade guide](docs/upgrade-to-1.0.md#environment-variables) maps each 0.1 name to its 1.0
+  name. The server warns when an old name is set without its replacement.
 - The server no longer loads a `.env` file.
 - The server also adds `check_permission`, `cancel_access_request` and `cancel_operation_approval`.
 - The access-request tools are registered only when `PERMIT_ACCESS_REQUEST_ELEMENT` is set, and
@@ -79,7 +78,7 @@ The first release on PyPI. To upgrade from the 0.1 server, follow the
   the system settings.
 - IDs and keys are escaped as single path segments. A value that would change the request path
   (empty, `.`, `..`, or containing `/` or `\`) is refused before anything is sent.
-- Every request uses `PERMIT_API_URL` instead of a fixed `https://api.permit.io`.
+- Remote Permit API endpoints still require HTTPS. Direct loopback connections can now use HTTP.
 - Requests time out after 30 seconds. Cookies are not stored. All calls share one HTTP session.
 - The list tools no longer look up each requesting user (`GET /v2/facts/.../users/{id}`).
 - `list_access_requests` no longer sends a `resource` filter; the element already scopes the
@@ -99,3 +98,5 @@ Breaks 1.0 could have made and did not:
   so Permit still applies the acting user's Elements permissions. Only the new cancel calls the
   Elements config route.
 - `PERMIT_API_KEY` and `PERMIT_PDP_URL` keep their 0.1 names.
+- `PERMIT_API_URL` still defaults to `https://api.permit.io`. Keep any custom HTTPS endpoint
+  when moving settings out of the clone's `.env`.

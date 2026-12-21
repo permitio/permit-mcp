@@ -13,9 +13,10 @@ of truth; the
 [README](https://github.com/permitio/permit-mcp/blob/main/README.md#embedding-the-tools) has
 complete embedding examples.
 
-The main change: in 0.1 every tool took a `user_id` argument that the model filled in. In 1.0
-the acting user is bound in code, and no tool takes a user argument. The `permit-mcp` command
-acts as `PERMIT_MCP_USER`; a host that embeds the tools passes an identity resolver.
+In 0.1, the model supplied `user_id` to the access request and operation approval tools.
+`list_resource_instances` took only pagination arguments. In 1.0, code binds the acting user
+for every call. No tool takes a user argument. The `permit-mcp` command acts as `PERMIT_MCP_USER`.
+A host that embeds the tools passes an identity resolver.
 
 Bundled resource: `scripts/scan.py`, a read-only scanner. Standard library only, Python 3.10 or
 later. It reports each affected site as `path:line: ID SAFETY message`; each ID has a section
@@ -115,11 +116,14 @@ of their code uses mcp before raising it.
 | `OPERATION_ELEMENTS_CONFIG_ID` | `PERMIT_OPERATION_APPROVAL_ELEMENT` |
 | `PROJECT_ID`, `ENV_ID` | Removed: delete them. The server reads the project and environment from the API key. |
 
-`PERMIT_API_KEY` and `PERMIT_PDP_URL` keep their names. The API key must be an
-environment-level key; 1.0 refuses an organization- or project-level key. 1.0 does not read the
-0.1 names; when one is still set, it logs a warning that names the replacement.
+`PERMIT_API_KEY`, `PERMIT_API_URL` and `PERMIT_PDP_URL` keep their names. Use an environment-level
+API key. 1.0 refuses an organization- or project-level key. It ignores renamed and removed
+variables and warns when a legacy name is still set without its replacement.
 
-- SAFE in the permit-mcp server's JSON `env` block (rule 4). Rename or delete it.
+- SAFE in the permit-mcp server's JSON `env` block (rule 4) if the replacement name is absent.
+  Rename or delete the old variable as the table indicates.
+- NEEDS-REVIEW if both names are present. Confirm which value to keep before removing the old
+  name. Never print either value.
 - NEEDS-REVIEW anywhere else, with a message that starts "If this belongs to permit-mcp".
   Confirm with the user first (rule 4).
 - NEEDS-REVIEW in code that reads it (`os.getenv("TENANT")`). If the host reads the variable
@@ -185,9 +189,12 @@ After:
 }
 ```
 
-Take the values from the clone's `.env` with the E1 names, drop `PROJECT_ID` and `ENV_ID`, and
-keep `PERMIT_TENANT` and `PERMIT_PDP_URL` only when they differ from the defaults (`default`,
-`https://cloudpdp.api.permit.io`). The same applies to code that starts the server, such as
+Take the values from the clone's `.env` with the E1 names and drop `PROJECT_ID` and `ENV_ID`.
+Copy any custom HTTPS `PERMIT_API_URL` into the new `env` block. Omitting it sends API requests
+to `https://api.permit.io`. Keep `PERMIT_TENANT` and `PERMIT_PDP_URL` when they differ from the
+defaults (`default` and `https://cloudpdp.api.permit.io`).
+
+The same applies to code that starts the server, such as
 `StdioServerParameters(command="uvx", args=["permit-mcp"], env={...})`, and to scripts and docs
 that show the old command. To keep running from a clone instead, use
 `uv run --directory /ABSOLUTE/PATH/TO/permit-mcp permit-mcp` with the same `env` block.

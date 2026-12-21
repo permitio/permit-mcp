@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -370,12 +371,75 @@ def test_client_config_entries(tmp_path: Path) -> None:
 
     assert list(found) == [
         ("mcp.json", 3, "E3", REVIEW),
-        ("mcp.json", 6, "E1", SAFE),
+        ("mcp.json", 6, "E1", REVIEW),
         ("mcp.json", 17, "E3", REVIEW),
         ("mcp.json", 21, "C1", REVIEW),
     ]
     assert "If this is a 1.0 install" in found["mcp.json", 17, "E3", REVIEW]
     assert "If it runs a 0.1 checkout, see C1" in found["mcp.json", 17, "E3", REVIEW]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["npx", "@modelcontextprotocol/server-filesystem", "/Users/me/permit-mcp"],
+        ["npx", "@modelcontextprotocol/server-filesystem", "/code/src/permit_mcp"],
+        ["python", "/projects/permits/server.py"],
+        ["python", "/projects/permit-mcp/other_server.py"],
+        ["python", "other.py", "-m", "permit_mcp"],
+        ["python", "-Xpath=/code/permit_mcp/server.py", "other.py"],
+        ["uv", "--directory", "/code/permit-mcp", "run", "other"],
+        ["uv", "run", "--directory", "/code/src/permit_mcp", "other"],
+        ["uv", "run", "other", "permit-mcp"],
+        ["uv", "run", "--directory=/code/permit-mcp", "other"],
+        ["uvx", "--from=/code/permit-mcp", "other"],
+        ["uvx", "other", "permit-mcp"],
+    ],
+)
+def test_unrelated_commands_do_not_own_permit_settings(tmp_path: Path, command: list[str]) -> None:
+    entry = {"command": command[0], "args": command[1:], "env": {"PROJECT_ID": "keep"}}
+    write(tmp_path, {"mcp.json": json.dumps({"mcpServers": {"other": entry}})})
+
+    assert findings(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    ("command", "rule"),
+    [
+        (["/bin/permit-mcp"], "E3"),
+        (["uv", "tool", "run", "permit-mcp"], "E3"),
+        (["uv", "--directory", "/code", "run", "--locked", "python", "-m", "permit_mcp"], "E3"),
+        (["uv", "run", "--directory=/code/permit-mcp", "server.py"], "C1"),
+        (["python3", "/code/src/permit_mcp/server.py"], "C1"),
+        ([r"C:\bin\python.exe", r"C:\code\permit-mcp\server.py"], "C1"),
+    ],
+)
+def test_permit_launchers_identify_the_server(
+    tmp_path: Path, command: list[str], rule: str
+) -> None:
+    entry = {"command": command[0], "args": command[1:], "env": {"PROJECT_ID": "old"}}
+    write(tmp_path, {"mcp.json": json.dumps({"mcpServers": {"permit": entry}})})
+
+    assert findings(tmp_path) == sorted(
+        [("mcp.json", 1, rule, REVIEW), ("mcp.json", 1, "E1", SAFE)]
+    )
+
+
+def test_existing_rename_target_requires_review_without_printing_values(tmp_path: Path) -> None:
+    entry = {
+        "command": "uv",
+        "args": ["run", "--env-file=.env", "permit-mcp"],
+        "env": {"TENANT": "source-value", "PERMIT_TENANT": "dest-value"},
+    }
+    write(tmp_path, {"mcp.json": json.dumps({"mcpServers": {"permit": entry}})})
+
+    found = messages(tmp_path)
+
+    assert list(found) == [("mcp.json", 1, "E1", REVIEW)]
+    message = found["mcp.json", 1, "E1", REVIEW]
+    assert "TENANT and PERMIT_TENANT" in message
+    assert "source-value" not in message
+    assert "dest-value" not in message
 
 
 def test_imports_and_calls_are_traced_through_aliases(tmp_path: Path) -> None:
@@ -775,3 +839,46 @@ def test_skill_md_python_blocks_type_check(tmp_path: Path) -> None:
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        'mcp = "2.2.0"',
+        "'mcp' = '1.9.4'",
+        'mcp = "^1.9"',
+        'mcp = "~2.2"',
+        'mcp = "^1.9 || 2.2.0"',
+        'mcp = ">=2,<2.3"',
+        'mcp = { extras = ["cli"], version = "2.2.0" }',
+    ],
+)
+def test_poetry_mcp_below_2_3_needs_review(tmp_path: Path, entry: str) -> None:
+    write(tmp_path, {"pyproject.toml": f"[tool.poetry.dependencies]\n{entry}\n"})
+
+    assert findings(tmp_path) == [("pyproject.toml", 2, "D2", REVIEW)]
+
+
+def test_poetry_dependency_groups_and_compatible_versions(tmp_path: Path) -> None:
+    write(
+        tmp_path,
+        {
+            "pyproject.toml": """\
+                [tool.poetry.dependencies]
+                mcp = "^2.2.0"
+                other-mcp = "2.2.0"
+                [tool.poetry.group.test.dependencies]
+                mcp = "2.2.0"  # incompatible
+                [tool.poetry.group.dev.dependencies]
+                mcp = "2.3.0"
+                [tool.poetry.group.docs.dependencies]
+                mcp = "2.10.0"
+                [tool.poetry.group.ci.dependencies]
+                mcp = ">=1,<2 || ^2.3"
+                [tool.other]
+                mcp = "2.2.0"
+            """,
+        },
+    )
+
+    assert findings(tmp_path) == [("pyproject.toml", 5, "D2", REVIEW)]

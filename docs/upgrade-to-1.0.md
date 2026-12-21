@@ -6,8 +6,9 @@ Version 0.1 was run from a clone of this repository. Version 1.0 is published on
 
 ## Who the acting user is
 
-In 0.1, every tool took a `user_id` argument, and the model filled it in. In 1.0, the acting user
-is bound in code; tools no longer take a user argument.
+In 0.1, the model supplied `user_id` to the access request and operation approval tools.
+`list_resource_instances` took only pagination arguments. In 1.0, code binds the acting user
+for every call. No tool takes a user argument.
 
 - The `permit-mcp` command acts as `PERMIT_MCP_USER` for every call. One process serves one
   person.
@@ -23,16 +24,20 @@ is bound in code; tools no longer take a user argument.
 | `TENANT` | `PERMIT_TENANT` |
 | `ACCESS_ELEMENTS_CONFIG_ID` | `PERMIT_ACCESS_REQUEST_ELEMENT` |
 | `OPERATION_ELEMENTS_CONFIG_ID` | `PERMIT_OPERATION_APPROVAL_ELEMENT` |
+| `PERMIT_API_URL` | `PERMIT_API_URL`, unchanged. Keep your custom HTTPS endpoint. |
 | `PERMIT_PDP_URL` | `PERMIT_PDP_URL`, unchanged. `check_permission` uses it. |
 | `PROJECT_ID` | Removed. The server reads the project from the API key. |
 | `ENV_ID` | Removed. The server reads the environment from the API key. |
 | none | `PERMIT_MCP_USER`: the Permit user key the `permit-mcp` command acts as. Required by the command. |
-| none | `PERMIT_API_URL`: the base URL of the Permit API. Optional. |
+
+If you set `PERMIT_API_URL` in the clone's `.env`, carry it into the client's `env` block.
+Otherwise the server sends API requests to the default endpoint, `https://api.permit.io`.
+Remote API endpoints require HTTPS. Only direct loopback connections may use HTTP.
 
 In shared files, confirm that each setting belongs to permit-mcp before renaming or deleting
 it. Other services may use names such as `PROJECT_ID` and `TENANT`.
 
-1.0 does not read the 0.1 names. When one is still set, the server logs a warning that names its
+1.0 ignores renamed and removed variables. When one is still set, the server logs a warning with its
 replacement (unless the replacement is set too), or says that the variable is no longer needed.
 
 ## The `.env` file
