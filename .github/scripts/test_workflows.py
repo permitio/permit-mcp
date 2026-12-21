@@ -64,7 +64,8 @@ JOBS: dict[str, tuple[list[str], dict[str, tuple[Any, ...]]]] = {
             "ci": ("always()", NEEDED, 5, {}),
             "notify": (
                 (
-                    "always() && github.workflow == 'CI' && github.ref == 'refs/heads/main' && "
+                    "always() && github.workflow == 'CI' && "
+                    "github.ref == 'refs/heads/release/v1' && "
                     "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' "
                     "|| "
                     "(github.event_name == 'push' && needs.ci.result != 'success'))"

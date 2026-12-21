@@ -7,10 +7,10 @@ description: Move a project from the permit-mcp 0.1 server (Permit.io's Access R
 
 Scan the project, settle who the acting user is, make the edits, bring every decision to the
 user, then prove the result. The
-[upgrade guide](https://github.com/permitio/permit-mcp/blob/main/docs/upgrade-to-1.0.md) and
-the [changelog](https://github.com/permitio/permit-mcp/blob/main/CHANGELOG.md) are the source
+[upgrade guide](https://github.com/permitio/permit-mcp/blob/release/v1/docs/upgrade-to-1.0.md) and
+the [changelog](https://github.com/permitio/permit-mcp/blob/release/v1/CHANGELOG.md) are the source
 of truth; the
-[README](https://github.com/permitio/permit-mcp/blob/main/README.md#embedding-the-tools) has
+[README](https://github.com/permitio/permit-mcp/blob/release/v1/README.md#embedding-the-tools) has
 complete embedding examples.
 
 In 0.1, the model supplied `user_id` to the access request and operation approval tools.

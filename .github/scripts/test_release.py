@@ -43,22 +43,22 @@ PUBLISHED = {"isDraft": False, "isPrerelease": False}
 # --- the tag check ----------------------------------------------------------------------
 
 
-def checkout(tmp_path: Path, *, on_main: bool = True, main: bool = True) -> Path:
-    """A tag job's checkout: HEAD is the tagged commit, origin/main a commit of main.
+def checkout(tmp_path: Path, *, on_branch: bool = True, branch: bool = True) -> Path:
+    """A tag job's checkout: HEAD is the tagged commit, on origin/release/v1.
 
-    With `on_main` false, HEAD is one commit past main; with `main` false, there is
-    no origin/main.
+    With `on_branch` false, HEAD is one commit past release/v1; with `branch` false,
+    there is no origin/release/v1.
     """
     repo = tmp_path / "checkout"
     repo.mkdir()
-    git(repo, "init", "--quiet", "--initial-branch", "main")
+    git(repo, "init", "--quiet", "--initial-branch", "release/v1")
     for name in ("pyproject.toml", "uv.lock"):
         shutil.copy(REPO_ROOT / name, repo / name)
     git(repo, "add", "pyproject.toml", "uv.lock")
-    git(repo, "commit", "--quiet", "--message", "main")
-    if main:
-        git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
-    if not on_main:
+    git(repo, "commit", "--quiet", "--message", "release/v1")
+    if branch:
+        git(repo, "update-ref", "refs/remotes/origin/release/v1", "HEAD")
+    if not on_branch:
         git(repo, "commit", "--quiet", "--allow-empty", "--message", "unmerged")
     return repo
 
@@ -72,16 +72,16 @@ def check_tag(
     return run_script(tmp_path, "release-checks.sh", "tag", env=env, cwd=repo or checkout(tmp_path))
 
 
-def test_a_tag_of_the_version_on_main_passes(tmp_path: Path) -> None:
+def test_a_tag_of_the_version_on_v1_passes(tmp_path: Path) -> None:
     completed = check_tag(tmp_path)
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert completed.stdout == "Releasing 1.2.3 from v1.2.3, on main.\n"
+    assert completed.stdout == "Releasing 1.2.3 from v1.2.3, on release/v1.\n"
 
 
-def test_a_tag_on_main_s_history_passes(tmp_path: Path) -> None:
+def test_a_tag_on_v1_s_history_passes(tmp_path: Path) -> None:
     repo = checkout(tmp_path)
     git(repo, "commit", "--quiet", "--allow-empty", "--message", "later")
-    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "update-ref", "refs/remotes/origin/release/v1", "HEAD")
     git(repo, "checkout", "--quiet", "HEAD~1")
     completed = check_tag(tmp_path, repo)
     assert completed.returncode == 0, completed.stdout + completed.stderr
@@ -104,16 +104,17 @@ UNREADABLE_VERSION = "Could not read the version from pyproject.toml."
         ({"PRERELEASE": "true"}, {}, 1, "The release is marked as a pre-release"),
         ({"PRERELEASE": ""}, {}, 1, "The release is marked as a pre-release"),
         ({"TAG": "v1.2.4"}, {}, 1, "The tag is v1.2.4, but pyproject.toml's version is 1.2.3."),
-        ({}, {"on_main": False}, 1, "v1.2.3 is not on main. Tag a commit of main."),
-        ({}, {"main": False}, 2, "::error title=Release tag::Could not read origin/main."),
+        ({}, {"on_branch": False}, 1, "v1.2.3 is not on release/v1. Tag a commit of release/v1."),
+        ({}, {"branch": False}, 2,
+         "::error title=Release tag::Could not read origin/release/v1."),
         ({"uv": "exit 1"}, {}, 2, UNREADABLE_VERSION),
         ({"uv": "true"}, {}, 2, UNREADABLE_VERSION),
-        ({"EVENT": "workflow_dispatch", "TAG": ""}, {"on_main": False, "main": False}, 0,
+        ({"EVENT": "workflow_dispatch", "TAG": ""}, {"on_branch": False, "branch": False}, 0,
          "::notice title=Dry run::Building and scanning 1.2.3; nothing is published."),
     ],
     ids=[
-        "a pre-release", "no pre-release flag", "another version", "off main", "no main",
-        "uv fails", "uv prints nothing", "a dry run",
+        "a pre-release", "no pre-release flag", "another version", "off release/v1",
+        "no release/v1", "uv fails", "uv prints nothing", "a dry run",
     ],
 )  # fmt: skip
 def test_the_tag_check_fails_a_release_it_cannot_prove_and_passes_a_dry_run(

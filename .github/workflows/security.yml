@@ -1,5 +1,7 @@
 name: Security report
 
+# GitHub runs a schedule from the default branch only, so on release/v1 this is a
+# manual run.
 on:
   schedule:
     - cron: "17 6 * * 1"
@@ -68,7 +70,7 @@ jobs:
   notify:
     needs: [dependencies, secrets]
     if: >-
-      ${{ always() && github.ref == 'refs/heads/main' &&
+      ${{ always() && github.ref == 'refs/heads/release/v1' &&
           (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

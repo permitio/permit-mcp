@@ -1,6 +1,6 @@
 # Permit MCP development
 
-- Use a feature branch from `main`. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup.
+- This is the 1.x line. Use a feature branch from `release/v1`, not `main`. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup.
 - Use `uv sync --locked --all-packages` for the server and example. Keep one workspace lock.
 - Run `uv run --locked --all-packages prek run --all-files` and
   `uv run --no-sync pytest -q`. Run `pnpm test` from `.github/scripts` for notification changes.

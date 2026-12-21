@@ -64,7 +64,7 @@ uv run --locked --only-dev pytest -c .github/scripts/pytest.ini -q .github/scrip
   warning for now. To compare two snapshots yourself:
 
   ```shell
-  git show origin/main:tests/snapshots/surface.json >/tmp/base-surface.json
+  git show origin/release/v1:tests/snapshots/surface.json >/tmp/base-surface.json
   python3 .github/scripts/surface_diff.py /tmp/base-surface.json tests/snapshots/surface.json
   ```
 
@@ -104,10 +104,10 @@ The job summary shows surviving mutants as diffs. Add a test that catches the ch
 behavior. For an equivalent mutant, mark the line with `# pragma: no mutate` and explain
 why in the pull request.
 
-To check changes against `main` locally, or run the whole package, use either command.
+To check changes against `release/v1` locally, or run the whole package, use either command.
 
 ```shell
-uv run --locked python .github/scripts/mutation_gate.py --base origin/main --threshold 80 --workers 4
+uv run --locked python .github/scripts/mutation_gate.py --base origin/release/v1 --threshold 80 --workers 4
 uv run --locked python .github/scripts/mutation_gate.py --all --threshold 80 --workers 4
 ```
 
@@ -258,8 +258,8 @@ PERMIT_E2E_PROJECT_API_KEY=permit_key_... PERMIT_E2E_PROJECT_ID=<project id or k
   elapsed time.
 
 In CI the `e2e` and `e2e-pdp-latest` jobs read the two variables from the secrets of the `e2e`
-GitHub environment, which only `main` may deploy to (see [Repository setup](#repository-setup)),
-so a workflow pushed on any other branch never receives them. Pull requests never run them:
+GitHub environment, which only `main` and `release/v1` may deploy to (see
+[Repository setup](#repository-setup)), so a workflow pushed on any other branch never receives them. Pull requests never run them:
 their code would run with the project's key. Runs and the two jobs wait for each other, so one
 project is never used by two runs at a time; in CI the run id in the environment's key is the
 workflow run's id, attempt and job. `e2e` and `e2e-pdp-latest` share that one concurrency
@@ -426,6 +426,20 @@ Remove the entry once the release is older than 7 days.
 The example is a workspace member. Run `uv lock` from the root after changing either
 manifest and commit the shared `uv.lock`. Run the example tests from its directory.
 
+## The `release/v1` branch
+
+This is the 1.x line. Version 2.0 is being built on `main`, the default branch, and
+shares no code with it. Branch from `release/v1` and open pull requests into it.
+GitHub limits what runs on a branch that is not the default one:
+
+- The `schedule` triggers in `ci.yml` and `security.yml` do not fire here. Where this
+  guide says weekly or scheduled, start the run by hand on `release/v1`.
+- A workflow can be started by hand only while `main` has a workflow file with the same
+  name and a `workflow_dispatch` trigger. The run then uses this branch's file.
+- Dependabot reads its configuration from `main` only, where the entries for this branch
+  set `target-branch: release/v1`. It raises security updates for the default branch
+  only, so the audit in CI is what reports an advisory in this branch's dependencies.
+
 ## Pull requests
 
 - Keep one logical change per commit, with an imperative subject of at most 72 characters.
@@ -443,7 +457,7 @@ it, so a failure stops the release before anything is uploaded.
 
 | Job | What it does |
 | --- | --- |
-| `tag` | Fails a pre-release, a tag other than the whole string `v` + the version in `pyproject.toml` (such as `v1.2.3`), and a tag whose commit is not on `main` |
+| `tag` | Fails a pre-release, a tag other than the whole string `v` + the version in `pyproject.toml` (such as `v1.2.3`), and a tag whose commit is not on `release/v1` |
 | `CI` | Runs `ci.yml` in full on the tagged commit, with `gate-dev-tree: false`: an advisory in the dev, docs, release or example tree is reported but does not hold up a release |
 | `build` | Runs `uv build --no-sources` once, with uv pinned by version and checksum and no cache. `check_dist.py` checks that the files ship only the package and the wheel declares the name, version, `requires-python` and dependencies of `pyproject.toml` |
 | `scan` | `audit-deps.sh`; fails on a fixable HIGH or CRITICAL advisory in the runtime trees (newest and lowest versions); the dev, docs, release and example trees are in its summary only |
@@ -467,16 +481,16 @@ version in `release.yml` is the one `uv.lock` pins; change them together.
 1. In a pull request, set the version with `uv version X.Y.Z` (it updates `uv.lock` too), and
    change the `CHANGELOG.md` heading from `X.Y.Z (unreleased)` to `X.Y.Z (YYYY-MM-DD)`, the
    release day. Merge it.
-2. Optionally, dry-run the release workflow on `main`.
-3. Create a GitHub release from `main` with a new tag `vX.Y.Z`, the `CHANGELOG.md` section as
-   its notes, and publish it as a full release. A draft starts nothing, and `tag` fails a
+2. Optionally, dry-run the release workflow on `release/v1`.
+3. Create a GitHub release from `release/v1` with a new tag `vX.Y.Z`, the `CHANGELOG.md`
+   section as its notes, and publish it as a full release. A draft starts nothing, and `tag` fails a
    pre-release.
 4. When `tag`, `CI`, `build` and `scan` have passed, a reviewer approves the `pypi` deployment
    in the run. Rejecting it ends the release with nothing uploaded.
 
 A published tag is not moved. When a job before `publish` fails for a reason a re-run fixes,
-re-run it from the Actions page. When the release itself is wrong, fix it on `main` and release
-the next patch version. Do the same when `publish` fails part-way, after uploading one of the
+re-run it from the Actions page. When the release itself is wrong, fix it on `release/v1` and
+release the next patch version. Do the same when `publish` fails part-way, after uploading one of the
 two files: PyPI never accepts a file name twice, even after the file is deleted.
 
 `verify` runs once the files are public, so it cannot hold them back. When it exits 2, PyPI did
@@ -506,12 +520,12 @@ Done once by a repository owner, outside this repository:
 - **GitHub Pages and the `github-pages` environment**: see
   [the API reference site](#the-api-reference-site).
 - **The `e2e` environment** (Settings, Environments, new environment `e2e`): deployment
-  branches set to selected ones, with the one rule `main`, and no required reviewers (a
-  reviewer would hold every weekly run, and CI and its Slack report with it). Create a Permit
+  branches set to selected ones, with the rules `main` and `release/v1`, and no required
+  reviewers (a reviewer would hold every weekly run, and CI and its Slack report with it). Create a Permit
   project for the end-to-end suite that holds nothing else: before each run the suite deletes
   every `mcp-e2e-*` environment in it older than an hour. Then create a project-level API key in
   it with write access (editor). Anyone with write access to this repository can run CI by hand
-  on `main` (Actions, CI, Run workflow), and that run runs the suite against the project with
+  on `release/v1` (Actions, CI, Run workflow), and that run runs the suite against the project with
   this key. Add `PERMIT_E2E_PROJECT_API_KEY` (the key) and
   `PERMIT_E2E_PROJECT_ID` (the project's ID or key) as secrets of the `e2e` environment, not as
   repository secrets. Until the secrets are set, the job fails, saying the suite did not

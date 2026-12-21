@@ -2,7 +2,7 @@
 
 Version 0.1 was run from a clone of this repository. Version 1.0 is published on PyPI as
 `permit-mcp`. This guide lists what to change. The
-[changelog](https://github.com/permitio/permit-mcp/blob/main/CHANGELOG.md) lists every change.
+[changelog](https://github.com/permitio/permit-mcp/blob/release/v1/CHANGELOG.md) lists every change.
 
 ## Who the acting user is
 
@@ -160,7 +160,7 @@ Or let `create_server(settings, identity=resolve, exclude_tools=...)` build the 
 lifespan included. A host that runs over HTTP with the MCP SDK's authentication also passes its
 `auth=` and `token_verifier=`. Without `identity=`, the access token's `subject` then identifies
 the caller. The
-[README](https://github.com/permitio/permit-mcp/blob/main/README.md#embedding-the-tools) has
+[README](https://github.com/permitio/permit-mcp/blob/release/v1/README.md#embedding-the-tools) has
 complete examples, including one over HTTP with a `TokenVerifier`.
 
 Other changes for embedders:
@@ -176,7 +176,7 @@ Other changes for embedders:
   `resource_instance` to `cancel_access_request` when canceling an instance request.
 - Tools whose element is not set are not registered.
 - Tool results are JSON objects; see the
-  [changelog](https://github.com/permitio/permit-mcp/blob/main/CHANGELOG.md#api).
+  [changelog](https://github.com/permitio/permit-mcp/blob/release/v1/CHANGELOG.md#api).
 - `list_access_requests` and `list_operation_approvals` return only `data`. Use `page` and
   `per_page` to request pages and remove any dependency on `total_count` or `page_count`.
   The server no longer adds `requesting_user` to each item. Read Permit's

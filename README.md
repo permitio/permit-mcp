@@ -1,5 +1,8 @@
 # Permit.io Access Request MCP Server
 
+> **This is the maintained 1.x line**, on the `release/v1` branch. Version 2.0 is being built in
+> Go on [`main`](https://github.com/permitio/permit-mcp/tree/main).
+
 This [MCP](https://modelcontextprotocol.io) server lets AI applications use
 [Permit.io](https://www.permit.io) on behalf of the signed-in user. With both Elements
 configured, standard mode offers [14 tools](#tools). Trusted operators can use four
@@ -16,7 +19,7 @@ Reviewers can also decide requests in your application or in Permit’s
 [embeddable Elements](https://docs.permit.io/embeddable-uis/overview).
 
 Upgrading from the 0.1 server? Read the
-[upgrade guide](https://github.com/permitio/permit-mcp/blob/main/docs/upgrade-to-1.0.md).
+[upgrade guide](https://github.com/permitio/permit-mcp/blob/release/v1/docs/upgrade-to-1.0.md).
 
 ## Choose a mode
 
@@ -766,18 +769,18 @@ async def create_document(document_id: str, title: str) -> None:
 ## Deprecations
 
 None in 1.0. A future deprecation is listed here, with the version that removes it, and in the
-[changelog](https://github.com/permitio/permit-mcp/blob/main/CHANGELOG.md).
+[changelog](https://github.com/permitio/permit-mcp/blob/release/v1/CHANGELOG.md).
 
 ## Links
 
 - [Access Request MCP on docs.permit.io](https://docs.permit.io/ai-security/access-request-mcp/overview)
 - [API reference](https://permitio.github.io/permit-mcp/)
-- [Example: a family food-ordering chat](https://github.com/permitio/permit-mcp/tree/main/examples/food-ordering-system)
-- [Upgrade guide from 0.1](https://github.com/permitio/permit-mcp/blob/main/docs/upgrade-to-1.0.md)
-- [Changelog](https://github.com/permitio/permit-mcp/blob/main/CHANGELOG.md)
-- [Contributing](https://github.com/permitio/permit-mcp/blob/main/CONTRIBUTING.md)
-- [Security policy](https://github.com/permitio/permit-mcp/blob/main/SECURITY.md)
+- [Example: a family food-ordering chat](https://github.com/permitio/permit-mcp/tree/release/v1/examples/food-ordering-system)
+- [Upgrade guide from 0.1](https://github.com/permitio/permit-mcp/blob/release/v1/docs/upgrade-to-1.0.md)
+- [Changelog](https://github.com/permitio/permit-mcp/blob/release/v1/CHANGELOG.md)
+- [Contributing](https://github.com/permitio/permit-mcp/blob/release/v1/CONTRIBUTING.md)
+- [Security policy](https://github.com/permitio/permit-mcp/blob/release/v1/SECURITY.md)
 
 ## License
 
-MIT. See [LICENSE](https://github.com/permitio/permit-mcp/blob/main/LICENSE).
+MIT. See [LICENSE](https://github.com/permitio/permit-mcp/blob/release/v1/LICENSE).

@@ -9,9 +9,9 @@
 #   tag  release.yml's first job. On a release EVENT, fails a PRERELEASE other
 #       than false, a TAG that is not the whole string v + a version, a TAG
 #       other than v + the version in pyproject.toml, and a tagged commit (HEAD)
-#       that is not on origin/main. On any other event, a dry run, it only
-#       reports the version. Exits 1 on any of those, and 2 when the version or
-#       origin/main cannot be read.
+#       that is not on origin/release/v1. On any other event, a dry run,
+#       it only reports the version. Exits 1 on any of those, and 2 when the version or
+#       origin/release/v1 cannot be read.
 #   files DIST  release.yml's publish job: DIST holds exactly the wheel and the
 #       sdist of TAG's version, and nothing else. Exits 1 otherwise.
 #   ref  pages.yml's build job: the run's ref (REF_TYPE, TAG) is a version tag
@@ -60,15 +60,16 @@ tag() {
       "${version}. Bump the version, or tag v${version}."
     exit 1
   fi
-  git merge-base --is-ancestor HEAD origin/main || status=$?
+  git merge-base --is-ancestor HEAD origin/release/v1 || status=$?
   case $status in
-  0) echo "Releasing ${version} from ${TAG}, on main." ;;
+  0) echo "Releasing ${version} from ${TAG}, on release/v1." ;;
   1)
-    echo "::error title=Release tag::$TAG is not on main. Tag a commit of main."
+    echo "::error title=Release tag::$TAG is not on release/v1. Tag a commit" \
+      "of release/v1."
     exit 1
     ;;
   *)
-    echo "::error title=Release tag::Could not read origin/main."
+    echo "::error title=Release tag::Could not read origin/release/v1."
     exit 2
     ;;
   esac

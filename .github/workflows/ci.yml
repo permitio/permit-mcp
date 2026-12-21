@@ -4,18 +4,19 @@ name: CI
 
 # Pull requests into any branch, so a stacked pull request is checked before it
 # merges, and with no path filter, since a required check that never starts
-# blocks the pull request. Pushes to main, so a regression shows on main. Weekly,
-# since advisories are published against versions that already shipped; notify
-# posts that run's result to Slack. release.yml calls this one and publishes
-# only when CI passes. A called run has the caller's event, permissions and
-# github.workflow: every job here needs at most `contents: read`, so the caller's
-# job must grant that, and GitHub refuses the whole run if it grants less. The
+# blocks the pull request. Pushes to release/v1, so a regression shows there.
+# Advisories are published against versions that already shipped, so CI also needs
+# a weekly run; GitHub runs a schedule from the default branch only, so on
+# release/v1 that is a manual run. notify posts its result to Slack. release.yml
+# calls this one and publishes only when CI passes. A called run has the caller's
+# event, permissions and github.workflow: every job here needs at most
+# `contents: read`, so the caller's job must grant that, and GitHub refuses the whole run if it grants less. The
 # live-spec drift check and notify run only when github.workflow is CI, so a
 # release's dry run (a workflow_dispatch of Release) runs neither.
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [release/v1]
   schedule:
     - cron: "0 9 * * 1"  # Mondays 09:00 UTC
   workflow_dispatch:
@@ -55,7 +56,7 @@ env:
   TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
 
 # Concurrency is set per job, in a group per ref. On a pull request a new push
-# cancels the older run's job. On a push to main the newer run's job waits for
+# cancels the older run's job. On a push to release/v1 the newer run's job waits for
 # the running one; GitHub keeps one waiting job per group and cancels any older
 # waiting one, so with three quick merges the middle run's jobs are cancelled and
 # its CI fails, while the newest run reports. Scheduled and manual runs get a
@@ -377,7 +378,7 @@ jobs:
         run: .github/scripts/fetch-binary.sh "$TRIVY_URL" "$TRIVY_SHA256" trivy "$RUNNER_TEMP/bin"
       - name: Scan the dependency trees
         run: .github/scripts/audit-deps.sh "$AUDIT_DIR"
-      # Use the same pinned Trivy to check both workspace locks on PRs and main.
+      # Use the same pinned Trivy to check both workspace locks on PRs and release/v1.
       # The release workflow gates only on the runtime dependencies.
       - name: Check runtime bounds, uv.lock and pnpm-lock.yaml
         if: github.event_name == 'pull_request' || github.event_name == 'push'
@@ -558,8 +559,8 @@ jobs:
   # Advisory: a Permit outage must not fail CI, which prints its failure as a
   # warning. It runs in CI's own scheduled and manual runs only,
   # never on a pull request: the secrets are the e2e environment's, which only
-  # main may deploy to, so no other branch's workflow gets them. Elsewhere it is
-  # skipped, and CI passes that with a notice (SCHEDULED_JOBS); a skip in CI's
+  # main and release/v1 may deploy to, so no other branch's workflow gets them.
+  # Elsewhere it is skipped, and CI passes that with a notice (SCHEDULED_JOBS); a skip in CI's
   # own scheduled or manual run fails CI, since it means this if: broke. Without
   # the secrets pytest exits 2, saying the suite did not run. One concurrency
   # group for the project: runs wait for each other, and none is cancelled for a
@@ -737,7 +738,7 @@ jobs:
           WORKFLOW: ${{ github.workflow }}
         run: .github/scripts/ci-steps.sh results
 
-  # Posts on main failures and scheduled and manual runs, when no pull request
+  # Posts on release/v1 failures and scheduled and manual runs, when no pull request
   # reads the result: the audit's findings, or that it did not complete, CI's
   # result, and the results of the e2e suite and of its latest-PDP leg, which CI
   # treats as advisory. A called
@@ -749,7 +750,7 @@ jobs:
     name: notify
     needs: [audit, ci, e2e, e2e-pdp-latest]
     if: >-
-      always() && github.workflow == 'CI' && github.ref == 'refs/heads/main' &&
+      always() && github.workflow == 'CI' && github.ref == 'refs/heads/release/v1' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && needs.ci.result != 'success'))
     runs-on: ubuntu-24.04
