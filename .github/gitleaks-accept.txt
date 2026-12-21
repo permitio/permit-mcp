@@ -6,3 +6,5 @@
 # Never add a real secret here: rotate it.
 f9ed0182d930f4e67f4ee45627b1f00ce74258ad:tests/test_migration_skill.py:generic-api-key:448  # a UUID used as an access request ID in a scanner fixture
 45a0da6e184c32e05e8e1deb6043901604c7c6a5:tests/support.py:permit-api-key:29  # synthetic redaction fixture
+57eac5ddab41e847913cb15a61a09e1621259888:tests/test_migration_skill.py:generic-api-key:512  # a UUID used as an access request ID in a scanner fixture (squash of #2)
+57eac5ddab41e847913cb15a61a09e1621259888:tests/support.py:permit-api-key:29  # synthetic redaction fixture (squash of #2)

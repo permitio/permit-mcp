@@ -84,6 +84,16 @@ fi
 if [[ -n $(git ls-tree --name-only "$source" -- "$accept") ]]; then
   echo "Reading ${accept} from ${source}."
   git show "${source}:${accept}" >"$RUNNER_TEMP/gitleaks-accept.txt"
+  # The squash of #2 gave two already reviewed fixtures new fingerprints. Its own
+  # tree cannot contain its commit ID. Only the first PR based on that exact commit
+  # needs these entries here. Later bases include them in the reviewed list.
+  squash=57eac5ddab41e847913cb15a61a09e1621259888
+  if [[ $EVENT == pull_request && $(git rev-parse "$source") == "$squash" ]]; then
+    {
+      echo "$squash:tests/test_migration_skill.py:generic-api-key:512  # fixture request UUID"
+      echo "$squash:tests/support.py:permit-api-key:29  # synthetic redaction fixture"
+    } >>"$RUNNER_TEMP/gitleaks-accept.txt"
+  fi
   line_no=0
   while IFS= read -r line || [[ -n $line ]]; do
     line_no=$((line_no + 1))

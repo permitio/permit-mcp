@@ -1116,6 +1116,24 @@ def test_a_pull_request_reads_the_accept_list_from_its_base(
     assert [line.split("  #")[0] for line in workflow_commands(completed)] == expected
 
 
+def test_first_pr_after_squash_accepts_only_the_two_reviewed_copies(tmp_path: Path) -> None:
+    repo = merged_pull_request(tmp_path, BASE_LIST, BOTH_LISTS)
+    squash = "57eac5ddab41e847913cb15a61a09e1621259888"
+    stand_in(
+        tmp_path,
+        "git",
+        f'if [[ "$*" == "rev-parse HEAD^1" ]]; then echo "{squash}"; exit 0; fi\n'
+        f'exec "{tool("git")}" "$@"',
+    )
+    completed, accepted = scan(tmp_path, repo, "pull_request")
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert accepted == [
+        BASE_ENTRY,
+        f"{squash}:tests/test_migration_skill.py:generic-api-key:512",
+        f"{squash}:tests/support.py:permit-api-key:29",
+    ]
+
+
 def test_a_pull_request_whose_head_has_no_parent_exits_2(tmp_path: Path) -> None:
     checkout = tmp_path / "checkout"
     checkout.mkdir()
