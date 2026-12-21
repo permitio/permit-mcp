@@ -1116,6 +1116,24 @@ def test_a_pull_request_reads_the_accept_list_from_its_base(
     assert [line.split("  #")[0] for line in workflow_commands(completed)] == expected
 
 
+def test_first_pr_after_squash_accepts_only_the_two_reviewed_copies(tmp_path: Path) -> None:
+    repo = merged_pull_request(tmp_path, BASE_LIST, BOTH_LISTS)
+    squash = "57eac5ddab41e847913cb15a61a09e1621259888"
+    stand_in(
+        tmp_path,
+        "git",
+        f'if [[ "$*" == "rev-parse HEAD^1" ]]; then echo "{squash}"; exit 0; fi\n'
+        f'exec "{tool("git")}" "$@"',
+    )
+    completed, accepted = scan(tmp_path, repo, "pull_request")
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert accepted == [
+        BASE_ENTRY,
+        f"{squash}:tests/test_migration_skill.py:generic-api-key:512",
+        f"{squash}:tests/support.py:permit-api-key:29",
+    ]
+
+
 def test_a_pull_request_whose_head_has_no_parent_exits_2(tmp_path: Path) -> None:
     checkout = tmp_path / "checkout"
     checkout.mkdir()
@@ -1232,6 +1250,32 @@ def test_an_accepted_fingerprint_hides_only_its_own_finding_and_only_once_merged
     # Once merged, the entry is the base's and counts.
     merged = real_scan(tmp_path, repo, "push")
     assert merged.returncode == 0, merged.stdout + merged.stderr
+
+
+def test_weekly_scan_uses_the_reviewed_list_and_reports_new_findings(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "--quiet")
+    (repo / ".gitleaks.toml").write_text("[extend]\nuseDefault = true\n")
+    git(repo, "add", ".gitleaks.toml")
+    reviewed = commit_token(repo, "example.txt")
+    commit_accept_list(repo, f"# Reviewed examples\n{reviewed}  # fixture\n", "review")
+    output = tmp_path / "output"
+    env = {"GITHUB_OUTPUT": str(output), "GITHUB_EVENT_NAME": "schedule"}
+    clean = run_script(tmp_path, "scan-secrets.sh", env=env, cwd=repo)
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+    assert output.read_text().splitlines() == ["leaks=0"]
+
+    commit_token(repo, "example.txt")
+    found = run_script(tmp_path, "scan-secrets.sh", env=env, cwd=repo)
+    assert found.returncode == 1
+    assert output.read_text().splitlines() == ["leaks=0", "leaks=1"]
+    assert "ghp_" not in found.stdout + found.stderr
+
+    commit_accept_list(repo, "*  # invalid\n", "invalid fingerprint")
+    invalid = run_script(tmp_path, "scan-secrets.sh", env=env, cwd=repo)
+    assert invalid.returncode == 2
+    assert "leaks=0" not in invalid.stdout
 
 
 # --- build-docs.sh -----------------------------------------------------------------------

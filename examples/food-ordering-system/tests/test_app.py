@@ -5,6 +5,7 @@ The language model is a scripted stand-in; the Permit API and PDP are the local 
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 from typing import TYPE_CHECKING, Any
 from unittest.mock import patch
@@ -151,7 +152,12 @@ def expired_token() -> str:
     "headers",
     [
         pytest.param(dict, id="no token"),
-        pytest.param(lambda: {"Authorization": "Basic aGVucnk6aGVucnk="}, id="not bearer"),
+        pytest.param(
+            lambda: {
+                "Authorization": "Basic " + base64.b64encode(b"fixture:unused").decode("ascii")
+            },
+            id="not bearer",
+        ),
         pytest.param(lambda: bearer("not-a-jwt"), id="not a JWT"),
         pytest.param(lambda: bearer(issue_token("henry", OTHER_SECRET)), id="another key"),
         pytest.param(lambda: bearer(expired_token()), id="expired"),

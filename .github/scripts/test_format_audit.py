@@ -402,6 +402,22 @@ def test_slack_text_is_entity_escaped() -> None:
 # --- the Slack message ---------------------------------------------------------
 
 
+def test_slack_leads_with_failed_ci_even_when_the_dependency_audit_passes() -> None:
+    out = render_slack(
+        [],
+        [],
+        repo="o/r",
+        run_url="https://example.invalid/run",
+        ci_result="failure",
+        e2e_result="skipped",
+        e2e_pdp_latest_result="skipped",
+    )
+    assert out.splitlines()[0] == ":x: *o/r: CI failed*"
+    assert "Dependency audit passed" in out
+    assert ":white_check_mark:" not in out
+    assert "><https://example.invalid/run|View the run>" in out
+
+
 def test_slack_says_clean_and_carries_the_ci_result() -> None:
     out = render_slack([], [], repo="o/r", run_url="https://example.invalid/run", ci_result="ok")
     lines = out.split("\n")
@@ -493,7 +509,8 @@ def test_slack_lists_each_package_once_with_the_fix_for_each_advisory(tmp_path: 
     assert "3.14.3: 2 advisories (CRITICAL worst)" in result.stdout
     assert "CVE-2026-0001 fixed in `3.14.10`" in result.stdout
     assert "CVE-2026-0002 fixed in `3.14.9`" in result.stdout
-    assert ">CI: failure" in result.stdout
+    assert result.stdout.startswith(":x: ")
+    assert "CI failed" in result.stdout.splitlines()[0]
 
 
 def test_slack_caps_the_package_list() -> None:
