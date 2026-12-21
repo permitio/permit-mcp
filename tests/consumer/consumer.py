@@ -78,12 +78,16 @@ def settings_from_env() -> Settings:
     except ConfigError as exc:
         sys.exit(f"permit-mcp is not configured: {exc}")
     assert_type(settings.access_request_element, str | None)
+    assert_type(settings.discovery_api_key, str | None)
+    assert_type(settings.mode, str)
     return settings
 
 
 def settings_in_code() -> Settings:
     return Settings(
         api_key=os.environ["PERMIT_API_KEY"],
+        mode="mixed",
+        discovery_api_key=os.getenv("PERMIT_DISCOVERY_API_KEY"),
         resource="documents",
         tenant="default",
         api_url="https://api.permit.io",
@@ -150,6 +154,7 @@ def misuses(settings: Settings, server: MCPServer[Any], tools: PermitTools) -> N
     create_server(settings, bound_user("alice"))  # type: ignore[call-arg]
     tools.register(server, exclude=1)  # type: ignore[arg-type]
     tools.register(server, ["deny_access_request"])  # type: ignore[call-arg]
+    Settings(api_key="api-key", discovery_api_key=1)  # type: ignore[arg-type]
     Settings(api_key=None, resource="documents")  # type: ignore[arg-type]
     Settings("api-key", "documents")  # type: ignore[call-arg]
     Settings.from_env(resource=1)  # type: ignore[arg-type]

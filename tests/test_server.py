@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+from dataclasses import replace
 from importlib.metadata import version
 from typing import TYPE_CHECKING, Any
 
@@ -12,6 +13,7 @@ from mcp.server.mcpserver import MCPServer
 
 import permit_mcp
 from permit_mcp import TOOL_NAMES, ConfigError, PermitTools, bound_user, create_server
+from permit_mcp.tools import STANDARD_TOOLS
 from tests.support import (
     API_KEY,
     CASES,
@@ -156,7 +158,7 @@ async def test_server_with_a_resolver_explains_the_identified_caller(
     [
         ("ar-elem", None, ALWAYS_REGISTERED | ACCESS_REQUEST_TOOLS),
         (None, "oa-elem", ALWAYS_REGISTERED | OPERATION_APPROVAL_TOOLS),
-        ("ar-elem", "oa-elem", set(TOOL_NAMES)),
+        ("ar-elem", "oa-elem", set(STANDARD_TOOLS)),
     ],
 )
 async def test_tools_need_their_element(
@@ -183,6 +185,23 @@ async def test_tools_need_their_element(
     assert set(listed) == expected
 
 
+@pytest.mark.parametrize("mode", ["standard", "discovery"])
+@pytest.mark.parametrize("allowed", [set(), {"check_permission"}])
+async def test_host_allowlist_excludes_every_other_tool(
+    settings: Settings, mode: str, allowed: set[str]
+) -> None:
+    host: MCPServer[Any] = MCPServer(name="host")
+    tools = PermitTools(replace(settings, mode=mode), bound_user("alice"))
+    try:
+        registered = tools.register(host, exclude=set(TOOL_NAMES) - allowed)
+        listed = await tools_of(host)
+    finally:
+        await tools.aclose()
+
+    expected = allowed if mode == "standard" else set()
+    assert set(registered) == set(listed) == expected
+
+
 async def test_register_excludes_named_tools(settings: Settings) -> None:
     host: MCPServer[Any] = MCPServer(name="host")
     tools = PermitTools(settings, bound_user("alice"))
@@ -194,7 +213,7 @@ async def test_register_excludes_named_tools(settings: Settings) -> None:
     finally:
         await tools.aclose()
 
-    expected = set(TOOL_NAMES) - {"deny_access_request", "deny_operation_approval"}
+    expected = set(STANDARD_TOOLS) - {"deny_access_request", "deny_operation_approval"}
     assert set(registered) == set(listed) == expected
 
 
@@ -216,7 +235,7 @@ async def test_register_keeps_the_host_tools(api: HTTPServer, settings: Settings
     finally:
         await tools.aclose()
 
-    assert listed == set(TOOL_NAMES) | {"ping"}
+    assert listed == set(STANDARD_TOOLS) | {"ping"}
     assert payload(result) == case.expected
 
 
@@ -247,7 +266,7 @@ async def test_create_server_excludes_tools(settings: Settings) -> None:
         tools = (await client.list_tools()).tools
         instructions = client.instructions
 
-    assert {tool.name for tool in tools} == set(TOOL_NAMES) - excluded
+    assert {tool.name for tool in tools} == set(STANDARD_TOOLS) - excluded
     assert instructions is not None
     for name in excluded:
         assert name not in instructions
@@ -295,7 +314,7 @@ async def test_every_tool_and_argument_is_described(settings: Settings) -> None:
     async with connected(settings) as client:
         tools = (await client.list_tools()).tools
 
-    assert len(tools) == len(TOOL_NAMES)
+    assert len(tools) == len(STANDARD_TOOLS)
     assert undescribed(tools) == []
 
 
@@ -356,7 +375,7 @@ async def test_only_creations_are_additive_writes(settings: Settings) -> None:
     creations = {"create_access_request", "create_operation_approval"}
     tools = await tools_of(create_server(settings, identity=bound_user("alice")))
 
-    for name in set(TOOL_NAMES) - READ_ONLY_TOOLS:
+    for name in set(STANDARD_TOOLS) - READ_ONLY_TOOLS:
         annotations = tools[name].annotations
         assert annotations is not None, name
         assert annotations.destructive_hint is (name not in creations), name

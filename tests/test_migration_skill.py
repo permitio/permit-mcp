@@ -181,6 +181,12 @@ def test_messages_name_the_1_0_replacements(tmp_path: Path) -> None:
     )
     assert "Permit tool create_access_request" in message["app/chat.py", 22, "U1", REVIEW]
     assert "bound_user" in message["app/chat.py", 22, "U1", REVIEW]
+    for rule, line in (("U1", 22), ("U2", 13)):
+        guidance = message["app/chat.py", line, rule, REVIEW]
+        assert "acting user" in guidance
+        assert "no user argument" not in guidance
+    assert "list_role_assignments" in message["app/chat.py", 13, "U2", REVIEW]
+    assert "recipient" in message["app/chat.py", 13, "U2", REVIEW]
     assert "source and version" in message["pyproject.toml", 7, "D1", REVIEW]
     assert "mcp>=2.3.0,<3" in message["pyproject.toml", 6, "D2", REVIEW]
 
@@ -512,6 +518,7 @@ def test_user_id_sent_to_a_tool_by_keyword_or_in_arguments(tmp_path: Path) -> No
                         user_id=user, access_request_id="2c1b3c7e-0f0b-4c4e-9d43-8f3d1b2b7a10"
                     )
                     await session.call_tool(name="list_access_requests", arguments={"user_id": u})
+                    await session.call_tool("list_role_assignments", {"user": "recipient"})
                     await session.call_tool("my_own_tool", {"user_id": user})
                     return {"user_id": user}
             """
@@ -754,16 +761,33 @@ def test_skill_md_has_a_section_for_every_finding_id() -> None:
     assert headings == scanner_ids()
 
 
-def test_skill_lists_all_five_new_tools_for_embedders() -> None:
+def test_skill_lists_new_tools_by_mode_for_embedders() -> None:
     checklist = SKILL.read_text().split("### M1:", 1)[1].split("### M2:", 1)[0]
+    standard, discovery = checklist.split("Discovery mode", 1)
 
+    assert re.search(r"`TOOL_NAMES`[^.]*\b18\b", checklist)
     assert {
         "check_permission",
         "get_access_request",
         "get_operation_approval",
         "cancel_access_request",
         "cancel_operation_approval",
-    } <= set(re.findall(r"`(\w+)`", checklist))
+    } <= set(re.findall(r"`(\w+)`", standard))
+    assert {
+        "get_permit_scope",
+        "list_permit_catalog",
+        "get_permit_object",
+        "list_role_assignments",
+    } <= set(re.findall(r"`(\w+)`", discovery))
+
+
+def test_skill_distinguishes_the_grant_recipient_from_the_acting_user() -> None:
+    intro = SKILL.read_text().split("## Rules", 1)[0]
+
+    assert "acting user" in intro
+    assert "`list_role_assignments`" in intro
+    assert "`user`" in intro
+    assert "recipient" in intro
 
 
 def test_skill_md_frontmatter() -> None:

@@ -441,7 +441,7 @@ def test_coverage_reads_the_committed_inventory_outside_ci_s_own_runs(
 ) -> None:
     completed, summary = coverage(tmp_path, run, curl="exit 99")
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert "| Control plane | 27 | 18 | 0 | 9 |" in summary
+    assert "| Control plane | 37 | 28 | 0 | 9 |" in summary
     assert "- Control plane: `.github/api-specs/control-plane.json`" in summary
     assert "baseline" not in summary
 
@@ -511,7 +511,7 @@ def test_the_e2e_job_s_report_merges_the_end_to_end_record(tmp_path: Path) -> No
     assert operation_row(summary, "PDP", CHECK)[-1] == "yes"
     assert operation_row(summary, "Control plane", AR_CREATE)[-1] == "no"
     assert "| Control plane | EAP | 22 | 13 | 0 | 9 | 0 |" in summary
-    assert "| Control plane | GA | 5 | 5 | 0 | 0 | 1 |" in summary
+    assert "| Control plane | GA | 15 | 15 | 0 | 0 | 1 |" in summary
 
 
 def test_the_e2e_job_s_report_without_an_end_to_end_record_did_not_run(tmp_path: Path) -> None:

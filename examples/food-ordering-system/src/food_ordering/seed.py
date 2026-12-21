@@ -16,7 +16,13 @@ from permit.exceptions import PermitAlreadyExistsError
 from rich.console import Console
 
 import permit_mcp
-from food_ordering.config import ConfigError, db_path_from_env, permit_sdk
+from food_ordering.config import (
+    ConfigError,
+    db_path_from_env,
+    permit_sdk,
+    require_standard_mode,
+    standard_settings,
+)
 from food_ordering.db import Database
 from food_ordering.tools import CHILD_ROLE
 from permit_mcp import Settings
@@ -29,10 +35,12 @@ async def seed(db: Database, permit: Permit, settings: Settings, console: Consol
     """Create the database, then the restaurants, users and roles in Permit.
 
     Raises:
+        ConfigError: The settings use discovery or mixed mode.
         PermitAlreadyExistsError: An existing instance does not match the restaurant key,
             resource type and tenant.
 
     """
+    require_standard_mode(settings)
     await db.init()
     restaurants = await db.restaurants()
     for restaurant in restaurants:
@@ -105,7 +113,7 @@ def main() -> None:
     """
     console = Console(stderr=True)
     try:
-        settings = Settings.from_env()
+        settings = standard_settings()
         db = Database(db_path_from_env())
     except (ConfigError, permit_mcp.ConfigError) as exc:
         console.print(f"food-ordering-seed: configuration error: {exc}", markup=False)

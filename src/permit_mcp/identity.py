@@ -1,6 +1,6 @@
 """Who a tool call acts as: identity resolvers, bound in code by whoever builds the server.
 
-No tool takes a user argument. Every call asks the server's resolver for the Permit user
+No tool argument can set the caller's identity. Every call asks the resolver for the Permit user
 key of the caller, and a call whose caller cannot be identified fails before anything is
 sent to Permit.
 """

@@ -186,14 +186,14 @@ MESSAGES = {
         "1.0."
     ),
     "U1": (
-        "Passes user_id to the Permit tool {tool}. 1.0 tools take no user argument; they act "
-        "as the user bound in code. Remove it, and bind the user with bound_user, "
+        "Passes user_id to the Permit tool {tool}. Remove the user_id argument. "
+        "In 1.0, bind the acting user in code with bound_user, "
         "access_token_subject or your own identity resolver."
     ),
     "U2": (
-        "Text for the model that mentions user_id. If it tells the model which user to pass "
-        "to the Permit tools, remove that: 1.0 tools take no user argument, and the user is "
-        "bound in code."
+        "Text for the model mentions user_id. Remove instructions to pass the acting user "
+        "to Permit tools. In 1.0, code binds the acting user. Keep any user filter on "
+        "list_role_assignments for the grant recipient."
     ),
 }
 

@@ -46,6 +46,9 @@ class Config:
     gemini_api_key: str = dataclasses.field(repr=False)
     gemini_model: str
 
+    def __post_init__(self) -> None:
+        require_standard_mode(self.permit)
+
     @classmethod
     def from_env(cls) -> Self:
         """Read and validate the configuration from the environment.
@@ -53,8 +56,8 @@ class Config:
         The JWT secret has no default: a known key would let anyone sign in as anyone.
 
         Raises:
-            ConfigError: An element, the JWT secret or the Gemini API key is missing,
-                the secret is shorter than 32 bytes, or the database is in memory.
+            ConfigError: The mode is discovery or mixed, an element, the JWT secret or the
+                Gemini API key is missing, the secret is too short, or the database is in memory.
             permit_mcp.ConfigError: A `PERMIT_*` variable is missing or invalid.
 
         """
@@ -65,7 +68,7 @@ class Config:
                 f"Set it to {_RANDOM_KEY}."
             )
             raise ConfigError(msg)
-        settings = Settings.from_env()
+        settings = standard_settings()
         if settings.access_request_element is None:
             msg = "PERMIT_ACCESS_REQUEST_ELEMENT is not set. Set the User Management element key."
             raise ConfigError(msg)
@@ -79,6 +82,20 @@ class Config:
             gemini_api_key=_required(GEMINI_KEY_VAR, "the API key of your Gemini project"),
             gemini_model=os.environ.get(GEMINI_MODEL_VAR, "").strip() or DEFAULT_GEMINI_MODEL,
         )
+
+
+def standard_settings() -> Settings:
+    """Load the example's access workflows and refuse operator credentials."""
+    settings = Settings.from_env()
+    require_standard_mode(settings)
+    return settings
+
+
+def require_standard_mode(settings: Settings) -> None:
+    """Reject discovery and mixed modes before exposing tools or writing family data."""
+    if settings.mode != "standard":
+        msg = "The food-ordering example requires PERMIT_MCP_MODE=standard."
+        raise ConfigError(msg)
 
 
 def db_path_from_env() -> Path:
@@ -97,6 +114,7 @@ def db_path_from_env() -> Path:
 
 def permit_sdk(settings: Settings) -> Permit:
     """Return the Permit SDK, configured with the settings the MCP tools use."""
+    require_standard_mode(settings)
     return Permit(
         token=settings.api_key,
         pdp=settings.pdp_url,

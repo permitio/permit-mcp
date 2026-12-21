@@ -15,8 +15,12 @@ complete embedding examples.
 
 In 0.1, the model supplied `user_id` to the access request and operation approval tools.
 `list_resource_instances` took only pagination arguments. In 1.0, code binds the acting user
-for every call. No tool takes a user argument. The `permit-mcp` command acts as `PERMIT_MCP_USER`.
-A host that embeds the tools passes an identity resolver.
+for every call. No tool accepts the acting user as an argument. The `permit-mcp` command acts
+as `PERMIT_MCP_USER`. A host that embeds the tools passes an identity resolver. In discovery
+and mixed modes, the optional `user` filter on `list_role_assignments` selects a grant recipient. It
+never changes the acting user.
+
+This migration uses standard mode, the default. Keep it for access requests and approvals.
 
 Bundled resource: `scripts/scan.py`, a read-only scanner. Standard library only, Python 3.10 or
 later. It reports each affected site as `path:line: ID SAFETY message`; each ID has a section
@@ -117,7 +121,8 @@ of their code uses mcp before raising it.
 | `PROJECT_ID`, `ENV_ID` | Removed: delete them. The server reads the project and environment from the API key. |
 
 `PERMIT_API_KEY`, `PERMIT_API_URL` and `PERMIT_PDP_URL` keep their names. Use an environment-level
-API key. 1.0 refuses an organization- or project-level key. It ignores renamed and removed
+API key for access workflows. Discovery also accepts organization and project keys.
+The server ignores renamed and removed
 variables and warns when a legacy name is still set without its replacement.
 
 - SAFE in the permit-mcp server's JSON `env` block (rule 4) if the replacement name is absent.
@@ -255,12 +260,19 @@ is given the host's `auth=` and `token_verifier=`, and as `PERMIT_MCP_USER` othe
 
 Also:
 
-- `exclude` takes a collection of names (a list works); an unknown name raises
-  `ValueError`. `TOOL_NAMES` lists them.
-- Review the five new tools with the user and exclude any the application should not offer.
+- `exclude` takes a collection of names (a list works). An unknown name raises `ValueError`.
+  `TOOL_NAMES` lists all 18 names across all three modes. Use the names returned by
+  `tools.register()` to check what this server actually offers.
+- Standard mode keeps the nine 0.1 tools and adds five. Review the additions with the user
+  and exclude any the application should not offer.
   They are `check_permission`, `get_access_request`, `get_operation_approval`,
   `cancel_access_request` and `cancel_operation_approval`. Registration depends on which
   elements are configured (E1).
+- Discovery mode registers only `get_permit_scope`, `list_permit_catalog`, `get_permit_object`
+  and `list_role_assignments` before exclusions. Mixed mode combines these tools
+  and the configured standard tools. Reserve both operator modes for trusted callers.
+  Only mixed mode accepts `PERMIT_DISCOVERY_API_KEY`, used exclusively for discovery GETs.
+  Every identified caller can read the catalog within the server key's scope.
 - 0.1 set each tool as an attribute of the `PermitServer` (`permit_server.create_access_request`).
   1.0 has no such attributes; call the tools through MCP.
 
@@ -310,14 +322,15 @@ The other argument changes, from the changelog:
   Replace reads of the old `requesting_user` field with Permit's `requesting_user_email`,
   `requesting_user_first_name` and `requesting_user_last_name`.
 
-1.0 keeps all nine 0.1 tool names and adds five tools (M1).
+Standard mode keeps all nine 0.1 tool names and adds five tools (M1).
 
 ### U2: text for the model that mentions user_id
 
 NEEDS-REVIEW. A system prompt or template tells the model the user's `user_id` so that it would
-pass it to the Permit tools. Remove that part: the 1.0 tools have no user argument, and the
-model cannot change the acting user. Keep the rest of the prompt. If the host's own tools still
-take a `user_id` from the model, tell the user; that is outside this migration.
+pass it to the Permit tools. Remove that instruction. The host binds the acting user in code.
+Keep the rest of the prompt, including any discovery filters for grant recipients.
+If the host's own tools still take a `user_id` from the model, tell the user. Those tools
+are outside this migration.
 
 ## 4. Bring the NEEDS-REVIEW items to the user
 

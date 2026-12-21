@@ -11,7 +11,7 @@ from food_ordering.db import User
 from food_ordering.session import CHILD_TOOLS
 from food_ordering.tools import APPROVED_ROLE, LIST_DISHES, ORDER_DISH
 
-from permit_mcp import TOOL_NAMES
+from permit_mcp.tools import STANDARD_TOOLS
 from tests.conftest import FACTS, REQUEST_ID, RESOURCE
 
 if TYPE_CHECKING:
@@ -95,7 +95,7 @@ def error_text(result: CallToolResult) -> str:
 
 
 def test_every_tool_has_a_case() -> None:
-    assert set(CASES) == {*TOOL_NAMES, LIST_DISHES, ORDER_DISH}
+    assert set(CASES) == {*STANDARD_TOOLS, LIST_DISHES, ORDER_DISH}
 
 
 @pytest.mark.parametrize(("user", "tool"), SESSION_TOOLS)

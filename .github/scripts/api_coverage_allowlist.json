@@ -4,6 +4,16 @@
       "tags": ["Access Requests (EAP)", "Operation Approval (EAP)"],
       "operations": [
         "GET /v2/api-key/scope",
+        "GET /v2/projects",
+        "GET /v2/projects/{proj_id}",
+        "GET /v2/projects/{proj_id}/envs",
+        "GET /v2/projects/{proj_id}/envs/{env_id}",
+        "GET /v2/facts/{proj_id}/{env_id}/tenants",
+        "GET /v2/facts/{proj_id}/{env_id}/role_assignments",
+        "GET /v2/schema/{proj_id}/{env_id}/resources",
+        "GET /v2/schema/{proj_id}/{env_id}/roles",
+        "GET /v2/schema/{proj_id}/{env_id}/roles/{role_id}",
+        "GET /v2/schema/{proj_id}/{env_id}/resources/{resource_id}/roles",
         "GET /v2/facts/{proj_id}/{env_id}/users/{user_id}",
         "GET /v2/facts/{proj_id}/{env_id}/resource_instances",
         "GET /v2/elements/{proj_id}/{env_id}/config/{elements_config_id}",
@@ -16,7 +26,7 @@
       "operations": ["POST /allowed"]
     }
   },
-  "out_of_scope": "permit-mcp exposes access requests, operation approvals and one permission check; the rest of the Permit API is for the SDKs, the CLI and the dashboard.",
+  "out_of_scope": "Permit MCP covers access requests, operation approvals, permission checks and the read-only discovery catalog. Other endpoints remain outside its scope.",
   "operations": [
     {
       "api": "control-plane",

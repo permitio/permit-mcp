@@ -1,7 +1,7 @@
 """The surface clients and hosts build on, pinned in tests/snapshots/surface.json.
 
-The snapshot holds every tool as an MCP client lists it (with both elements set, so every
-tool is registered): its description, input and output schemas and annotations. It also
+The snapshot holds every tool as an MCP client lists it in standard mode with both
+elements and in discovery mode: its description, input and output schemas and annotations. It also
 holds `permit_mcp.__all__` and the signatures of the public functions and classes. Any
 difference fails the test with a diff. After an intended change, rewrite the snapshot with
 
@@ -18,6 +18,7 @@ import inspect
 import json
 import os
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -103,6 +104,8 @@ async def current_surface(settings: Settings) -> dict[str, Any]:
     """Return the surface as an MCP client and an importer of permit_mcp see it."""
     async with connected(settings) as client:
         listed = (await client.list_tools()).tools
+    async with connected(replace(settings, mode="discovery")) as client:
+        listed.extend((await client.list_tools()).tools)
     tools = {
         tool.name: {
             "description": tool.description,

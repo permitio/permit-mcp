@@ -161,6 +161,7 @@ cp .env.example .env    # then fill it in
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
+| `PERMIT_MCP_MODE` | `standard` | The only mode the server and seed command accept. |
 | `PERMIT_API_KEY` | required | An environment-level Permit API key. |
 | `PERMIT_RESOURCE` | required | `restaurants`. The app's own tools and the seed use it too. |
 | `PERMIT_ACCESS_REQUEST_ELEMENT` | required here | `restaurant-requests`, the User Management element. |
@@ -173,9 +174,10 @@ cp .env.example .env    # then fill it in
 | `GEMINI_API_KEY` | required | The Gemini API key. |
 | `GEMINI_MODEL` | `gemini-3.8-flash` | Set this to a model available to your Gemini project. |
 
-The `permit-mcp` settings are described in the
-[repository README](../../README.md#configuration). `PERMIT_MCP_USER` is not used: each
-session binds its own user.
+Leave `PERMIT_DISCOVERY_API_KEY` unset. The server and seed command reject both `discovery`
+and `mixed` because discovery tools use the server's credentials. Each family session binds
+the signed-in user and ignores `PERMIT_MCP_USER`. See the
+[repository README](../../README.md#configuration) for all Permit settings.
 
 Then create the database and the matching objects in Permit:
 

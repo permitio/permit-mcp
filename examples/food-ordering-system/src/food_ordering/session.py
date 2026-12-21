@@ -16,6 +16,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.types import CallToolResult, TextContent
 from permit import Permit
 
+from food_ordering.config import require_standard_mode
 from food_ordering.db import Database, User
 from food_ordering.tools import LIST_DISHES, ORDER_DISH, FoodTools
 from permit_mcp import TOOL_NAMES, IdentityError, PermitTools, Settings
@@ -60,6 +61,7 @@ def build_server(
         `aclose()` when the session ends.
 
     """
+    require_standard_mode(settings)
 
     async def identity(_ctx: Context[Any, Any], /) -> str:
         # The tools available to this session depend on the role at sign-in.

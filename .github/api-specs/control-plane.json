@@ -920,6 +920,115 @@
     {
       "deprecated": false,
       "method": "GET",
+      "operationId": "list_role_assignments",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "env_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "proj_id",
+          "required": true
+        },
+        {
+          "in": "query",
+          "name": "detailed",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "include_total_count",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "page",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "per_page",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "resource",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "resource_instance",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "role",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "tenant",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "user",
+          "required": false
+        }
+      ],
+      "path": "/v2/facts/{proj_id}/{env_id}/role_assignments",
+      "requestBody": null,
+      "tags": [
+        "Role Assignments"
+      ]
+    },
+    {
+      "deprecated": false,
+      "method": "GET",
+      "operationId": "list_tenants",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "env_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "proj_id",
+          "required": true
+        },
+        {
+          "in": "query",
+          "name": "include_total_count",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "page",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "per_page",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "search",
+          "required": false
+        }
+      ],
+      "path": "/v2/facts/{proj_id}/{env_id}/tenants",
+      "requestBody": null,
+      "tags": [
+        "Tenants"
+      ]
+    },
+    {
+      "deprecated": false,
+      "method": "GET",
       "operationId": "get_tenant",
       "parameters": [
         {
@@ -974,6 +1083,141 @@
     {
       "deprecated": false,
       "method": "GET",
+      "operationId": "list_projects",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "page",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "path": "/v2/projects",
+      "requestBody": null,
+      "tags": [
+        "Projects"
+      ]
+    },
+    {
+      "deprecated": false,
+      "method": "GET",
+      "operationId": "get_project",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "proj_id",
+          "required": true
+        }
+      ],
+      "path": "/v2/projects/{proj_id}",
+      "requestBody": null,
+      "tags": [
+        "Projects"
+      ]
+    },
+    {
+      "deprecated": false,
+      "method": "GET",
+      "operationId": "list_environments",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "proj_id",
+          "required": true
+        },
+        {
+          "in": "query",
+          "name": "page",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "path": "/v2/projects/{proj_id}/envs",
+      "requestBody": null,
+      "tags": [
+        "Environments"
+      ]
+    },
+    {
+      "deprecated": false,
+      "method": "GET",
+      "operationId": "get_environment",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "env_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "proj_id",
+          "required": true
+        }
+      ],
+      "path": "/v2/projects/{proj_id}/envs/{env_id}",
+      "requestBody": null,
+      "tags": [
+        "Environments"
+      ]
+    },
+    {
+      "deprecated": false,
+      "method": "GET",
+      "operationId": "list_resources",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "env_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "proj_id",
+          "required": true
+        },
+        {
+          "in": "query",
+          "name": "include_built_in",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "include_total_count",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "page",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "per_page",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "search",
+          "required": false
+        }
+      ],
+      "path": "/v2/schema/{proj_id}/{env_id}/resources",
+      "requestBody": null,
+      "tags": [
+        "Resources"
+      ]
+    },
+    {
+      "deprecated": false,
+      "method": "GET",
       "operationId": "get_resource",
       "parameters": [
         {
@@ -996,6 +1240,112 @@
       "requestBody": null,
       "tags": [
         "Resources"
+      ]
+    },
+    {
+      "deprecated": false,
+      "method": "GET",
+      "operationId": "list_resource_roles",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "env_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "proj_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "resource_id",
+          "required": true
+        },
+        {
+          "in": "query",
+          "name": "page",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "per_page",
+          "required": false
+        }
+      ],
+      "path": "/v2/schema/{proj_id}/{env_id}/resources/{resource_id}/roles",
+      "requestBody": null,
+      "tags": [
+        "Resource Roles"
+      ]
+    },
+    {
+      "deprecated": false,
+      "method": "GET",
+      "operationId": "list_roles",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "env_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "proj_id",
+          "required": true
+        },
+        {
+          "in": "query",
+          "name": "include_total_count",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "page",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "per_page",
+          "required": false
+        },
+        {
+          "in": "query",
+          "name": "search",
+          "required": false
+        }
+      ],
+      "path": "/v2/schema/{proj_id}/{env_id}/roles",
+      "requestBody": null,
+      "tags": [
+        "Roles"
+      ]
+    },
+    {
+      "deprecated": false,
+      "method": "GET",
+      "operationId": "get_role",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "env_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "proj_id",
+          "required": true
+        },
+        {
+          "in": "path",
+          "name": "role_id",
+          "required": true
+        }
+      ],
+      "path": "/v2/schema/{proj_id}/{env_id}/roles/{role_id}",
+      "requestBody": null,
+      "tags": [
+        "Roles"
       ]
     }
   ]

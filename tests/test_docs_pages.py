@@ -19,8 +19,9 @@ import pytest
 from mcp.client import Client
 
 import permit_mcp
-from permit_mcp import TOOL_NAMES, Settings, create_server
+from permit_mcp import Settings, create_server
 from permit_mcp.config import DEFAULT_API_URL, DEFAULT_PDP_URL
+from permit_mcp.tools import DISCOVERY_TOOLS, STANDARD_TOOLS
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -72,8 +73,8 @@ def nav() -> list[tuple[str, str]]:
 
 
 def sections(page: str) -> dict[str, str]:
-    """Split the Tools page into each tool's section, by its `## `name`` heading."""
-    parts = re.split(r"^## `([a-z_]+)`$", page, flags=re.MULTILINE)
+    """Split the Tools page by tool name within a server mode."""
+    parts = re.split(r"^### `([a-z_]+)`$", page, flags=re.MULTILINE)
     return dict(zip(parts[1::2], parts[2::2], strict=True))
 
 
@@ -86,13 +87,19 @@ def test_the_script_writes_the_tools_page_and_llms_txt(tmp_path: Path) -> None:
     )
     assert completed.returncode == 0, completed.stderr
     page = (tmp_path / "docs" / "reference" / "tools.md").read_text(encoding="utf-8")
-    assert list(sections(page)) == list(TOOL_NAMES)
+    standard, discovery = page.split("## Discovery mode")
+    assert list(sections(standard)) == list(STANDARD_TOOLS)
+    assert list(sections(discovery)) == list(DISCOVERY_TOOLS)
     assert (tmp_path / "docs" / "llms.txt").read_text(encoding="utf-8").startswith("# permit-mcp")
 
 
 async def test_the_tools_page_shows_what_the_server_lists(docs_pages: ModuleType) -> None:
     tools = await listed_tools(resource="documents", tenant="default")
-    page = docs_pages.tools_page(await docs_pages.list_tools())
+    tools += await listed_tools(mode="discovery")
+    assert tools == await docs_pages.list_tools("mixed")
+    page = docs_pages.tools_page(
+        await docs_pages.list_tools("standard"), await docs_pages.list_tools("discovery")
+    )
     found = sections(page)
     assert list(found) == [tool["name"] for tool in tools]
     for tool in tools:
@@ -111,9 +118,9 @@ def test_a_tool_without_an_output_schema_or_annotations_has_no_such_section(
     docs_pages: ModuleType,
 ) -> None:
     tool = {"name": "plain", "description": "Plain.", "inputSchema": {"type": "object"}}
-    section = sections(docs_pages.tools_page([tool]))["plain"]
+    section = sections(docs_pages.tools_page([tool], []))["plain"]
     assert "Annotations: none." in section
-    assert "### Input schema" in section
+    assert "#### Input schema" in section
     assert "Output schema" not in section
 
 
@@ -137,15 +144,18 @@ def test_titles_are_dropped_but_a_property_named_title_is_kept(docs_pages: Modul
     }
 
 
+@pytest.mark.parametrize("missing_mode", ["standard", "discovery"])
 def test_the_script_fails_when_the_server_lists_other_tools(
-    docs_pages: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    docs_pages: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, missing_mode: str
 ) -> None:
-    async def no_tools() -> list[dict[str, Any]]:
-        return []
+    async def incomplete(mode: str) -> list[dict[str, Any]]:
+        if mode == missing_mode:
+            return []
+        return await listed_tools(mode=mode, resource="documents")
 
-    monkeypatch.setattr(docs_pages, "list_tools", no_tools)
+    monkeypatch.setattr(docs_pages, "list_tools", incomplete)
     monkeypatch.setattr(sys, "argv", ["docs_pages.py", "pages", "--docs-dir", str(tmp_path)])
-    with pytest.raises(SystemExit, match="not TOOL_NAMES"):
+    with pytest.raises(SystemExit, match=missing_mode):
         docs_pages.main()
     assert not (tmp_path / "reference" / "tools.md").exists()
 
@@ -157,9 +167,14 @@ def test_the_settings_docstring_states_the_default_urls() -> None:
 
 
 def test_the_tools_page_says_which_settings_it_shows(docs_pages: ModuleType) -> None:
-    page = docs_pages.tools_page([])
-    assert "`PERMIT_RESOURCE=documents`" in page
-    assert "the `default` tenant" in page
+    page = docs_pages.tools_page([], [])
+    standard, discovery = page.split("## Discovery mode")
+    assert "`PERMIT_MCP_MODE=mixed`" in standard
+    assert "## Standard mode" in standard
+    assert "`PERMIT_RESOURCE=documents`" in standard
+    assert "the `default` tenant" in standard
+    assert "`PERMIT_MCP_MODE=discovery`" in discovery
+    assert "server's API key" in discovery
 
 
 def test_llms_txt_links_every_page_in_nav_order(docs_pages: ModuleType) -> None:
@@ -249,7 +264,9 @@ def test_the_upgrade_guide_s_copy_is_its_source(copies: dict[str, str]) -> None:
 
 def test_the_tools_page_s_copy_links_the_overview_s_copy(copies: dict[str, str]) -> None:
     page = copies["reference/tools/index.md"]
-    assert list(sections(page)) == list(TOOL_NAMES)
+    standard, discovery = page.split("## Discovery mode")
+    assert list(sections(standard)) == list(STANDARD_TOOLS)
+    assert list(sections(discovery)) == list(DISCOVERY_TOOLS)
     assert f"[README]({SITE}index.md#tools)" in page
     assert "../index.md" not in page
 

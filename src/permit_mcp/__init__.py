@@ -4,7 +4,8 @@ The access-request and operation-approval tools act as a Permit user that the se
 in code: one fixed user for the `permit-mcp` command, or the caller a host's identity
 resolver returns. check_permission asks the PDP about that same user.
 list_resource_instances lists with the server's credentials, and still requires an
-identified caller. No tool takes a user argument.
+identified caller. Discovery mode uses the key's read scope for trusted operators.
+Its user filter selects a recipient and never supplies the caller's identity.
 """
 
 from importlib.metadata import version

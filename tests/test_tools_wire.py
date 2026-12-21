@@ -14,8 +14,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from werkzeug import Response
 
-from permit_mcp import TOOL_NAMES, bound_user
+from permit_mcp import bound_user
 from permit_mcp.permit_api import PermitApi, PermitApiError
+from permit_mcp.tools import STANDARD_TOOLS
 from tests.support import (
     ACCESS_RECORD,
     API_KEY,
@@ -80,8 +81,8 @@ CREATE_TOOLS = ["create_access_request", "create_operation_approval"]
 async def test_every_tool_has_a_case(settings: Settings) -> None:
     async with connected(settings) as client:
         registered = {tool.name for tool in (await client.list_tools()).tools}
-    assert registered == set(CASES) == set(TOOL_NAMES)
-    assert len(TOOL_NAMES) == len(set(TOOL_NAMES)) == 14
+    assert registered == set(CASES) == set(STANDARD_TOOLS)
+    assert len(STANDARD_TOOLS) == len(set(STANDARD_TOOLS)) == 14
 
 
 @pytest.mark.parametrize("name", sorted(CASES))

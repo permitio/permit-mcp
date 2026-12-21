@@ -7,10 +7,10 @@ Version 0.1 was run from a clone of this repository. Version 1.0 is published on
 ## Who the acting user is
 
 In 0.1, the model supplied `user_id` to the access request and operation approval tools.
-`list_resource_instances` took only pagination arguments. In 1.0, code binds the acting user
-for every call. No tool takes a user argument.
+`list_resource_instances` took only pagination arguments. In 1.0, code binds the caller
+identity for every call. No tool takes an acting user argument.
 
-- The `permit-mcp` command acts as `PERMIT_MCP_USER` for every call. One process serves one
+- The `permit-mcp` command identifies every caller as `PERMIT_MCP_USER`. One process serves one
   person.
 - A host that serves several people passes an identity resolver that returns each caller's Permit
   user key. See [Embedders](#embedders).
@@ -19,16 +19,28 @@ for every call. No tool takes a user argument.
 
 | 0.1 | 1.0 |
 | --- | --- |
-| `PERMIT_API_KEY` | `PERMIT_API_KEY`, unchanged. It must be an environment-level key. |
+| `PERMIT_API_KEY` | `PERMIT_API_KEY`, unchanged. Standard and mixed modes require an environment key. |
 | `RESOURCE_KEY` | `PERMIT_RESOURCE` |
 | `TENANT` | `PERMIT_TENANT` |
 | `ACCESS_ELEMENTS_CONFIG_ID` | `PERMIT_ACCESS_REQUEST_ELEMENT` |
 | `OPERATION_ELEMENTS_CONFIG_ID` | `PERMIT_OPERATION_APPROVAL_ELEMENT` |
 | `PERMIT_API_URL` | `PERMIT_API_URL`, unchanged. Keep your custom HTTPS endpoint. |
 | `PERMIT_PDP_URL` | `PERMIT_PDP_URL`, unchanged. `check_permission` uses it. |
-| `PROJECT_ID` | Removed. The server reads the project from the API key. |
-| `ENV_ID` | Removed. The server reads the environment from the API key. |
-| none | `PERMIT_MCP_USER`: the Permit user key the `permit-mcp` command acts as. Required by the command. |
+| `PROJECT_ID` | Removed. Access workflows read the project from the API key. |
+| `ENV_ID` | Removed. Access workflows read the environment from the API key. |
+| none | `PERMIT_MCP_USER` supplies the fixed user key required by the command in all three modes. |
+| none | `PERMIT_MCP_MODE` defaults to `standard`. Keep this default for existing applications. |
+
+Use `PERMIT_MCP_MODE=mixed` to add the four discovery tools to your current server.
+Keep the environment key, resource and Elements for access workflows. Set the optional
+`PERMIT_DISCOVERY_API_KEY` only in mixed mode to use another key for discovery GETs.
+Selecting a project or environment during discovery never redirects an access workflow.
+
+Choose `PERMIT_MCP_MODE=discovery` for read-only access. Discovery requires a caller
+identity but reads with the server's API key, which can cover an organization, project or
+environment. Each call selects any required levels the key leaves unbound. `PERMIT_MCP_USER`
+does not authenticate HTTP callers. Authenticate them and restrict access to operators who
+may read the catalog within the key's scope.
 
 If you set `PERMIT_API_URL` in the clone's `.env`, carry it into the client's `env` block.
 Otherwise the server sends API requests to the default endpoint, `https://api.permit.io`.
@@ -92,7 +104,7 @@ After, with 1.0 from PyPI:
 ## Hosts that put the user in the system prompt
 
 Some 0.1 hosts told the model who the user was in the system prompt, so that it would pass that
-key as `user_id`. Remove that. 1.0 tools have no user argument, and the model cannot change the
+key as `user_id`. Remove that. 1.0 tools have no acting user argument, and the model cannot change the
 acting user. Bind the identity in code instead: an identity resolver, or `access_token_subject()`
 when your server uses the MCP SDK's authentication.
 
@@ -146,17 +158,20 @@ tools.register(server, exclude={"create_access_request", "create_operation_appro
 
 Or let `create_server(settings, identity=resolve, exclude_tools=...)` build the server, with the
 lifespan included. A host that runs over HTTP with the MCP SDK's authentication also passes its
-`auth=` and `token_verifier=`; without `identity=`, each call then acts as the access token's
-`subject`. The
+`auth=` and `token_verifier=`. Without `identity=`, the access token's `subject` then identifies
+the caller. The
 [README](https://github.com/permitio/permit-mcp/blob/main/README.md#embedding-the-tools) has
 complete examples, including one over HTTP with a `TokenVerifier`.
 
 Other changes for embedders:
 
 - An unknown name in `exclude` raises `ValueError`.
-- Review the five new tools and exclude any your application should not offer.
+- Review the five new standard tools and exclude any your application should not offer.
   They are `check_permission`, `get_access_request`, `get_operation_approval`,
   `cancel_access_request` and `cancel_operation_approval`.
+- `TOOL_NAMES` lists all 18 names. Standard mode registers up to 14. Discovery offers only
+  `get_permit_scope`, `list_permit_catalog`, `get_permit_object` and `list_role_assignments`.
+  Mixed mode combines both groups. Use the return value of `register()` for the active names.
 - If the caller can list their requests but cannot fetch one by ID, pass the optional
   `resource_instance` to `cancel_access_request` when canceling an instance request.
 - Tools whose element is not set are not registered.

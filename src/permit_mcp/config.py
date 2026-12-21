@@ -18,6 +18,7 @@ BEARER_TOKEN = re.compile(r"[A-Za-z0-9._~+/-]+=*")
 
 ENV_VARS: Mapping[str, str] = {
     "api_key": "PERMIT_API_KEY",
+    "discovery_api_key": "PERMIT_DISCOVERY_API_KEY",
     "resource": "PERMIT_RESOURCE",
     "tenant": "PERMIT_TENANT",
     "api_url": "PERMIT_API_URL",
@@ -25,6 +26,7 @@ ENV_VARS: Mapping[str, str] = {
     "access_request_element": "PERMIT_ACCESS_REQUEST_ELEMENT",
     "operation_approval_element": "PERMIT_OPERATION_APPROVAL_ELEMENT",
     "user": "PERMIT_MCP_USER",
+    "mode": "PERMIT_MCP_MODE",
 }
 
 # The 0.1 variables, which are no longer read, and the setting that replaced each.
@@ -50,14 +52,15 @@ class ConfigError(Exception):
 class Settings:
     """What the server needs to reach Permit and which objects its tools manage.
 
-    The project and environment are not settings: the server asks the Permit API which
-    ones the API key belongs to. Construction validates every value and registers the API
+    The server asks the Permit API for the key's scope. Discovery calls can select
+    projects and environments within that scope. Construction validates and registers the API
     key for redaction, so the key never appears in a log record or an error message. The
     key is left out of `repr()` too.
 
     Attributes:
-        api_key: An environment-level Permit API key (`PERMIT_API_KEY`).
-        resource: Key of the resource type the tools manage, such as "documents"
+        api_key: Permit API key (`PERMIT_API_KEY`). Use an environment key for
+            standard or mixed mode.
+        resource: Key of the resource type managed by access workflows, such as "documents"
             (`PERMIT_RESOURCE`).
         tenant: Key of the tenant the tools work in (`PERMIT_TENANT`).
         api_url: Base URL of the Permit API (`PERMIT_API_URL`), `https://api.permit.io` by
@@ -71,35 +74,36 @@ class Settings:
         operation_approval_element: ID or key of the Approval Management element whose
             operation approvals the operation-approval tools manage
             (`PERMIT_OPERATION_APPROVAL_ELEMENT`). When unset, those tools are not registered.
-        user: Key of the Permit user that the `permit-mcp` command acts as
-            (`PERMIT_MCP_USER`). Every tool call is made as this user.
+        user: Key of the caller identified by the `permit-mcp` command (`PERMIT_MCP_USER`).
+        mode: `standard` for access workflows, `discovery` for read-only catalog tools or
+            `mixed` for both (`PERMIT_MCP_MODE`). Restrict the latter two to trusted operators.
+        discovery_api_key: Optional key used only for discovery GETs in mixed mode
+            (`PERMIT_DISCOVERY_API_KEY`). When unset, discovery uses `api_key`.
 
     """
 
     api_key: str = dataclasses.field(repr=False)
-    resource: str
+    resource: str = ""
     tenant: str = "default"
     api_url: str = DEFAULT_API_URL
     pdp_url: str = DEFAULT_PDP_URL
     access_request_element: str | None = None
     operation_approval_element: str | None = None
     user: str | None = None
+    mode: str = "standard"
+    discovery_api_key: str | None = dataclasses.field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         """Validate every value and normalize the URLs.
 
         Raises:
-            ConfigError: A value is empty or invalid, or neither element is set. The message
-                never contains the value of a URL, which could hold a secret.
+            ConfigError: A required value is empty, a value is invalid, or neither element
+                is set in standard or mixed mode. The message never contains a URL value.
 
         """
-        redact(self.api_key)
-        for name in ("api_key", "resource", "tenant"):
-            if not getattr(self, name).strip():
-                msg = f"{_describe(name)} is empty. Set it to a non-empty value."
-                raise ConfigError(msg)
-        if not BEARER_TOKEN.fullmatch(self.api_key):
-            msg = f"{_describe('api_key')} must be a single valid Bearer token."
+        self._validate_credentials()
+        if not self.tenant.strip():
+            msg = f"{_describe('tenant')} is empty. Set it to a non-empty value."
             raise ConfigError(msg)
         for name in ("access_request_element", "operation_approval_element", "user"):
             value = getattr(self, name)
@@ -111,6 +115,11 @@ class Settings:
                 raise ConfigError(msg)
         object.__setattr__(self, "api_url", _validate_url("api_url", self.api_url, DEFAULT_API_URL))
         object.__setattr__(self, "pdp_url", _validate_url("pdp_url", self.pdp_url, DEFAULT_PDP_URL))
+        if self.mode == "discovery":
+            return
+        if not self.resource.strip():
+            msg = f"{_describe('resource')} is empty. Set it to a non-empty value."
+            raise ConfigError(msg)
         if self.access_request_element is None and self.operation_approval_element is None:
             msg = (
                 f"Neither {ENV_VARS['access_request_element']} nor "
@@ -120,6 +129,21 @@ class Settings:
                 "requests, Approval Management element for operation approvals)."
             )
             raise ConfigError(msg)
+
+    def _validate_credentials(self) -> None:
+        redact(self.api_key)
+        if self.discovery_api_key is not None:
+            redact(self.discovery_api_key)
+        if self.mode not in ("standard", "discovery", "mixed"):
+            msg = f"Set {_describe('mode')} to 'standard', 'discovery' or 'mixed'."
+            raise ConfigError(msg)
+        if self.discovery_api_key is not None and self.mode != "mixed":
+            msg = "Set PERMIT_DISCOVERY_API_KEY only with PERMIT_MCP_MODE=mixed."
+            raise ConfigError(msg)
+        for name, key in (("api_key", self.api_key), ("discovery_api_key", self.discovery_api_key)):
+            if key is not None and not BEARER_TOKEN.fullmatch(key):
+                msg = f"{_describe(name)} must be a single valid Bearer token."
+                raise ConfigError(msg)
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None, **overrides: str | None) -> Self:
@@ -140,7 +164,7 @@ class Settings:
             The validated settings.
 
         Raises:
-            ConfigError: PERMIT_API_KEY or PERMIT_RESOURCE is missing, or a value is invalid.
+            ConfigError: A required setting is missing or a value is invalid.
             TypeError: An override names no setting.
 
         """
@@ -157,13 +181,11 @@ class Settings:
             elif (from_env := env.get(variable, "").strip()) != "":
                 values[name] = from_env
         _warn_about_legacy_vars(env, values)
-        for name in ("api_key", "resource"):
-            if name not in values:
-                msg = (
-                    f"{ENV_VARS[name]} is not set. Set the environment variable, or pass "
-                    f"{name}= in code."
-                )
-                raise ConfigError(msg)
+        if "api_key" not in values:
+            msg = (
+                "PERMIT_API_KEY is not set. Set the environment variable, or pass api_key= in code."
+            )
+            raise ConfigError(msg)
         return cls(**values)
 
 

@@ -215,6 +215,26 @@ class PermitApi:
         if session is not None and not session.closed:
             await session.close()
 
+    async def discovery_get(
+        self, *segments: str, params: Mapping[str, str | int] | None = None
+    ) -> object:
+        """Read a discovery endpoint using the shared bounded transport.
+
+        Args:
+            *segments: Individual v2 path components chosen by the discovery handlers.
+            params: Filters and pagination, encoded separately from the path.
+
+        Returns:
+            Untrusted JSON for the handler to validate and project.
+        """
+        return await self._call(
+            "read the Permit catalog",
+            "GET",
+            self._url("v2", *segments),
+            token=self._settings.discovery_api_key,
+            params=params,
+        )
+
     async def list_resource_instances(self, *, page: int, per_page: int) -> object:
         """List the instances of the configured resource type in the configured tenant.
 
@@ -713,6 +733,9 @@ class PermitApi:
                 of a 404 answer starts with which PDP to set.
 
         """
+        if self._settings.mode == "mixed":
+            # Verify the primary key before forwarding it to a separately configured PDP.
+            await self._key_scope()
         operation = "check permission"
         resource = {"type": self._settings.resource, "tenant": self._settings.tenant}
         if resource_instance is not None:

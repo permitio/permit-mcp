@@ -21,8 +21,9 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from mcp.client import Client
 
-from permit_mcp import TOOL_NAMES, Settings, create_server
+from permit_mcp import Settings, create_server
 from permit_mcp.config import ENV_VARS
+from permit_mcp.tools import STANDARD_TOOLS
 from tests.support import CASES, LOGIN_PATH
 
 if TYPE_CHECKING:
@@ -110,8 +111,8 @@ def tool_table_problems(text: str, tools: Mapping[str, Tool]) -> list[str]:
     """Compare each row with MCP discovery and the calls exercised by the wire tests."""
     rows = table_rows(text, TOOLS_HEADER)
     names = [code_name(row[0]) for row in rows]
-    if names != list(TOOL_NAMES):
-        return [f"the tools table lists {names}, expected {list(TOOL_NAMES)}"]
+    if names != list(STANDARD_TOOLS):
+        return [f"the tools table lists {names}, expected {list(STANDARD_TOOLS)}"]
     problems = []
     for name, row in zip(names, rows, strict=True):
         tool = tools[name]
@@ -131,7 +132,7 @@ def setting_defaults() -> dict[str, object]:
 
 def default_cell(default: object) -> str:
     """Return the Default cell for a field default: required, unset, or the value as code."""
-    if default is dataclasses.MISSING:
+    if default is dataclasses.MISSING or default == "":
         return REQUIRED
     if default is None:
         return UNSET
@@ -262,6 +263,35 @@ def mypy_cache(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 async def test_tools_table_matches_the_registered_tools(readme: str) -> None:
     assert tool_table_problems(readme, await registered_tools()) == []
+
+
+async def test_discovery_table_lists_only_the_operator_tools(readme: str) -> None:
+    settings = Settings(api_key="docs-key", mode="discovery", user="operator")
+    async with Client(create_server(settings)) as client:
+        listed = (await client.list_tools()).tools
+    rows = table_rows(readme, "| Tool | What it reads |")
+    assert [code_name(row[0]) for row in rows] == [tool.name for tool in listed]
+
+
+async def test_discovery_examples_cover_the_advertised_inputs(readme: str) -> None:
+    settings = Settings(api_key="docs-key", mode="discovery", user="operator")
+    async with Client(create_server(settings)) as client:
+        schemas = {tool.name: tool.input_schema for tool in (await client.list_tools()).tools}
+
+    examples = table_rows(readme, "| Tool | Example arguments | What to look for |")
+    covered: set[tuple[str, str | None]] = set()
+    for name, arguments, _ in examples:
+        tool = code_name(name)
+        schema = schemas[tool]
+        args = json.loads(code_name(arguments))
+        assert set(schema.get("required", [])) <= args.keys() <= schema["properties"].keys()
+        covered.add((tool, args.get("kind")))
+
+    assert covered == {
+        (name, kind)
+        for name, schema in schemas.items()
+        for kind in schema["properties"].get("kind", {}).get("enum", [None])
+    }
 
 
 def test_config_table_matches_the_settings(readme: str) -> None:
@@ -476,10 +506,10 @@ def kept_on_purpose() -> str:
 
 def test_the_kept_tool_names_and_variables_are_the_0_1_ones() -> None:
     kept = kept_on_purpose()
-    assert set(TOOLS_0_1) <= set(TOOL_NAMES)
+    assert set(TOOLS_0_1) <= set(STANDARD_TOOLS)
     assert "Version 1.0 keeps all nine 0.1 tool names and adds five tools." in kept
     assert len(TOOLS_0_1) == 9
-    assert set(TOOL_NAMES) - set(TOOLS_0_1) == {
+    assert set(STANDARD_TOOLS) - set(TOOLS_0_1) == {
         "check_permission",
         "get_access_request",
         "get_operation_approval",
@@ -494,7 +524,7 @@ def test_the_upgrade_guide_lists_all_new_tools_for_embedders() -> None:
     guide = UPGRADE_GUIDE.read_text(encoding="utf-8")
     checklist = guide.split("## Embedders", 1)[1].split("\n## ", 1)[0]
 
-    assert set(TOOL_NAMES) - set(TOOLS_0_1) <= set(re.findall(r"`(\w+)`", checklist))
+    assert set(STANDARD_TOOLS) - set(TOOLS_0_1) <= set(re.findall(r"`(\w+)`", checklist))
 
 
 def test_the_readme_lists_the_deprecations(readme: str) -> None:
