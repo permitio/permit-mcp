@@ -29,6 +29,10 @@ SCRIPTS = Path(__file__).resolve().parent
 SCRIPT = SCRIPTS / "api_coverage.py"
 SPECS = SCRIPTS.parent / "api-specs"
 CONTROL_PLANE = SPECS / "control-plane.json"
+CONTROL_PLANE_SOURCE = (
+    "Permit backend production OpenAPI fixture at 1937abbaa3 "
+    "(backend.json with backend.production_difference.json)"
+)
 PDP = SPECS / "pdp.json"
 ALLOWLIST = SCRIPTS / "api_coverage_allowlist.json"
 PDP_MODULE = SCRIPTS.parents[1] / "tests" / "e2e" / "pdp.py"
@@ -47,6 +51,7 @@ ORIGINS = {
 }
 
 FACTS = "/v2/facts/proj-id/env-id"
+SCHEMA = "/v2/schema/proj-id/env-id"
 AR = f"{FACTS}/access_requests/ar-elem/user/alice/tenant/acme"
 AR_ID = "6f1c2a9e-3b7d-4c55-9a0e-1d2b3c4d5e6f"
 OA = "/v2/elements/proj-id/env-id/config/oa-elem/operation_approval"
@@ -59,7 +64,7 @@ CHECK = ("POST", "/allowed")
 # The requests each tool's wire case in tests/support.py sends, after the scope lookup.
 SCOPE_READS = [
     ("GET", f"{FACTS}/tenants/acme"),
-    ("GET", "/v2/schema/proj-id/env-id/resources/documents"),
+    ("GET", f"{SCHEMA}/resources/documents"),
 ]
 ACCESS_SCOPE = [("GET", AR_ELEMENTS.rsplit("/", 1)[0]), *SCOPE_READS]
 APPROVAL_SCOPE = [("GET", OA.rsplit("/", 1)[0]), *SCOPE_READS]
@@ -113,6 +118,21 @@ WIRE_CASES: dict[str, list[tuple[str, str]]] = {
         ("PUT", f"{OA}/{OA_ID}/cancel"),
     ],
 }
+# Catalog requests from tests/test_schema_tools.py, after the scope lookup.
+DISCOVERY_CASES = {
+    "test_organization_key_browses_one_selected_page[projects]": ["/v2/projects"],
+    "test_organization_key_browses_one_selected_page[environments]": ["/v2/projects/other/envs"],
+    "test_organization_key_browses_one_selected_page[tenants]": ["/v2/facts/other/dev/tenants"],
+    "test_fixed_hierarchy_never_lists_siblings[projects]": ["/v2/projects/proj-id"],
+    "test_fixed_hierarchy_never_lists_siblings[environments]": ["/v2/projects/proj-id/envs/env-id"],
+    "test_list_resources_filters_the_page_without_hiding_pagination": [f"{SCHEMA}/resources"],
+    "test_resource_role_filter_includes_direct_and_rebac_permissions": [
+        f"{SCHEMA}/roles",
+        f"{SCHEMA}/resources/invoice/roles",
+    ],
+    "test_get_object_has_no_profile_or_attributes[role]": [f"{SCHEMA}/roles/invoice"],
+    "test_role_assignments_encode_target_filters": [f"{FACTS}/role_assignments"],
+}
 OA_TEMPLATE = "/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval"
 DENY_OA = f"PUT {OA_TEMPLATE}/{{operation_approval_id}}/deny"
 GET_AR = (
@@ -146,6 +166,10 @@ def wire_record(skip: str | None = None) -> list[dict[str, Any]]:
             lines.append(
                 line(method, path, test, origin=PDP_ORIGIN if path == "/allowed" else API_ORIGIN)
             )
+    for case, paths in DISCOVERY_CASES.items():
+        test = f"tests/test_schema_tools.py::{case}"
+        lines.append(line(*SCOPE, test))
+        lines.extend(line("GET", path, test) for path in paths)
     lines.append(line("GET", f"{FACTS}/users/{AR_ID}", "tests/test_user_keys.py::test_uuid_key"))
     padding = api_coverage.MIN_REQUESTS - len(lines)
     lines += [line(*SCOPE, f"tests/test_session.py::test_scope[{n}]") for n in range(padding)]
@@ -257,7 +281,7 @@ def entry(allowlist: dict[str, Any], operation: str) -> dict[str, Any]:
 def test_the_wire_cases_cover_the_committed_scope(record: Path) -> None:
     result = report(record)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "| Control plane | 27 | 18 | 0 | 9 |" in result.stdout
+    assert "| Control plane | 37 | 28 | 0 | 9 |" in result.stdout
     assert "| PDP | 1 | 1 | 0 | 0 |" in result.stdout
     assert "SDK-only requests: 14 in 1 group." in result.stdout
     assert "get access request on the facts route: get_access_request uses" in result.stdout
@@ -265,8 +289,8 @@ def test_the_wire_cases_cover_the_committed_scope(record: Path) -> None:
     assert "| `Control plane POST /v2/auth/elements_login_as` | 14 | The Elements login" in (
         result.stdout
     )
-    assert "Out of scope: permit-mcp exposes" in result.stdout
-    assert "taken from https://api.permit.io/v2/openapi.json on " in result.stdout
+    assert "Out of scope: Permit MCP covers access requests" in result.stdout
+    assert f"taken from {CONTROL_PLANE_SOURCE} on " in result.stdout
     assert "0 requests got no response" in result.stdout
     assert "::error" not in result.stdout
 
@@ -280,10 +304,8 @@ def test_the_committed_inventories_are_what_snapshot_writes() -> None:
         for operation in document["operations"]:
             assert set(operation) == api_coverage.INVENTORY_FIELDS
         assert set(read(api_coverage.source_file(inventory))) == {"source", "fetched"}
-    assert read(api_coverage.source_file(CONTROL_PLANE))["source"] == (
-        "https://api.permit.io/v2/openapi.json"
-    )
-    assert len(read(CONTROL_PLANE)["operations"]) == 27
+    assert read(api_coverage.source_file(CONTROL_PLANE))["source"] == CONTROL_PLANE_SOURCE
+    assert len(read(CONTROL_PLANE)["operations"]) == 37
     assert read(PDP)["operations"] == [
         {
             "deprecated": False,
@@ -330,7 +352,7 @@ def test_deleting_a_wire_case_fails_the_report(tmp_path: Path) -> None:
     result = report(record)
     assert result.returncode == 1
     assert f"- `Control plane {DENY_OA}`: {UNEXPLAINED}" in result.stdout
-    assert "| Control plane | 27 | 17 | 0 | 10 |" in result.stdout
+    assert "| Control plane | 37 | 27 | 0 | 10 |" in result.stdout
     assert "::error title=API coverage::unexplained: Control plane PUT" in result.stdout
 
 
@@ -374,7 +396,7 @@ def test_an_untested_operation_with_a_reason_passes(
     )
     result = report(record, allowlist=write_json(tmp_path / "allowlist.json", allowlist))
     assert result.returncode == 0, result.stdout
-    assert "| Control plane | 27 | 17 | 1 | 9 |" in result.stdout
+    assert "| Control plane | 37 | 27 | 1 | 9 |" in result.stdout
     assert "| untested | planted |" in result.stdout
 
 
@@ -460,9 +482,9 @@ def test_an_sdk_only_entry_matches_only_its_api(tmp_path: Path) -> None:
         ),
         (
             lambda a: a["operations"].append(
-                {"api": "control-plane", "operation": "GET /v2/projects", "status": "missing"}
+                {"api": "control-plane", "operation": "POST /v2/projects", "status": "missing"}
             ),
-            "`Control plane GET /v2/projects`: allowlisted, but not in scope",
+            "`Control plane POST /v2/projects`: allowlisted, but not in scope",
         ),
         (
             lambda a: a["sdk_only"].append(
@@ -587,7 +609,7 @@ def test_each_operation_has_one_stage(tags: list[str], *, deprecated: bool, stag
 def test_the_committed_scope_is_counted_per_stage(record: Path) -> None:
     result = report(record)
     assert result.returncode == 0, result.stdout
-    assert "| Control plane | GA | 5 | 5 | 0 | 0 | not run |" in result.stdout
+    assert "| Control plane | GA | 15 | 15 | 0 | 0 | not run |" in result.stdout
     assert "| Control plane | EAP | 22 | 13 | 0 | 9 | not run |" in result.stdout
     assert "| PDP | GA | 1 | 1 | 0 | 0 | not run |" in result.stdout
     assert "| deprecated |" not in result.stdout
@@ -602,7 +624,7 @@ def test_a_deprecated_operation_has_a_stage_row_of_its_own(tmp_path: Path, recor
             operation["deprecated"] = True
     result = report(record, control_plane=plant_inventory(tmp_path, "control-plane", document))
     assert result.returncode == 0, result.stdout
-    assert "| Control plane | GA | 4 | 4 | 0 | 0 | not run |" in result.stdout
+    assert "| Control plane | GA | 14 | 14 | 0 | 0 | not run |" in result.stdout
     assert "| Control plane | deprecated | 1 | 1 | 0 | 0 | not run |" in result.stdout
     assert operation_row(result.stdout, "Control plane", SCOPE)[3:5] == ["deprecated", "covered"]
 
@@ -662,7 +684,7 @@ def test_without_an_end_to_end_record_the_column_says_not_run(record: Path) -> N
     assert result.returncode == 0, result.stdout
     assert "- End-to-end record: not run, so the end-to-end column says not run." in result.stdout
     rows = operation_rows(result.stdout)
-    assert len(rows) == 28
+    assert len(rows) == 38
     assert {row[-1] for row in rows} == {"not run"}
 
 
@@ -694,7 +716,7 @@ def test_an_end_to_end_record_fills_the_column(tmp_path: Path) -> None:
     assert column[("Control plane", f"`{OA_DENY[0]} {OA_DENY[1]}`")] == "no"
     assert list(column.values()).count("yes") == 3
     assert "not run" not in column.values()
-    assert "| Control plane | GA | 5 | 5 | 0 | 0 | 1 |" in result.stdout
+    assert "| Control plane | GA | 15 | 15 | 0 | 0 | 1 |" in result.stdout
     assert "| Control plane | EAP | 22 | 13 | 0 | 9 | 1 |" in result.stdout
     assert "| PDP | GA | 1 | 1 | 0 | 0 | 1 |" in result.stdout
 

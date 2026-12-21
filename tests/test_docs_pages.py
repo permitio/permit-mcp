@@ -19,9 +19,9 @@ import pytest
 from mcp.client import Client
 
 import permit_mcp
-from permit_mcp import TOOL_NAMES, Settings, create_server
+from permit_mcp import Settings, create_server
 from permit_mcp.config import DEFAULT_API_URL, DEFAULT_PDP_URL
-from permit_mcp.tools import DISCOVERY_TOOLS
+from permit_mcp.tools import DISCOVERY_TOOLS, STANDARD_TOOLS
 
 if TYPE_CHECKING:
     from types import ModuleType
@@ -88,7 +88,7 @@ def test_the_script_writes_the_tools_page_and_llms_txt(tmp_path: Path) -> None:
     assert completed.returncode == 0, completed.stderr
     page = (tmp_path / "docs" / "reference" / "tools.md").read_text(encoding="utf-8")
     standard, discovery = page.split("## Discovery mode")
-    assert list(sections(standard)) == list(TOOL_NAMES)
+    assert list(sections(standard)) == list(STANDARD_TOOLS)
     assert list(sections(discovery)) == list(DISCOVERY_TOOLS)
     assert (tmp_path / "docs" / "llms.txt").read_text(encoding="utf-8").startswith("# permit-mcp")
 
@@ -263,7 +263,7 @@ def test_the_upgrade_guide_s_copy_is_its_source(copies: dict[str, str]) -> None:
 def test_the_tools_page_s_copy_links_the_overview_s_copy(copies: dict[str, str]) -> None:
     page = copies["reference/tools/index.md"]
     standard, discovery = page.split("## Discovery mode")
-    assert list(sections(standard)) == list(TOOL_NAMES)
+    assert list(sections(standard)) == list(STANDARD_TOOLS)
     assert list(sections(discovery)) == list(DISCOVERY_TOOLS)
     assert f"[README]({SITE}index.md#tools)" in page
     assert "../index.md" not in page

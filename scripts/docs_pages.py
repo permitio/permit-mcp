@@ -32,8 +32,8 @@ from typing import Any
 
 from mcp.client import Client
 
-from permit_mcp import TOOL_NAMES, Settings, create_server
-from permit_mcp.tools import DISCOVERY_TOOLS
+from permit_mcp import Settings, create_server
+from permit_mcp.tools import DISCOVERY_TOOLS, STANDARD_TOOLS
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE_URL = "https://permitio.github.io/permit-mcp/"
@@ -267,7 +267,7 @@ def write_pages(docs_dir: Path) -> None:
     standard = asyncio.run(list_tools("standard"))
     discovery = asyncio.run(list_tools("discovery"))
     for mode, tools, expected in (
-        ("standard", standard, TOOL_NAMES),
+        ("standard", standard, STANDARD_TOOLS),
         ("discovery", discovery, DISCOVERY_TOOLS),
     ):
         listed = tuple(tool["name"] for tool in tools)

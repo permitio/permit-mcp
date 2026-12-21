@@ -24,7 +24,6 @@ from typing import TYPE_CHECKING, Any
 
 import permit_mcp
 from permit_mcp import PermitTools, Settings, access_token_subject, bound_user, create_server
-from permit_mcp.tools import DISCOVERY_TOOLS
 from scripts.docs_pages import without_titles
 from tests.support import connected
 
@@ -157,7 +156,7 @@ async def test_the_surface_matches_the_snapshot(settings: Settings) -> None:
 def test_the_snapshot_holds_every_tool_and_public_name() -> None:
     snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
 
-    assert set(snapshot["tools"]) == {*permit_mcp.TOOL_NAMES, *DISCOVERY_TOOLS}
+    assert set(snapshot["tools"]) == set(permit_mcp.TOOL_NAMES)
     assert snapshot["public"]["__all__"] == sorted(permit_mcp.__all__)
     for tool in snapshot["tools"].values():
         assert set(tool) == {"description", "input_schema", "output_schema", "annotations"}

@@ -40,6 +40,10 @@ GRANTS = "list_role_assignments"
 PAGE = {"page": "1", "per_page": "30"}
 FACTS = f"/v2/facts/{PROJECT}/{ENV}"
 SCHEMA = f"/v2/schema/{PROJECT}/{ENV}"
+PROJECT_CALL = Call("GET", "/v2/projects/other")
+ENV_CALL = Call("GET", f"/v2/projects/{PROJECT}/envs/dev")
+PROJECT_ROW = {"organization_id": ORG, "key": "other", "id": PROJECT}
+ENV_ROW = {**PROJ_SCOPE, "key": "dev", "id": ENV}
 
 
 @pytest.fixture
@@ -109,14 +113,21 @@ async def test_fixed_hierarchy_never_lists_siblings(
     ("kind", "args", "path"),
     [
         ("projects", {}, "/v2/projects"),
-        ("environments", {"project": "other"}, "/v2/projects/other/envs"),
-        ("tenants", {"project": "other", "environment": "dev"}, "/v2/facts/other/dev/tenants"),
+        ("environments", {"project": "other"}, f"/v2/projects/{PROJECT}/envs"),
+        ("tenants", {"project": "other", "environment": "dev"}, f"{FACTS}/tenants"),
     ],
 )
 async def test_organization_key_browses_one_selected_page(
     discovery: Settings, api: HTTPServer, kind: str, args: dict[str, str], path: str
 ) -> None:
     set_scope(api, ORG_SCOPE)
+    expected = [SCOPE_CALL]
+    if "project" in args:
+        serve_json(api, PROJECT_CALL, PROJECT_ROW)
+        expected.append(PROJECT_CALL)
+    if "environment" in args:
+        serve_json(api, ENV_CALL, ENV_ROW)
+        expected.append(ENV_CALL)
     call = Call("GET", path, {"page": "2", "per_page": "1"})
     serve_json(api, call, [{**ROW, "attributes": {"internal": True}}])
     result = await call_tool(discovery, CATALOG, {"kind": kind, **args, "page": 2, "per_page": 1})
@@ -126,7 +137,7 @@ async def test_organization_key_browses_one_selected_page(
         "per_page": 1,
         "may_have_more": True,
     }
-    assert calls(api) == [SCOPE_CALL, call]
+    assert calls(api) == [*expected, call]
 
 
 async def test_list_resources_filters_the_page_without_hiding_pagination(
@@ -173,9 +184,9 @@ async def test_resource_role_filter_includes_direct_and_rebac_permissions(
     discovery: Settings, api: HTTPServer
 ) -> None:
     set_scope(api, PROJ_SCOPE)
-    schema = f"/v2/schema/{PROJECT}/dev"
-    tenant = Call("GET", f"{schema}/roles", PAGE)
-    resource = Call("GET", f"{schema}/resources/invoice/roles", PAGE)
+    serve_json(api, ENV_CALL, ENV_ROW)
+    tenant = Call("GET", f"{SCHEMA}/roles", PAGE)
+    resource = Call("GET", f"{SCHEMA}/resources/invoice/roles", PAGE)
     serve_json(
         api,
         tenant,
@@ -200,7 +211,7 @@ async def test_resource_role_filter_includes_direct_and_rebac_permissions(
         ("top-level", ["invoice:list"]),
         ("invoice", ["get"]),
     ]
-    assert calls(api) == [SCOPE_CALL, tenant, resource]
+    assert calls(api) == [SCOPE_CALL, ENV_CALL, tenant, resource]
 
 
 async def test_two_concurrent_instance_lists_do_not_share_selection(
@@ -210,9 +221,20 @@ async def test_two_concurrent_instance_lists_do_not_share_selection(
     queries = [
         {"project": p, "environment": p, "resource": "doc", "tenant": p} for p in ("dev", "prod")
     ]
-    for p in ("dev", "prod"):
-        call = Call("GET", f"/v2/facts/{p}/{p}/resource_instances")
-        serve_json(api, call, [{**ROW, "tenant": p, "resource": "doc", "attributes": {"x": 1}}])
+    expected = [SCOPE_CALL, SCOPE_CALL]
+    for p, project, env in (("dev", PROJECT, ENV), ("prod", ITEM, PROJECT)):
+        project_call = Call("GET", f"/v2/projects/{p}")
+        env_call = Call("GET", f"/v2/projects/{project}/envs/{p}")
+        serve_json(api, project_call, {**PROJECT_ROW, "key": p, "id": project})
+        serve_json(api, env_call, {**ENV_ROW, "project_id": project, "key": p, "id": env})
+        call = Call(
+            "GET",
+            f"/v2/facts/{project}/{env}/resource_instances",
+            {**PAGE, "resource": "doc", "tenant": p},
+        )
+        row = {**ROW, "project_id": project, "environment_id": env, "tenant": p, "resource": "doc"}
+        serve_json(api, call, [{**row, "attributes": {"x": 1}}])
+        expected.extend((project_call, env_call, call))
     async with connected(discovery) as client:
         results = await asyncio.gather(
             *(client.call_tool(CATALOG, {"kind": "resource_instances", **q}) for q in queries)
@@ -220,12 +242,7 @@ async def test_two_concurrent_instance_lists_do_not_share_selection(
     assert [payload(r)["items"] for r in results] == [
         [{"id": ITEM, "key": "invoice", "tenant": p, "resource": "doc"}] for p in ("dev", "prod")
     ]
-    assert sorted((c for c in calls(api) if c != SCOPE_CALL), key=lambda c: c.path) == [
-        Call(
-            "GET", f"/v2/facts/{p}/{p}/resource_instances", {**PAGE, "resource": "doc", "tenant": p}
-        )
-        for p in ("dev", "prod")
-    ]
+    assert sorted(calls(api), key=lambda c: c.path) == sorted(expected, key=lambda c: c.path)
 
 
 @pytest.mark.parametrize(
@@ -281,6 +298,9 @@ async def test_bad_arguments_fail_before_transport(
     [
         (SCOPE, {"project": "other"}),
         (SCOPE, {"environment": "other"}),
+        (SCOPE, {"project": ITEM}),
+        (SCOPE, {"environment": ITEM.replace("-", "")}),
+        (PROJ_SCOPE, {"project": ITEM, "environment": "dev"}),
         (PROJ_SCOPE, {}),
         (ORG_SCOPE, {"environment": "dev"}),
         (ORG_SCOPE, {"project": "proj"}),
@@ -337,3 +357,108 @@ async def test_page_larger_than_requested_is_refused(discovery: Settings, api: H
     serve_json(api, Call("GET", f"{FACTS}/tenants"), [ROW, ROW])
     result = await call_tool(discovery, CATALOG, {"kind": "tenants", "per_page": 1})
     assert "more results" in error_text(result)
+
+
+@pytest.mark.parametrize(
+    ("project", "environment"),
+    [
+        ({**PROJECT_ROW, "organization_id": ITEM}, None),
+        ({**PROJECT_ROW, "key": "OTHER"}, None),
+        ({**PROJECT_ROW, "id": "other"}, None),
+        (PROJECT_ROW, {**ENV_ROW, "project_id": ITEM}),
+        (PROJECT_ROW, {**ENV_ROW, "organization_id": ITEM}),
+        (PROJECT_ROW, {**ENV_ROW, "key": "DEV"}),
+        (PROJECT_ROW, {**ENV_ROW, "id": None}),
+    ],
+)
+async def test_invalid_selection_stops_before_child_reads(
+    discovery: Settings, api: HTTPServer, project: object, environment: object
+) -> None:
+    set_scope(api, ORG_SCOPE)
+    serve_json(api, PROJECT_CALL, project)
+    if environment is not None:
+        serve_json(api, ENV_CALL, environment)
+    error_text(await call_tool(discovery, GRANTS, {"project": "other", "environment": "dev"}))
+    assert calls(api) == [SCOPE_CALL, PROJECT_CALL, *([ENV_CALL] if environment else [])]
+
+
+@pytest.mark.parametrize("field", ["project_id", "environment_id"])
+@pytest.mark.parametrize(
+    "source", ["roles", "resources/invoice/roles", "role_assignments", "users"]
+)
+async def test_resolved_scope_rejects_mismatched_records(
+    discovery: Settings, api: HTTPServer, field: str, source: str
+) -> None:
+    set_scope(api, ORG_SCOPE)
+    serve_json(api, PROJECT_CALL, PROJECT_ROW)
+    serve_json(api, ENV_CALL, ENV_ROW)
+    args = {"project": "other", "environment": "dev"}
+    bad = {**ROW, field: ITEM, "name": "private"}
+    if source == "users":
+        serve_json(api, Call("GET", f"{FACTS}/users/invoice"), bad)
+        result = await call_tool(discovery, LOOKUP, {**args, "kind": "user", "key": "invoice"})
+    elif source == "role_assignments":
+        serve_json(
+            api, Call("GET", f"{FACTS}/role_assignments"), [{**bad, "user": "u", "role": "r"}]
+        )
+        result = await call_tool(discovery, GRANTS, args)
+    else:
+        if source != "roles":
+            serve_json(api, Call("GET", f"{SCHEMA}/roles"), [])
+        serve_json(api, Call("GET", f"{SCHEMA}/{source}"), [{**bad, "resource": "invoice"}])
+        result = await call_tool(
+            discovery, CATALOG, {**args, "kind": "roles", "resource": "invoice"}
+        )
+    assert "outside" in error_text(result)
+    assert "private" not in error_text(result)
+
+
+async def test_compact_scope_round_trips_and_matches_equivalent_ids(
+    discovery: Settings, api: HTTPServer
+) -> None:
+    scope = {key: value.replace("-", "") for key, value in SCOPE.items()}
+    set_scope(api, scope)
+    assert payload(await call_tool(discovery, "get_permit_scope", {})) == scope
+    path = f"/v2/facts/{scope['project_id']}/{scope['environment_id']}/users/{ITEM.upper()}"
+    serve_json(api, Call("GET", path), {**ROW, "id": ITEM.replace("-", "")})
+    args = {"kind": "user", "key": ITEM.upper(), "project": PROJECT.upper(), "environment": ENV}
+    assert payload(await call_tool(discovery, LOOKUP, args))["item"]["key"] == "invoice"
+    assert calls(api) == [SCOPE_CALL, SCOPE_CALL, Call("GET", path)]
+
+
+async def test_unbound_uuid_selectors_accept_exact_keys_or_equivalent_ids(
+    discovery: Settings, api: HTTPServer
+) -> None:
+    set_scope(api, ORG_SCOPE)
+    project = PROJECT.replace("-", "").upper()
+    project_call = Call("GET", f"/v2/projects/{project}")
+    env_call = Call("GET", f"/v2/projects/{PROJECT}/envs/{ITEM}")
+    serve_json(api, project_call, PROJECT_ROW)
+    serve_json(api, env_call, {**ENV_ROW, "key": ITEM})
+    call = Call("GET", f"{FACTS}/users/{PROJECT}")
+    serve_json(api, call, {**ROW, "key": PROJECT})
+    args = {"kind": "user", "key": PROJECT, "project": project, "environment": ITEM}
+    assert payload(await call_tool(discovery, LOOKUP, args))["item"]["id"] == ITEM
+    assert calls(api) == [SCOPE_CALL, project_call, env_call, call]
+
+
+async def test_lookup_does_not_normalize_uuid_shaped_keys(
+    discovery: Settings, api: HTTPServer
+) -> None:
+    call = Call("GET", f"{FACTS}/users/{PROJECT}")
+    serve_json(api, call, {**ROW, "key": PROJECT.replace("-", "")})
+    result = await call_tool(discovery, LOOKUP, {"kind": "user", "key": PROJECT})
+    assert "different object" in error_text(result)
+    assert calls(api) == [SCOPE_CALL, call]
+
+
+async def test_environment_page_requires_the_selected_project_on_every_row(
+    discovery: Settings, api: HTTPServer
+) -> None:
+    set_scope(api, ORG_SCOPE)
+    serve_json(api, PROJECT_CALL, PROJECT_ROW)
+    call = Call("GET", f"/v2/projects/{PROJECT}/envs", PAGE)
+    serve_json(api, call, [ROW, {**ROW, "project_id": ITEM}])
+    result = await call_tool(discovery, CATALOG, {"kind": "environments", "project": "other"})
+    assert "outside" in error_text(result)
+    assert calls(api) == [SCOPE_CALL, PROJECT_CALL, call]

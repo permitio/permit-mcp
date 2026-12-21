@@ -59,6 +59,13 @@ def _permissions(value: object, resource: str | None) -> list[str] | None:
     return [permission for permission in permissions if permission.startswith(prefix)] or None
 
 
+def _resource_scope(value: object, expected: str | None) -> str:
+    key = _text(value, "resource")
+    if key != expected:
+        _invalid("resource role belongs to a different resource")
+    return key
+
+
 def project_item(
     kind: str, record: object, *, resource: str | None = None
 ) -> dict[str, Any] | None:
@@ -103,7 +110,9 @@ def project_item(
         permissions = _permissions(record.get("permissions"), resource if kind == "roles" else None)
         if permissions is None:
             return None
-        item["scope"] = "top-level" if kind == "roles" else _text(resource, "resource")
+        item["scope"] = (
+            "top-level" if kind == "roles" else _resource_scope(record.get("resource"), resource)
+        )
         item["permissions"] = permissions
     elif kind not in {"projects", "environments", "tenants"}:
         _invalid("unsupported discovery collection")

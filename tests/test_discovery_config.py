@@ -9,6 +9,7 @@ import pytest
 from mcp.client import Client
 
 from permit_mcp import TOOL_NAMES, ConfigError, Settings, create_server
+from permit_mcp.tools import STANDARD_TOOLS
 from tests.support import API_KEY, AR_ID, call_tool, connected, error_text, recorded_requests
 
 if TYPE_CHECKING:
@@ -53,7 +54,8 @@ async def test_discovery_ignores_configured_elements(settings: Settings) -> None
         assert "check_permission" not in client.instructions
     assert {tool.name for tool in tools} == set(DISCOVERY_CALLS)
     assert all(tool.annotations and tool.annotations.read_only_hint for tool in tools)
-    assert not set(DISCOVERY_CALLS).intersection(TOOL_NAMES)
+    assert not set(DISCOVERY_CALLS).intersection(STANDARD_TOOLS)
+    assert (*STANDARD_TOOLS, *DISCOVERY_CALLS) == TOOL_NAMES
 
 
 async def test_discovery_supports_exclusions() -> None:

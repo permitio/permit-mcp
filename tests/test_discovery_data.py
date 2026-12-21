@@ -85,7 +85,7 @@ def test_role_filter_matches_a_complete_resource_key_and_keeps_qualified_permiss
 
 
 def test_resource_role_permission_keys_are_unqualified() -> None:
-    record = _NAMED | _PRIVATE | {"permissions": ["read", "group"]}
+    record = _NAMED | _PRIVATE | {"resource": "document", "permissions": ["read", "group"]}
     assert project_item("resource_roles", record, resource="document") == _NAMED | {
         "scope": "document",
         "permissions": ["read", "group"],

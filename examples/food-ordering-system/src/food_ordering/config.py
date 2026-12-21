@@ -46,6 +46,9 @@ class Config:
     gemini_api_key: str = dataclasses.field(repr=False)
     gemini_model: str
 
+    def __post_init__(self) -> None:
+        require_standard_mode(self.permit)
+
     @classmethod
     def from_env(cls) -> Self:
         """Read and validate the configuration from the environment.
@@ -84,10 +87,15 @@ class Config:
 def standard_settings() -> Settings:
     """Load the example's access workflows and refuse operator credentials."""
     settings = Settings.from_env()
+    require_standard_mode(settings)
+    return settings
+
+
+def require_standard_mode(settings: Settings) -> None:
+    """Reject operator settings before exposing tools or writing data for a family."""
     if settings.mode != "standard":
         msg = "The food-ordering example requires PERMIT_MCP_MODE=standard."
         raise ConfigError(msg)
-    return settings
 
 
 def db_path_from_env() -> Path:
@@ -106,6 +114,7 @@ def db_path_from_env() -> Path:
 
 def permit_sdk(settings: Settings) -> Permit:
     """Return the Permit SDK, configured with the settings the MCP tools use."""
+    require_standard_mode(settings)
     return Permit(
         token=settings.api_key,
         pdp=settings.pdp_url,

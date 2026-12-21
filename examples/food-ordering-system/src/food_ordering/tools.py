@@ -15,6 +15,7 @@ from permit.exceptions import PermitNotFoundError
 from pydantic import Field
 from typing_extensions import TypedDict
 
+from food_ordering.config import require_standard_mode
 from food_ordering.db import Database, Role
 from permit_mcp import IdentityError, IdentityResolver, Settings
 
@@ -85,6 +86,7 @@ class FoodTools:
             role: The family role verified by the session's resolver.
 
         """
+        require_standard_mode(settings)
         self._db = db
         self._permit = permit
         self._settings = settings

@@ -34,8 +34,9 @@ def create_server(
         identity: Returns the Permit user key of each tool call's caller. When None, the
             caller is the subject of the verified access token
             (`access_token_subject()`) if `token_verifier` is given, and `settings.user`
-            (`PERMIT_MCP_USER`) otherwise. Discovery authenticates the caller but reads
-            with the server's credentials. Limit this mode to trusted operators.
+            (`PERMIT_MCP_USER`) otherwise. A fixed user does not authenticate HTTP requests.
+            Discovery requires an identity but reads with the server's API key. Authenticate
+            HTTP callers and restrict discovery to trusted operators.
         exclude_tools: Names of tools to leave out.
         auth: The MCP SDK's authentication settings, for a server run over HTTP. Passed to
             `MCPServer` as they are; give `token_verifier` with them.
@@ -51,7 +52,7 @@ def create_server(
 
     Raises:
         ConfigError: The settings are invalid, or none of `identity`, `token_verifier` and
-            `settings.user` says who the tools act as.
+            `settings.user` supplies a caller identity.
         ValueError: `exclude_tools` names a tool that does not exist, or `MCPServer` refuses
             `auth` and `token_verifier`: `auth` without `token_verifier`, or
             `token_verifier` without `auth`.

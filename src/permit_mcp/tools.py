@@ -9,6 +9,7 @@ about that user, and list_resource_instances and discovery read with the server'
 import inspect
 import json
 from collections.abc import Awaitable, Callable, Collection
+from importlib.metadata import version
 from typing import Annotated, Any, Literal, TypedDict, TypeVar, cast
 from uuid import UUID
 
@@ -53,7 +54,7 @@ OPERATION_APPROVAL_TOOLS = (
     "deny_operation_approval",
     "cancel_operation_approval",
 )
-TOOL_NAMES: tuple[str, ...] = (
+STANDARD_TOOLS = (
     LIST_RESOURCE_INSTANCES,
     CHECK_PERMISSION,
     *ACCESS_REQUEST_TOOLS,
@@ -68,6 +69,9 @@ DISCOVERY_TOOLS = (
     "list_role_assignments",
 )
 """Read-only discovery mode tool names in registration order."""
+
+TOOL_NAMES: tuple[str, ...] = (*STANDARD_TOOLS, *DISCOVERY_TOOLS)
+"""All tool names across modes, in registration order within each mode."""
 
 RequestStatus = Literal["pending", "approved", "denied", "canceled"]
 
@@ -209,6 +213,30 @@ class RequestPage(TypedDict):
     ]
 
 
+_MCP_PARSES_NULL = version("mcp").startswith("2.3.")
+
+
+def _argument_error(name: str, supplied: dict[str, Any], allowed: set[str]) -> str | None:
+    if not supplied.keys() <= allowed:
+        return "Use only the documented tool arguments. The caller is bound in code."
+    # MCP 2.3 decodes a literal "null" as None for optional strings, dropping the filter.
+    if (
+        _MCP_PARSES_NULL
+        and name in DISCOVERY_TOOLS
+        and any(
+            key in {"project", "environment", "tenant", "user", "role", "resource", "key_contains"}
+            and isinstance(value, str)
+            and value.strip(" \t\r\n") == "null"
+            for key, value in supplied.items()
+        )
+    ):
+        return (
+            'This MCP version cannot distinguish the string "null" from an omitted filter. '
+            "Use a different key or ID."
+        )
+    return None
+
+
 class PermitTools:
     """The Permit tools, ready to register on an `MCPServer`.
 
@@ -243,18 +271,17 @@ class PermitTools:
             exclude: Names of tools to leave out.
 
         Returns:
-            The registered names in `TOOL_NAMES` or `DISCOVERY_TOOLS` order for this mode.
+            The registered names in `TOOL_NAMES` order.
 
         Raises:
             ValueError: `exclude` names a tool that does not exist.
 
         """
-        known = (*TOOL_NAMES, *DISCOVERY_TOOLS)
-        unknown = sorted(set(exclude) - set(known))
+        unknown = sorted(set(exclude) - set(TOOL_NAMES))
         if unknown:
             msg = (
                 f"Unknown tool name(s) to exclude: {', '.join(unknown)}. "
-                f"Valid names: {', '.join(known)}."
+                f"Valid names: {', '.join(TOOL_NAMES)}."
             )
             raise ValueError(msg)
         if self._settings.mode == "discovery":
@@ -283,9 +310,8 @@ class PermitTools:
                     isinstance(tool, str)
                     and tool in arguments
                     and isinstance(supplied, dict)
-                    and not supplied.keys() <= arguments[tool]
+                    and (message := _argument_error(tool, supplied, arguments[tool]))
                 ):
-                    message = "Use only the documented tool arguments. The caller is bound in code."
                     return CallToolResult(
                         content=[TextContent(type="text", text=message)], is_error=True
                     )
