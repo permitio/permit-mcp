@@ -252,7 +252,7 @@ class PermitApi:
             resource_instance: Key or ID of one resource instance, or None for the type.
 
         Returns:
-            The created access request, as the API returns it.
+            The verified pending access request.
 
         """
         details = {
@@ -262,11 +262,11 @@ class PermitApi:
         }
         if resource_instance is not None:
             details["resource_instance"] = resource_instance
-        return await self._call(
-            "create access request",
-            "POST",
+        return await self._create_request(
             await self._access_requests_url(user),
-            json_body={"access_request_details": details, "reason": reason},
+            setting="access_request_element",
+            details=details,
+            reason=reason,
         )
 
     async def list_access_requests(  # noqa: PLR0913 - keyword-only, one per API filter
@@ -375,19 +375,56 @@ class PermitApi:
             resource_instance: Key or ID of one resource instance, or None for the type.
 
         Returns:
-            The created operation approval, as the API returns it.
+            The verified pending operation approval.
 
         """
         details = {"tenant": self._settings.tenant, "resource": self._settings.resource}
         if resource_instance is not None:
             details["resource_instance"] = resource_instance
-        return await self._elements_call(
-            user,
-            "create operation approval",
-            "POST",
-            await self._elements_config_url("operation_approval_element", "operation_approval"),
-            json_body={"access_request_details": details, "reason": reason},
-        )
+        setting: ElementSetting = "operation_approval_element"
+        url = await self._elements_config_url(setting, "operation_approval")
+        token = await self._elements_token(user)
+        with redact_during_call(token):
+            return await self._create_request(
+                url, setting=setting, details=details, reason=reason, token=token
+            )
+
+    async def _create_request(
+        self,
+        url: str,
+        *,
+        setting: ElementSetting,
+        details: Mapping[str, str],
+        reason: str,
+        token: str | None = None,
+    ) -> object:
+        """Resolve the configured IDs before writing and verify the pending record."""
+        scope = await self._read_scope(setting)
+        operation = f"create {scope.kind.replace('_', ' ')}"
+        try:
+            result = await self._call(
+                operation,
+                "POST",
+                url,
+                json_body={"access_request_details": details, "reason": reason},
+                token=token,
+            )
+        except PermitApiError as exc:
+            if (
+                exc.status is not None
+                and http.HTTPStatus.MULTIPLE_CHOICES
+                <= exc.status
+                < http.HTTPStatus.INTERNAL_SERVER_ERROR
+            ):
+                raise
+            raise PermitApiError(operation, exc.status, _UNCONFIRMED) from None
+        if (
+            not isinstance(result, dict)
+            or result.get("status") != "pending"
+            or not scope.includes(result)
+        ):
+            raise PermitApiError(operation, None, _UNCONFIRMED)
+        return result
 
     async def list_operation_approvals(
         self,
@@ -511,6 +548,7 @@ class PermitApi:
         )
 
     async def _metadata(self, api: str, collection: str, key: str) -> tuple[dict[str, Any], UUID]:
+        """Require an exact key match. Only elements may also be configured by ID."""
         url = await self._environment_url(api, collection, key)
         response = await self._call(_READ_SCOPE, "GET", url)
         scope = await self._key_scope()
@@ -518,7 +556,7 @@ class PermitApi:
             identifier = _uuid(response.get("id"))
             if (
                 identifier is not None
-                and (response.get("key") == key or identifier == _uuid(key))
+                and (response.get("key") == key or (api == "elements" and identifier == _uuid(key)))
                 and scope.contains(response)
             ):
                 return response, identifier

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import sys
 import threading
@@ -24,6 +25,7 @@ from permit_mcp._log import (
 from permit_mcp.permit_api import PermitApi
 from tests.support import (
     API_KEY,
+    APPROVAL_RECORD,
     CASES,
     ELEMENT_TOKEN,
     OA_PATH,
@@ -34,6 +36,7 @@ from tests.support import (
     payload,
     serve_case,
     serve_json,
+    serve_metadata,
 )
 
 if TYPE_CHECKING:
@@ -211,6 +214,7 @@ def test_unrelated_escapes_are_preserved() -> None:
 async def test_in_flight_token_survives_cache_rotation_and_cancellation(
     api: HTTPServer, settings: Settings
 ) -> None:
+    serve_metadata(api)
     token = f"active-{uuid4().hex}"
     serve_json(api, login_call(), {"element_bearer_token": token})
     entered = threading.Barrier(3)
@@ -219,7 +223,7 @@ async def test_in_flight_token_survives_cache_rotation_and_cancellation(
     def stall(_request: Request) -> Response:
         entered.wait(10)
         release.wait(10)
-        return Response("{}", mimetype="application/json")
+        return Response(json.dumps(APPROVAL_RECORD), mimetype="application/json")
 
     api.expect_request(OA_PATH, method="POST").respond_with_handler(stall)
     client = PermitApi(settings)

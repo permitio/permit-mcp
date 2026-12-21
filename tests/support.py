@@ -250,8 +250,6 @@ async def call_tool(
 
 
 AR_PATH = access_requests_path()
-ACCESS_REQUEST = {"id": AR_ID, "status": "pending", "role": "editor", "tenant": TENANT}
-OPERATION_APPROVAL = {"id": OA_ID, "status": "pending", "tenant": TENANT}
 # The requesting user's details, which Permit puts on each item of a listing.
 REQUESTER = {
     "requesting_user_id": "8d3f6c1e-2b4a-4f9d-9c7e-5a1b2c3d4e5f",
@@ -372,8 +370,8 @@ CASES: dict[str, Case] = {
                 },
             ),
         ),
-        response=ACCESS_REQUEST,
-        expected={"status": "created", "access_request": ACCESS_REQUEST},
+        response=ACCESS_RECORD,
+        expected={"status": "created", "access_request": ACCESS_RECORD},
     ),
     "list_access_requests": Case(
         arguments={
@@ -467,8 +465,8 @@ CASES: dict[str, Case] = {
                 authorization=ELEMENT_AUTH,
             ),
         ),
-        response=OPERATION_APPROVAL,
-        expected={"status": "created", "operation_approval": OPERATION_APPROVAL},
+        response=APPROVAL_RECORD,
+        expected={"status": "created", "operation_approval": APPROVAL_RECORD},
     ),
     "list_operation_approvals": Case(
         arguments={

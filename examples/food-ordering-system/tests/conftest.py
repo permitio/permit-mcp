@@ -14,6 +14,7 @@ import re
 import shutil
 from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote
+from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 from food_ordering.config import permit_sdk
@@ -161,7 +162,7 @@ class FakePermit:
 
     # One return per route Permit serves; the stand-in answers like each of them.
     def _answer_facts(self, request: Request, path: str) -> Response:  # noqa: PLR0911
-        body: Any = request.get_json() if request.is_json else {}
+        body: Any = request.get_json() if request.is_json and request.data else {}
         match (request.method, path.split("/")):
             case ("GET", ["resource_instances"]):
                 return _json([_instance(key, attrs) for key, attrs in self.instances.items()])
@@ -170,12 +171,8 @@ class FakePermit:
                     return _error(409, "DUPLICATE_ENTITY")
                 self.instances[body["key"]] = body.get("attributes", {})
                 return _json(_instance(body["key"], self.instances[body["key"]]))
-            case ("PATCH", ["resource_instances", identity]):
-                key = identity.removeprefix(f"{RESOURCE}:")
-                if key not in self.instances:
-                    return _error(404, "NOT_FOUND")
-                self.instances[key] = body.get("attributes", {})
-                return _json(_instance(key, self.instances[key]))
+            case ("GET" | "PATCH", ["resource_instances", identity]):
+                return self._answer_instance(request, identity)
             case ("PUT", ["users", key]):
                 self.users[key] = body
                 return _json(_user(key))
@@ -193,6 +190,14 @@ class FakePermit:
             case _:
                 return _request_answer(request)
 
+    def _answer_instance(self, request: Request, identity: str) -> Response:
+        for key in self.instances:
+            if identity in (f"{RESOURCE}:{key}", instance_id(key)):
+                if request.method == "PATCH":
+                    self.instances[key] = request.get_json()["attributes"]
+                return _json(_instance(key, self.instances[key]))
+        return _error(404, "NOT_FOUND")
+
     def _answer_pdp(self, request: Request) -> Response:
         body = request.get_json()
         asked = (body["user"]["key"], body["action"], body["resource"].get("key", ""))
@@ -202,45 +207,61 @@ class FakePermit:
 def _request_answer(request: Request) -> Response:
     """An access request or operation approval endpoint: a page, or the request."""
     if request.method == "GET":
-        if request.path == f"{FACTS}/tenants/{TENANT}":
-            return _json({**SCOPE, "key": TENANT, "id": TENANT_ID})
-        if request.path == f"/v2/schema/{PROJECT}/{ENVIRONMENT}/resources/{RESOURCE}":
-            return _json({**SCOPE, "key": RESOURCE, "id": RESOURCE_ID})
-        for key, (kind, element_id) in ELEMENTS.items():
-            base = f"/v2/elements/{PROJECT}/{ENVIRONMENT}/config/{key}"
-            if request.path == base:
-                return _json(
-                    {
-                        **SCOPE,
-                        "id": element_id,
-                        "key": key,
-                        "elements_type": kind,
-                        "is_active": True,
-                        "settings": {"configureType": "REBAC", "resourceTypeSelected": RESOURCE_ID},
-                    }
-                )
-            access = kind == "user_management"
-            collection = "access_requests" if access else "operation_approval"
-            if request.path == f"{base}/{collection}/{REQUEST_ID}":
-                return _json(
-                    {
-                        **SCOPE,
-                        "id": REQUEST_ID,
-                        "status": "pending",
-                        "type": "access_request" if access else "operation_approval",
-                        "access_request_details": {
-                            "resource": RESOURCE_ID,
-                            "tenant": TENANT_ID,
-                            "element_config_id": element_id,
-                        },
-                    }
-                )
-        return _json({"data": [], "total_count": 0, "page_count": 0})
-    status = "pending"
+        return _get_request(request.path)
+    if request.method == "POST":
+        match request.path.split("/"):
+            case [*_, "access_requests", key, "user", _, "tenant", _]:
+                return _pending_request(key)
+            case [*_, "config", key, "operation_approval"]:
+                return _pending_request(key)
+            case _:
+                return _error(404, "NOT_FOUND")
     if request.method == "PUT":
         states = {"approve": "approved", "deny": "denied", "cancel": "canceled"}
-        status = states[request.path.rsplit("/", 1)[-1]]
-    return _json({"id": REQUEST_ID, "status": status})
+        return _json({"id": REQUEST_ID, "status": states[request.path.rsplit("/", 1)[-1]]})
+    return _error(404, "NOT_FOUND")
+
+
+def _get_request(path: str) -> Response:
+    if path == f"{FACTS}/tenants/{TENANT}":
+        return _json({**SCOPE, "key": TENANT, "id": TENANT_ID})
+    if path == f"/v2/schema/{PROJECT}/{ENVIRONMENT}/resources/{RESOURCE}":
+        return _json({**SCOPE, "key": RESOURCE, "id": RESOURCE_ID})
+    for key, (kind, element_id) in ELEMENTS.items():
+        base = f"/v2/elements/{PROJECT}/{ENVIRONMENT}/config/{key}"
+        if path == base:
+            return _json(
+                {
+                    **SCOPE,
+                    "id": element_id,
+                    "key": key,
+                    "elements_type": kind,
+                    "is_active": True,
+                    "settings": {"configureType": "REBAC", "resourceTypeSelected": RESOURCE_ID},
+                }
+            )
+        access = kind == "user_management"
+        collection = "access_requests" if access else "operation_approval"
+        if path == f"{base}/{collection}/{REQUEST_ID}":
+            return _pending_request(key)
+    return _json({"data": [], "total_count": 0, "page_count": 0})
+
+
+def _pending_request(key: str) -> Response:
+    kind, element_id = ELEMENTS[key]
+    return _json(
+        {
+            **SCOPE,
+            "id": REQUEST_ID,
+            "status": "pending",
+            "type": "access_request" if kind == "user_management" else "operation_approval",
+            "access_request_details": {
+                "resource": RESOURCE_ID,
+                "tenant": TENANT_ID,
+                "element_config_id": element_id,
+            },
+        }
+    )
 
 
 def _ids() -> dict[str, str]:
@@ -255,14 +276,19 @@ def _ids() -> dict[str, str]:
     }
 
 
+def instance_id(key: str) -> str:
+    return str(uuid5(NAMESPACE_URL, f"{FACTS}/resource_instances/{RESOURCE}:{key}"))
+
+
 def _instance(key: str, attributes: dict[str, object]) -> dict[str, object]:
     return {
         **_ids(),
+        "id": instance_id(key),
         "key": key,
         "tenant": TENANT,
         "resource": RESOURCE,
-        "resource_id": REQUEST_ID,
-        "tenant_id": REQUEST_ID,
+        "resource_id": RESOURCE_ID,
+        "tenant_id": TENANT_ID,
         "attributes": attributes,
     }
 

@@ -26,7 +26,13 @@ REVIEWER_ROLE = "_Reviewer_"
 
 
 async def seed(db: Database, permit: Permit, settings: Settings, console: Console) -> None:
-    """Create the database, then the restaurants, users and roles in Permit."""
+    """Create the database, then the restaurants, users and roles in Permit.
+
+    Raises:
+        PermitAlreadyExistsError: An existing instance does not match the restaurant key,
+            resource type and tenant.
+
+    """
     await db.init()
     restaurants = await db.restaurants()
     for restaurant in restaurants:
@@ -44,9 +50,21 @@ async def seed(db: Database, permit: Permit, settings: Settings, console: Consol
                 }
             )
         except PermitAlreadyExistsError:
-            await permit.api.resource_instances.update(
-                f"{settings.resource}:{restaurant.key}", {"attributes": attributes}
+            existing = await permit.api.resource_instances.get(
+                f"{settings.resource}:{restaurant.key}"
             )
+            if (
+                existing.tenant != settings.tenant
+                or existing.resource != settings.resource
+                or existing.key != restaurant.key
+            ):
+                console.print(
+                    f"Refusing to update restaurant {restaurant.key}. "
+                    "The existing instance has a different tenant, resource type or key.",
+                    markup=False,
+                )
+                raise
+            await permit.api.resource_instances.update(str(existing.id), {"attributes": attributes})
             console.print(f"Restaurant {restaurant.key}: updated")
         else:
             console.print(f"Restaurant {restaurant.key}: created")

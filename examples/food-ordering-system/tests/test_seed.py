@@ -5,10 +5,12 @@ from __future__ import annotations
 import io
 from typing import TYPE_CHECKING
 
+import pytest
 from food_ordering.seed import seed
+from permit.exceptions import PermitAlreadyExistsError
 from rich.console import Console
 
-from tests.conftest import FACTS, RESOURCE
+from tests.conftest import FACTS, RESOURCE, _instance, instance_id
 
 if TYPE_CHECKING:
     from food_ordering.db import Database
@@ -84,6 +86,25 @@ async def test_seed_updates_the_attributes_of_existing_restaurants(
     assert "Restaurant fancy-french: created" in output
     patches = [r for r, _ in permit.api.log if r.method == "PATCH"]
     assert [r.path for r in patches] == [
-        f"{FACTS}/resource_instances/{RESOURCE}:pizza-palace",
-        f"{FACTS}/resource_instances/{RESOURCE}:sushi-world",
+        f"{FACTS}/resource_instances/{instance_id('pizza-palace')}",
+        f"{FACTS}/resource_instances/{instance_id('sushi-world')}",
     ]
+
+
+@pytest.mark.parametrize("field", ["tenant", "resource", "key"])
+async def test_seed_refuses_to_update_a_different_restaurant(
+    permit: FakePermit, db: Database, permit_client: Permit, field: str
+) -> None:
+    key = "burger-bonanza"
+    permit.instances[key] = {"name": "Other restaurant"}
+    permit.api.expect_oneshot_request(
+        f"{FACTS}/resource_instances/{RESOURCE}:{key}", method="GET"
+    ).respond_with_json({**_instance(key, permit.instances[key]), field: "other"})
+
+    with pytest.raises(PermitAlreadyExistsError):
+        await run_seed(permit, db, permit_client)
+
+    assert not any(request.method == "PATCH" for request in permit.requests())
+    assert permit.instances[key] == {"name": "Other restaurant"}
+    assert not permit.users
+    assert not permit.roles

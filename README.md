@@ -155,9 +155,13 @@ The `permit-mcp` command reads these environment variables. An empty variable co
 At least one of the two element variables must be set. A missing or invalid value stops the
 command with exit status 2 and a message that names the variable.
 
-The server uses the proxy that `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` (or the system
-settings) name. It never reads a netrc file. Log records go to stderr, because stdout carries the
-protocol. The API key and the Elements tokens are redacted from log records and error messages.
+Use HTTPS for `PERMIT_API_URL` unless it points to `localhost` or a loopback IP. A container
+PDP can use HTTP on a trusted network, but the request carries the environment key. Loopback
+HTTP connections bypass proxies. For other connections, the server uses `HTTP_PROXY`,
+`HTTPS_PROXY` and `NO_PROXY` or the system settings. It never reads a netrc file.
+
+Logs go to stderr because stdout carries the protocol. The server redacts API keys and
+Elements tokens from logs and error messages.
 
 ## Tools
 
@@ -339,6 +343,10 @@ results. The server omits totals because Permit can count requests outside the u
 When you already have a request ID, use `get_access_request` with `access_request_id` or
 `get_operation_approval` with `operation_approval_id`. Both accept UUIDs. The result wraps
 the record in `access_request` or `operation_approval`. A lookup does not change its status.
+
+Before creating a request, the server resolves the configured scope. It reports success only
+when Permit returns a pending record with a valid ID in that scope. If the result is uncertain,
+list the requests before retrying to avoid duplicates.
 
 The server checks each returned request against the configured environment, tenant, element
 and resource. It rejects a page if any record falls outside that scope. The environment key

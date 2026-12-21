@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import socket
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -13,12 +14,18 @@ from permit_mcp import bound_user
 from tests.support import (
     ACCESS_RECORD,
     AR_CONFIG_PATH,
+    AR_ELEMENT,
+    AR_ELEMENT_ID,
     AR_PATH,
     CASES,
     CHANGE_BY_ID,
+    LOGIN_RESPONSE,
+    METADATA,
     OA_ID,
     PREFLIGHT_RESPONSES,
     READ_ACCESS,
+    RESOURCE_PATH,
+    TENANT_PATH,
     Call,
     access_requests_path,
     call_tool,
@@ -28,6 +35,7 @@ from tests.support import (
     recorded,
     serve_case,
     serve_json,
+    serve_metadata,
 )
 
 if TYPE_CHECKING:
@@ -37,6 +45,55 @@ if TYPE_CHECKING:
     from werkzeug import Request
 
     from permit_mcp import Settings
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "get_access_request",
+        "cancel_access_request",
+        "get_operation_approval",
+        "cancel_operation_approval",
+    ],
+)
+@pytest.mark.parametrize("path", [TENANT_PATH, RESOURCE_PATH])
+async def test_scope_rejects_an_id_match_for_a_different_key(
+    api: HTTPServer, settings: Settings, name: str, path: str
+) -> None:
+    case = CASES[name]
+    metadata = METADATA[path]
+    key = metadata["id"]
+    if path == TENANT_PATH:
+        settings = replace(settings, tenant=key)
+    else:
+        settings = replace(settings, resource=key)
+    lookup = Call("GET", path.removesuffix(metadata["key"]) + key)
+    serve_json(api, lookup, metadata)
+    serve_case(api, case)
+
+    result = await call_tool(settings, name, case.arguments)
+
+    assert "cannot resolve metadata" in error_text(result)
+    assert lookup in recorded(api)
+    assert not any(call.method == "PUT" for call in recorded(api))
+
+
+@pytest.mark.parametrize("element", [UUID(AR_ELEMENT_ID).hex, OA_ID])
+async def test_scope_accepts_element_ids_and_uuid_keys(
+    api: HTTPServer, settings: Settings, element: str
+) -> None:
+    case = CASES["get_access_request"]
+    settings = replace(settings, access_request_element=element)
+    serve_json(api, login_call(), LOGIN_RESPONSE)
+    serve_metadata(api)
+    config = {**METADATA[AR_CONFIG_PATH], "key": OA_ID}
+    serve_json(api, Call("GET", AR_CONFIG_PATH.replace(AR_ELEMENT, element)), config)
+    read = replace(READ_ACCESS, path=READ_ACCESS.path.replace(AR_ELEMENT, element))
+    serve_json(api, read, ACCESS_RECORD)
+
+    result = await call_tool(settings, "get_access_request", case.arguments)
+
+    assert payload(result) == case.expected
 
 
 @pytest.mark.parametrize("name", CHANGE_BY_ID)

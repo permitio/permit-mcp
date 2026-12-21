@@ -12,6 +12,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from werkzeug import Response
 
 from permit_mcp import TOOL_NAMES, bound_user
 from permit_mcp.permit_api import PermitApi, PermitApiError
@@ -73,6 +74,7 @@ if TYPE_CHECKING:
 
 LIST_TOOLS = ["list_access_requests", "list_operation_approvals"]
 GET_TOOLS = ["get_access_request", "get_operation_approval"]
+CREATE_TOOLS = ["create_access_request", "create_operation_approval"]
 
 
 async def test_every_tool_has_a_case(settings: Settings) -> None:
@@ -95,11 +97,14 @@ async def test_tool_sends_exact_request_and_returns_api_json(
     assert payload(result) == case.expected
     assert recorded(target) == list(case.calls)
     expected = list(case.calls)
-    if name in LIST_TOOLS + BY_ID_TOOLS:
+    if name in LIST_TOOLS + BY_ID_TOOLS + CREATE_TOOLS:
         path = AR_CONFIG_PATH if "access_request" in name else OA_CONFIG_PATH
         metadata = [Call("GET", route) for route in (path, TENANT_PATH, RESOURCE_PATH)]
-        # Resolve the scope only after the caller's GET and before any PUT.
-        position = next(i for i, call in enumerate(expected) if call.method == "GET") + 1
+        # Resolve the scope after the caller's read or login and before any write.
+        if name in CREATE_TOOLS:
+            position = len(expected) - 1
+        else:
+            position = next(i for i, call in enumerate(expected) if call.method == "GET") + 1
         expected[position:position] = metadata
     assert [to_call(r) for r in recorded_requests(target) if r.path != SCOPE_PATH] == expected
     assert other.log == []
@@ -150,7 +155,7 @@ async def test_read_errors_never_expose_unverified_records(
     assert recorded(api) == list(case.calls)
 
 
-@pytest.mark.parametrize("name", LIST_TOOLS + GET_TOOLS)
+@pytest.mark.parametrize("name", LIST_TOOLS + GET_TOOLS + CREATE_TOOLS)
 @pytest.mark.parametrize(
     "field",
     [
@@ -167,7 +172,7 @@ async def test_foreign_records_are_never_exposed(
     api: HTTPServer, settings: Settings, name: str, field: str
 ) -> None:
     case = CASES[name]
-    record = case.response if name in GET_TOOLS else case.response["data"][0]
+    record = case.response["data"][0] if name in LIST_TOOLS else case.response
     foreign = {**record, "reason": "unrelated private request"}
     if field in ("tenant", "resource", "element_config_id"):
         foreign["access_request_details"] = {
@@ -176,13 +181,16 @@ async def test_foreign_records_are_never_exposed(
         }
     else:
         foreign[field] = "foreign"
-    response = foreign if name in GET_TOOLS else {"data": [record, foreign], "total_count": 739}
+    response = {"data": [record, foreign], "total_count": 739} if name in LIST_TOOLS else foreign
     serve_case(api, case, response=response)
 
     result = await call_tool(settings, name, case.arguments)
 
     message = error_text(result)
-    assert "request is unavailable in the configured scope" in message
+    if name in CREATE_TOOLS:
+        assert "check the request status" in message
+    else:
+        assert "request is unavailable in the configured scope" in message
     assert "unrelated private request" not in message
     assert "739" not in message
     assert result.structured_content is None
@@ -533,7 +541,76 @@ async def test_list_operation_approvals_omits_unset_filters(
     assert recorded(api) == [login_call(), listing]
 
 
-@pytest.mark.parametrize("name", ["create_access_request", "create_operation_approval"])
+@pytest.mark.parametrize("name", CREATE_TOOLS)
+async def test_unavailable_scope_prevents_creation(
+    api: HTTPServer, settings: Settings, name: str
+) -> None:
+    case = CASES[name]
+    api.expect_oneshot_request(RESOURCE_PATH, method="GET").respond_with_json(
+        {"detail": "private metadata"}, status=403
+    )
+    serve_case(api, case)
+
+    result = await call_tool(settings, name, case.arguments)
+
+    assert "cannot resolve metadata" in error_text(result)
+    assert "private metadata" not in error_text(result)
+    assert recorded(api) == list(case.calls[:-1])
+
+
+@pytest.mark.parametrize("name", CREATE_TOOLS)
+@pytest.mark.parametrize("change", [{"id": "invalid"}, {"status": "approved"}])
+async def test_creation_requires_a_pending_request_with_a_uuid(
+    api: HTTPServer, settings: Settings, name: str, change: dict[str, str]
+) -> None:
+    case = CASES[name]
+    serve_case(api, case, response={**case.response, **change, "reason": "private response"})
+
+    result = await call_tool(settings, name, case.arguments)
+
+    assert "check the request status" in error_text(result)
+    assert "private response" not in error_text(result)
+    assert result.structured_content is None
+    assert recorded(api) == list(case.calls)
+
+
+@pytest.mark.parametrize("name", CREATE_TOOLS)
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (204, ""),
+        (200, "null"),
+        (200, "{}"),
+        (200, '{"private response"'),
+        (500, "private response"),
+        (None, "private response"),
+    ],
+)
+async def test_unconfirmed_creation_never_reports_success_or_retries(
+    api: HTTPServer, settings: Settings, name: str, status: int | None, body: str
+) -> None:
+    case = CASES[name]
+    response = Response(body, status=status)
+    if status is None:
+        # A connection lost partway through a body gives the caller no usable status.
+        response.content_length = len(body) + 1
+    api.expect_oneshot_request(case.calls[-1].path, method="POST").respond_with_response(response)
+    serve_case(api, case)
+
+    result = await call_tool(settings, name, case.arguments)
+
+    message = error_text(result)
+    assert "check the request status" in message
+    assert "private response" not in message
+    if status is None:
+        assert "HTTP" not in message
+    elif status == 500:
+        assert "HTTP 500" in message
+    assert result.structured_content is None
+    assert recorded(api) == list(case.calls)
+
+
+@pytest.mark.parametrize("name", CREATE_TOOLS)
 async def test_create_without_instance_leaves_it_out_of_the_body(
     api: HTTPServer, settings: Settings, name: str
 ) -> None:
@@ -544,6 +621,13 @@ async def test_create_without_instance_leaves_it_out_of_the_body(
     details = {k: v for k, v in body["access_request_details"].items() if k != "resource_instance"}
     body["access_request_details"] = details
     case = replace(case, arguments=arguments, calls=(*before, replace(last, body=body)))
+    if name == "create_access_request":
+        config = {**METADATA[AR_CONFIG_PATH], "settings": {"configureType": "RBAC"}}
+        api.expect_oneshot_request(AR_CONFIG_PATH, method="GET").respond_with_json(config)
+        stored = {**case.response["access_request_details"], "resource": RBAC_RESOURCE_ID}
+        record = {**case.response, "access_request_details": stored}
+        expected = {"status": "created", "access_request": record}
+        case = replace(case, response=record, expected=expected)
     serve_case(api, case)
 
     result = await call_tool(settings, name, case.arguments)
