@@ -274,9 +274,15 @@ def mask_in_actions(secret: str, environ: Mapping[str, str], capture: Capture | 
 
     The command goes to the real stdout, past pytest's capture when there is one, so the
     runner reads it before anything could print the secret.
+
+    Raises:
+        ValueError: The value is not a single bearer token safe for a runner command.
     """
     if environ.get("GITHUB_ACTIONS") != "true":
         return
+    if not BEARER_TOKEN.fullmatch(secret):
+        msg = "invalid mask value for GitHub Actions"
+        raise ValueError(msg)
     with nullcontext() if capture is None else capture.global_and_fixture_disabled():
         sys.stdout.write(f"::add-mask::{secret}\n")
         sys.stdout.flush()

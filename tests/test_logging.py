@@ -7,6 +7,7 @@ import json
 import logging
 import sys
 import threading
+from dataclasses import replace
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -73,15 +74,18 @@ async def test_tool_calls_never_log_secrets(
 
 
 def test_secret_logged_directly_is_redacted(settings: Settings, permit_logs: RecordList) -> None:
+    marker = f"probe-{uuid4().hex}"
+    replace(settings, api_key=marker)
     logger = logging.getLogger("permit_mcp")
 
-    logger.warning("key in message %s", settings.api_key)
-    logger.warning("key in args: %s", settings.api_key)
-    logger.warning("key in message " + settings.api_key)  # noqa: G003 - exercising the filter
+    logger.warning("positional %s", marker)
+    logger.warning("mapping %(value)s", {"value": marker})
+    logger.warning("inline " + marker)  # noqa: G003 - exercising a preformatted message
 
-    assert len(permit_logs.records) == 3
-    assert API_KEY not in permit_logs.text
-    assert "[REDACTED]" in permit_logs.text
+    assert marker not in permit_logs.text
+    assert [record.getMessage() for record in permit_logs.records] == [
+        f"{kind} {REDACTED}" for kind in ("positional", "mapping", "inline")
+    ]
 
 
 def test_traceback_is_redacted(permit_logs: RecordList) -> None:
@@ -99,14 +103,15 @@ def test_traceback_is_redacted(permit_logs: RecordList) -> None:
 
 
 def test_malformed_format_is_redacted(permit_logs: RecordList) -> None:
-    redact(API_KEY)
+    marker = f"probe-{uuid4().hex}"
+    redact(marker)
 
-    get_logger("tests.logging").warning("value %d", API_KEY)
+    get_logger("tests.logging").warning("value %d", marker)
 
     assert len(permit_logs.records) == 1
     assert "value %d" in permit_logs.text
     assert REDACTED in permit_logs.text
-    assert API_KEY not in permit_logs.text
+    assert marker not in permit_logs.text
 
 
 def test_stack_info_is_redacted(permit_logs: RecordList) -> None:
@@ -144,19 +149,20 @@ def root_logging() -> Iterator[None]:
 def test_cli_logging_redacts_the_records_of_other_libraries(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    redact(API_KEY)
+    marker = f"probe-{uuid4().hex}"
+    redact(marker)
     logging.getLogger().addHandler(logging.StreamHandler(sys.stdout))
     configure_cli_logging()
     configure_cli_logging()
 
-    logging.getLogger("mcp.server.lowlevel").warning("token %s", API_KEY)
-    logging.getLogger("aiohttp.client").error("request failed for %s", API_KEY)
+    logging.getLogger("mcp.server.lowlevel").warning("token %s", marker)
+    logging.getLogger("aiohttp.client").error("request failed for %s", marker)
     print("protocol", file=sys.stdout)  # noqa: T201 - stdout must stay free of log records
 
     captured = capsys.readouterr()
     assert captured.err.count("WARNING mcp.server.lowlevel: token [REDACTED]") == 1
     assert "ERROR aiohttp.client: request failed for [REDACTED]" in captured.err
-    assert API_KEY not in captured.err
+    assert marker not in captured.err
     assert captured.out == "protocol\n"
 
 

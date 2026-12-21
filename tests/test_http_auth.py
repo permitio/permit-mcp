@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import threading
 from contextlib import asynccontextmanager
@@ -228,7 +229,11 @@ async def test_a_session_serves_only_the_subject_that_opened_it(api: HTTPServer)
 
 @pytest.mark.parametrize(
     "headers",
-    [{}, {"Authorization": "Bearer token-mallory"}, {"Authorization": "Basic Ym9iOmJvYg=="}],
+    [
+        {},
+        {"Authorization": "Bearer token-mallory"},
+        {"Authorization": "Basic " + base64.b64encode(b"fixture:unused").decode("ascii")},
+    ],
     ids=["no token", "unknown token", "not a bearer token"],
 )
 async def test_a_request_without_a_valid_token_is_refused(

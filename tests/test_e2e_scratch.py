@@ -440,6 +440,15 @@ def test_the_key_is_masked_in_actions(
         assert capture.disabled == 1
 
 
+@pytest.mark.parametrize("value", ["", "invalid\rline", "invalid\nline", "invalid%0Aline"])
+def test_invalid_mask_values_never_reach_runner_output(
+    capsys: pytest.CaptureFixture[str], value: str
+) -> None:
+    with pytest.raises(ValueError, match="invalid mask value"):
+        mask_in_actions(value, {"GITHUB_ACTIONS": "true"}, None)
+    assert capsys.readouterr().out == ""
+
+
 @pytest.mark.parametrize("environ", [{}, {"GITHUB_ACTIONS": "false"}])
 def test_the_key_is_not_printed_outside_actions(
     capsys: pytest.CaptureFixture[str], environ: dict[str, str]
