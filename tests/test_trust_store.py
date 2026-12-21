@@ -1,7 +1,6 @@
-"""The permit SDK's aiohttp verifies with the context server.py builds.
+"""Verify the Permit client trust store over loopback TLS (PER-17672)."""
 
-CVE-2026-111943, PER-17672.
-"""
+from __future__ import annotations
 
 import asyncio
 import datetime as dt
@@ -9,11 +8,8 @@ import hashlib
 import ipaddress
 import os
 import ssl
-from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
-import aiohttp
-import aiohttp.connector
 import certifi
 import pytest
 from cryptography import x509
@@ -21,7 +17,13 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
-from permit_mcp import server
+from permit_mcp import ConfigError
+from permit_mcp.permit_api import PermitApi, PermitApiError, _verified_context
+from tests.api_record import PDP, note_origin
+from tests.support import settings_for
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 COMPROMISED_ROOTS = {"emSign ECC Root CA - G3", "AAA Certificate Services"}
 
@@ -32,65 +34,59 @@ class Pki(NamedTuple):
     server_context: ssl.SSLContext
 
 
-def _subjects(context: ssl.SSLContext) -> list[str]:
-    return [
-        str(value)
-        for cert in context.get_ca_certs()
-        for field in cert.get("subject", ())
-        for name, value in field
-        if name == "commonName"
-    ]
-
-
 @pytest.fixture
 def no_cert_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SSL_CERT_FILE", raising=False)
     monkeypatch.delenv("SSL_CERT_DIR", raising=False)
 
 
-def test_importing_the_server_pins_aiohttps_default() -> None:
-    # The import saw this same environment (.env included), so a user's SSL_CERT_FILE holds.
-    pinned = aiohttp.connector._SSL_CONTEXT_VERIFIED
-    assert sorted(_subjects(pinned)) == sorted(_subjects(server._verified_context()))
-
-
 @pytest.mark.usefixtures("no_cert_env")
-def test_by_default_only_certifi_is_trusted() -> None:
+def test_default_roots_match_the_pinned_bundle() -> None:
     # Exactly certifi's roots: neither OpenSSL's default CA file nor (on Windows) the system stores.
-    certifi_only = ssl.create_default_context(cafile=certifi.where())
-    context = server._verified_context()
-    assert sorted(_subjects(context)) == sorted(_subjects(certifi_only))
-    assert not COMPROMISED_ROOTS & set(_subjects(context))
+    bundle_context = ssl.create_default_context(cafile=certifi.where())
+    context = _verified_context()
+    roots = set(context.get_ca_certs(binary_form=True))
+    assert roots == set(bundle_context.get_ca_certs(binary_form=True))
+    names = {
+        entry[1]
+        for cert in context.get_ca_certs()
+        for field in cert.get("subject", ())
+        for entry in field
+        if isinstance(entry, tuple) and entry[0] == "commonName"
+    }
+    assert not COMPROMISED_ROOTS & names
 
 
 def test_ssl_cert_file_wins_as_in_httpx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     bundle = tmp_path / "one.pem"
-    certifi_context = ssl.create_default_context(cafile=certifi.where())
-    pem = ssl.DER_cert_to_PEM_cert(certifi_context.get_ca_certs(binary_form=True)[0])
+    bundle_context = ssl.create_default_context(cafile=certifi.where())
+    pem = ssl.DER_cert_to_PEM_cert(bundle_context.get_ca_certs(binary_form=True)[0])
     bundle.write_text(pem)
     monkeypatch.setenv("SSL_CERT_FILE", str(bundle))
     monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
-    assert len(server._verified_context().get_ca_certs()) == 1
+    assert len(_verified_context().get_ca_certs()) == 1
 
 
 def test_ssl_cert_dir_is_used_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # An empty directory: nothing preloaded, so no default CA file (or certifi) came with it.
     monkeypatch.delenv("SSL_CERT_FILE", raising=False)
     monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
-    assert server._verified_context().get_ca_certs() == []
+    assert _verified_context().get_ca_certs() == []
 
 
-@pytest.mark.usefixtures("clean_pin")
-def test_the_server_does_not_touch_the_environment() -> None:
-    server._pin_aiohttp_trust_store()
+@pytest.mark.usefixtures("no_cert_env")
+def test_building_a_context_does_not_touch_the_environment() -> None:
+    _verified_context()
     assert "SSL_CERT_FILE" not in os.environ
     assert "SSL_CERT_DIR" not in os.environ
 
 
-def test_a_missing_aiohttp_default_fails_loudly(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delattr(aiohttp.connector, "_SSL_CONTEXT_VERIFIED")
-    with pytest.raises(RuntimeError, match="_SSL_CONTEXT_VERIFIED is gone"):
-        server._pin_aiohttp_trust_store()
+def test_invalid_ca_file_is_a_configuration_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "missing.pem"))
+    with pytest.raises(ConfigError, match="SSL_CERT_FILE"):
+        PermitApi(settings_for("https://127.0.0.1"))
 
 
 # End to end: TLS handshakes against a local server whose CA is in neither certifi nor the
@@ -189,63 +185,50 @@ def pki(tmp_path_factory: pytest.TempPathFactory) -> Pki:
     return Pki(ca_file, ca_dir, server_context)
 
 
-@pytest.fixture
-def clean_pin(monkeypatch: pytest.MonkeyPatch) -> None:
-    # The tests re-pin aiohttp's default from their own environment; put it back afterwards.
-    monkeypatch.setattr(
-        aiohttp.connector, "_SSL_CONTEXT_VERIFIED", aiohttp.connector._SSL_CONTEXT_VERIFIED
-    )
-    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
-    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
-
-
-async def _aiohttp_get(server_context: ssl.SSLContext) -> int:
+async def _check(pki: Pki) -> bool:
     async def respond(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        await reader.readuntil(b"\r\n\r\n")
-        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        headers = await reader.readuntil(b"\r\n\r\n")
+        for header in headers.splitlines():
+            if header.lower().startswith(b"content-length:"):
+                await reader.readexactly(int(header.split(b":")[1]))
+        writer.write(
+            b'HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\n{"allow":true}'
+        )
         await writer.drain()
         writer.close()
+        await writer.wait_closed()
 
-    tls_server = await asyncio.start_server(respond, "127.0.0.1", 0, ssl=server_context)
-    port = tls_server.sockets[0].getsockname()[1]
-    # No ssl= and no connector, as in the permit SDK's sessions.
-    async with (
-        tls_server,
-        aiohttp.ClientSession() as session,
-        session.get(f"https://127.0.0.1:{port}/") as response,
-    ):
-        return response.status
-
-
-def _status_after_pinning(pki: Pki) -> int:
-    server._pin_aiohttp_trust_store()
-    return asyncio.run(_aiohttp_get(pki.server_context))
+    server = await asyncio.start_server(respond, "127.0.0.1", 0, ssl=pki.server_context)
+    async with server:
+        url = f"https://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        note_origin(url, PDP)
+        api = PermitApi(settings_for(url, pdp_url=url))
+        try:
+            return await api.check_permission("alice", action="read", resource_instance=None)
+        finally:
+            await api.aclose()
 
 
-@pytest.mark.usefixtures("clean_pin")
-def test_aiohttp_rejects_a_ca_outside_certifi(pki: Pki) -> None:
-    with pytest.raises(aiohttp.ClientConnectorCertificateError):
-        _status_after_pinning(pki)
+@pytest.mark.usefixtures("no_cert_env")
+async def test_rejects_a_ca_outside_the_pinned_bundle(pki: Pki) -> None:
+    with pytest.raises(PermitApiError, match="ClientConnectorCertificateError"):
+        await _check(pki)
 
 
-@pytest.mark.usefixtures("clean_pin")
+@pytest.mark.usefixtures("no_cert_env")
 @pytest.mark.parametrize("variable", ["SSL_CERT_FILE", "SSL_CERT_DIR"])
-def test_aiohttp_trusts_the_ca_the_variable_names(
+async def test_trusts_the_ca_the_variable_names(
     pki: Pki, variable: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     location = pki.ca_file if variable == "SSL_CERT_FILE" else pki.ca_dir
     monkeypatch.setenv(variable, str(location))
-    # Only the pinned context trusts the test CA, so a 200 shows aiohttp verifies with it.
-    assert _status_after_pinning(pki) == 200
+    assert await _check(pki)
 
 
-@pytest.mark.usefixtures("clean_pin")
-def test_ssl_cert_dir_is_not_loaded_when_ssl_cert_file_is_set(
+async def test_ssl_cert_dir_is_not_loaded_when_ssl_cert_file_is_set(
     pki: Pki, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # OpenSSL's default directory is SSL_CERT_DIR when it is set, so this also fails if the
-    # context loads the platform's default paths on top of the chosen file.
     monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
     monkeypatch.setenv("SSL_CERT_DIR", str(pki.ca_dir))
-    with pytest.raises(aiohttp.ClientConnectorCertificateError):
-        _status_after_pinning(pki)
+    with pytest.raises(PermitApiError, match="ClientConnectorCertificateError"):
+        await _check(pki)

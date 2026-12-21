@@ -10,6 +10,8 @@ repos:
       - id: check-added-large-files
         exclude: ^uv\.lock$
       - id: check-case-conflict
+      - id: check-executables-have-shebangs
+      - id: check-shebang-scripts-are-executable
       - id: check-json
       - id: check-merge-conflict
       - id: check-toml
@@ -47,6 +49,29 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+      - id: ty-example
+        name: Type check food ordering
+        entry: uv run --locked --all-packages ty check --project examples/food-ordering-system
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: mypy
+        name: mypy
+        # No file names: mypy checks the `files` set in pyproject.toml as a whole.
+        entry: uv run --locked --all-packages mypy
+        language: system
+        files: (\.pyi?|^pyproject\.toml|^uv\.lock)$
+        pass_filenames: false
+        require_serial: true
+      # The CI scripts, which the `files` set in pyproject.toml leaves out: they
+      # are standalone programs run by path, not part of the package.
+      - id: mypy-ci-scripts
+        name: mypy (.github/scripts)
+        entry: uv run --locked --all-packages mypy .github/scripts
+        language: system
+        files: ^(\.github/scripts/.*\.py|pyproject\.toml|uv\.lock)$
+        pass_filenames: false
+        require_serial: true
       - id: typos
         name: Check spelling
         entry: uv run --locked --all-packages typos
@@ -74,3 +99,7 @@ repos:
         entry: shellcheck
         language: system
         types: [shell]
+  - repo: https://github.com/rhysd/actionlint
+    rev: 914e7df21a07ef503a81201c76d2b11c789d3fca  # frozen: v1.7.12
+    hooks:
+      - id: actionlint

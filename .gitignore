@@ -1,8 +1,27 @@
+# Python-generated files
 __pycache__/
-*.py[co]
+*.py[oc]
 build/
 dist/
 wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Local configuration
+.env
+
+# The API reference site: build output, the pages scripts/docs_pages.py writes,
+# and Zensical's cache
+/site/
+/docs/reference/tools.md
+/docs/llms.txt
+/.cache/
+
+# mutmut's working copy (.github/scripts/mutation_gate.py)
+mutants/
+*.py[co]
 *.egg-info/
 .venv/
 .coverage*

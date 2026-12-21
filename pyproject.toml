@@ -1,92 +1,192 @@
-[project]
-name = "permit-mcp"
-version = "0.1.0"
-description = "Permit.io access requests and operation approvals for MCP servers"
-readme = "README.md"
-requires-python = ">=3.11"
-license = "MIT"
-dependencies = [
-    # Keep the SDK's aiohttp context aligned with httpx. Older certifi releases
-    # trust the revoked eMudhra chain (CVE-2026-111943).
-    "aiohttp>=3.14.4,<4",
-    "certifi>=2026.10.19",
-    # The SDK installs dnspython via email-validator. Keep existing environments patched too.
-    "dnspython>=2.9.2",
-    "httpx>=0.28.1,<1",
-    "mcp>=1.30.0,<2",
-    "permit>=2.7.2,<3",
-    "python-dotenv>=1.0.1",
-]
-
 [build-system]
+# Must allow the uv version the release workflow pins, so releases build with
+# that uv's built-in backend. Bumped by hand with it.
 requires = ["uv_build==0.13.15"]
 build-backend = "uv_build"
 
+[project]
+name = "permit-mcp"
+version = "1.0.0"
+description = "MCP server for Permit.io access requests and operation approvals"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Permit.io", email = "support@permit.io" }]
+keywords = ["permit", "authorization", "mcp", "access-requests", "approvals"]
+classifiers = [
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+]
+# Open ranges on purpose: consumers resolve these against their own tree, so
+# the floors are the exposure that CI scans.
+dependencies = [
+    "aiohttp>=3.14.5,<4",
+    "certifi>=2026.11.20",
+    "mcp>=2.3.0,<3",
+    "pydantic>=2.14.4,<3",
+]
+
+[project.urls]
+Homepage = "https://github.com/permitio/permit-mcp"
+Repository = "https://github.com/permitio/permit-mcp"
+Issues = "https://github.com/permitio/permit-mcp/issues"
+Documentation = "https://docs.permit.io/ai-security/access-request-mcp/overview"
+Reference = "https://permitio.github.io/permit-mcp/"
+
+[project.scripts]
+permit-mcp = "permit_mcp.server:main"
+
 [dependency-groups]
-dev = [
-    "cryptography==51.0.1",
-    "prek==0.6.1",
+# The range matrix uses httpx2 and cryptography as resolved for the runtime.
+# The docs tests type-check their examples with mypy.
+range-test = [
+    "mypy==2.4.1",
     "pytest==9.2.0",
+    "pytest-asyncio==1.5.0",
     "pytest-cov==7.1.0",
+    "pytest-httpserver==1.2.1",
     "pytest-socket==0.8.1",
     "pytest-timeout==2.4.0",
-    "pyyaml==6.0.4",
+    "werkzeug==3.1.9",
+]
+dev = [
+    { include-group = "range-test" },
+    "cryptography==51.0.1",
+    "httpx2==2.18.1",
+    "mutmut==3.10.0",
+    "prek==0.6.1",
     "ruff==0.17.7",
     "ty==1.4.0",
     "typos==1.53.0",
+    "uv==0.13.15",
     "zizmor==1.33.1",
 ]
-
-[tool.uv]
-# Earlier uv releases trust the compromised eMudhra root (GHSA-hq85-5cpj-mr62).
-required-version = ">=0.13.4"
-exclude-newer = "7 days"
-
-[tool.uv.workspace]
-members = ["examples/food-ordering-system"]
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = """
---strict-markers --strict-config --timeout=30
---disable-socket --allow-hosts=127.0.0.1,::1 --allow-unix-socket
-"""
-filterwarnings = [
-    "error",
-    # Permit 2.x itself subclasses its deprecated exception and inspects sync wrappers.
-    "ignore:Use PermitError instead:DeprecationWarning:permit.exceptions",
-    "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:permit.utils",
+# The API reference site (mkdocs.yml). Not installed by `uv sync`; see CONTRIBUTING.md.
+docs = [
+    "mkdocstrings==1.0.8",
+    "mkdocstrings-python==2.0.11",
+    "zensical==0.1.6",
 ]
+# release.yml's verify job: checks the PEP 740 attestations PyPI holds for a release.
+# Not installed by `uv sync`.
+release = [
+    "pypi-attestations==0.0.32",
+]
+
+[tool.pytest]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+# The end-to-end suite (tests/e2e) talks to the real Permit API, so a plain `pytest` leaves it
+# out: deselected, not skipped, so the check that no test skipped still holds. A later
+# `-m e2e` on the command line selects it instead (CONTRIBUTING.md).
+addopts = [
+    "-m", "not e2e", "--timeout=60",
+    "--disable-socket", "--allow-hosts=127.0.0.1,::1,localhost", "--allow-unix-socket",
+]
+markers = [
+    "e2e: against the real Permit API in a scratch environment (CONTRIBUTING.md); -m e2e",
+]
+strict = true
+filterwarnings = ["error"]
 
 [tool.ruff]
 line-length = 100
-src = ["src", "examples/food-ordering-system"]
+# prek passes file names explicitly; without this, excluded files would still be checked.
+force-exclude = true
+
+[tool.ruff.format]
+docstring-code-format = true
 
 [tool.ruff.lint]
 select = ["ALL"]
 ignore = [
-    "CPY001", # The repository license covers all Python sources.
-    "COM812", "ISC001", # Handled by the formatter.
-    "D203", "D213", # Google docstrings.
-    "EM101", "EM102", "TRY003", # Keep one-use error messages at the raise site.
+    "COM812",  # conflicts with the formatter
+    "CPY001",  # no per-file copyright headers; LICENSE covers the repository
+    "TRY003",  # messages that name the failing value are the point of these errors
+    "D100",    # module docstrings only where a module needs explaining
+    "D104",
+    "D105",
+    "D107",    # __init__ is documented in the class docstring
 ]
 
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"logging.getLogger".msg = "Use permit_mcp._log.get_logger, which redacts registered secrets."
+
 [tool.ruff.lint.per-file-ignores]
-"tests/test_ci.py" = ["S603", "S607"] # Runs checked-in shell snippets with isolated fixture data.
-"tests/**" = [
-    "S101", "D", "PLR2004", # pytest assertions and descriptive test names.
-    "SLF001", # The trust-store tests target aiohttp's private default.
-    "S106", # Offline client tests pass fixed bearer token fixtures.
-]
-"examples/**" = [
-    "T201", # The interactive CLI prints prompts and responses.
+"src/permit_mcp/_log.py" = ["TID251"]
+"tests/**/*.py" = ["S101", "D1", "PLR2004", "TID251"]
+# A host's program, type-checked alone against the installed wheel
+# (.github/scripts/check-consumer-types.sh), not part of the tests package.
+"tests/consumer/*.py" = ["INP001"]
+# The examples are projects of their own (examples/*/pyproject.toml), linted with this
+# configuration; their tests get the same allowances as this package's.
+"examples/*/tests/**/*.py" = ["S101", "D1", "PLR2004", "TID251"]
+# A command-line script run by path: printing is its interface, and it is not in a package.
+"skills/*/scripts/*.py" = ["T201", "INP001"]
+# Run by path to write the docs site's generated pages; not in a package.
+"scripts/*.py" = ["INP001"]
+
+[tool.ruff.per-file-target-version]
+# The migration scanner runs on the project being migrated, which 0.1 allowed on Python 3.10.
+"skills/*/scripts/*.py" = "py310"
+
+[tool.ty.src]
+# The installed-wheel fixture contains deliberate negative mypy checks. The example
+# has its own tests package and runs ty from its workspace member directory.
+exclude = ["tests/consumer", "examples", "mutants"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src", "tests", "skills", "scripts"]
+# Checked against the installed wheel instead, by .github/scripts/check-consumer-types.sh.
+exclude = ["^tests/consumer/"]
+strict = true
+warn_unreachable = true
+enable_error_code = [
+    "deprecated",
+    "exhaustive-match",
+    "ignore-without-code",
+    "mutable-override",
+    "possibly-undefined",
+    "redundant-expr",
+    "redundant-self",
+    "truthy-bool",
+    "truthy-iterable",
+    "unimported-reveal",
+    "unused-awaitable",
 ]
 
-[tool.ty.rules]
-all = "error"
+[tool.uv.workspace]
+members = ["examples/food-ordering-system"]
+
+[tool.uv]
+# A floor, not an exact pin: Dependabot's bundled uv must still run.
+required-version = ">=0.13.4"
+# Publish-age cooldown, matching Dependabot's 7 days.
+exclude-newer = "7 days"
+
+# Read by .github/scripts/mutation_gate.py, which runs mutmut on the lines a change edits.
+# mutmut runs the tests in a copy of the repository (mutants/); tests/test_docs.py reads
+# the README and the upgrade guide, so they are copied too. The migration skill's tests
+# test skills/, which is not mutated, so they do not run.
+[tool.mutmut]
+source_paths = ["src/permit_mcp"]
+pytest_add_cli_args_test_selection = ["tests", "--ignore=tests/test_migration_skill.py"]
+also_copy = ["CHANGELOG.md", "CODE_OF_CONDUCT.md", "README.md", "docs", "mkdocs.yml", "scripts"]
 
 [tool.typos.default.extend-words]
 certifi = "certifi"

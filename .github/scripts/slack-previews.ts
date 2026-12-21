@@ -16,7 +16,7 @@ const clean = {
 
 export const MESSAGES = [
   {
-    workflow: "ci.yml",
+    workflow: "security.yml",
     job: "notify",
     cases: [
       { name: "quiet", env: clean, expected: "" },
