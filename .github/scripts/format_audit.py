@@ -391,7 +391,11 @@ def render_slack(  # noqa: PLR0913 - the message's parts, keyword-only past the 
         ]
     else:
         lines = _slack_findings(findings, repo)
-    if ci_result:
+    if ci_result == "failure":
+        if not errors and not findings:
+            lines = [">Dependency audit passed. No known advisories found."]
+        lines.insert(0, f":x: *{_slack_escape(repo)}: CI failed*")
+    elif ci_result:
         lines.append(f">CI: {_slack_escape(ci_result)}")
     if e2e_result:
         lines.append(_e2e_line("e2e", e2e_result))
