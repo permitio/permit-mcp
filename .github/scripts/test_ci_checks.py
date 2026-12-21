@@ -28,21 +28,7 @@ import pytest
 
 from check_floors import floors
 from harness import REPO_ROOT, SCRIPTS, git, read_workflow, run_script, stand_in, tool
-from test_api_coverage import (
-    AR,
-    AR_CREATE,
-    CHECK,
-    E2E_API,
-    E2E_CONTAINER_PDP,
-    E2E_ORIGINS,
-    E2E_TEST,
-    ORIGINS,
-    SCOPE,
-    as_openapi,
-    line,
-    operation_row,
-    wire_record,
-)
+from test_api_coverage import ORIGINS, as_openapi, wire_record
 from test_workflows import NEEDED
 
 if TYPE_CHECKING:
@@ -50,9 +36,7 @@ if TYPE_CHECKING:
 
 CI_ENV = {
     "EXPECTED_JOBS": str(len(NEEDED)),
-    "ADVISORY_JOBS": "e2e e2e-pdp-latest",
     "PULL_REQUEST_JOBS": "dependency-review",
-    "SCHEDULED_JOBS": "e2e e2e-pdp-latest",
 }
 TREES = [
     "runtime-ceiling",
@@ -107,7 +91,7 @@ def test_an_unknown_subcommand_exits_2(tmp_path: Path, script: str) -> None:
 @pytest.mark.parametrize(
     ("argv", "env", "unset"),
     [
-        (["ci-steps.sh", "results"], {**CI_ENV, "NEEDS": "{}", "EVENT": "push"}, "WORKFLOW"),
+        (["ci-steps.sh", "results"], {**CI_ENV, "NEEDS": "{}"}, "EVENT"),
         (["audit-report.sh", "gate"], {"AUDIT_TREES": "runtime-floor"}, "AUDIT_DIR"),
         (["gitleaks-scan.sh", "gitleaks"], {}, "EVENT"),
         (["release-checks.sh", "tag"], {"EVENT": "release", "TAG": "v1.2.3"}, "PRERELEASE"),
@@ -124,7 +108,6 @@ def test_a_script_missing_an_input_did_not_run(
 # --- ci-steps.sh results: the CI job ------------------------------------------------
 
 FAILED = "::error title=CI::Jobs that did not succeed: "
-ADVISORY = "::warning title=CI::Advisory job did not succeed: "
 DR = "dependency-review"
 
 
@@ -133,23 +116,6 @@ def results(overrides: dict[str, str], jobs: list[str] = NEEDED) -> str:
     return json.dumps(
         {job: {"result": overrides.get(job, "success"), "outputs": {}} for job in jobs}
     )
-
-
-def own_run(event: str, job: str = "e2e") -> str:
-    return (
-        f"::error title=CI::{job} was skipped on CI's own {event} run, which it must run in:"
-        " its if: no longer matches this run."
-    )
-
-
-def scheduled_only(event: str, job: str = "e2e") -> str:
-    return (
-        f"::notice title=CI::{job} runs in CI's scheduled and manual runs only; skipped on this"
-        f" {event} run."
-    )
-
-
-LATEST = "e2e-pdp-latest"
 
 
 def pr_only(job: str, event: str) -> str:
@@ -173,24 +139,7 @@ def pr_only(job: str, event: str) -> str:
         ({DR: "cancelled"}, "CI push", 1, [FAILED + "dependency-review cancelled"]),
         ({DR: "skipped", "audit": "skipped"}, "CI push", 1,
          [pr_only(DR, "push"), FAILED + "audit skipped"]),
-        ({"e2e": "failure"}, "CI schedule", 0, [ADVISORY + "e2e failure"]),
-        ({"e2e": "cancelled"}, "CI push", 0, [ADVISORY + "e2e cancelled"]),
-        ({"e2e": "skipped"}, "CI schedule", 1, [own_run("schedule"), FAILED + "e2e skipped"]),
-        ({"e2e": "skipped"}, "CI workflow_dispatch", 1,
-         [own_run("workflow_dispatch"), FAILED + "e2e skipped"]),
-        ({"e2e": "skipped", "audit": "failure"}, "CI schedule", 1,
-         [own_run("schedule"), FAILED + "audit failure, e2e skipped"]),
-        ({"e2e": "skipped"}, "CI pull_request", 0, [scheduled_only("pull_request")]),
-        ({"e2e": "skipped"}, "CI push", 0, [scheduled_only("push")]),
-        ({"e2e": "skipped"}, "Release release", 0, [scheduled_only("release")]),
-        ({"e2e": "skipped"}, "Release workflow_dispatch", 0, [scheduled_only("workflow_dispatch")]),
-        ({LATEST: "failure"}, "CI schedule", 0, [ADVISORY + "e2e-pdp-latest failure"]),
-        ({"e2e": "failure", LATEST: "cancelled"}, "CI schedule", 0,
-         [ADVISORY + "e2e failure", ADVISORY + "e2e-pdp-latest cancelled"]),
-        ({LATEST: "skipped"}, "CI schedule", 1,
-         [own_run("schedule", LATEST), FAILED + "e2e-pdp-latest skipped"]),
-        ({"e2e": "skipped", LATEST: "skipped"}, "CI push", 0,
-         [scheduled_only("push"), scheduled_only("push", LATEST)]),
+        ({DR: "skipped"}, "CI workflow_dispatch", 0, [pr_only(DR, "workflow_dispatch")]),
     ],
 )  # fmt: skip
 def test_ci_fails_unless_each_needed_job_succeeded_or_may_be_skipped_or_fail(
@@ -202,25 +151,6 @@ def test_ci_fails_unless_each_needed_job_succeeded_or_may_be_skipped_or_fail(
     assert completed.returncode == status, completed.stdout + completed.stderr
     assert workflow_commands(completed) == says
     assert completed.stdout.endswith(f"All {len(NEEDED)} jobs passed.\n") == (status == 0)
-
-
-@pytest.mark.parametrize(
-    ("overrides", "status", "says"),
-    [
-        ({"tests": "failure"}, 0, [ADVISORY + "tests failure"]),
-        ({"tests": "skipped", "package": "failure"}, 1,
-         [ADVISORY + "tests skipped", FAILED + "package failure"]),
-        ({}, 0, []),
-    ],
-)  # fmt: skip
-def test_an_advisory_job_may_fail_with_a_warning(
-    tmp_path: Path, overrides: dict[str, str], status: int, says: list[str]
-) -> None:
-    env = {**CI_ENV, "ADVISORY_JOBS": "tests", "NEEDS": results(overrides)}
-    env |= {"EVENT": "pull_request", "WORKFLOW": "CI"}
-    completed = run_script(tmp_path, "ci-steps.sh", "results", env=env)
-    assert completed.returncode == status
-    assert workflow_commands(completed) == says
 
 
 @pytest.mark.parametrize(
@@ -259,9 +189,6 @@ def set_needs(workflow: dict[str, Any], needs: list[str]) -> None:
     ci_env(workflow, EXPECTED_JOBS=len(needs))
 
 
-E2E_JOBS = "e2e, e2e-pdp-latest"
-
-
 def rename_ci_step(workflow: dict[str, Any]) -> None:
     for step in workflow["jobs"]["ci"]["steps"]:
         step["name"] = "Renamed"
@@ -270,25 +197,22 @@ def rename_ci_step(workflow: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ("edit", "status", "says"),
     [
-        (lambda _: None, 0, f"CI needs every job: {', '.join(NEEDED)}. Advisory: {E2E_JOBS}."),
+        (lambda _: None, 0, f"CI needs every job: {', '.join(NEEDED)}."),
         (lambda w: set_needs(w, [j for j in NEEDED if j != "package"]), 1, "< package"),
         (lambda w: w["jobs"].update({"new-job": {"steps": []}}), 1, "< new-job"),
         (lambda w: set_needs(w, [*NEEDED, "no-such-job"]), 1, "> no-such-job"),
         (lambda w: set_needs(w, [*NEEDED, "tests"]), 1, "CI needs tests more than once"),
-        (lambda w: w["jobs"]["notify"].update({"needs": ["ci"]}), 0, f"Advisory: {E2E_JOBS}."),
-        (lambda w: ci_env(w, ADVISORY_JOBS="tests"), 0, "Advisory: tests."),
-        (lambda w: ci_env(w, ADVISORY_JOBS="tests gone"), 1, "lists gone, which CI does not need"),
-        (lambda w: ci_env(w, ADVISORY_JOBS="tests tests"), 1, "ADVISORY_JOBS lists tests twice"),
-        (lambda w: ci_env(w, EXPECTED_JOBS=11), 1, "CI job is 11, but CI needs 12 jobs"),
-        (lambda w: ci_env(w, EXPECTED_JOBS=13), 1, "CI job is 13, but CI needs 12 jobs"),
-        (rename_ci_step, 1, "EXPECTED_JOBS in the CI job is not set, but CI needs 12"),
+        (lambda w: w["jobs"]["notify"].update({"needs": ["ci"]}), 0, "CI needs every job: "),
+        (lambda w: ci_env(w, EXPECTED_JOBS=9), 1, "CI job is 9, but CI needs 10 jobs"),
+        (lambda w: ci_env(w, EXPECTED_JOBS=11), 1, "CI job is 11, but CI needs 10 jobs"),
+        (rename_ci_step, 1, "EXPECTED_JOBS in the CI job is not set, but CI needs 10"),
         (lambda w: w.clear(), 2, "No jobs read from"),
         (lambda w: w.update(jobs={"ci": {"steps": []}, "notify": {"steps": []}}), 2, "No jobs"),
     ],
     ids=[
         "committed", "a job not needed", "a new job", "a job that does not exist", "a job twice",
-        "notify", "an advisory job", "an advisory job not needed", "an advisory job twice",
-        "one too few", "one too many", "the CI step renamed", "empty", "only ci and notify",
+        "notify", "one too few", "one too many", "the CI step renamed", "empty",
+        "only ci and notify",
     ],
 )  # fmt: skip
 def test_the_needs_check(
@@ -470,55 +394,6 @@ def test_a_failed_spec_download_exits_2(tmp_path: Path) -> None:
     assert completed.returncode == 2
     assert "::error title=API coverage::Could not download" in completed.stdout
     assert not (tmp_path / "api-specs").exists()
-
-
-# --- ci-steps.sh e2e-coverage: the e2e job's report, with its end-to-end column ------------
-
-
-def e2e_coverage(
-    tmp_path: Path, e2e: list[dict[str, Any]] | None
-) -> tuple[subprocess.CompletedProcess[str], str]:
-    """Run the e2e job's report on the wire cases' record and `e2e`, the e2e record.
-
-    The planted curl fails: the e2e job's report reads only the committed inventories.
-    """
-    (tmp_path / "api-record.jsonl").write_text("".join(json.dumps(x) + "\n" for x in wire_record()))
-    (tmp_path / "api-record.origins.json").write_text(json.dumps(ORIGINS))
-    if e2e is not None:
-        (tmp_path / "e2e-record.jsonl").write_text("".join(json.dumps(x) + "\n" for x in e2e))
-        (tmp_path / "e2e-record.origins.json").write_text(json.dumps(E2E_ORIGINS))
-    stand_in(tmp_path, "curl", "exit 99")
-    python_uv(tmp_path)
-    summary = tmp_path / "summary.md"
-    env = {"GITHUB_STEP_SUMMARY": str(summary)}
-    completed = run_script(tmp_path, "ci-steps.sh", "e2e-coverage", env=env)
-    return completed, summary.read_text() if summary.exists() else ""
-
-
-def test_the_e2e_job_s_report_merges_the_end_to_end_record(tmp_path: Path) -> None:
-    e2e = [
-        line(*SCOPE, E2E_TEST, origin=E2E_API),
-        line(*CHECK, E2E_TEST, origin=E2E_CONTAINER_PDP),
-        line("POST", AR, E2E_TEST, status=403, origin=E2E_API),
-    ]
-    completed, summary = e2e_coverage(tmp_path, e2e)
-    assert completed.returncode == 0, completed.stdout + completed.stderr
-    assert "- Control plane: `.github/api-specs/control-plane.json`" in summary
-    assert "- PDP: `.github/api-specs/pdp.json`" in summary
-    assert "baseline" not in summary
-    assert "- End-to-end record: 3 requests from 1 test; 2 requests got a 2xx answer" in summary
-    assert operation_row(summary, "Control plane", SCOPE)[-1] == "yes"
-    assert operation_row(summary, "PDP", CHECK)[-1] == "yes"
-    assert operation_row(summary, "Control plane", AR_CREATE)[-1] == "no"
-    assert "| Control plane | EAP | 22 | 13 | 0 | 9 | 0 |" in summary
-    assert "| Control plane | GA | 15 | 15 | 0 | 0 | 1 |" in summary
-
-
-def test_the_e2e_job_s_report_without_an_end_to_end_record_did_not_run(tmp_path: Path) -> None:
-    completed, summary = e2e_coverage(tmp_path, None)
-    assert completed.returncode == 2
-    assert "could not read the end-to-end record" in completed.stdout
-    assert ":warning: **The report did not run**" in summary
 
 
 # --- ci-steps.sh surface: the tool surface report -----------------------------------------
@@ -761,41 +636,23 @@ def test_the_audit_summary_reads_every_tree(tmp_path: Path) -> None:
     assert "CVE-1" in summary.read_text()
 
 
-@pytest.mark.parametrize(
-    ("result", "line"),
-    [
-        ("success", ">e2e: success"),
-        ("failure", ">e2e: failure (did not run, or a test failed)"),
-        ("cancelled", ">e2e: cancelled (did not run to the end)"),
-        ("skipped", ">e2e: skipped (did not run)"),
-    ],
-)
-def test_the_slack_message_carries_the_ci_and_e2e_results(
-    tmp_path: Path, result: str, line: str
-) -> None:
+def test_the_slack_message_carries_the_ci_result(tmp_path: Path) -> None:
     output = tmp_path / "output"
     env = plant_reports(tmp_path) | {"GITHUB_OUTPUT": str(output), "REPO": "o/r"}
-    env |= {"RUN_URL": "https://example.invalid/run", "CI_RESULT": "success", "E2E_RESULT": result}
-    env |= {"E2E_PDP_LATEST_RESULT": "failure"}
+    env |= {"RUN_URL": "https://example.invalid/run", "CI_RESULT": "success"}
     completed = run_script(tmp_path, "audit-report.sh", "slack", env=env)
     assert completed.returncode == 0, completed.stdout + completed.stderr
     text = output.read_text().splitlines()
     assert text[0].startswith("text<<EOF_")
     assert text[-1] == text[0].removeprefix("text<<")
-    assert text[-5:-1] == [
-        ">CI: success",
-        line,
-        ">e2e, latest PDP: failure (did not run, or a test failed)",
-        "><https://example.invalid/run|View the run>",
-    ]
+    assert text[-3:-1] == [">CI: success", "><https://example.invalid/run|View the run>"]
 
 
-def test_the_slack_message_needs_the_latest_pdp_result(tmp_path: Path) -> None:
+def test_the_slack_message_needs_the_ci_result(tmp_path: Path) -> None:
     env = plant_reports(tmp_path) | {"GITHUB_OUTPUT": str(tmp_path / "output"), "REPO": "o/r"}
-    env |= {"RUN_URL": "", "CI_RESULT": "success", "E2E_RESULT": "success"}
-    completed = run_script(tmp_path, "audit-report.sh", "slack", env=env)
+    completed = run_script(tmp_path, "audit-report.sh", "slack", env=env | {"RUN_URL": ""})
     assert completed.returncode == 2
-    assert "did not run: E2E_PDP_LATEST_RESULT unset" in completed.stdout
+    assert "did not run: CI_RESULT unset" in completed.stdout
 
 
 # --- audit-deps.sh -----------------------------------------------------------------------

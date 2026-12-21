@@ -170,13 +170,9 @@ Before the first release, a repository owner must complete these steps.
 
 ## What CI runs
 
-The `CI` check passes only when every job below succeeded, apart from the advisory `e2e` and
-`e2e-pdp-latest`. Only pull requests run `dependency-review`. On other events
-CI accepts its skip with a notice. `e2e` and `e2e-pdp-latest` run in CI's weekly and
-manual runs only; elsewhere, including the run a release calls, CI accepts them as skipped,
-with a notice. In CI's weekly and manual runs a skipped `e2e` or `e2e-pdp-latest` fails CI,
-since there it means the job's `if:` broke; a failed one is a warning only, printed for each
-job apart.
+The `CI` check passes only when every job below succeeded. Only pull requests run
+`dependency-review`; on other events CI accepts its skip with a notice. CI does not run the
+[end-to-end tests](#end-to-end-tests).
 
 | Job | What it runs |
 | --- | --- |
@@ -190,13 +186,14 @@ job apart.
 | `dependency-review` | GitHub's dependency review; fails a pull request that adds a dependency or action with a HIGH or CRITICAL advisory |
 | `workflow-hardening` | actionlint, and zizmor with its online audits |
 | `gitleaks` | gitleaks on the whole history |
-| `e2e` | The end-to-end suite against Permit and a pinned PDP container (below), then a check that no test skipped, with the secrets of the `e2e` environment; then the API coverage report with its end-to-end column filled (below), and the suite's request record as the `e2e-api-record` artifact. Advisory: when it fails, CI passes and prints a warning. Weekly and manual runs of CI only |
-| `e2e-pdp-latest` | The container PDP's tests (`-m e2e -k container_pdp`) against `permitio/pdp-v2:latest` instead of the pinned image (`PERMIT_E2E_PDP_IMAGE`), then a check that no test skipped, with the same secrets. It shows a PDP release that breaks them, or changes `POST /allowed` in its spec, before the pin moves. A job of its own, so CI and Slack report its result apart from `e2e`'s; it waits for `e2e` (one concurrency group). Advisory, weekly and manual runs of CI only |
 
-CI's weekly run each Monday, and a manual run, also post to Slack: the audit result, CI's
-result, and the `e2e` and `e2e-pdp-latest` results, each on its own line.
+CI's weekly run each Monday, and a manual run, also post to Slack: the audit result and
+CI's result.
 
 ### End-to-end tests
+
+No workflow on this branch runs these tests. Run them locally, with the key of your own
+Permit project.
 
 `tests/e2e` runs every tool against the real Permit API and cloud PDP, and `check_permission`
 against a PDP container too, so it needs [docker](https://docs.docker.com/get-started/get-docker/)
@@ -223,8 +220,8 @@ PERMIT_E2E_PROJECT_API_KEY=permit_key_... PERMIT_E2E_PROJECT_ID=<project id or k
   unset selects the Permit Cloud pair. The suite rejects mixed local and remote endpoints
   before creating or cleaning up any environments. The container PDP also needs to reach
   the API from inside its container.
-- `PERMIT_E2E_PDP_IMAGE` runs another PDP image than the pinned one, as the
-  `e2e-pdp-latest` job does with `permitio/pdp-v2:latest`. Every test that uses the container
+- `PERMIT_E2E_PDP_IMAGE` runs another PDP image than the pinned one, such as
+  `permitio/pdp-v2:latest`. Every test that uses the container
   PDP has `container_pdp` in its name, so `-k container_pdp` selects them;
   `tests/test_e2e_pdp.py` checks that.
 - With either variable unset, or docker not on `PATH`, `pytest -m e2e` exits 2 before any test
@@ -259,17 +256,6 @@ PERMIT_E2E_PROJECT_API_KEY=permit_key_... PERMIT_E2E_PROJECT_ID=<project id or k
 - The world's setup retries a 429 after its Retry-After, and the tests retry a tool call
   Permit answered with 429. The server itself never retries. Waits for the PDP are bounded by
   elapsed time.
-
-In CI the `e2e` and `e2e-pdp-latest` jobs read the two variables from the secrets of the `e2e`
-GitHub environment, which only `main` and `release/v1` may deploy to (see
-[Repository setup](#repository-setup)), so a workflow pushed on any other branch never receives
-them. Pull requests never run them: their code would run with the project's
-key. Runs and the two jobs wait for each other, so one project is never used by two runs at a
-time; in CI the run id in the environment's key is the workflow run's id, attempt and job. `e2e`
-and `e2e-pdp-latest` share that one concurrency group, and GitHub keeps one pending
-job per group, so a manual run that overlaps the weekly run can cancel a job that was waiting; that job then shows as cancelled, which CI reports as an
-advisory warning, not as a skip. The scratch environment's API key is masked in the log as
-soon as it is read.
 
 ### API coverage report
 
@@ -313,12 +299,8 @@ operation. The suite records its requests the same way when `PERMIT_MCP_API_RECO
 fixtures declare the Permit API, the cloud PDP and the container PDP as origins. A 3xx, 4xx or
 5xx answer, or none, does not count (the server never follows a redirect, and reports a 3xx as
 an error), and the end-to-end record never makes a finding. Without
-`--e2e-record` and `--e2e-origins` the column says "not run", as in the `tests` job. The `e2e`
-job fills it: it records the suite to `e2e-record.jsonl`, runs the offline suite with a record
-of its own (the same tests from the same `uv.lock` as the `tests` job's locked leg, so the job
-does not wait for, or depend on, the tests matrix), runs `ci-steps.sh e2e-coverage` on both
-against the committed inventories, and uploads the end-to-end record and its origins file as
-the `e2e-api-record` artifact. To fill the column locally:
+`--e2e-record` and `--e2e-origins` the column says "not run", as in CI's `tests` job.
+To fill the column locally:
 
 ```shell
 PERMIT_MCP_API_RECORD=/tmp/e2e-record.jsonl PERMIT_E2E_PROJECT_API_KEY=... \
@@ -401,8 +383,13 @@ The pin is in two files, which must name the same image: `PDP_IMAGE` in `tests/e
    together. When the new inventory changes `POST /allowed`, check that `permit_api.py` still
    sends what it accepts.
 
-The weekly `e2e-pdp-latest` job runs the same comparison against `permitio/pdp-v2:latest`, so
-a change to `POST /allowed` in a newer release shows there first.
+To see whether a newer PDP release breaks the container tests or changes `POST /allowed`, run
+them against it:
+
+```shell
+PERMIT_E2E_PDP_IMAGE=permitio/pdp-v2:latest PERMIT_E2E_PROJECT_API_KEY=... \
+  PERMIT_E2E_PROJECT_ID=... uv run pytest -m e2e -k container_pdp tests/e2e
+```
 
 ### Adding a CI job
 
@@ -533,17 +520,6 @@ Done once by a repository owner, outside this repository:
   selected ones, with the one tag rule `v*`. It holds no secrets.
 - **GitHub Pages and the `github-pages` environment**: see
   [the API reference site](#the-api-reference-site).
-- **The `e2e` environment** (Settings, Environments, new environment `e2e`): deployment
-  branches set to selected ones, with the rules `main` and `release/v1`, and no required
-  reviewers (a reviewer would hold every weekly run, and CI and its Slack report with it). Create a
-  Permit project for the end-to-end suite that holds nothing else: before each run the suite deletes
-  every `mcp-e2e-*` environment in it older than an hour. Then create a project-level API key in
-  it with write access (editor). Anyone with write access to this repository can run CI by hand
-  on `release/v1` (Actions, CI, Run workflow), and that run runs the suite against the project with
-  this key. Add `PERMIT_E2E_PROJECT_API_KEY` (the key) and
-  `PERMIT_E2E_PROJECT_ID` (the project's ID or key) as secrets of the `e2e` environment, not as
-  repository secrets. Until the secrets are set, the job fails, saying the suite did not
-  run, and CI shows its advisory warning.
 - **A release-tag ruleset** (Settings, Rules, Rulesets, new tag ruleset): active, targeting
   `v*`, restricting creations, updates and deletions, with the maintainers on the bypass list.
   Only they can create, move or delete a version tag.

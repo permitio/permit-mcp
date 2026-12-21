@@ -504,7 +504,7 @@ def test_a_selected_e2e_run_without_credentials_exits_2_and_says_it_did_not_run(
     ],
     ids=["e2e job", "latest PDP job", "no job", "local"],
 )
-def test_ci_s_two_e2e_jobs_get_run_ids_of_their_own(
+def test_two_jobs_of_one_workflow_run_get_run_ids_of_their_own(
     environ: dict[str, str], run_id: str | None
 ) -> None:
     found = new_run_id(environ)

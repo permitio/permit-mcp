@@ -197,7 +197,7 @@ def test_the_pdp_runs_the_image_it_is_given(
 
 
 def test_every_test_that_uses_the_container_pdp_is_selected_by_its_name() -> None:
-    # CI's e2e-pdp-latest job runs `-k container_pdp`: the container tests and only them.
+    # `-k container_pdp` selects the container tests and only them.
     tree = ast.parse(E2E_TESTS.read_text(encoding="utf-8"))
     tests = [
         node
