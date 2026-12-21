@@ -79,7 +79,7 @@ def test_mixed_keys_are_validated_and_redacted() -> None:
     assert settings.discovery_api_key == discovery
     for key in (primary, discovery):
         assert key not in repr(settings)
-        assert scrub(key) == REDACTED
+    assert scrub(f"keys {primary} {discovery}") == f"keys {REDACTED} {REDACTED}"
     with pytest.raises(ConfigError, match="PERMIT_DISCOVERY_API_KEY") as caught:
         replace(settings, discovery_api_key=f"{discovery} extra")
     assert primary not in str(caught.value)
