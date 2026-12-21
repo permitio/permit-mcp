@@ -12,7 +12,7 @@ from werkzeug import Response
 
 from permit_mcp import permit_api
 from permit_mcp.permit_api import PermitApi
-from tests.api_record import CONTROL_PLANE, note_origin
+from tests.api_record import CONTROL_PLANE, PDP, note_origin
 from tests.support import (
     CASES,
     ELEMENT_AUTH,
@@ -47,37 +47,38 @@ INSTANCES = CASES["list_resource_instances"]
 UNUSED_PROXY = "http://127.0.0.1:9"
 
 
-async def test_http_proxy_from_the_environment_is_used(
-    api: HTTPServer, monkeypatch: pytest.MonkeyPatch
+async def test_container_pdp_uses_the_http_proxy_from_the_environment(
+    api: HTTPServer, pdp: HTTPServer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    case = CASES["check_permission"]
+    serve_case(pdp, case)
+    monkeypatch.setenv("HTTP_PROXY", base_url(pdp))
+    # A name under .invalid never resolves, so only the proxy can answer for it.
+    settings = settings_for(base_url(api), pdp_url="http://pdp.invalid")
+    note_origin(settings.pdp_url, PDP)
+
+    result = await call_tool(settings, "check_permission", case.arguments)
+
+    assert payload(result) == case.expected
+    [request] = recorded_requests(pdp)
+    assert request.host == "pdp.invalid"
+    assert request.environ["RAW_URI"] == f"http://pdp.invalid{PDP_PATH}"
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost"])
+async def test_loopback_http_keeps_the_key_off_the_proxy(
+    api: HTTPServer, pdp: HTTPServer, monkeypatch: pytest.MonkeyPatch, host: str
 ) -> None:
     serve_case(api, INSTANCES)
-    monkeypatch.setenv("HTTP_PROXY", base_url(api))
-    # A name under .invalid never resolves, so only the proxy can answer for it.
-    settings = settings_for("http://permit.invalid")
+    monkeypatch.setenv("HTTP_PROXY", base_url(pdp))
+    settings = settings_for(f"http://{host}:{api.port}")
     note_origin(settings.api_url, CONTROL_PLANE)
 
     result = await call_tool(settings, "list_resource_instances", INSTANCES.arguments)
 
+    assert pdp.log == []
     assert payload(result) == INSTANCES.expected
-    requests = recorded_requests(api)
-    assert [request.path for request in requests] == [SCOPE_PATH, f"{FACTS}/resource_instances"]
-    assert {request.host for request in requests} == {"permit.invalid"}
-    assert all(
-        str(request.environ["RAW_URI"]).startswith("http://permit.invalid/") for request in requests
-    )
-
-
-@pytest.mark.parametrize("include_port", [False, True])
-async def test_no_proxy_bypasses_the_proxy(
-    api: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch, *, include_port: bool
-) -> None:
-    serve_case(api, INSTANCES)
-    monkeypatch.setenv("HTTP_PROXY", UNUSED_PROXY)
-    monkeypatch.setenv("NO_PROXY", f"127.0.0.1:{api.port}" if include_port else "127.0.0.1")
-
-    result = await call_tool(settings, "list_resource_instances", INSTANCES.arguments)
-
-    assert payload(result) == INSTANCES.expected
+    assert recorded(api) == list(INSTANCES.calls)
 
 
 @pytest.mark.parametrize(
@@ -85,11 +86,15 @@ async def test_no_proxy_bypasses_the_proxy(
     [
         ("https://api.example.org", ".example.org:443", None),
         ("https://api.example.org:8443", ".example.org:443", UNUSED_PROXY),
-        ("http://[::1]", "[::1]:80", None),
-        ("http://[::1]:8181", "[::1]", None),
-        ("http://[::1]:8181", "localhost, ::1", None),
-        ("http://[::1]:8181", "[::1]:8181", None),
-        ("http://[::1]:8181", "[::1]:8080", UNUSED_PROXY),
+        ("http://pdp.example.org:7766", "pdp.example.org", None),
+        ("http://pdp.example.org:7766", "pdp.example.org:7766", None),
+        ("http://[::1]", "", None),
+        ("https://[::1]:8181", "[::1]:8080", UNUSED_PROXY),
+        ("http://[2001:db8::1]", "[2001:db8::1]:80", None),
+        ("http://[2001:db8::1]:8181", "[2001:db8::1]", None),
+        ("http://[2001:db8::1]:8181", "localhost, 2001:db8::1", None),
+        ("http://[2001:db8::1]:8181", "[2001:db8::1]:8181", None),
+        ("http://[2001:db8::1]:8181", "[2001:db8::1]:8080", UNUSED_PROXY),
         ("http://[2001:db8::1:80]", "2001:db8::1", UNUSED_PROXY),
     ],
 )
@@ -104,14 +109,15 @@ def test_proxy_exclusions_match_only_the_requested_host_and_port(
 
 
 async def test_unreachable_proxy_fails_the_call(
-    api: HTTPServer, settings: Settings, monkeypatch: pytest.MonkeyPatch
+    api: HTTPServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    serve_case(api, INSTANCES)
     monkeypatch.setenv("HTTP_PROXY", UNUSED_PROXY)
+    settings = settings_for(base_url(api), pdp_url="http://pdp.invalid")
+    note_origin(settings.pdp_url, PDP)
 
-    result = await call_tool(settings, "list_resource_instances", INSTANCES.arguments)
+    result = await call_tool(settings, "check_permission", {"action": "read"})
 
-    assert "could not reach 127.0.0.1" in error_text(result)
+    assert "could not reach pdp.invalid" in error_text(result)
     assert api.log == []
 
 

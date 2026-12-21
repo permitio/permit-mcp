@@ -5,6 +5,7 @@ import os
 import re
 import urllib.parse
 from collections.abc import Mapping
+from ipaddress import ip_address
 from typing import Self
 
 from permit_mcp._log import get_logger, redact
@@ -59,8 +60,8 @@ class Settings:
         resource: Key of the resource type the tools manage, such as "documents"
             (`PERMIT_RESOURCE`).
         tenant: Key of the tenant the tools work in (`PERMIT_TENANT`).
-        api_url: Base URL of the Permit API (`PERMIT_API_URL`); `https://api.permit.io` by
-            default.
+        api_url: Base URL of the Permit API (`PERMIT_API_URL`), `https://api.permit.io` by
+            default. HTTPS is required except for localhost and loopback IPs.
         pdp_url: Base URL of the Permit PDP that answers permission checks
             (`PERMIT_PDP_URL`): the cloud PDP, `https://cloudpdp.api.permit.io`, by default,
             or a container PDP.
@@ -175,8 +176,8 @@ def _validate_url(name: str, value: str, example: str) -> str:
 
     Raises:
         ConfigError: `value` is not an absolute http(s) URL with a host and a valid port, or
-            it has credentials, a query or a fragment. The message describes the problem
-            without the value, which could hold a secret.
+            it has credentials, a query or a fragment, or the API uses HTTP off loopback.
+            The message omits the value, which could hold a secret.
 
     """
     value = value.strip()
@@ -201,10 +202,28 @@ def _validate_url(name: str, value: str, example: str) -> str:
         problem = "has a query or fragment; remove it, the server appends API paths to this URL"
     elif not _has_valid_port(parsed):
         problem = "has an invalid port; use a number from 0 to 65535, or none"
+    elif name == "api_url" and parsed.scheme == "http" and not is_loopback(parsed):
+        problem = "must use HTTPS except for localhost or a loopback IP address"
     else:
         return value.rstrip("/")
     msg = f"{_describe(name)} {problem}."
     raise ConfigError(msg)
+
+
+def is_loopback(parsed: urllib.parse.SplitResult) -> bool:
+    """Check the full authority of a validated URL for a local target without DNS."""
+    # Some Python versions ignore text outside IPv6 brackets when reading .hostname.
+    host = parsed.netloc
+    if parsed.port is not None:
+        host = host.rsplit(":", 1)[0]
+    if host.lower() == "localhost":
+        return True
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    try:
+        return "%" not in host and ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 def _has_valid_port(parsed: urllib.parse.SplitResult) -> bool:

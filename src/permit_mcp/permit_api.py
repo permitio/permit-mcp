@@ -25,7 +25,14 @@ import aiohttp
 import certifi
 
 from permit_mcp._log import redact_during_call, redact_recent, scrub
-from permit_mcp.config import BEARER_TOKEN, DEFAULT_PDP_URL, ENV_VARS, ConfigError, Settings
+from permit_mcp.config import (
+    BEARER_TOKEN,
+    DEFAULT_PDP_URL,
+    ENV_VARS,
+    ConfigError,
+    Settings,
+    is_loopback,
+)
 
 MAX_ERROR_BODY = 2000
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
@@ -174,9 +181,9 @@ class PermitApi:
     finalizer closes the session's connections without the event loop
     (`_close_unawaited`). Like the loop it belongs to, an instance is not carried across
     `fork()`. Cookies are never stored, so nothing one call receives is sent by another.
-    Redirects are not followed. Proxies come from the environment (HTTP_PROXY, HTTPS_PROXY
-    and NO_PROXY, or the system settings), and a netrc file is never read. The project and
-    environment of the API key are asked for once and kept.
+    Redirects are not followed. Loopback HTTP requests bypass proxies. Other requests use
+    HTTP_PROXY, HTTPS_PROXY and NO_PROXY or the system settings. A netrc file is never read.
+    The project and environment of the API key are asked for once and kept.
     """
 
     def __init__(self, settings: Settings) -> None:
@@ -1070,6 +1077,8 @@ def _proxy_for(url: str) -> str | None:
     It blocks: on some systems the bypass check resolves host names.
     """
     parts = urllib.parse.urlsplit(url)
+    if parts.scheme == "http" and is_loopback(parts):
+        return None
     proxies = urllib.request.getproxies()
     proxy = proxies.get(parts.scheme)
     host = parts.hostname

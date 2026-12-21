@@ -160,6 +160,40 @@ def test_trailing_slash_and_whitespace_are_stripped(name: str, variable: str) ->
     assert getattr(settings, name) == "https://host.example.test:8443"
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        "api.example.test",
+        "localhost.example.test",
+        "localhost.",
+        "127.0.0.1.example.test",
+        "127.1",
+        "10.0.0.1",
+        "[2001:db8::1]",
+        "[::1%25eth0]",
+    ],
+)
+def test_remote_api_requires_https_without_echoing_the_url(host: str) -> None:
+    url = f"HTTP://{host}:8080/hunter2-secret"
+    with pytest.raises(ConfigError, match=r"PERMIT_API_URL.*HTTPS") as caught:
+        Settings.from_env({**BASE_ENV, "PERMIT_API_URL": url})
+    assert host not in str(caught.value)
+    assert "hunter2" not in str(caught.value)
+
+
+def test_http_api_rejects_text_after_an_ipv6_literal() -> None:
+    with pytest.raises(ConfigError, match="PERMIT_API_URL"):
+        Settings.from_env(BASE_ENV, api_url="http://[::1].example.test:8080")
+
+
+@pytest.mark.parametrize(
+    "host", ["LOCALHOST", "127.0.0.1:8080", "127.0.0.2", "[::1]", "[::1]:8080"]
+)
+def test_http_api_allows_loopback(host: str) -> None:
+    url = f"http://{host}/api"
+    assert Settings.from_env(BASE_ENV, api_url=url).api_url == url
+
+
 def test_direct_construction_validates() -> None:
     with pytest.raises(ConfigError):
         Settings(
