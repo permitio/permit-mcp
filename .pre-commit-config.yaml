@@ -28,37 +28,31 @@ repos:
   - repo: local
     hooks:
       - id: uv-lock
-        name: Verify workspace lock
+        name: Verify uv.lock
         entry: uv lock --check
         language: system
         pass_filenames: false
         always_run: true
       - id: ruff
         name: Lint Python
-        entry: uv run --locked --all-packages ruff check
+        entry: uv run --locked ruff check
         language: system
         types: [python]
       - id: ruff-format
         name: Check Python formatting
-        entry: uv run --locked --all-packages ruff format --check
+        entry: uv run --locked ruff format --check
         language: system
         types: [python]
       - id: ty
-        name: Type check workspace
-        entry: uv run --locked --all-packages ty check
-        language: system
-        pass_filenames: false
-        always_run: true
-      - id: ty-example
-        name: Type check food ordering
-        entry: uv run --locked --all-packages ty check --project examples/food-ordering-system
+        name: Type check
+        entry: uv run --locked ty check
         language: system
         pass_filenames: false
         always_run: true
       - id: mypy
         name: mypy
         # No file names: mypy checks the `files` set in pyproject.toml as a whole.
-        entry: uv run --locked --all-packages mypy
+        entry: uv run --locked mypy
         language: system
         files: (\.pyi?|^pyproject\.toml|^uv\.lock)$
         pass_filenames: false
@@ -67,20 +61,20 @@ repos:
       # are standalone programs run by path, not part of the package.
       - id: mypy-ci-scripts
         name: mypy (.github/scripts)
-        entry: uv run --locked --all-packages mypy .github/scripts
+        entry: uv run --locked mypy .github/scripts
         language: system
         files: ^(\.github/scripts/.*\.py|pyproject\.toml|uv\.lock)$
         pass_filenames: false
         require_serial: true
       - id: typos
         name: Check spelling
-        entry: uv run --locked --all-packages typos
+        entry: uv run --locked typos
         language: system
         types: [text]
         exclude: ^uv\.lock$
       - id: zizmor
         name: Audit workflows
-        entry: uv run --locked --all-packages zizmor --offline
+        entry: uv run --locked zizmor --offline
         language: system
         files: ^\.github/workflows/.*\.ya?ml$
       - id: notification-checks

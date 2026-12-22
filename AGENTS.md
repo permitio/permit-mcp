@@ -2,8 +2,8 @@
 
 - This is the 1.x line. Use a feature branch from `release/v1`, not `main`.
   See [CONTRIBUTING.md](CONTRIBUTING.md) for setup.
-- Use `uv sync --locked --all-packages` for the server and example. Keep one workspace lock.
-- Run `uv run --locked --all-packages prek run --all-files` and
+- Use `uv sync --locked` to install the server and the dev tools.
+- Run `uv run --locked prek run --all-files` and
   `uv run --no-sync pytest -q`. Run `pnpm test` from `.github/scripts` for notification changes.
 - Use `uv build --no-sources` to test packaging. Do not publish from a development checkout.
 - Test MCP changes at the HTTP boundary. Preserve the stdio protocol and certificate tests.

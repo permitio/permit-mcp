@@ -29,7 +29,6 @@ NEEDED = [
     "audit-scripts",
     "dependency-review",
     "docs",
-    "example",
     "gitleaks",
     "package",
     "prek",
@@ -47,7 +46,6 @@ JOBS: dict[str, tuple[list[str], dict[str, tuple[Any, ...]]]] = {
             "tests": (None, None, 15, {"fetch-depth": 2}),
             "package": (None, None, 10, {}),
             "docs": (None, None, 10, {}),
-            "example": (None, None, 10, {}),
             "audit": (None, None, 15, {}),
             "audit-scripts": (None, None, 15, {}),
             "dependency-review": (PULL_REQUEST, None, 5, None),
@@ -119,7 +117,7 @@ ci.yml prek
       "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41 $RUNNER_TEMP/shfmt" |
       sha256sum -c - chmod +x "$RUNNER_TEMP/shfmt" echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
   Run hooks
-    env EXPECTED_HOOKS: 26
+    env EXPECTED_HOOKS: 25
     run: .github/scripts/ci-steps.sh hooks
 ci.yml tests
   Install from the ranges in pyproject.toml
@@ -167,21 +165,6 @@ ci.yml package
 ci.yml docs
   Build the docs site
     run: .github/scripts/build-docs.sh
-ci.yml example
-  Install the example from the workspace lock
-    run: uv sync --locked --directory examples/food-ordering-system
-  ruff check
-    run: uv run --locked --directory examples/food-ordering-system ruff check .
-  ruff format
-    run: uv run --locked --directory examples/food-ordering-system ruff format --check .
-  mypy
-    run: uv run --locked --directory examples/food-ordering-system mypy
-  Example tests
-    run: uv run --locked --directory examples/food-ordering-system python -m pytest -q
-      --junitxml="$RUNNER_TEMP/junit.xml"
-  Check that every test ran
-    run: uv run --no-project --python 3.11 python .github/scripts/check_junit.py
-      "$RUNNER_TEMP/junit.xml"
 ci.yml audit
   Install Trivy
     run: .github/scripts/fetch-binary.sh "$TRIVY_URL" "$TRIVY_SHA256" trivy "$RUNNER_TEMP/bin"
@@ -192,8 +175,8 @@ ci.yml audit
     run: .github/scripts/audit.sh
   Write the job summary
     if: ${{ !cancelled() }}
-    run: .github/scripts/audit-report.sh summary "pyproject.toml dependencies and groups, and
-      the example, resolved for Python 3.11"
+    run: .github/scripts/audit-report.sh summary "pyproject.toml dependencies and groups,
+      resolved for Python 3.11"
   Gate on fixable HIGH and CRITICAL advisories
     if: ${{ !cancelled() }}
     env GATE_DEV_TREE: ${{ toJSON(inputs.gate-dev-tree) }}
@@ -229,7 +212,7 @@ ci.yml ci
   Check the needed jobs
     env NEEDS: ${{ toJSON(needs) }}
     env EVENT: ${{ github.event_name }}
-    env EXPECTED_JOBS: 10
+    env EXPECTED_JOBS: 9
     env PULL_REQUEST_JOBS: dependency-review
     run: .github/scripts/ci-steps.sh results
 ci.yml notify
@@ -631,15 +614,4 @@ def test_the_audit_trees_and_trivy_are_one_set(workflows: dict[str, dict[str, An
         "dev-ceiling",
         "docs-ceiling",
         "release-ceiling",
-        "example-ceiling",
     ]
-
-
-def test_the_example_is_its_own_project_whose_warnings_are_errors() -> None:
-    example = REPO_ROOT / "examples" / "food-ordering-system"
-    pyproject = (example / "pyproject.toml").read_text()
-    assert tomllib.loads(pyproject)["tool"]["pytest"]["filterwarnings"] == ["error"]
-    workspace = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text())["tool"]["uv"]["workspace"]
-    assert "examples/food-ordering-system" in workspace["members"]
-    assert tomllib.loads(pyproject)["tool"]["uv"]["sources"]["permit-mcp"] == {"workspace": True}
-    assert not (example / "uv.lock").exists()

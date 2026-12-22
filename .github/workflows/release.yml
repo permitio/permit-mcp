@@ -31,7 +31,7 @@ defaults:
 env:
   # As in ci.yml; test_workflows.py checks that the two agree.
   AUDIT_DIR: /tmp/audit
-  AUDIT_TREES: runtime-ceiling runtime-floor dev-ceiling docs-ceiling release-ceiling example-ceiling
+  AUDIT_TREES: runtime-ceiling runtime-floor dev-ceiling docs-ceiling release-ceiling
   TRIVY_URL: https://github.com/aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
   TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
 
@@ -128,9 +128,9 @@ jobs:
   # proved the wheel's metadata equals pyproject.toml's, so scanning
   # pyproject.toml's ranges is scanning the wheel's. The same scripts as
   # ci.yml's audit job, but the gate here is the release's own, so it holds
-  # even if CI ever makes its audit advisory. The dev, docs, release and
-  # example trees are in the summary only. Exits 1 on a fixable HIGH or CRITICAL advisory in
-  # a runtime tree, and 2 when a scan did not complete.
+  # even if CI ever makes its audit advisory. The dev, docs and
+  # release trees are in the summary only. Exits 1 on a fixable HIGH or CRITICAL
+  # advisory in a runtime tree, and 2 when a scan did not complete.
   scan:
     name: Scan the runtime dependencies
     needs: build

@@ -775,7 +775,7 @@ None in 1.0. A future deprecation is listed here, with the version that removes 
 
 - [Access Request MCP on docs.permit.io](https://docs.permit.io/ai-security/access-request-mcp/overview)
 - [API reference](https://permitio.github.io/permit-mcp/)
-- [Example: a family food-ordering chat](https://github.com/permitio/permit-mcp/tree/release/v1/examples/food-ordering-system)
+- [Example: a family food-ordering chat](https://github.com/permitio/examples/tree/main/ai-access-request-mcp)
 - [Upgrade guide from 0.1](https://github.com/permitio/permit-mcp/blob/release/v1/docs/upgrade-to-1.0.md)
 - [Changelog](https://github.com/permitio/permit-mcp/blob/release/v1/CHANGELOG.md)
 - [Contributing](https://github.com/permitio/permit-mcp/blob/release/v1/CONTRIBUTING.md)

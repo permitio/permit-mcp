@@ -106,7 +106,7 @@ needs() {
 hooks() {
   require RUNNER_TEMP EXPECTED_HOOKS
   local passed
-  uv run --locked --all-packages prek run --all-files --show-diff-on-failure --color=never |
+  uv run --locked prek run --all-files --show-diff-on-failure --color=never |
     tee "$RUNNER_TEMP/prek.txt"
   passed=$(grep -c 'Passed$' "$RUNNER_TEMP/prek.txt" || true)
   if [[ $passed -ne $EXPECTED_HOOKS ]]; then

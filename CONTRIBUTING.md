@@ -14,7 +14,7 @@ Corepack, ShellCheck and shfmt for the repository checks. Run
 in `.github/scripts` to install the notification tools.
 
 ```shell
-uv sync --locked --all-packages  # the project and the dev tools, as uv.lock pins them
+uv sync --locked                 # the project and the dev tools, as uv.lock pins them
 uv run --no-sync prek install              # run the hooks on every commit
 uv run --no-sync prek run --all-files      # every hook on every file
 uv run pytest                    # the offline tests
@@ -180,8 +180,7 @@ The `CI` check passes only when every job below succeeded. Only pull requests ru
 | `tests` | `python -m pytest -q -W error` on Python 3.11 to 3.15, installed from the ranges in `pyproject.toml` at their newest (`highest`) and lowest (`lowest-direct`) versions, and on 3.13 from `uv.lock` (`uv sync --locked`); then a check that no test skipped. The `uv.lock` leg also runs the API coverage report (below), and on a pull request lists the surface snapshot's changes against the base branch |
 | `package` | `uv build --no-sources`, a check of the wheel and sdist contents and of the wheel's metadata against `pyproject.toml` (`check_dist.py`, as the release runs it), the `permit-mcp` command from the installed wheel, which must exit 2 without configuration, and `check-consumer-types.sh`: mypy on `tests/consumer/consumer.py` against the installed wheel (see [the consumer fixture](#the-consumer-fixture)) |
 | `docs` | `.github/scripts/build-docs.sh`: builds the API reference site, fails on any warning, and checks what was built with `check_site.py` (see [the API reference site](#the-api-reference-site)) |
-| `example` | The food-ordering example (`examples/food-ordering-system`), a workspace member sharing the root `uv.lock`: `uv sync --locked`, ruff (the root's configuration), mypy (the example's strict configuration) and its offline tests, then a check that no test skipped |
-| `audit` | Trivy on the runtime dependency trees (newest and lowest), the dev tree, the docs tree (the `docs` group), the release tree (the `release` group, which `verify` runs) and the example's tree; fails on a fixable HIGH or CRITICAL advisory. In the run `release.yml` calls, the dev, docs, release and example trees are reported but do not fail it (the `gate-dev-tree` input) |
+| `audit` | Trivy on the runtime dependency trees (newest and lowest), the dev tree, the docs tree (the `docs` group) and the release tree (the `release` group, which `verify` runs); fails on a fixable HIGH or CRITICAL advisory. In the run `release.yml` calls, the dev, docs and release trees are reported but do not fail it (the `gate-dev-tree` input) |
 | `audit-scripts` | `uv run --locked --only-dev pytest -c .github/scripts/pytest.ini -q .github/scripts` |
 | `dependency-review` | GitHub's dependency review; fails a pull request that adds a dependency or action with a HIGH or CRITICAL advisory |
 | `workflow-hardening` | actionlint, and zizmor with its online audits |
@@ -413,9 +412,6 @@ exclude-newer-package = { <package> = false }
 Then run `uv lock --upgrade-package <package>` and commit both `pyproject.toml` and `uv.lock`.
 Remove the entry once the release is older than 7 days.
 
-The example is a workspace member. Run `uv lock` from the root after changing either
-manifest and commit the shared `uv.lock`. Run the example tests from its directory.
-
 ## The `release/v1` branch
 
 This is the 1.x line. Version 2.0 is being built on `main`, the default branch, and
@@ -452,9 +448,9 @@ it, so a failure stops the release before anything is uploaded.
 | Job | What it does |
 | --- | --- |
 | `tag` | Fails a pre-release, a tag other than the whole string `v` + the version in `pyproject.toml` (such as `v1.2.3`), and a tag whose commit is not on `release/v1` |
-| `CI` | Runs `ci.yml` in full on the tagged commit, with `gate-dev-tree: false`: an advisory in the dev, docs, release or example tree is reported but does not hold up a release |
+| `CI` | Runs `ci.yml` in full on the tagged commit, with `gate-dev-tree: false`: an advisory in the dev, docs or release tree is reported but does not hold up a release |
 | `build` | Runs `uv build --no-sources` once, with uv pinned by version and checksum and no cache. `check_dist.py` checks that the files ship only the package and the wheel declares the name, version, `requires-python` and dependencies of `pyproject.toml` |
-| `scan` | `audit-deps.sh`; fails on a fixable HIGH or CRITICAL advisory in the runtime trees (newest and lowest versions); the dev, docs, release and example trees are in its summary only |
+| `scan` | `audit-deps.sh`; fails on a fixable HIGH or CRITICAL advisory in the runtime trees (newest and lowest versions); the dev, docs and release trees are in its summary only |
 | `publish` | Waits for a reviewer to approve the `pypi` environment, checks that the `dist` artifact `build` uploaded holds exactly the tag's wheel and sdist, and uploads them with PEP 740 attestations |
 | `verify` | After `publish`: waits up to 15 minutes for PyPI to serve the version, downloads its wheel and sdist, checks that they are the files `build` made (SHA-256), verifies the PEP 740 attestations PyPI holds for each against this repository, `release.yml` and the `pypi` environment with `pypi-attestations verify pypi` (the `release` dependency group in `uv.lock`), and runs `permit-mcp` from PyPI's wheel in a fresh environment with an empty environment, which must exit 2 (`.github/scripts/verify-release.sh`) |
 | `docs` | After `verify` passes, runs `pages.yml` to build the API reference site from the tag and deploy it to GitHub Pages (see [the API reference site](#the-api-reference-site)) |
