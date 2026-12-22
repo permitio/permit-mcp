@@ -173,7 +173,7 @@ jobs:
   # environment (pypi) are registered as a trusted publisher of permit-mcp;
   # renaming any of the three stops releases until the registration matches.
   # PyPI does not check the ref, so what limits uploads to release tags is the
-  # pypi environment: a required reviewer, and deployments from v* tags only
+  # pypi environment: a required reviewer, and deployments from version tags only
   # (CONTRIBUTING.md). The job downloads only the dist artifact build uploaded
   # and scan's success admitted, checks that it holds exactly the tag's wheel
   # and sdist, and the action signs PEP 740 attestations with the same OIDC
