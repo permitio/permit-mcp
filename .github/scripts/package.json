@@ -1,16 +1,19 @@
 {
-  "name": "permit-mcp-ci",
+  "name": "permit-mcp-slack-scripts",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": "26.15.0"
+  },
   "packageManager": "pnpm@12.29.0",
   "scripts": {
-    "check": "oxfmt --check '*.ts' && oxlint --deny-warnings . && tsc --noEmit",
-    "test": "node --experimental-strip-types --test *.test.ts"
+    "check": "tsc -p . && oxfmt --check './*.ts' && oxlint --deny-warnings .",
+    "test": "./test-slack.sh"
   },
   "devDependencies": {
-    "@types/node": "22.20.8",
-    "oxfmt": "0.82.0",
-    "oxlint": "1.97.0",
+    "@types/node": "26.6.12",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
     "typescript": "7.0.2"
   }
 }

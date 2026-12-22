@@ -1,0 +1,104 @@
+# golangci-lint v2, run on every Go module by .github/scripts/golangci.sh.
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - asciicheck
+    - bidichk
+    - bodyclose
+    - contextcheck
+    - copyloopvar
+    - depguard
+    - durationcheck
+    - errcheck
+    - errname
+    - errorlint
+    - exhaustive
+    - forcetypeassert
+    - gochecknoinits
+    - godoclint
+    - godot
+    - gomoddirectives
+    - gosec
+    - govet
+    - ineffassign
+    - lll
+    - makezero
+    - misspell
+    - modernize
+    - nilerr
+    - noctx
+    - nolintlint
+    - perfsprint
+    - predeclared
+    - revive
+    - staticcheck
+    - unconvert
+    - unparam
+    - unused
+    - usetesting
+    - wastedassign
+  settings:
+    depguard:
+      rules:
+        standard:
+          deny:
+            - pkg: log$
+              desc: use log/slog
+            - pkg: io/ioutil
+              desc: deprecated; use io and os
+            - pkg: math/rand$
+              desc: use math/rand/v2, or crypto/rand for anything secret
+    errcheck:
+      check-type-assertions: true
+    exhaustive:
+      default-signifies-exhaustive: true
+    gomoddirectives:
+      check-module-path: true
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+    lll:
+      line-length: 100
+      tab-width: 4
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    staticcheck:
+      checks: [all]
+  exclusions:
+    generated: strict
+    presets:
+      - std-error-handling
+    rules:
+      # The tests run the programs, scripts and files that they name.
+      - path: _test\.go$
+        linters: [gosec]
+        text: '^G(204|304|306|703):'
+      # A tool of CI is pinned by a tool directive, which only the tools module may have.
+      - path: ^tools/go\.mod$
+        linters: [gomoddirectives]
+        text: ^tool directive is not allowed$
+
+formatters:
+  enable:
+    - gci
+    - gofumpt
+    - golines
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/permitio/permit-mcp)
+    golines:
+      max-len: 100
+      tab-len: 4
+  exclusions:
+    generated: strict
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

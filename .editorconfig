@@ -9,5 +9,9 @@ indent_style = space
 indent_size = 2
 max_line_length = 100
 
-[*.py]
-indent_size = 4
+[{*.go,go.mod}]
+indent_style = tab
+
+# Links and tables cannot be wrapped, and neither can the download URLs of the lock.
+[{*.md,tools/binaries.lock}]
+max_line_length = off

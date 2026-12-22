@@ -1,3 +1,5 @@
+# The default rules, and a rule for Permit API keys, which the default rules and GitHub's secret
+# scanning do not detect. Tests and docs use fake keys that start with permit_key_FAKE.
 [extend]
 useDefault = true
 
@@ -6,3 +8,7 @@ id = "permit-api-key"
 description = "Permit API key"
 regex = '''permit_key_[A-Za-z0-9]{20,}'''
 keywords = ["permit_key_"]
+
+[[allowlists]]
+description = "Fake Permit API keys"
+regexes = ['''^permit_key_FAKE[A-Za-z0-9_]*$''']

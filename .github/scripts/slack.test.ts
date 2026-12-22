@@ -6,8 +6,6 @@ import { posted, recordingIo, RUNNER_ENV, WEBHOOK } from "./slack-testing.ts";
 import {
   codeSpan,
   ended,
-  escapeMrkdwn,
-  fitLines,
   header,
   InputError,
   JOB_RESULTS,
@@ -43,27 +41,24 @@ function post(answers: readonly (Response | Error)[], payload: SlackPayload = PA
   return { posting, recorded };
 }
 
-describe("escapeMrkdwn", () => {
-  it("keeps untrusted text from pinging, linking or formatting", () => {
+describe("codeSpan", () => {
+  it("keeps the span closed and the name as it is spelled", () => {
+    assert.equal(codeSpan("typing_extensions`<b>"), "`typing_extensions\u2019&lt;b&gt;`");
+  });
+
+  it("keeps untrusted text from pinging or linking", () => {
     assert.equal(
-      escapeMrkdwn("<!channel> @here <https://x|y> a & b *bold* _it_ ~s~ `c`"),
-      "&lt;!channel&gt; @\u200Bhere &lt;https://x|y&gt; a &amp; b \u2217bold\u2217 " +
-        "\uFF3Fit\uFF3F \uFF5Es\uFF5E \u2019c\u2019",
+      codeSpan("<!channel> @here <https://x|y> a & b"),
+      "`&lt;!channel&gt; @\u200Bhere &lt;https://x|y&gt; a &amp; b`",
     );
   });
 
   it("keeps the text on one line and drops invisible characters", () => {
-    assert.equal(escapeMrkdwn("a\nb\r\n\tc\u2028d\u202Ee\u200Bf"), "a b c def");
+    assert.equal(codeSpan("a\nb\r\n\tc\u2028d\u202Ee\u200Bf"), "`a b c def`");
   });
 
   it("cuts the text before escaping it", () => {
-    assert.equal(escapeMrkdwn("&&&&", 2), "&amp;&amp;…");
-  });
-});
-
-describe("codeSpan", () => {
-  it("keeps the span closed and the name as it is spelled", () => {
-    assert.equal(codeSpan("typing_extensions`<b>"), "`typing_extensions\u2019&lt;b&gt;`");
+    assert.equal(codeSpan("&&&&", 2), "`&amp;&amp;…`");
   });
 });
 
@@ -82,22 +77,6 @@ describe("header", () => {
     assert.ok(text.startsWith("a b x"));
     assert.equal([...text].length, 150);
     assert.ok(text.endsWith("…"));
-  });
-});
-
-describe("fitLines", () => {
-  it("says how many lines it left out", () => {
-    assert.equal(fitLines(["a", "b", "c"], 2), "a\nb\n…and 1 more.");
-    assert.equal(fitLines(["a", "b"], 2), "a\nb");
-  });
-
-  it("keeps a section within Slack's limit", () => {
-    const text = fitLines(
-      Array.from({ length: 10 }, () => "x".repeat(1000)),
-      10,
-    );
-    assert.ok(text.length < 3000);
-    assert.ok(text.endsWith("…and 8 more."));
   });
 });
 
@@ -147,10 +126,9 @@ describe("truncate", () => {
     for (let round = 0; round < 500; round += 1) {
       const lines = Array.from({ length: 1 + random(6) }, () => {
         const parts = [
-          `*${escapeMrkdwn(untrusted())}*`,
+          "*bold words*",
           codeSpan(untrusted()),
-          `<https://example.com/${round}|${escapeMrkdwn(untrusted()) || "x"}>`,
-          escapeMrkdwn(untrusted()),
+          `<https://example.com/${round}|${codeSpan(untrusted())}>`,
         ];
         return parts.filter(() => random(2) === 0).join(" ") || "x";
       });
@@ -168,10 +146,6 @@ describe("truncate", () => {
 });
 
 describe("validatePayload", () => {
-  const fields = (count: number, text = "x") => ({
-    type: "section",
-    fields: Array.from({ length: count }, () => ({ type: "mrkdwn", text })),
-  });
   const withBlock = (block: unknown) => ({ ...PAYLOAD, blocks: [block] });
 
   it("takes every kind of block the scripts send, as it is", () => {
@@ -180,7 +154,6 @@ describe("validatePayload", () => {
       blocks: [
         header(":rotating_light: Security alert"),
         section("*Title*\n• `pkg` 1.0 — <https://example.com/x|the advisory>"),
-        fields(10),
         { type: "context", elements: [{ type: "mrkdwn", text: "Branch `main`" }] },
       ],
       unfurl_links: false,
@@ -205,7 +178,7 @@ describe("validatePayload", () => {
           case "context":
             return block.elements.map((element) => element.text);
           case "section":
-            return "fields" in block ? block.fields.map((item) => item.text) : [block.text.text];
+            return [block.text.text];
         }
       }),
     ];
@@ -220,12 +193,11 @@ describe("validatePayload", () => {
     ["the top-level text", { ...PAYLOAD, text: "x".repeat(5000) }, 4000],
     ["a header", withBlock(longHeader), 150],
     ["a section's text", withBlock(section("line\n".repeat(1000))), 3000],
-    ["a field", withBlock(fields(2, "x".repeat(2500))), 2000],
     ["a context element", withBlock(longContext), 3000],
   ] as const) {
     it(`cuts ${what} to Slack's ${max} characters, with a marker`, () => {
       const cut = texts(validatePayload(payload)).filter((text) => text.endsWith(TRUNCATED));
-      assert.equal(cut.length, what === "a field" ? 2 : 1);
+      assert.equal(cut.length, 1);
       for (const text of cut) {
         assert.ok(text.length <= max, `${text.length} characters`);
       }
@@ -278,26 +250,17 @@ describe("validatePayload", () => {
       withBlock({ type: "header", text: { type: "plain_text", text: "a\nb", emoji: true } }),
       "blocks[0].text.text has a line break; a header is one line",
     ],
-    ["an empty section", withBlock({ type: "section" }), "blocks[0] has neither text nor fields"],
+    ["an empty section", withBlock({ type: "section" }), "blocks[0].text is not an object"],
     [
-      "a section with text and fields",
-      withBlock({ ...fields(1), text: { type: "mrkdwn", text: "x" } }),
-      "blocks[0] has both text and fields",
+      "a section with fields",
+      withBlock({ ...section("x"), fields: [] }),
+      "blocks[0] has fields, which this poster does not send",
     ],
+    ["an empty text", withBlock(section("")), "blocks[0].text.text is not text, or is empty"],
     [
-      "11 fields",
-      withBlock(fields(11)),
-      "blocks[0].fields has 11 items, and Slack takes at most 10",
-    ],
-    [
-      "an empty field",
-      withBlock(fields(1, "")),
-      "blocks[0].fields[0].text is not text, or is empty",
-    ],
-    [
-      "a plain_text field",
-      withBlock({ type: "section", fields: [{ type: "plain_text", text: "x" }] }),
-      'blocks[0].fields[0].type is not "mrkdwn"',
+      "a plain_text section",
+      withBlock({ type: "section", text: { type: "plain_text", text: "x" } }),
+      'blocks[0].text.type is not "mrkdwn"',
     ],
     [
       "11 context elements",
@@ -455,7 +418,7 @@ describe("postToSlack", () => {
     });
     await posting;
     const sent = posted(recorded)[0]?.blocks[0];
-    assert.ok(sent?.type === "section" && "text" in sent);
+    assert.ok(sent?.type === "section");
     assert.ok(sent.text.text.length <= 3000);
     assert.ok(sent.text.text.endsWith(`line\n${TRUNCATED}`));
   });
@@ -484,7 +447,6 @@ describe("runContext", () => {
       repo: "permitio/permit-mcp",
       branch: "main",
       sha: RUNNER_ENV.GITHUB_SHA,
-      repoUrl: "https://github.com/permitio/permit-mcp",
       runUrl: "https://github.com/permitio/permit-mcp/actions/runs/42",
       commitUrl: `https://github.com/permitio/permit-mcp/commit/${RUNNER_ENV.GITHUB_SHA}`,
     });

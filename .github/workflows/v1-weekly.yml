@@ -1,0 +1,53 @@
+# Starts the weekly runs of release/v1, whose own schedules GitHub ignores, as it runs those of the
+# default branch only: ci.yml and security.yml of that branch, which report to Slack themselves. A
+# workflow can be started on another branch only while main has a file of the same name with
+# workflow_dispatch. Remove this workflow when 1.x is no longer supported.
+name: Weekly runs of release/v1
+
+on:
+  schedule:
+    - cron: "17 9 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+
+jobs:
+  start:
+    name: Start the runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write  # starts the two workflows
+    steps:
+      - name: Start CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref release/v1
+      - name: Start the security report
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run security.yml --repo "$GITHUB_REPOSITORY" --ref release/v1
+      - name: Post that a run did not start
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+        run: |
+          if [[ -z $SLACK_WEBHOOK_URL ]]; then
+            echo "::warning title=Slack::The webhook is not set, so nothing was posted."
+            exit 0
+          fi
+          run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg run "$run_url" \
+            '{text: ":warning: \($repo) weekly runs of release/v1: did not start. <\($run)|View the run>"}' |
+            curl --fail --silent --show-error --max-time 10 --retry 2 --output /dev/null \
+              --header 'Content-Type: application/json' --data-binary @- \
+              --config <(printf 'url = "%s"\n' "$SLACK_WEBHOOK_URL")

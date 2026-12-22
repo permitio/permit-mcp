@@ -1,0 +1,3 @@
+# Add a word only when it is spelled as intended, with a comment that says why.
+[files]
+extend-exclude = ["go.sum", "pnpm-lock.yaml"]

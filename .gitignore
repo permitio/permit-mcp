@@ -1,35 +1,11 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
+# Binaries that .github/scripts/fetch-tool.sh installs, and build and test output
+/bin/
+/permit-mcp
+*.test
+coverage.out
+node_modules/
 
-# Virtual environments
-.venv
-
-# Local configuration
-.env
-
-# The API reference site: build output, the pages scripts/docs_pages.py writes,
-# and Zensical's cache
-/site/
-/docs/reference/tools.md
-/docs/llms.txt
-/.cache/
-
-# mutmut's working copy (.github/scripts/mutation_gate.py)
-mutants/
-*.py[co]
-*.egg-info/
-.venv/
-.coverage*
-htmlcov/
-.pytest_cache/
-.ruff_cache/
-*.db
-*.db-journal
+# Secrets
 .env*
 !.env.example
 *.pem
@@ -37,7 +13,11 @@ htmlcov/
 *.p12
 *.pfx
 *.tfstate*
-credentials*.json
-.pypirc
+credentials*
 .npmrc
-node_modules/
+
+# Local settings
+.claude/
+.idea/
+.vscode/
+.DS_Store
