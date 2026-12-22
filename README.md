@@ -134,7 +134,8 @@ Have these Permit settings ready for standard mode.
   for operation approvals, or both.
 - The key of the Permit user the server acts as.
 
-Start the server from PyPI with `uvx`.
+permit-mcp is not on PyPI yet, so for now [run it from a clone](#run-from-a-clone). Once it is
+published, start it with `uvx`.
 
 ```shell
 PERMIT_API_KEY=permit_key_... PERMIT_RESOURCE=documents \
