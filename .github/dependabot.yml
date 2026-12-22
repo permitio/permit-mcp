@@ -72,9 +72,10 @@ updates:
     open-pull-requests-limit: 5
     ignore:
       # The repository of typos tags its other crates too, such as varcon-core-v5.0.8, which
-      # Dependabot takes for a major release of typos 1. Remove this entry when typos 2 is out.
+      # Dependabot takes for a release of typos. A range, as update-types has no effect on a hook
+      # that is pinned to a commit. Remove this entry when typos 2 is out.
       - dependency-name: https://github.com/crate-ci/typos
-        update-types: ["version-update:semver-major"]
+        versions: [">= 2"]
     commit-message: {prefix: deps-dev}
     groups:
       minor-and-patch:
