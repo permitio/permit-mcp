@@ -99,10 +99,16 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
+      # The version is packageManager's in package.json.
+      - name: Install pinned pnpm
+        run: |
+          curl -fsSL "https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-linux-x64.tar.gz" -o "$RUNNER_TEMP/pnpm.tar.gz"
+          echo "a53b536f534d100d1b1d7e7409495910bd52b2014a73156ae1dd463db8b61eaf  $RUNNER_TEMP/pnpm.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/pnpm.tar.gz" -C "$RUNNER_TEMP" pnpm
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Install notification tools
         run: |
           set -euo pipefail
-          corepack enable
           pnpm audit --audit-level=moderate
           pnpm install --frozen-lockfile --ignore-scripts
           pnpm test

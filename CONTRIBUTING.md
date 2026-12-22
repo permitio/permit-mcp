@@ -9,7 +9,7 @@ follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 You need [uv](https://docs.astral.sh/uv/) 0.13.4 or newer on `PATH`. `pyproject.toml` requires
 it, and the hooks run `uv run --locked` and `uv lock --check` with the `uv` they find on `PATH`.
 uv installs the Python the project needs (3.11 to 3.15). Install Node from `.nvmrc`,
-Corepack, ShellCheck and shfmt for the repository checks. Run
+pnpm from `packageManager` in `package.json`, ShellCheck and shfmt for the repository checks. Run
 `pnpm audit --audit-level=moderate` and `pnpm install --frozen-lockfile --ignore-scripts`
 to install the notification tools.
 

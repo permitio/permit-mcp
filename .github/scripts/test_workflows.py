@@ -111,9 +111,16 @@ STEPS = r"""
 ci.yml prek
   Check that CI needs every job
     run: .github/scripts/ci-steps.sh needs
+  Install pinned pnpm
+    run: curl -fsSL
+      "https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-linux-x64.tar.gz" -o
+      "$RUNNER_TEMP/pnpm.tar.gz" echo
+      "a53b536f534d100d1b1d7e7409495910bd52b2014a73156ae1dd463db8b61eaf
+      $RUNNER_TEMP/pnpm.tar.gz" | sha256sum -c - tar -xzf "$RUNNER_TEMP/pnpm.tar.gz" -C
+      "$RUNNER_TEMP" pnpm echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
   Install notification tools
-    run: set -euo pipefail corepack enable pnpm audit --audit-level=moderate pnpm install
-      --frozen-lockfile --ignore-scripts pnpm test
+    run: set -euo pipefail pnpm audit --audit-level=moderate pnpm install --frozen-lockfile
+      --ignore-scripts pnpm test
   Install pinned shfmt
     run: curl -fsSL
       "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64" -o
