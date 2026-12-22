@@ -204,6 +204,11 @@ func TestDependabot(t *testing.T) {
 		if u.Cooldown["default-days"] < 7 {
 			t.Errorf("%s in %s waits less than 7 days for a release", u.Ecosystem, u.Directory)
 		}
+		// GitHub rejects a pull request of Dependabot that changes npm files under .github.
+		if u.Ecosystem == "npm" &&
+			strings.HasPrefix(strings.TrimPrefix(u.Directory, "/"), ".github") {
+			t.Errorf("npm updates %s, where GitHub accepts no change of Dependabot", u.Directory)
+		}
 		for _, i := range u.Ignore {
 			// Dependabot reads the current version from rev, and a commit has no major version.
 			if u.Ecosystem == "pre-commit" && len(i.Types) > 0 {
@@ -213,8 +218,8 @@ func TestDependabot(t *testing.T) {
 		}
 	}
 	want := []string{
-		"github-actions /", "gomod /", "gomod /tools", "npm /.github/scripts", "pre-commit /",
-		"release/v1 github-actions /", "release/v1 npm /.github/scripts",
+		"github-actions /", "gomod /", "gomod /tools", "npm /", "pre-commit /",
+		"release/v1 github-actions /", "release/v1 npm /",
 		"release/v1 pre-commit /", "release/v1 uv /",
 	}
 	slices.Sort(got)
@@ -229,7 +234,7 @@ func TestPnpmVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manifest, err := os.ReadFile(filepath.Join(repoRoot(t), ".github", "scripts", "package.json"))
+	manifest, err := os.ReadFile(filepath.Join(repoRoot(t), "package.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

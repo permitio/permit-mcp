@@ -49,10 +49,9 @@ The scripts that post to Slack are TypeScript. Checking them takes the Node vers
 
 ```sh
 .github/scripts/fetch-tool.sh pnpm
-cd .github/scripts
-../../bin/pnpm install --frozen-lockfile
-../../bin/pnpm run check
-../../bin/pnpm test
+bin/pnpm install --frozen-lockfile
+bin/pnpm run check
+bin/pnpm test
 ```
 
 ## Changing CI
@@ -78,8 +77,8 @@ newest release that is at least 7 days old, move:
 
 - the Go `toolchain` line of both `go.mod` files;
 - `tools/binaries.lock`, with the checksums that the release publishes. pnpm's version is in
-  `.github/scripts/package.json` too;
-- the Node version, in `.nvmrc` and `.github/scripts/package.json`, with `@types/node`.
+  `package.json` too;
+- the Node version, in `.nvmrc` and `package.json`, with `@types/node`.
 
 ## Commits and pull requests
 
