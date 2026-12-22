@@ -5,7 +5,7 @@ set -euo pipefail
 trap 'echo "::error::Dependency scan did not complete"; exit 2' ERR
 work=$(mktemp -d)
 mkdir -p "$work/trees"/{floor,ceiling,workspace}
-cp uv.lock .github/scripts/pnpm-lock.yaml "$work/trees/workspace"
+cp uv.lock pnpm-lock.yaml "$work/trees/workspace"
 minimum=$(uv run --no-project --python 3.13 python -c '
 import tomllib
 with open("pyproject.toml", "rb") as manifest:

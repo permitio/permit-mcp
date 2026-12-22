@@ -4,7 +4,7 @@
   See [CONTRIBUTING.md](CONTRIBUTING.md) for setup.
 - Use `uv sync --locked` to install the server and the dev tools.
 - Run `uv run --locked prek run --all-files` and
-  `uv run --no-sync pytest -q`. Run `pnpm test` from `.github/scripts` for notification changes.
+  `uv run --no-sync pytest -q`. Run `pnpm test` for notification changes.
 - Use `uv build --no-sources` to test packaging. Do not publish from a development checkout.
 - Test MCP changes at the HTTP boundary. Preserve the stdio protocol and certificate tests.
   Keep snapshots reviewable and explain any changes to the public tool surface.
