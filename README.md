@@ -30,6 +30,7 @@ go run ./cmd/permit-mcp version
 | `cmd/permit-mcp` | The command |
 | `tools` | A Go module of its own for the checks: `cmd/checkgotest`, the tests of the CI scripts in `ci`, and the pinned versions of tools |
 | `.github/scripts` | What the workflows run |
+| `package.json` | The tools that check the TypeScript in `.github/scripts` |
 
 ## Security
 

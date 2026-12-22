@@ -35,8 +35,10 @@ updates:
         applies-to: security-updates
         patterns: ["*"]
 
+  # The tools that check the TypeScript in .github/scripts. Their manifest is at the root, as GitHub
+  # rejects the pull requests of Dependabot that change npm files under .github.
   - package-ecosystem: npm
-    directory: /.github/scripts
+    directory: /
     schedule: {interval: weekly, day: monday}
     cooldown: {default-days: 7, semver-major-days: 14}
     open-pull-requests-limit: 5
@@ -108,7 +110,7 @@ updates:
         update-types: [minor, patch]
 
   - package-ecosystem: npm
-    directory: /.github/scripts
+    directory: /
     target-branch: release/v1
     schedule: {interval: weekly, day: monday}
     cooldown: {default-days: 7, semver-major-days: 14}

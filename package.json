@@ -7,8 +7,8 @@
   },
   "packageManager": "pnpm@12.29.0",
   "scripts": {
-    "check": "tsc -p . && oxfmt --check './*.ts' && oxlint --deny-warnings .",
-    "test": "./test-slack.sh"
+    "check": "tsc -p .github/scripts && oxfmt --check '.github/scripts/*.ts' && oxlint --deny-warnings -c .github/scripts/.oxlintrc.json .github/scripts",
+    "test": ".github/scripts/test-slack.sh"
   },
   "devDependencies": {
     "@types/node": "26.6.12",

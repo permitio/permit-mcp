@@ -99,7 +99,7 @@ sha256.darwin/amd64 = 928cb350c72861077e1e05cca1570513418c54ad22a4fd61141f9fc976
 sha256.linux/amd64 = b2460688116f29ce33f1afe16d14fef3fa3db928e74ba55a6c9fed392c60ad69
 sha256.linux/arm64 = 017b4f2124199c164579caff85c07839be1c79f6e5908b0f1dd3bccc775c6452
 
-# The packageManager of .github/scripts/package.json names the same version.
+# The packageManager of package.json names the same version.
 [pnpm]
 version = 12.29.0
 url = https://github.com/pnpm/pnpm/releases/download/v{version}/pnpm-{os}-{arch}.tar.gz

@@ -184,9 +184,9 @@ func TestCIAggregate(t *testing.T) {
 // TestSlackTests runs test-slack.sh with a stand-in for node, which writes a report in the form of
 // Node's.
 func TestSlackTests(t *testing.T) {
-	manifest := read(t, filepath.Join(repoRoot(t), ".github", "scripts", "package.json"))
-	if !strings.Contains(manifest, `"test": "./test-slack.sh"`) {
-		t.Error("the test script of package.json is not ./test-slack.sh")
+	manifest := read(t, filepath.Join(repoRoot(t), "package.json"))
+	if !strings.Contains(manifest, `"test": ".github/scripts/test-slack.sh"`) {
+		t.Error("the test script of package.json is not .github/scripts/test-slack.sh")
 	}
 	tests := []struct {
 		name, report, exit string

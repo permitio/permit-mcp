@@ -76,9 +76,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-    defaults:
-      run:
-        working-directory: .github/scripts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -88,13 +85,13 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - name: Install pnpm
-        run: ./fetch-tool.sh pnpm
+        run: .github/scripts/fetch-tool.sh pnpm
       - name: Install the packages
-        run: ./guard.sh ../../bin/pnpm install --frozen-lockfile
+        run: .github/scripts/guard.sh bin/pnpm install --frozen-lockfile
       - name: Check the types, format and lint
-        run: ./guard.sh ../../bin/pnpm run check
+        run: .github/scripts/guard.sh bin/pnpm run check
       - name: Test
-        run: ../../bin/pnpm test
+        run: bin/pnpm test
 
   # A pull request: its own commits. Any other run: the history of the commit.
   secrets:
