@@ -4,8 +4,8 @@
   "type": "module",
   "packageManager": "pnpm@12.29.0",
   "scripts": {
-    "check": "oxfmt --check '*.ts' && oxlint --deny-warnings . && tsc --noEmit",
-    "test": "node --experimental-strip-types --test *.test.ts"
+    "check": "oxfmt --check '.github/scripts/*.ts' && oxlint --deny-warnings -c .github/scripts/.oxlintrc.json .github/scripts && tsc -p .github/scripts",
+    "test": "node --experimental-strip-types --test .github/scripts/*.test.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.8",

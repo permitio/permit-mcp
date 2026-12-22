@@ -100,7 +100,6 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - name: Install notification tools
-        working-directory: .github/scripts
         run: |
           set -euo pipefail
           corepack enable

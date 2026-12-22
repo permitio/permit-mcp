@@ -11,7 +11,7 @@ it, and the hooks run `uv run --locked` and `uv lock --check` with the `uv` they
 uv installs the Python the project needs (3.11 to 3.15). Install Node from `.nvmrc`,
 Corepack, ShellCheck and shfmt for the repository checks. Run
 `pnpm audit --audit-level=moderate` and `pnpm install --frozen-lockfile --ignore-scripts`
-in `.github/scripts` to install the notification tools.
+to install the notification tools.
 
 ```shell
 uv sync --locked                 # the project and the dev tools, as uv.lock pins them
