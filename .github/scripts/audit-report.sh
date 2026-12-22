@@ -15,7 +15,7 @@
 #       With GATE_DEV_TREE false, only the runtime-* trees are annotated and
 #       gated; the others are in the summary only.
 #   slack  Writes the Slack message as the step output `text` to GITHUB_OUTPUT,
-#       with REPO, RUN_URL, and CI's result (CI_RESULT).
+#       with REPO, RUN_URL, the branch (GITHUB_REF_NAME) and CI's result (CI_RESULT).
 set -euo pipefail
 
 # Exits 2, as a check that did not run, when a variable it reads is unset.
@@ -64,13 +64,13 @@ gate() {
 }
 
 slack() {
-  require GITHUB_OUTPUT REPO RUN_URL CI_RESULT
+  require GITHUB_OUTPUT GITHUB_REF_NAME REPO RUN_URL CI_RESULT
   local delimiter
   delimiter="EOF_$(openssl rand -hex 16)"
   {
     echo "text<<${delimiter}"
-    format_audit "${trees[@]}" --slack --repo "$REPO" --run-url "$RUN_URL" \
-      --ci-result "$CI_RESULT"
+    format_audit "${trees[@]}" --slack --repo "$REPO" --branch "$GITHUB_REF_NAME" \
+      --run-url "$RUN_URL" --ci-result "$CI_RESULT"
     echo "${delimiter}"
   } >>"$GITHUB_OUTPUT"
 }
