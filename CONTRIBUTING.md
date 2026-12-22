@@ -27,9 +27,9 @@ bin/prek install
 | Secrets | `.github/scripts/scan-secrets.sh origin/main..HEAD` |
 | Vulnerabilities | `.github/scripts/scan-vulnerabilities.sh` |
 
-New dependencies are also reviewed by GitHub's dependency review, which runs in CI only. The `CI`
-job fails unless every other job succeeded. Start `ci.yml` by hand on `main` only: on another branch
-no dependency review runs, so `CI` fails.
+CodeQL and GitHub's dependency review of new dependencies run in CI only. The `CI` job fails unless
+every other job succeeded. Start `ci.yml` by hand on `main` only: on another branch no dependency
+review runs, so `CI` fails.
 
 A merge into `main` requires:
 
@@ -61,6 +61,8 @@ cd .github/scripts
 - Logic goes into a script in `.github/scripts` with a test in `tools/ci`. Print the output of other
   programs through `guard.sh`, so that it cannot run workflow commands.
 - Pin an action to a commit, with its version in a comment.
+- Leave GitHub's default setup of CodeQL off: with it on, GitHub rejects the results of the `codeql`
+  job. A new language in the repository goes into the matrix of that job.
 - Keep the names `ci.yml` and `security.yml` and their `workflow_dispatch` triggers:
   `v1-weekly.yml` starts the workflows of those names on `release/v1`.
 
