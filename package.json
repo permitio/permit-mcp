@@ -8,7 +8,7 @@
     "test": "node --experimental-strip-types --test .github/scripts/*.test.ts"
   },
   "devDependencies": {
-    "@types/node": "22.20.8",
+    "@types/node": "26.6.12",
     "oxfmt": "0.82.0",
     "oxlint": "1.97.0",
     "typescript": "7.0.2"
