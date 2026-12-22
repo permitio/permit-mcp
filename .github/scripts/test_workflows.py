@@ -66,6 +66,10 @@ JOBS: dict[str, tuple[list[str], dict[str, tuple[Any, ...]]]] = {
             ),
         },
     ),
+    "codeql.yml": (
+        ["pull_request", "push"],
+        {"codeql": (None, None, 20, {})},
+    ),
     "mutation.yml": (
         ["workflow_dispatch", "pull_request"],
         {
@@ -307,6 +311,7 @@ CONCURRENCY: dict[tuple[str, str], tuple[str, str | bool] | None] = {
         PR_CANCELS,
     ),
     ("ci.yml", "dependency-review"): (f"{REF_GROUP}-dependency-review", PR_CANCELS),
+    ("codeql.yml", "codeql"): (f"{REF_GROUP}-${{{{ matrix.language }}}}", PR_CANCELS),
     ("mutation.yml", "mutation"): (REF_GROUP, PR_CANCELS),
     ("ci.yml", "notify"): (f"{REF_GROUP}-notify-${{{{ github.run_id }}}}", False),
     ("release.yml", "*"): (REF_GROUP, False),
