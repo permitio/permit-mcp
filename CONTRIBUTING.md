@@ -187,6 +187,10 @@ The `CI` check passes only when every job below succeeded. Only pull requests ru
 | `workflow-hardening` | actionlint, and zizmor with its online audits |
 | `gitleaks` | gitleaks on the whole history |
 
+`codeql.yml` is a workflow of its own. It scans the Python, the TypeScript and the workflows with
+CodeQL on every pull request and every push to `release/v1`. GitHub's default setup of CodeQL must
+stay off, as GitHub then rejects the results of a workflow.
+
 CI's weekly run each Monday, and a manual run, also post to Slack: the audit result and
 CI's result.
 
