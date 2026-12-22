@@ -10,7 +10,7 @@ when it lists exactly the package names and versions the tree pins. The modes:
 * default: the markdown job summary on stdout. Exits 0 whatever the reports
   hold, so the summary is written even when a report is broken; it says so.
 * --annotations: one `::error` workflow command per blocking advisory.
-* --slack: the Slack message text, with the CI result when --ci-result is given.
+* --slack: the Slack message text: CI's result on --branch, then what the audit found.
 * --gate: exits 0 when no fixable HIGH or CRITICAL advisory is present, 1 when
   one is, and 2 when a report is missing, unreadable, scanned nothing or
   scanned other than the tree's packages, so a scan that did not complete
@@ -49,6 +49,13 @@ _ANNOTATION_MAX_CHARS = 200
 _CELL_MAX_CHARS = 140
 _DETAIL_MAX_CHARS = 1200
 _SLACK_MAX_PACKAGES = 10
+# Each result GitHub gives a job: the Slack title's icon and words.
+_CI_RESULTS = {
+    "success": (":white_check_mark:", "passed"),
+    "failure": (":x:", "failed"),
+    "cancelled": (":x:", "was cancelled"),
+    "skipped": (":x:", "did not run"),
+}
 
 
 @dataclass(kw_only=True)
@@ -319,21 +326,22 @@ def _slack_escape(text: str) -> str:
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def _slack_findings(findings: list[Finding], repo: str) -> list[str]:
+def _advisories(count: int) -> str:
+    return f"{count} {'advisory' if count == 1 else 'advisories'}"
+
+
+def _slack_findings(findings: list[Finding]) -> list[str]:
     blockers = [finding for finding in findings if finding.blocking]
     severe = [finding for finding in findings if finding.severity in BLOCKING_SEVERITIES]
     if not findings:
-        return [
-            f":white_check_mark: *{_slack_escape(repo)}: dependency audit clean*",
-            ">No known advisories in the newest or the lowest versions the ranges permit.",
-        ]
+        return [">Dependency audit: no known advisories."]
     if blockers:
-        icon, headline = ":rotating_light:", f"*{len(blockers)} fixable HIGH/CRITICAL* advisories"
+        headline = f"{_advisories(len(blockers))}, *HIGH/CRITICAL and fixable*"
     elif severe:
-        icon, headline = ":rotating_light:", f"*{len(severe)} HIGH/CRITICAL* with no fix yet"
+        headline = f"{_advisories(len(severe))}, *HIGH/CRITICAL* with no fix yet"
     else:
-        icon, headline = ":large_orange_diamond:", f"{len(findings)} advisories, none HIGH/CRITICAL"
-    lines = [f"{icon} *{_slack_escape(repo)}: dependency audit*", f">{headline}."]
+        headline = f"{_advisories(len(findings))}, none HIGH/CRITICAL"
+    lines = [f">Dependency audit: {headline}."]
 
     by_package: dict[str, list[Finding]] = {}
     for finding in blockers or severe or findings:
@@ -346,40 +354,40 @@ def _slack_findings(findings: list[Finding], repo: str) -> list[str]:
             for finding in group
             if finding.fixed != NO_FIX
         )
-        noun = "advisory" if len(group) == 1 else "advisories"
         lines.append(
             f">• `{_slack_escape(package)}` {_slack_escape(worst.installed)}: "
-            f"{len(group)} {noun} ({worst.severity} worst), {fixes or 'no fix available'}"
+            f"{_advisories(len(group))} ({worst.severity} worst), {fixes or 'no fix available'}"
         )
     if len(by_package) > _SLACK_MAX_PACKAGES:
         lines.append(f">…and {len(by_package) - _SLACK_MAX_PACKAGES} more packages.")
     return lines
 
 
-def render_slack(
-    findings: list[Finding],
-    errors: list[str],
-    *,
-    repo: str,
-    run_url: str,
-    ci_result: str,
-) -> str:
-    """The Slack message: the findings themselves, not only a verdict."""
+@dataclass(kw_only=True, frozen=True)
+class CiRun:
+    """The CI run a Slack message is about."""
+
+    repo: str
+    branch: str
+    url: str
+    result: str
+
+
+def render_slack(findings: list[Finding], errors: list[str], run: CiRun) -> str:
+    """The Slack message: CI's result on the branch as the title, then what the audit found.
+
+    The title names CI, so that a CI run does not read as a security alert.
+    """
     if errors:
-        lines = [
-            f":warning: *{_slack_escape(repo)}: dependency audit did not complete*",
-            ">A scan report is missing or unreadable, so a quiet report is not a clean tree.",
-        ]
+        lines = [">Dependency audit: did not complete. A scan report is missing or unreadable."]
     else:
-        lines = _slack_findings(findings, repo)
-    if ci_result == "failure":
-        if not errors and not findings:
-            lines = [">Dependency audit passed. No known advisories found."]
-        lines.insert(0, f":x: *{_slack_escape(repo)}: CI failed*")
-    elif ci_result:
-        lines.append(f">CI: {_slack_escape(ci_result)}")
-    lines.append(f"><{run_url}|View the run>" if run_url else ">See the workflow run.")
-    return "\n".join(lines)
+        lines = _slack_findings(findings)
+    icon, ended = _CI_RESULTS.get(run.result, (":x:", "ended without a result"))
+    if run.result == "success" and (errors or findings):
+        icon = ":warning:"
+    title = f"{icon} *{_slack_escape(run.repo)}: CI {ended} on {_slack_escape(run.branch)}*"
+    link = f"><{run.url}|View the run>" if run.url else ">See the workflow run."
+    return "\n".join([title, *lines, link])
 
 
 HOW_TO_FIX = (
@@ -468,6 +476,7 @@ def main() -> int:
     mode.add_argument("--slack", action="store_true", help="print the Slack message text")
     parser.add_argument("--context", default="", help="what was scanned, for the summary")
     parser.add_argument("--repo", default="", help="repository name, for the Slack message")
+    parser.add_argument("--branch", default="", help="the branch CI ran on, for Slack")
     parser.add_argument("--run-url", default="", help="workflow run URL, for the Slack message")
     parser.add_argument("--ci-result", default="", help="the CI job's result, for Slack")
     args = parser.parse_args()
@@ -491,15 +500,8 @@ def main() -> int:
             print(rendered)
         return 0
     if args.slack:
-        print(
-            render_slack(
-                findings,
-                errors,
-                repo=args.repo,
-                run_url=args.run_url,
-                ci_result=args.ci_result,
-            )
-        )
+        run = CiRun(repo=args.repo, branch=args.branch, url=args.run_url, result=args.ci_result)
+        print(render_slack(findings, errors, run))
         return 0
     sys.stdout.write(render(findings, errors, args.context))
     return 0

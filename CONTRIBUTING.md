@@ -190,8 +190,8 @@ The `CI` check passes only when every job below succeeded. Only pull requests ru
 CodeQL on every pull request and every push to `release/v1`. GitHub's default setup of CodeQL must
 stay off, as GitHub then rejects the results of a workflow.
 
-CI's weekly run each Monday, and a manual run, also post to Slack: the audit result and
-CI's result.
+CI's weekly run each Monday, and a manual run, also post to Slack: CI's result
+as the title, then the audit's.
 
 ### End-to-end tests
 

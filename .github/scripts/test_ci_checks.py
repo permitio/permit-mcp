@@ -634,17 +634,23 @@ def test_the_slack_message_carries_the_ci_result(tmp_path: Path) -> None:
     output = tmp_path / "output"
     env = plant_reports(tmp_path) | {"GITHUB_OUTPUT": str(output), "REPO": "o/r"}
     env |= {"RUN_URL": "https://example.invalid/run", "CI_RESULT": "success"}
+    env |= {"GITHUB_REF_NAME": "release/v1"}
     completed = run_script(tmp_path, "audit-report.sh", "slack", env=env)
     assert completed.returncode == 0, completed.stdout + completed.stderr
     text = output.read_text().splitlines()
     assert text[0].startswith("text<<EOF_")
     assert text[-1] == text[0].removeprefix("text<<")
-    assert text[-3:-1] == [">CI: success", "><https://example.invalid/run|View the run>"]
+    assert text[1:-1] == [
+        ":white_check_mark: *o/r: CI passed on release/v1*",
+        ">Dependency audit: no known advisories.",
+        "><https://example.invalid/run|View the run>",
+    ]
 
 
 def test_the_slack_message_needs_the_ci_result(tmp_path: Path) -> None:
     env = plant_reports(tmp_path) | {"GITHUB_OUTPUT": str(tmp_path / "output"), "REPO": "o/r"}
-    completed = run_script(tmp_path, "audit-report.sh", "slack", env=env | {"RUN_URL": ""})
+    env |= {"GITHUB_REF_NAME": "release/v1", "RUN_URL": ""}
+    completed = run_script(tmp_path, "audit-report.sh", "slack", env=env)
     assert completed.returncode == 2
     assert "did not run: CI_RESULT unset" in completed.stdout
 
