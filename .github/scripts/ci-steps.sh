@@ -7,10 +7,9 @@
 # Usage: ci-steps.sh SUBCOMMAND [ARGS]
 #
 #   needs [WORKFLOW]  The prek job's check of ci.yml (the default WORKFLOW): CI
-#       needs every job but itself and notify, once; ADVISORY_JOBS in CI's "Check
-#       the needed jobs" step names jobs CI needs, once each; and its
-#       EXPECTED_JOBS is the number of jobs CI needs. Exits 1 when any of that is
-#       wrong, and 2 when no job is read.
+#       needs every job but itself and notify, once, and EXPECTED_JOBS in its "Check
+#       the needed jobs" step is the number of jobs CI needs. Exits 1 when either
+#       is wrong, and 2 when no job is read.
 #   hooks  Runs every prek hook. Exits 1 when a hook fails, and 2 when other than
 #       EXPECTED_HOOKS hooks passed: a hook skipped, added or removed.
 #   install  Resolves the runtime dependencies alone at RESOLUTION
@@ -26,11 +25,6 @@
 #       in-scope inventory to RUNNER_TEMP/api-specs, and reports against it with
 #       the committed one as the baseline. Exits 1 on a finding, and 2 when the
 #       report did not run.
-#   e2e-coverage  The e2e job's API coverage report: the offline record
-#       RUNNER_TEMP/api-record.jsonl with the end-to-end record
-#       RUNNER_TEMP/e2e-record.jsonl, each with its origins file beside it, against
-#       the committed inventories, so the end-to-end column is filled. Exits 1 on a
-#       finding, and 2 when the report did not run, as when the suite sent nothing.
 #   surface  Lists the changes to tests/snapshots/surface.json against HEAD^1,
 #       the base a pull request's merge commit merged (BASE_REF names it), in the
 #       job summary. Exits 0 with a warning on a breaking change, and 2 when the
@@ -44,9 +38,7 @@
 #       changed, 1 when they catch fewer, and 2 when the gate did not run.
 #   results  The CI job: reads the needed jobs' results from NEEDS (toJSON(needs))
 #       and fails unless each succeeded, but for a PULL_REQUEST_JOBS job skipped
-#       off a pull request, a SCHEDULED_JOBS job skipped outside CI's own
-#       scheduled and manual runs, and an ADVISORY_JOBS job that did not succeed,
-#       which is a warning. Exits 1 when a job did not succeed, and 2 when the
+#       off a pull request. Exits 1 when a job did not succeed, and 2 when the
 #       results of other than EXPECTED_JOBS jobs arrive.
 #
 # The stdlib scripts run on the requires-python floor through `uv run
@@ -78,7 +70,7 @@ own_scheduled_run() {
 
 needs() {
   local -x LC_ALL=C
-  local file=${1:-.github/workflows/ci.yml} jobs needed expected advisory twice stray count
+  local file=${1:-.github/workflows/ci.yml} jobs needed expected twice count
   local ci_env='.jobs.ci.steps[] | select(.name == "Check the needed jobs") | .env'
   if ! jobs=$(yq '.jobs | keys | .[] | select(. != "ci" and . != "notify")' "$file" |
     sort) || [[ -z $jobs ]]; then
@@ -87,8 +79,6 @@ needs() {
   fi
   needed=$(yq '.jobs.ci.needs[]' "$file" | sort)
   expected=$(yq "$ci_env | .EXPECTED_JOBS // \"\"" "$file")
-  advisory=$(yq "$ci_env | .ADVISORY_JOBS // \"\"" "$file" | tr -s ' ' '\n' | grep . |
-    sort || true)
   local status=0
   twice=$(uniq -d <<<"$needed")
   if [[ -n $twice ]]; then
@@ -101,16 +91,6 @@ needs() {
     diff <(echo "$jobs") <(uniq <<<"$needed") || true
     status=1
   fi
-  twice=$(uniq -d <<<"$advisory")
-  if [[ -n $twice ]]; then
-    echo "::error title=CI needs::ADVISORY_JOBS lists ${twice//$'\n'/, } twice."
-    status=1
-  fi
-  stray=$(comm -23 <(uniq <<<"$advisory") <(uniq <<<"$needed") | grep . || true)
-  if [[ -n $stray ]]; then
-    echo "::error title=CI needs::ADVISORY_JOBS lists ${stray//$'\n'/, }, which CI does not need."
-    status=1
-  fi
   count=$(grep -c . <<<"$needed" || true)
   if [[ $expected != "$count" ]]; then
     echo "::error title=CI needs::EXPECTED_JOBS in the CI job is ${expected:-not set}, but CI" \
@@ -118,8 +98,7 @@ needs() {
     status=1
   fi
   if [[ $status -eq 0 ]]; then
-    advisory=${advisory//$'\n'/, }
-    echo "CI needs every job: ${needed//$'\n'/, }. Advisory: ${advisory:-none}."
+    echo "CI needs every job: ${needed//$'\n'/, }."
   fi
   exit "$status"
 }
@@ -182,15 +161,6 @@ coverage() {
     --allowlist .github/scripts/api_coverage_allowlist.json \
     --record "$RUNNER_TEMP/api-record.jsonl" --origins "$RUNNER_TEMP/api-record.origins.json" \
     --summary "$GITHUB_STEP_SUMMARY"
-}
-
-e2e_coverage() {
-  require RUNNER_TEMP GITHUB_STEP_SUMMARY
-  run_script api_coverage.py report --spec control-plane=.github/api-specs/control-plane.json \
-    --spec pdp=.github/api-specs/pdp.json --allowlist .github/scripts/api_coverage_allowlist.json \
-    --record "$RUNNER_TEMP/api-record.jsonl" --origins "$RUNNER_TEMP/api-record.origins.json" \
-    --e2e-record "$RUNNER_TEMP/e2e-record.jsonl" \
-    --e2e-origins "$RUNNER_TEMP/e2e-record.origins.json" --summary "$GITHUB_STEP_SUMMARY"
 }
 
 surface() {
@@ -258,8 +228,8 @@ mutation() {
 }
 
 results() {
-  require NEEDS EVENT WORKFLOW EXPECTED_JOBS ADVISORY_JOBS PULL_REQUEST_JOBS SCHEDULED_JOBS
-  local results count failed job advisory skipped_in_own_run=""
+  require NEEDS EVENT EXPECTED_JOBS PULL_REQUEST_JOBS
+  local results count failed job
   if ! results=$(jq -r 'to_entries[] | "\(.key) \(.value.result)"' <<<"$NEEDS"); then
     echo "::error title=CI::Could not read the job results."
     exit 2
@@ -279,28 +249,6 @@ results() {
       failed=$(grep -vx "$job skipped" <<<"$failed" || true)
     done
   fi
-  for job in $SCHEDULED_JOBS; do
-    if ! grep -qx "$job skipped" <<<"$failed"; then
-      continue
-    fi
-    failed=$(grep -vx "$job skipped" <<<"$failed" || true)
-    if own_scheduled_run; then
-      echo "::error title=CI::$job was skipped on CI's own $EVENT run, which it must run in:" \
-        "its if: no longer matches this run."
-      skipped_in_own_run+=$'\n'"$job skipped"
-    else
-      echo "::notice title=CI::$job runs in CI's scheduled and manual runs only; skipped on" \
-        "this $EVENT run."
-    fi
-  done
-  for job in $ADVISORY_JOBS; do
-    advisory=$(awk -v job="$job" '$1 == job' <<<"$failed")
-    if [[ -n $advisory ]]; then
-      echo "::warning title=CI::Advisory job did not succeed: ${advisory}"
-    fi
-    failed=$(awk -v job="$job" '$1 != job' <<<"$failed")
-  done
-  failed=$(grep . <<<"${failed}${skipped_in_own_run}" || true)
   if [[ -n $failed ]]; then
     echo "::error title=CI::Jobs that did not succeed: ${failed//$'\n'/, }"
     exit 1
@@ -310,10 +258,9 @@ results() {
 
 case ${1:-} in
 needs | hooks | install | coverage | surface | smoke | mutation | results) "$@" ;;
-e2e-coverage) e2e_coverage ;;
 *)
   echo "usage: ci-steps.sh" \
-    "needs|hooks|install|coverage|e2e-coverage|surface|smoke|mutation|results" >&2
+    "needs|hooks|install|coverage|surface|smoke|mutation|results" >&2
   exit 2
   ;;
 esac

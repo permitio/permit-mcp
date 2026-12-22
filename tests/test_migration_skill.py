@@ -811,7 +811,7 @@ def test_skill_md_links_are_absolute() -> None:
 
 
 def test_skill_md_links_to_this_repository_name_existing_files() -> None:
-    prefix = "https://github.com/permitio/permit-mcp/blob/main/"
+    prefix = "https://github.com/permitio/permit-mcp/blob/release/v1/"
     for target in re.findall(r"\]\((" + re.escape(prefix) + r"[^)#]+)", SKILL.read_text()):
         assert (ROOT / target.removeprefix(prefix)).is_file(), target
 

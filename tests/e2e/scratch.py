@@ -1,14 +1,13 @@
 """The scratch Permit environment the end-to-end tests run in, and the helpers they share.
 
 `scratch_world` first sweeps the project: it deletes every `mcp-e2e-*` environment older than
-an hour, which a run that was killed before its teardown, or whose create answer was lost,
-left behind. CI runs one e2e job at a time and a job stops within 25 minutes, so an
-environment that old belongs to no live run; one an hour old or younger may be a developer's
-run in progress, and is left alone. Then it creates this run's environment, registers its
-delete, and fills it. When the block ends, whatever happened inside, it deletes the
-environment, and every object in it with it. A 404 counts as deleted. When the block failed
-and the delete fails too, the block's failure is still the error raised; the delete's error is
-logged and added to it as a note.
+an hour, which a run that was killed before its teardown, or whose create answer was lost, left
+behind. A run lasts well under an hour, so an environment that old belongs to no live run; one
+an hour old or younger may be a run in progress, and is left alone. Then it creates this run's
+environment, registers its delete, and fills it. When the block ends, whatever happened inside,
+it deletes the environment, and every object in it with it. A 404 counts as deleted. When the
+block failed and the delete fails too, the block's failure is still the error raised; the
+delete's error is logged and added to it as a note.
 
 The world holds two access-request setups and one operation-approval setup:
 
@@ -353,8 +352,7 @@ class ScratchWorld:
 def new_run_id(environ: Mapping[str, str]) -> str:
     """Return a run ID for keys: GitHub's run ID, attempt and job, or a random local one.
 
-    The job keeps apart the environments of CI's two e2e jobs, which run one after the
-    other in the same workflow run.
+    The job keeps apart the environments of two jobs in one workflow run.
     """
     run, attempt = environ.get("GITHUB_RUN_ID"), environ.get("GITHUB_RUN_ATTEMPT")
     job = environ.get("GITHUB_JOB")

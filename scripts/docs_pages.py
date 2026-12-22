@@ -237,7 +237,7 @@ def llms_txt() -> str:
         "",
         "## Optional",
         "",
-        "- [Source](https://github.com/permitio/permit-mcp): the repository, with the changelog",
+        "- [Source](https://github.com/permitio/permit-mcp/tree/release/v1): source and changelog",
     ]
     return "\n".join(lines) + "\n"
 

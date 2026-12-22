@@ -10,9 +10,7 @@ when it lists exactly the package names and versions the tree pins. The modes:
 * default: the markdown job summary on stdout. Exits 0 whatever the reports
   hold, so the summary is written even when a report is broken; it says so.
 * --annotations: one `::error` workflow command per blocking advisory.
-* --slack: the Slack message text, with the CI result when --ci-result is given,
-  the e2e suite's when --e2e-result is given, and its latest-PDP leg's when
-  --e2e-pdp-latest-result is given.
+* --slack: the Slack message text, with the CI result when --ci-result is given.
 * --gate: exits 0 when no fixable HIGH or CRITICAL advisory is present, 1 when
   one is, and 2 when a report is missing, unreadable, scanned nothing or
   scanned other than the tree's packages, so a scan that did not complete
@@ -51,13 +49,6 @@ _ANNOTATION_MAX_CHARS = 200
 _CELL_MAX_CHARS = 140
 _DETAIL_MAX_CHARS = 1200
 _SLACK_MAX_PACKAGES = 10
-
-# What a failed or cancelled e2e job means, for the Slack message; any other result but
-# success, such as skipped, reads "did not run".
-E2E_NOT_RUN = {
-    "failure": "did not run, or a test failed",
-    "cancelled": "did not run to the end",
-}
 
 
 @dataclass(kw_only=True)
@@ -365,23 +356,13 @@ def _slack_findings(findings: list[Finding], repo: str) -> list[str]:
     return lines
 
 
-def _e2e_line(job: str, result: str) -> str:
-    """An e2e job's result; anything but success also says the suite did not run."""
-    line = f">{job}: {_slack_escape(result)}"
-    if result == "success":
-        return line
-    return f"{line} ({E2E_NOT_RUN.get(result, 'did not run')})"
-
-
-def render_slack(  # noqa: PLR0913 - the message's parts, keyword-only past the errors
+def render_slack(
     findings: list[Finding],
     errors: list[str],
     *,
     repo: str,
     run_url: str,
     ci_result: str,
-    e2e_result: str = "",
-    e2e_pdp_latest_result: str = "",
 ) -> str:
     """The Slack message: the findings themselves, not only a verdict."""
     if errors:
@@ -397,10 +378,6 @@ def render_slack(  # noqa: PLR0913 - the message's parts, keyword-only past the 
         lines.insert(0, f":x: *{_slack_escape(repo)}: CI failed*")
     elif ci_result:
         lines.append(f">CI: {_slack_escape(ci_result)}")
-    if e2e_result:
-        lines.append(_e2e_line("e2e", e2e_result))
-    if e2e_pdp_latest_result:
-        lines.append(_e2e_line("e2e, latest PDP", e2e_pdp_latest_result))
     lines.append(f"><{run_url}|View the run>" if run_url else ">See the workflow run.")
     return "\n".join(lines)
 
@@ -493,10 +470,6 @@ def main() -> int:
     parser.add_argument("--repo", default="", help="repository name, for the Slack message")
     parser.add_argument("--run-url", default="", help="workflow run URL, for the Slack message")
     parser.add_argument("--ci-result", default="", help="the CI job's result, for Slack")
-    parser.add_argument("--e2e-result", default="", help="the e2e job's result, for Slack")
-    parser.add_argument(
-        "--e2e-pdp-latest-result", default="", help="the e2e-pdp-latest job's result, for Slack"
-    )
     args = parser.parse_args()
 
     findings, errors = load_reports(args.dir, args.trees)
@@ -525,8 +498,6 @@ def main() -> int:
                 repo=args.repo,
                 run_url=args.run_url,
                 ci_result=args.ci_result,
-                e2e_result=args.e2e_result,
-                e2e_pdp_latest_result=args.e2e_pdp_latest_result,
             )
         )
         return 0

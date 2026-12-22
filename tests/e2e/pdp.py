@@ -7,7 +7,7 @@ removes it before the world's environment is deleted.
 `run_container_pdp` runs `PDP_IMAGE`, pinned by version and by the digest of that version's
 multi-arch image index, so a new PDP release cannot change what the suite runs against.
 Docker pulls by the digest; the tag only names it. PERMIT_E2E_PDP_IMAGE names another image
-for a run (`pdp_image`): CI's advisory e2e-pdp-latest job runs `permitio/pdp-v2:latest`.
+for a run (`pdp_image`), such as `permitio/pdp-v2:latest`.
 .github/api-specs/pdp.source.json names the pinned image too, as the source of the PDP
 inventory; .github/scripts/test_api_coverage.py fails when the two differ. The key reaches
 the container through docker's environment (`--env PDP_API_KEY`, the name alone), never its

@@ -153,7 +153,7 @@ For an interactive session, get a [Gemini API key](https://aistudio.google.com/a
 and an API key from the disposable Permit environment you configured above.
 
 ```shell
-git clone https://github.com/permitio/permit-mcp
+git clone --branch release/v1 https://github.com/permitio/permit-mcp
 cd permit-mcp/examples/food-ordering-system
 uv sync --locked
 cp .env.example .env    # then fill it in

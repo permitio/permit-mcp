@@ -409,8 +409,6 @@ def test_slack_leads_with_failed_ci_even_when_the_dependency_audit_passes() -> N
         repo="o/r",
         run_url="https://example.invalid/run",
         ci_result="failure",
-        e2e_result="skipped",
-        e2e_pdp_latest_result="skipped",
     )
     assert out.splitlines()[0] == ":x: *o/r: CI failed*"
     assert "Dependency audit passed" in out
@@ -424,71 +422,6 @@ def test_slack_says_clean_and_carries_the_ci_result() -> None:
     assert lines[0] == ":white_check_mark: *o/r: dependency audit clean*"
     assert lines[-2] == ">CI: ok"
     assert lines[-1] == "><https://example.invalid/run|View the run>"
-
-
-@pytest.mark.parametrize(
-    ("result", "line"),
-    [
-        ("success", ">e2e: success"),
-        ("failure", ">e2e: failure (did not run, or a test failed)"),
-        ("cancelled", ">e2e: cancelled (did not run to the end)"),
-        ("skipped", ">e2e: skipped (did not run)"),
-        ("<other>", ">e2e: &lt;other&gt; (did not run)"),
-    ],
-)
-def test_slack_carries_the_e2e_result_after_ci_s(tmp_path: Path, result: str, line: str) -> None:
-    out = render_slack([], [], repo="o/r", run_url="", ci_result="success", e2e_result=result)
-    assert out.split("\n")[-3:] == [">CI: success", line, ">See the workflow run."]
-    cli = audit(
-        tmp_path,
-        write(tmp_path, "floor", clean_report()),
-        "--slack",
-        "--ci-result",
-        "success",
-        "--e2e-result",
-        result,
-    )
-    assert cli.returncode == 0, cli.stderr
-    assert cli.stdout.split("\n")[-3] == line
-
-
-def test_slack_leaves_out_the_e2e_line_without_a_result() -> None:
-    out = render_slack([], [], repo="o/r", run_url="", ci_result="success")
-    assert "e2e" not in out
-
-
-@pytest.mark.parametrize(
-    ("result", "line"),
-    [
-        ("success", ">e2e, latest PDP: success"),
-        ("failure", ">e2e, latest PDP: failure (did not run, or a test failed)"),
-        ("skipped", ">e2e, latest PDP: skipped (did not run)"),
-    ],
-)
-def test_slack_carries_the_latest_pdp_leg_s_result_apart_from_e2e_s(
-    tmp_path: Path, result: str, line: str
-) -> None:
-    out = render_slack(
-        [],
-        [],
-        repo="o/r",
-        run_url="",
-        ci_result="success",
-        e2e_result="success",
-        e2e_pdp_latest_result=result,
-    )
-    assert out.split("\n")[-4:] == [">CI: success", ">e2e: success", line, ">See the workflow run."]
-    cli = audit(
-        tmp_path,
-        write(tmp_path, "floor", clean_report()),
-        "--slack",
-        "--e2e-result",
-        "success",
-        "--e2e-pdp-latest-result",
-        result,
-    )
-    assert cli.returncode == 0, cli.stderr
-    assert cli.stdout.split("\n")[-4:-2] == [">e2e: success", line]
 
 
 def test_slack_says_the_audit_did_not_complete(tmp_path: Path) -> None:

@@ -11,8 +11,8 @@ The last tests send check_permission to a PDP container instead, pinned by diges
 the session (tests/e2e/pdp.py), with users of their own, so the cloud PDP's tests decide none
 of their answers. They poll the same way. The last test compares the OpenAPI document the
 container publishes with the committed PDP inventory, .github/api-specs/pdp.json. Every test
-that uses the container has `container_pdp` in its name: CI's e2e-pdp-latest job selects them
-with `-k container_pdp`, and tests/test_e2e_pdp.py checks the names.
+that uses the container has `container_pdp` in its name, so `-k container_pdp`
+selects them, and tests/test_e2e_pdp.py checks the names.
 
 The texts are legal but hostile: reasons in several scripts, and a 4096-character reviewer
 comment (no maximum is documented; the API stores it as text), each compared with what
@@ -55,7 +55,7 @@ if TYPE_CHECKING:
     from tests.e2e.scratch import Person, ScratchWorld
 
 # pytest-timeout includes setup. Allow a 10-minute image pull, 5 minutes for container
-# readiness and two 2-minute policy syncs, within the 25-minute job.
+# readiness and two 2-minute policy syncs.
 pytestmark = [pytest.mark.e2e, pytest.mark.timeout(1200)]
 
 ROOT = Path(__file__).resolve().parents[2]
