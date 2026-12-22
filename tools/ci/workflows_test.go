@@ -189,6 +189,10 @@ func TestDependabot(t *testing.T) {
 		Directory string         `yaml:"directory"`
 		Target    string         `yaml:"target-branch"`
 		Cooldown  map[string]int `yaml:"cooldown"`
+		Ignore    []struct {
+			Name  string   `yaml:"dependency-name"`
+			Types []string `yaml:"update-types"`
+		} `yaml:"ignore"`
 	}
 	var config struct {
 		Updates []update `yaml:"updates"`
@@ -199,6 +203,13 @@ func TestDependabot(t *testing.T) {
 		got = append(got, strings.TrimSpace(u.Target+" "+u.Ecosystem+" "+u.Directory))
 		if u.Cooldown["default-days"] < 7 {
 			t.Errorf("%s in %s waits less than 7 days for a release", u.Ecosystem, u.Directory)
+		}
+		for _, i := range u.Ignore {
+			// Dependabot reads the current version from rev, and a commit has no major version.
+			if u.Ecosystem == "pre-commit" && len(i.Types) > 0 {
+				t.Errorf("pre-commit ignores %s by update-types, which has no effect; use versions",
+					i.Name)
+			}
 		}
 	}
 	want := []string{
