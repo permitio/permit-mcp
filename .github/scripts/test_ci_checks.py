@@ -44,7 +44,6 @@ TREES = [
     "dev-ceiling",
     "docs-ceiling",
     "release-ceiling",
-    "example-ceiling",
 ]
 
 
@@ -203,9 +202,9 @@ def rename_ci_step(workflow: dict[str, Any]) -> None:
         (lambda w: set_needs(w, [*NEEDED, "no-such-job"]), 1, "> no-such-job"),
         (lambda w: set_needs(w, [*NEEDED, "tests"]), 1, "CI needs tests more than once"),
         (lambda w: w["jobs"]["notify"].update({"needs": ["ci"]}), 0, "CI needs every job: "),
-        (lambda w: ci_env(w, EXPECTED_JOBS=9), 1, "CI job is 9, but CI needs 10 jobs"),
-        (lambda w: ci_env(w, EXPECTED_JOBS=11), 1, "CI job is 11, but CI needs 10 jobs"),
-        (rename_ci_step, 1, "EXPECTED_JOBS in the CI job is not set, but CI needs 10"),
+        (lambda w: ci_env(w, EXPECTED_JOBS=8), 1, "CI job is 8, but CI needs 9 jobs"),
+        (lambda w: ci_env(w, EXPECTED_JOBS=10), 1, "CI job is 10, but CI needs 9 jobs"),
+        (rename_ci_step, 1, "EXPECTED_JOBS in the CI job is not set, but CI needs 9"),
         (lambda w: w.clear(), 2, "No jobs read from"),
         (lambda w: w.update(jobs={"ci": {"steps": []}, "notify": {"steps": []}}), 2, "No jobs"),
     ],
@@ -598,11 +597,9 @@ GATE_SAYS = {
         ("dev-ceiling", "", "true", 1),
         ("docs-ceiling", "", "null", 1),
         ("release-ceiling", "", "true", 1),
-        ("example-ceiling", "", "true", 1),
         ("dev-ceiling", "", "false", 0),
         ("docs-ceiling", "", "false", 0),
         ("release-ceiling", "", "false", 0),
-        ("example-ceiling", "", "false", 0),
         ("runtime-ceiling", "", "false", 1),
         ("runtime-floor", "", "false", 1),
         ("", "dev-ceiling", "true", 2),
@@ -620,10 +617,7 @@ def test_the_audit_gate_gates_every_tree_unless_a_caller_ungates_the_tool_trees(
     blocking = [line for line in lines if line.startswith("::error title=HIGH: CVE-1 in p::")]
     assert len(blocking) == (status == 1), "each blocking advisory is annotated"
     assert [line for line in lines if line not in blocking] == GATE_SAYS[status]
-    ungated = (
-        "dev-ceiling docs-ceiling release-ceiling example-ceiling: reported in the summary but"
-        " not gated"
-    )
+    ungated = "dev-ceiling docs-ceiling release-ceiling: reported in the summary but not gated"
     assert (ungated in completed.stdout) == (gate_dev_tree == "false")
 
 
@@ -663,7 +657,7 @@ def audit_deps(tmp_path: Path, **trees: str) -> subprocess.CompletedProcess[str]
 
     The planted compile writes the tree its arguments name: the project's floors at
     `--resolution lowest-direct`, above them otherwise, with a marker package in the dev,
-    docs, release and example trees. `trees` plants another tree in place of one, such as
+    docs and release trees. `trees` plants another tree in place of one, such as
     floor="ceiling". `uv run` runs the real check_floors.py.
     """
     fillers = [f"filler{index}==1.0" for index in range(10)]
@@ -674,7 +668,6 @@ def audit_deps(tmp_path: Path, **trees: str) -> subprocess.CompletedProcess[str]
             ("dev", "pytest==9.1.1"),
             ("docs", "zensical==0.0.65"),
             ("release", "pypi-attestations==0.0.30"),
-            ("example", "google-genai==2.25.0"),
         ]
     }
     for name in planted:
@@ -694,7 +687,6 @@ while [[ $# -gt 0 ]]; do
         *) tree={tmp_path}/dev.txt ;;
       esac
       shift ;;
-    */examples/food-ordering-system/pyproject.toml) tree={tmp_path}/example.txt ;;
   esac
   shift
 done
@@ -714,8 +706,9 @@ def test_audit_deps_compiles_and_scans_each_tree_as_it_says(tmp_path: Path) -> N
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert "Every direct dependency is at its floor" in completed.stdout
     calls = (tmp_path / "uv.log").read_text().splitlines()
-    out = f"--python-version 3.11 --quiet -o {tmp_path}/audit"
-    published = f"--no-sources --exclude-newer false {out}"
+    published = (
+        f"--no-sources --exclude-newer false --python-version 3.11 --quiet -o {tmp_path}/audit"
+    )
     project = f"{REPO_ROOT}/pyproject.toml"
     assert [call for call in calls if call.startswith("pip compile")] == [
         f"pip compile {project} {published}/runtime-ceiling/requirements.txt",
@@ -728,11 +721,6 @@ def test_audit_deps_compiles_and_scans_each_tree_as_it_says(tmp_path: Path) -> N
         (
             f"pip compile {project} --group {project}:release"
             f" {published}/release-ceiling/requirements.txt"
-        ),
-        # The example installs permit-mcp from this checkout, so its sources apply.
-        (
-            f"pip compile {REPO_ROOT}/examples/food-ordering-system/pyproject.toml"
-            f" --exclude-newer false {out}/example-ceiling/requirements.txt"
         ),
     ]
     # Trivy reads no trivy.yaml or .trivyignore from the checkout, and every severity.
@@ -751,7 +739,6 @@ def test_audit_deps_compiles_and_scans_each_tree_as_it_says(tmp_path: Path) -> N
         ("dev", "Tree 'dev-ceiling' has no pytest"),
         ("docs", "Tree 'docs-ceiling' has no zensical"),
         ("release", "Tree 'release-ceiling' has no pypi-attestations"),
-        ("example", "Tree 'example-ceiling' has no google-genai"),
     ],
 )
 def test_audit_deps_fails_a_tree_that_is_not_what_it_says(
@@ -783,11 +770,6 @@ def test_a_planted_trivy_config_and_ignore_file_do_not_hide_advisories(tmp_path:
         'dependencies = ["aiohttp>=3.9.1,<3.9.2", "requests>=2.31.0,<2.31.1"]\n'
         '[dependency-groups]\ndev = ["pytest==9.1.1"]\ndocs = ["zensical==0.0.65"]\n'
         'release = ["pypi-attestations==0.0.30"]\n'
-    )
-    (repo / "examples" / "food-ordering-system").mkdir(parents=True)
-    (repo / "examples" / "food-ordering-system" / "pyproject.toml").write_text(
-        '[project]\nname = "planted-example"\nversion = "0"\nrequires-python = ">=3.11"\n'
-        'dependencies = ["google-genai==2.25.0"]\n'
     )
     (repo / "trivy.yaml").write_text("severity:\n  - LOW\n")
     (repo / ".trivyignore").write_text("CVE-2024-23334\nCVE-2024-30251\nCVE-2025-69223\n")

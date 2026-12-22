@@ -24,10 +24,10 @@ on:
   workflow_call:
     inputs:
       # The release gates on the runtime trees only: an advisory in a dev, docs
-      # or release tool, or in the example, never reaches a user, so it must not
-      # hold up a release. Every other run gates on those trees too.
+      # or release tool never reaches a user, so it must not hold up a release.
+      # Every other run gates on those trees too.
       gate-dev-tree:
-        description: Fail the audit on an advisory in the dev, docs, release and example trees too
+        description: Fail the audit on an advisory in the dev, docs and release trees too
         type: boolean
         default: true
 
@@ -45,7 +45,7 @@ env:
   # Where audit-deps.sh writes the trees and their Trivy reports, and the trees,
   # in the order audit-deps.sh compiles them.
   AUDIT_DIR: /tmp/audit
-  AUDIT_TREES: runtime-ceiling runtime-floor dev-ceiling docs-ceiling release-ceiling example-ceiling
+  AUDIT_TREES: runtime-ceiling runtime-floor dev-ceiling docs-ceiling release-ceiling
   # Binaries that are downloaded and checked against the line of each release's
   # checksums file for the runner's platform (fetch-binary.sh). Dependabot does
   # not update these; actionlint's version matches the prek hook's.
@@ -116,7 +116,7 @@ jobs:
       # Change EXPECTED_HOOKS when a hook is added or removed.
       - name: Run hooks
         env:
-          EXPECTED_HOOKS: 26
+          EXPECTED_HOOKS: 25
         run: .github/scripts/ci-steps.sh hooks
 
   # The offline suite on every supported Python, installed the way a consumer
@@ -301,54 +301,10 @@ jobs:
       - name: Build the docs site
         run: .github/scripts/build-docs.sh
 
-  # The food-ordering example (examples/food-ordering-system), a uv project of
-  # its own in the shared workspace, which installs this checkout's permit-mcp:
-  # ruff with the repository root's configuration, mypy with the example's
-  # strict one, and its offline tests, then a check that no test skipped. No
-  # cache, as everywhere here.
-  example:
-    name: example
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    concurrency:
-      group: >-
-        ${{ github.workflow }}-${{ github.ref }}-example-${{
-        (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        && github.run_id || 'shared' }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version-file: uv.lock
-          python-version: "3.13"
-          enable-cache: false
-      - name: Install the example from the workspace lock
-        run: uv sync --locked --directory examples/food-ordering-system
-      - name: ruff check
-        run: uv run --locked --directory examples/food-ordering-system ruff check .
-      - name: ruff format
-        run: uv run --locked --directory examples/food-ordering-system ruff format --check .
-      - name: mypy
-        run: uv run --locked --directory examples/food-ordering-system mypy
-      - name: Example tests
-        run: >-
-          uv run --locked --directory examples/food-ordering-system
-          python -m pytest -q --junitxml="$RUNNER_TEMP/junit.xml"
-      # Exits 1 when a test skipped, and 2 when no test ran.
-      - name: Check that every test ran
-        run: >-
-          uv run --no-project --python 3.11 python .github/scripts/check_junit.py
-          "$RUNNER_TEMP/junit.xml"
-
   # Scans the dependency trees a consumer can install with Trivy
   # (.github/scripts/audit-deps.sh): the newest and the lowest runtime versions
-  # the ranges allow, resolved for Python 3.11, and the dev, docs, release and
-  # example trees. Fails on a fixable HIGH or CRITICAL advisory, and when a
+  # the ranges allow, resolved for Python 3.11, and the dev, docs and
+  # release trees. Fails on a fixable HIGH or CRITICAL advisory, and when a
   # scan did not complete. The report goes to the job summary and the
   # dependency-audit artifact; each blocking advisory is also an annotation,
   # which reaches fork pull requests.
@@ -379,22 +335,22 @@ jobs:
         run: .github/scripts/fetch-binary.sh "$TRIVY_URL" "$TRIVY_SHA256" trivy "$RUNNER_TEMP/bin"
       - name: Scan the dependency trees
         run: .github/scripts/audit-deps.sh "$AUDIT_DIR"
-      # Use the same pinned Trivy to check both workspace locks on PRs and release/v1.
+      # Use the same pinned Trivy to check both lockfiles on PRs and release/v1.
       # The release workflow gates only on the runtime dependencies.
       - name: Check runtime bounds, uv.lock and pnpm-lock.yaml
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: .github/scripts/audit.sh
       # The summary and the gate read the same reports with the same tested
       # code, so they cannot disagree. They run after a failed scan too: the
-      # summary then says what is missing, and the gate exits 2. The dev, docs,
-      # release and example trees are gated unless a caller passes
+      # summary then says what is missing, and the gate exits 2. The dev, docs
+      # and release trees are gated unless a caller passes
       # gate-dev-tree: false; toJSON tells that false from the null of a run
       # that is not called.
       - name: Write the job summary
         if: ${{ !cancelled() }}
         run: >-
           .github/scripts/audit-report.sh summary
-          "pyproject.toml dependencies and groups, and the example, resolved for Python 3.11"
+          "pyproject.toml dependencies and groups, resolved for Python 3.11"
       - name: Gate on fixable HIGH and CRITICAL advisories
         if: ${{ !cancelled() }}
         env:
@@ -560,7 +516,6 @@ jobs:
       - audit-scripts
       - dependency-review
       - docs
-      - example
       - gitleaks
       - package
       - prek
@@ -584,7 +539,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT: ${{ github.event_name }}
-          EXPECTED_JOBS: 10
+          EXPECTED_JOBS: 9
           PULL_REQUEST_JOBS: dependency-review
         run: .github/scripts/ci-steps.sh results
 
