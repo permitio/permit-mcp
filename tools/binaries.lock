@@ -13,9 +13,10 @@
 #   version                 the release version, as the URL spells it without a "v" prefix
 #   url                     the download URL, https only; {version}, {os} and {arch} are
 #                           replaced with the version and the platform's names
-#   archive                 the download's format: tar.gz, the only one fetch-tool.sh unpacks
+#   archive                 the download's format: tar.gz, or none when the download is the
+#                           program itself
 #   binary                  the binary's path inside the archive, as tar -tzf lists it; the same
-#                           placeholders are replaced
+#                           placeholders are replaced. Not with archive = none
 #   os.<goos>               optional: the release's name for a Go OS (darwin, linux) when it
 #                           differs, such as os.darwin = macOS
 #   arch.<goarch>           optional: the release's name for a Go architecture (amd64, arm64)
@@ -37,6 +38,27 @@
 #   sha256.linux/arm64 = <64 hex digits>
 #
 # Dependabot does not update this file. CONTRIBUTING.md ("Updating versions") says how to.
+
+# buildx and cosign build and sign the image of the server (.github/scripts/image.sh). Buildx
+# publishes the checksums of its macOS binaries with the release assets only, not in its
+# checksums.txt.
+[buildx]
+version = 0.39.1
+url = https://github.com/docker/buildx/releases/download/v{version}/buildx-v{version}.{os}-{arch}
+archive = none
+sha256.darwin/arm64 = 7a7f10602f0826d36b046e8db012b4cbfaa4ba56f9d2a5d374fe5bb7ae864fc4
+sha256.darwin/amd64 = 52f6c18ba57d1d103aaaecd9c38087af124909c83aa8aa66fd6f130fc6c0619d
+sha256.linux/amd64 = 903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+sha256.linux/arm64 = 05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8
+
+[cosign]
+version = 3.1.6
+url = https://github.com/sigstore/cosign/releases/download/v{version}/cosign-{os}-{arch}
+archive = none
+sha256.darwin/arm64 = 0ce6045c42e9f21427b3a8b70d54b130ca35cdd88a38358cc303fc6fec7366ba
+sha256.darwin/amd64 = a91eebd5824c1d40a2f3fb730a65f470ec0acf99e5c63dc7b79c322eeb9b5549
+sha256.linux/amd64 = 318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6
+sha256.linux/arm64 = bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334
 
 [gitleaks]
 version = 8.30.1

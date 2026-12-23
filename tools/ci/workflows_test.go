@@ -29,6 +29,23 @@ type job struct {
 	Needs       yaml.Node `yaml:"needs"`
 	Continue    any       `yaml:"continue-on-error"`
 	Steps       []step    `yaml:"steps"`
+	Strategy    struct {
+		Matrix struct {
+			Include []map[string]string `yaml:"include"`
+		} `yaml:"matrix"`
+	} `yaml:"strategy"`
+}
+
+// runners returns the runners that a job runs on: the one it names, or those of its matrix.
+func (j job) runners() []string {
+	if j.RunsOn != "${{ matrix.runner }}" {
+		return []string{j.RunsOn}
+	}
+	runners := make([]string, 0, len(j.Strategy.Matrix.Include))
+	for _, entry := range j.Strategy.Matrix.Include {
+		runners = append(runners, entry["runner"])
+	}
+	return runners
 }
 
 type workflow struct {
@@ -80,8 +97,8 @@ func TestCINeedsEveryJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id := range ci.Jobs {
-		// notify runs after CI.
-		if id != "ci" && id != "notify" {
+		// image-publish and notify run after CI.
+		if id != "ci" && id != "image-publish" && id != "notify" {
 			want = append(want, id)
 		}
 	}
@@ -156,9 +173,12 @@ func TestWorkflowRules(t *testing.T) {
 			if j.Continue != nil {
 				t.Errorf("%s: %s has continue-on-error, which hides its failure", name, id)
 			}
-			if j.RunsOn != "ubuntu-24.04" || j.Timeout == 0 || j.Permissions.IsZero() {
-				t.Errorf("%s: %s needs runs-on ubuntu-24.04, timeout-minutes and permissions",
-					name, id)
+			runners := j.runners()
+			if len(runners) == 0 || slices.ContainsFunc(runners, func(r string) bool {
+				return r != "ubuntu-24.04" && r != "ubuntu-24.04-arm"
+			}) || j.Timeout == 0 || j.Permissions.IsZero() {
+				t.Errorf("%s: %s needs runs-on ubuntu-24.04 or ubuntu-24.04-arm, timeout-minutes"+
+					" and permissions", name, id)
 			}
 			if strings.Contains(j.If, "always()") &&
 				!slices.Contains([]string{"ci", "notify"}, id) {
@@ -218,13 +238,84 @@ func TestDependabot(t *testing.T) {
 		}
 	}
 	want := []string{
-		"github-actions /", "gomod /", "gomod /tools", "npm /", "pre-commit /",
+		"docker /", "github-actions /", "gomod /", "gomod /tools", "npm /", "pre-commit /",
 		"release/v1 github-actions /", "release/v1 npm /",
 		"release/v1 pre-commit /", "release/v1 uv /",
 	}
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("Dependabot updates %q, want %q", got, want)
+	}
+}
+
+// TestImageJobs keeps that the image is checked on a runner of each architecture, and that only a
+// push to main or of a v2 tag gets the identity that signs it, after CI passed.
+func TestImageJobs(t *testing.T) {
+	found := workflows(t)
+	runners := found["ci.yml"].Jobs["image"].runners()
+	slices.Sort(runners)
+	if !slices.Equal(runners, []string{"ubuntu-24.04", "ubuntu-24.04-arm"}) {
+		t.Errorf("the image is checked on %v, want a runner of each architecture", runners)
+	}
+
+	for name, w := range found {
+		for id, j := range w.Jobs {
+			var permissions map[string]string
+			if err := j.Permissions.Decode(&permissions); err != nil {
+				t.Fatalf("%s: %s: %v", name, id, err)
+			}
+			if permissions["id-token"] != "" && (name != "ci.yml" || id != "image-publish") {
+				t.Errorf("%s: %s can get an identity token, which signs as this repository", name,
+					id)
+			}
+		}
+	}
+
+	// A publish that times out counts as cancelled, not as failed.
+	notify := found["ci.yml"].Jobs["notify"].If
+	if !strings.Contains(notify, "needs.image-publish.result != 'success'") {
+		t.Errorf("notify runs if %q, which misses a publish that did not succeed", notify)
+	}
+
+	publish := found["ci.yml"].Jobs["image-publish"]
+	var needs string
+	if err := publish.Needs.Decode(&needs); err != nil || needs != "ci" {
+		t.Errorf("image-publish needs %q, want ci: %v", needs, err)
+	}
+	want := "!cancelled() && needs.ci.result == 'success' && github.event_name == 'push' && " +
+		"(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v2.'))"
+	if publish.If != want {
+		t.Errorf("image-publish runs if %q, want %q", publish.If, want)
+	}
+	for _, s := range publish.Steps {
+		names := strings.Contains(s.Run, "IMAGE_REPOSITORY")
+		if names && s.If != "vars.IMAGE_REPOSITORY != ''" {
+			t.Errorf("a step publishes if %q, want only once IMAGE_REPOSITORY is set", s.If)
+		}
+	}
+}
+
+// TestImagePins keeps every image that builds or runs the server's image pinned by digest.
+func TestImagePins(t *testing.T) {
+	pinned := regexp.MustCompile(`@sha256:[0-9a-f]{64}(\s|$)`)
+	images := map[string]*regexp.Regexp{
+		"Dockerfile":               regexp.MustCompile(`(?m)^FROM .*$`),
+		".github/scripts/image.sh": regexp.MustCompile(`(?m)^[a-z_]+_image=.*$`),
+	}
+	for path, line := range images {
+		data, err := os.ReadFile(filepath.Join(repoRoot(t), path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := line.FindAllString(string(data), -1)
+		if len(found) == 0 {
+			t.Errorf("%s names no image", path)
+		}
+		for _, image := range found {
+			if !pinned.MatchString(image) {
+				t.Errorf("%s: %q is not pinned by digest", path, image)
+			}
+		}
 	}
 }
 

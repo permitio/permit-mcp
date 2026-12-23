@@ -67,6 +67,15 @@ updates:
         applies-to: security-updates
         patterns: ["*"]
 
+  # The base of the image in the Dockerfile. The images that build it are in
+  # .github/scripts/image.sh, and move by hand (CONTRIBUTING.md).
+  - package-ecosystem: docker
+    directory: /
+    schedule: {interval: weekly, day: monday}
+    cooldown: {default-days: 7}
+    open-pull-requests-limit: 5
+    commit-message: {prefix: deps}
+
   - package-ecosystem: pre-commit
     directory: /
     schedule: {interval: weekly, day: monday}

@@ -47,6 +47,36 @@ and trace id, and nothing of its input or result. The outcome is `ok`, `unknown_
 Each caller can make 120 calls of tools in a minute, 30 of them at once, and all members of an
 organization together 600, 100 of them at once. Every replica counts for itself.
 
+## Container image
+
+The image holds the `permit-mcp` command on a
+[distroless](https://github.com/GoogleContainerTools/distroless) base: no shell, no package manager,
+and a user that is not root. It runs `permit-mcp http` unless you name another command, listens on
+port 8080 on all interfaces, and needs no write access to its filesystem and no Linux capability.
+It is not published anywhere yet, so you build it from a checkout. This builds it for the processor
+of your machine, with Go and Docker:
+
+```sh
+CGO_ENABLED=0 GOOS=linux go build -trimpath \
+  -o "bin/image/linux/$(go env GOARCH)/permit-mcp" ./cmd/permit-mcp
+docker build --file Dockerfile --tag permit-mcp bin/image
+```
+
+`permit-mcp version` in the image names the commit of the checkout. Run the server with the settings
+[above](#running-the-server) in a file, `permit-mcp.env`, of `NAME=value` lines:
+
+```sh
+docker run --rm permit-mcp version
+docker run --rm --read-only --cap-drop=ALL --stop-timeout 130 \
+  --publish 127.0.0.1:8080:8080 --env-file permit-mcp.env permit-mcp
+```
+
+For one local client over stdio, with the API key of your environment:
+
+```sh
+docker run --rm -i --env PERMIT_API_KEY permit-mcp stdio
+```
+
 ## Development
 
 You need Go 1.27 or newer, `jq`, `curl` and a Unix shell. On Linux, the race detector

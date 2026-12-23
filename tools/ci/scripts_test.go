@@ -1,6 +1,8 @@
 package ci
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -182,6 +184,33 @@ func TestCIAggregate(t *testing.T) {
 		want(t, 2, "Could not read")
 }
 
+// TestCIAggregateOnTags: a push of a release tag runs no dependency review, so it passes only for a
+// commit that main has, which was reviewed. Its CI would else count for a pull request.
+func TestCIAggregateOnTags(t *testing.T) {
+	const needs = `NEEDS={"test":{"result":"success"},"dependency-review":{"result":"skipped"}}`
+	r := newRepository(t)
+	onMain := r.commit()
+	r.git("update-ref", "refs/remotes/origin/main", r.commit())
+	offMain := r.commit()
+	// git reads a tag of this name before the branch of the remote.
+	r.git("tag", "origin/main", offMain)
+	tests := []struct {
+		name, commit, ref string
+		code              int
+	}{
+		{"a release of main", onMain, "refs/tags/v2.0.0", 0},
+		{"a release that main does not have", offMain, "refs/tags/v2.0.0", 1},
+		{"a tag of 1.x", onMain, "refs/tags/v1.2.3", 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r.git("checkout", "--quiet", "--detach", tt.commit)
+			r.script([]string{needs, "REF=" + tt.ref, "EXPECTED_JOBS=2"}, "ci-aggregate.sh").
+				want(t, tt.code, "dependency-review")
+		})
+	}
+}
+
 // TestSlackTests runs test-slack.sh with a stand-in for node, which writes a report in the form of
 // Node's.
 func TestSlackTests(t *testing.T) {
@@ -272,6 +301,47 @@ cp "$ARCHIVE" "$2"
 	r.script(env, "fetch-tool.sh", "tool").want(t, 0, "installed tool 1.0.0")
 	run(t, r.dir, nil, filepath.Join(r.dir, "bin", "tool")).want(t, 0, "planted")
 	r.script(env, "fetch-tool.sh", "other").want(t, 2, "no [other] entry")
+}
+
+// TestFetchToolBinary installs a release that is the program itself, as cosign and buildx publish
+// theirs, and not an archive.
+func TestFetchToolBinary(t *testing.T) {
+	r := newRepository(t)
+	download := filepath.Join(t.TempDir(), "tool")
+	write(t, download, "#!/bin/sh\necho planted\n", 0o600)
+	stubs := t.TempDir()
+	write(t, filepath.Join(stubs, "curl"), `#!/usr/bin/env bash
+while [[ $1 != --output ]]; do shift; done
+cp "$DOWNLOAD" "$2"
+`, 0o700)
+	env := []string{"PATH=" + stubs + ":" + os.Getenv("PATH"), "DOWNLOAD=" + download}
+	lock := func(sum, extra string) {
+		var content strings.Builder
+		content.WriteString("[tool]\nversion = 1.0.0\nurl = https://example.com/{version}\n" +
+			"archive = none\n" + extra)
+		for _, platform := range []string{
+			"darwin/arm64", "darwin/amd64", "linux/amd64", "linux/arm64",
+		} {
+			content.WriteString("sha256." + platform + " = " + sum + "\n")
+		}
+		r.write("tools/binaries.lock", content.String(), 0o600)
+	}
+	installed := filepath.Join(r.dir, "bin", "tool")
+
+	lock(strings.Repeat("0", 64), "")
+	r.script(env, "fetch-tool.sh", "tool").want(t, 2, "sha256 mismatch")
+	if _, err := os.Stat(installed); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a download with the wrong checksum was installed: %v", err)
+	}
+
+	sum := sha256.Sum256([]byte(read(t, download)))
+	// A path inside an archive means nothing here, so it is a mistake in the entry.
+	lock(hex.EncodeToString(sum[:]), "binary = tool\n")
+	r.script(env, "fetch-tool.sh", "tool").want(t, 2, "takes no binary")
+
+	lock(hex.EncodeToString(sum[:]), "")
+	r.script(env, "fetch-tool.sh", "tool").want(t, 0, "installed tool 1.0.0")
+	run(t, r.dir, nil, installed).want(t, 0, "planted")
 }
 
 // newScannedRepository has the rules of this repository and the pinned gitleaks, which

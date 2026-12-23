@@ -1,6 +1,7 @@
-# Every check of a pull request and of a push to main. The job at the end, named CI, is the one check
-# that the ruleset requires. A new job goes into its needs, and EXPECTED_JOBS changes to match;
-# tools/ci/workflows_test.go fails otherwise. CONTRIBUTING.md has the command of each check.
+# Every check of a pull request, and of a push to main or of a v2 tag. The job named CI is the one
+# check that the ruleset requires. A new job goes into its needs, and EXPECTED_JOBS changes to
+# match; tools/ci/workflows_test.go fails otherwise. The jobs after it run for a push only.
+# CONTRIBUTING.md has the command of each check.
 name: CI
 
 # No branch or path filter on pull requests: a stacked one is checked too, and a required check that
@@ -9,14 +10,17 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ["v2.*"]
   workflow_dispatch:
 
 permissions: {}
 
-# A new push to a pull request cancels the older run. Runs of main are never cancelled.
+# A new push to a pull request cancels the older run. Runs of main and of tags are never cancelled,
+# and a tag on a commit of main has a run of its own.
 concurrency:
   group: >-
-    ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+    ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref
+    || format('{0}-{1}', github.ref, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -186,11 +190,45 @@ jobs:
           fail-on-severity: high
           comment-summary-in-pr: on-failure
 
+  # Builds the image for both architectures and scans both, starts and checks the one of the
+  # runner, and signs the index with a key that ends with the run. Nothing leaves the runner.
+  image:
+    name: Image (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install buildx, cosign and Trivy
+        run: |
+          .github/scripts/fetch-tool.sh buildx
+          .github/scripts/fetch-tool.sh cosign
+          .github/scripts/fetch-tool.sh trivy
+      - name: Build, check, scan and sign
+        env:
+          PLATFORM: linux/${{ matrix.arch }}
+        run: .github/scripts/image.sh check "$PLATFORM"
+
   # always(): GitHub counts a skipped required check as passing.
   ci:
     name: CI
     if: always()
-    needs: [prek, test, slack, secrets, vulnerabilities, codeql, dependency-review]
+    needs: [prek, test, slack, secrets, vulnerabilities, codeql, dependency-review, image]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -198,20 +236,61 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          fetch-depth: 0  # the commit of a release tag must be one of main
           persist-credentials: false
       - name: Check the results of the other jobs
         env:
           NEEDS: ${{ toJSON(needs) }}
           REF: ${{ github.ref }}
-          EXPECTED_JOBS: 7
+          EXPECTED_JOBS: 8
         run: .github/scripts/ci-aggregate.sh
 
-  # Tells Slack when CI does not pass on main. It checks nothing out, so that no failure of the
-  # repository can silence it.
-  notify:
-    name: Slack alert when main fails
+  # A push to main or of a v2 tag, once CI passed: builds the image from the commit again, checks
+  # and scans it, and signs it with the identity of this workflow, which cosign records in a public
+  # transparency log. Until the variable IMAGE_REPOSITORY names a repository, it is signed in a
+  # registry of the job and published nowhere.
+  image-publish:
+    name: Sign and publish the image
     needs: ci
-    if: always() && github.event_name == 'push' && needs.ci.result != 'success'
+    if: >-
+      !cancelled() && needs.ci.result == 'success' && github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v2.'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write  # the identity that cosign signs with
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the version of the server counts from the last release
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install buildx, cosign and Trivy
+        run: |
+          .github/scripts/fetch-tool.sh buildx
+          .github/scripts/fetch-tool.sh cosign
+          .github/scripts/fetch-tool.sh trivy
+      - name: Build, check and sign in a registry of the job
+        if: vars.IMAGE_REPOSITORY == ''
+        run: .github/scripts/image.sh publish
+      - name: Build, check, publish and sign
+        if: vars.IMAGE_REPOSITORY != ''
+        env:
+          IMAGE_REPOSITORY: ${{ vars.IMAGE_REPOSITORY }}
+        run: .github/scripts/image.sh publish "$IMAGE_REPOSITORY"
+
+  # Tells Slack when CI or the image does not pass for a push. It checks nothing out, so that no
+  # failure of the repository can silence it.
+  notify:
+    name: Slack alert when a push fails
+    needs: [ci, image-publish]
+    if: >-
+      always() && github.event_name == 'push' &&
+      (needs.ci.result != 'success' || needs.image-publish.result != 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -219,15 +298,18 @@ jobs:
       - name: Post the failure
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
-          RESULT: ${{ needs.ci.result }}
+          CHECK: ${{ needs.ci.result != 'success' && 'CI' || 'the image' }}
+          RESULT: >-
+            ${{ needs.ci.result != 'success' && needs.ci.result || needs.image-publish.result }}
         run: |
           if [[ -z $SLACK_WEBHOOK_URL ]]; then
             echo "::warning title=Slack::SLACK_WEBHOOK_URL is not set, so nothing was posted."
             exit 0
           fi
           run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
-          jq -n --arg repo "$GITHUB_REPOSITORY" --arg result "$RESULT" --arg run "$run_url" \
-            '{text: ":red_circle: \($repo) CI: \($result) on main. <\($run)|View the run>"}' |
+          text=":red_circle: $GITHUB_REPOSITORY $CHECK: $RESULT on $GITHUB_REF_NAME."
+          jq -n --arg text "$text" --arg run "$run_url" \
+            '{text: "\($text) <\($run)|View the run>"}' |
             curl --fail --silent --show-error --max-time 10 --retry 2 --output /dev/null \
               --header 'Content-Type: application/json' --data-binary @- \
               --config <(printf 'url = "%s"\n' "$SLACK_WEBHOOK_URL")
