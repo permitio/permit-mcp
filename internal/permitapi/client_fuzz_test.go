@@ -42,7 +42,7 @@ func FuzzNewRequest(f *testing.F) {
 		segments := []string{first, second}
 		query := url.Values{key: {value}}
 		refused := slices.ContainsFunc(segments, func(s string) bool {
-			return s == "" || s == "." || s == ".."
+			return s == "" || s == "." || s == ".." || strings.Contains(s, "/")
 		})
 		for base, client := range clients {
 			req, err := client.newRequest(t.Context(), http.MethodGet, segments, query)

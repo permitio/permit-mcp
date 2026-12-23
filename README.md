@@ -31,8 +31,9 @@ go run ./cmd/permit-mcp version
 | `cmd/permit-mcp` | The command |
 | `internal/server` | Builds the MCP server |
 | `internal/tools` | Registers the tools of the server; there is none yet |
-| `internal/permitapi` | The only package that sends requests to the Permit API and the PDP |
-| `internal/credentials` | The interface that gives the credential for a call to the Permit API |
+| `internal/permitapi` | The only package that sends requests to the Permit API and the PDP. A session checks the member and the organization first |
+| `internal/credentials` | The credential for a call to the Permit API: an API key, or a token that the identity provider gives in exchange for the caller's |
+| `internal/credentials/httpcall` | Sends a request, bounds its answer and keeps the answer out of errors |
 | `internal/oauth` | Verifies the access token of a request, and gives the tools the signed-in caller and its scopes |
 | `internal/logging` | `Secret`, the type that keeps a credential out of logs |
 | `tools` | A Go module of its own for the checks: `cmd/checkgotest`, the tests of the CI scripts in `ci`, and the pinned versions of tools |

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/permitio/permit-mcp/v2/internal/credentials"
+	"github.com/permitio/permit-mcp/v2/internal/credentials/httpcall"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
@@ -103,14 +104,9 @@ func TestNewRequest(t *testing.T) {
 			want:     "https://api.permit.test/users?page=2&search=a%26b%3Dc%23d",
 		},
 		{
-			name: "slashes stay in their segment", baseURL: "https://api.permit.test",
-			method: "GET", segments: []string{"users", "a/b"},
-			want: "https://api.permit.test/users/a%2Fb",
-		},
-		{
 			name: "no other host", baseURL: "https://api.permit.test", method: "GET",
-			segments: []string{"//evil.test", "@evil.test"},
-			want:     "https://api.permit.test/%2F%2Fevil.test/@evil.test",
+			segments: []string{"@evil.test", ":80"},
+			want:     "https://api.permit.test/@evil.test/:80",
 		},
 		{
 			name: "no query and no fragment", baseURL: "https://api.permit.test", method: "GET",
@@ -119,8 +115,8 @@ func TestNewRequest(t *testing.T) {
 		},
 		{
 			name: "encoded dots stay encoded", baseURL: "https://api.permit.test", method: "GET",
-			segments: []string{"%2e%2e", "...", "../.."},
-			want:     "https://api.permit.test/%252e%252e/.../..%2F..",
+			segments: []string{"%2e%2e", "...", "a%2Fb"},
+			want:     "https://api.permit.test/%252e%252e/.../a%252Fb",
 		},
 	}
 	for _, tt := range tests {
@@ -147,7 +143,16 @@ func TestNewRequest(t *testing.T) {
 func TestNewRequestRefuses(t *testing.T) {
 	client := newClient(t, "https://api.permit.test", &http.Client{})
 	for _, segments := range [][]string{
-		{""}, {"."}, {".."}, {"users", ""}, {"users", ".."}, {"..", "users"},
+		{""},
+		{"."},
+		{".."},
+		{"users", ""},
+		{"users", ".."},
+		{"..", "users"},
+		{"users", "a/b"},
+		{"//evil.test"},
+		{"../.."},
+		{"/"},
 	} {
 		if req, err := client.newRequest(t.Context(), "GET", segments, nil); err == nil {
 			t.Errorf("the segments %q gave %s", segments, req.URL)
@@ -166,7 +171,7 @@ func TestSegmentsReachTheServer(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	client := newClient(t, server.URL, server.Client())
-	segments := []string{"a/b", "c d", "e%2Ff", "g?h#i", "j;k,l", `m\n`, "ü", "\x00"}
+	segments := []string{"a%b", "c d", "e%2Ff", "g?h#i", "j;k,l", `m\n`, "ü", "\x00"}
 
 	req, err := client.newRequest(t.Context(), http.MethodGet, segments, nil)
 	if err != nil {
@@ -270,7 +275,7 @@ func TestDoesNotFollowARedirectToAnotherHost(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			server := redirecting(t, to)
 			got, err := follow(t, newClient(t, server.URL, server.Client()))
-			if !errors.Is(err, errRedirect) {
+			if !errors.Is(err, httpcall.ErrRedirect) {
 				t.Errorf("a redirect to %s gave %q, %v", to, got, err)
 			}
 		})

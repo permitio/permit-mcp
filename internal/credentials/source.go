@@ -1,4 +1,5 @@
-// Package credentials holds Source, which gives the credential for a call to the Permit API.
+// Package credentials gives the credential for a call to the Permit API. Exchange is the Source of
+// a server that callers sign in to, and APIKey the one of a server that acts with one key.
 package credentials
 
 import (
@@ -11,6 +12,6 @@ import (
 // Source gives the credential for a call to the Permit API.
 type Source interface {
 	// Token returns the credential for a call on behalf of caller. In stdio mode no caller signs
-	// in, and caller is nil.
+	// in, and caller is nil. An error wraps ErrRefused, ErrUnavailable or the error of ctx.
 	Token(ctx context.Context, caller *oauth.Caller) (logging.Secret, error)
 }

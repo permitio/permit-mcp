@@ -9,19 +9,21 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/permitio/permit-mcp/v2/internal/credentials"
+	"github.com/permitio/permit-mcp/v2/internal/credentials/httpcall"
 )
 
 // maxRedirects is the number of redirects that are followed, which is what net/http follows when
 // no rule is set.
 const maxRedirects = 10
 
-var (
-	errBaseURL = errors.New("permitapi: the base URL must be an http or https URL with a host," +
-		" and without a user, a query or a fragment")
-	errRedirect = errors.New("permitapi: refusing a redirect to another host")
-)
+// callTimeout is the deadline of each request, from connecting to the end of the answer.
+const callTimeout = 10 * time.Second
+
+var errBaseURL = errors.New("permitapi: the base URL must be an http or https URL with a host," +
+	" and without a user, a query or a fragment")
 
 // Client sends requests to one server.
 type Client struct {
@@ -29,10 +31,12 @@ type Client struct {
 	root        string
 	credentials credentials.Source
 	http        *http.Client
+	timeout     time.Duration
 }
 
 // New returns a Client for the server at baseURL, whose credentials come from source. Requests are
-// sent with a copy of httpClient that follows no redirect to another host or scheme.
+// sent with a copy of httpClient that follows no redirect to another host or scheme and keeps no
+// cookies: the Permit API sets some that would take the session of one member into the next.
 func New(baseURL string, source credentials.Source, httpClient *http.Client) (*Client, error) {
 	if source == nil || httpClient == nil {
 		return nil, errors.New("permitapi: a source of credentials and an HTTP client are needed")
@@ -45,10 +49,12 @@ func New(baseURL string, source credentials.Source, httpClient *http.Client) (*C
 	}
 	own := *httpClient
 	own.CheckRedirect = sameHost(base, httpClient.CheckRedirect)
+	own.Jar = nil
 	return &Client{
 		root:        strings.TrimRight(base.String(), "/"),
 		credentials: source,
 		http:        &own,
+		timeout:     callTimeout,
 	}, nil
 }
 
@@ -60,7 +66,7 @@ func sameHost(
 ) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		if req.URL.Scheme != base.Scheme || !strings.EqualFold(req.URL.Host, base.Host) {
-			return errRedirect
+			return httpcall.ErrRedirect
 		}
 		if len(via) >= maxRedirects {
 			return fmt.Errorf("permitapi: stopped after %d redirects", maxRedirects)
@@ -74,7 +80,8 @@ func sameHost(
 
 // newRequest builds a request to the server of the client. Each segment is one level of the path
 // and is escaped, so that no text in it names another host, adds a level or starts a query. A
-// segment that is empty, "." or ".." is refused.
+// segment that is empty, "." or ".." is refused. So is one with a slash, even though it would be
+// escaped: servers may unescape the path before they split it, and would then see one more level.
 func (c *Client) newRequest(
 	ctx context.Context,
 	method string,
@@ -84,8 +91,7 @@ func (c *Client) newRequest(
 	var target strings.Builder
 	target.WriteString(c.root)
 	for _, segment := range segments {
-		switch segment {
-		case "", ".", "..":
+		if segment == "" || segment == "." || segment == ".." || strings.Contains(segment, "/") {
 			return nil, fmt.Errorf("permitapi: %q cannot be a segment of a path", segment)
 		}
 		target.WriteString("/" + url.PathEscape(segment))

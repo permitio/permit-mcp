@@ -1,0 +1,643 @@
+package permitapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"uuid"
+
+	"github.com/permitio/permit-mcp/v2/internal/credentials"
+	"github.com/permitio/permit-mcp/v2/internal/logging"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
+)
+
+var (
+	orgA = uuid.MustParse("aaaaaaaa-0000-4000-8000-00000000000a")
+	orgB = uuid.MustParse("bbbbbbbb-0000-4000-8000-00000000000b")
+	orgC = uuid.MustParse("cccccccc-0000-4000-8000-00000000000c")
+)
+
+// answerMarker is in every error answer of the backend. No error may hold it.
+const answerMarker = "MARKER-of-an-answer"
+
+// account is who a credential belongs to at the backend.
+type account struct {
+	// me is the answer of /v2/members/me, for a member.
+	me string
+	// scope is the answer of /v2/api-key/scope, for an API key.
+	scope string
+	// orgs are the organizations that the backend lets the account be active in.
+	orgs []uuid.UUID
+}
+
+// backend is a stand-in for the Permit API. Like the real one, it ignores an active organization
+// that the account has no grant in and uses another, writes a UUID as 32 hex digits, and sets a
+// cookie that names the organization.
+type backend struct {
+	accounts map[string]account
+	// status, when it is set, is the answer to every request for the path.
+	status map[string]int
+	// active, when it is set, is the answer of /v2/orgs/active/org.
+	active string
+
+	mu       sync.Mutex
+	requests []received
+}
+
+// received returns the requests that arrived so far.
+func (b *backend) received() []received {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.requests)
+}
+
+type received struct {
+	path, token, org, cookie string
+}
+
+func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	b.mu.Lock()
+	b.requests = append(b.requests, received{
+		r.URL.Path, token, r.Header.Get("X-Permit-Active-Org-Id"), r.Header.Get("Cookie"),
+	})
+	b.mu.Unlock()
+
+	who, known := b.accounts[token]
+	if status := b.status[r.URL.Path]; status != 0 {
+		refuse(w, status)
+		return
+	}
+	if !known {
+		refuse(w, http.StatusUnauthorized)
+		return
+	}
+	active := who.orgs[0]
+	if asked, err := uuid.Parse(r.Header.Get("X-Permit-Active-Org-Id")); err == nil &&
+		slices.Contains(who.orgs, asked) {
+		active = asked
+	}
+	w.Header().
+		Set("Set-Cookie", "permit_active_org="+hex(active)+"; HttpOnly; Path=/; SameSite=lax")
+	switch {
+	case r.URL.Path == "/v2/members/me" && who.me != "":
+		_, _ = fmt.Fprint(w, who.me)
+	case r.URL.Path == "/v2/api-key/scope" && who.scope != "":
+		_, _ = fmt.Fprint(w, who.scope)
+	case r.URL.Path == "/v2/orgs/active/org" && b.active != "":
+		_, _ = io.WriteString(w, b.active)
+	case r.URL.Path == "/v2/orgs/active/org", r.URL.Path == "/v2/echo":
+		_, _ = io.WriteString(w, organization(active))
+	default:
+		refuse(w, http.StatusForbidden)
+	}
+}
+
+func refuse(w http.ResponseWriter, status int) {
+	http.Error(w, `{"detail": "`+answerMarker+`"}`, status)
+}
+
+func hex(id uuid.UUID) string {
+	return strings.ReplaceAll(id.String(), "-", "")
+}
+
+func organization(id uuid.UUID) string {
+	return fmt.Sprintf(`{"id": %q, "key": "key-%c", "name": "Org %[2]c", "settings": null,
+		"is_enterprise": false, "usage_limits": {"mau": 5000, "tenants": 20},
+		"created_at": "2026-01-01T00:00:00+00:00", "updated_at": "2026-01-01T00:00:00+00:00"}`,
+		hex(id), id.String()[0])
+}
+
+func grant(org uuid.UUID, level string) string {
+	return fmt.Sprintf(`{"organization_id": %q, "project_id": null, "environment_id": null,
+		"object_type": "org", "access_level": %q, "organization_key": null, "project_key": null,
+		"environment_key": null, "organization_name": null, "project_name": null,
+		"environment_name": null}`, hex(org), level)
+}
+
+// me is the answer of /v2/members/me. superuser is the JSON of that field, with its name.
+func me(name, superuser string, grants ...string) string {
+	return fmt.Sprintf(`{"settings": {}, "id": "11111111000040008000000000000001",
+		"email": "%s@permit.test", "email_verified": true, "name": %[1]q, "given_name": null,
+		"family_name": null, "picture": null, %s "is_onboarding": false, "onboarding_step": "done",
+		"created_at": "2026-01-01T00:00:00+00:00", "last_login": null, "last_ip": "0.0.0.0",
+		"logins_count": 0, "identities": [], "invite": null, "grants": [%s]}`,
+		name, superuser, strings.Join(grants, ","))
+}
+
+const notSuperuser = `"is_superuser": false,`
+
+// bySubject is a stand-in for the credentials of signed-in callers: one for each subject.
+type bySubject struct{}
+
+func (bySubject) Token(_ context.Context, caller *oauth.Caller) (logging.Secret, error) {
+	return logging.NewSecret(tokenOf(caller.Subject)), nil
+}
+
+func tokenOf(subject string) string {
+	return "permit_key_FAKE-" + subject
+}
+
+func callerNamed(subject string) *oauth.Caller {
+	return &oauth.Caller{Issuer: "https://idp.test", Subject: subject}
+}
+
+// serve starts the backend and returns a client for it.
+func serve(t *testing.T, b *backend, source credentials.Source) *Client {
+	t.Helper()
+	server := httptest.NewServer(b)
+	t.Cleanup(server.Close)
+	return newClientWith(t, server.URL, source, server.Client())
+}
+
+func newClientWith(
+	t *testing.T, baseURL string, source credentials.Source, httpClient *http.Client,
+) *Client {
+	t.Helper()
+	client, err := New(baseURL, source, httpClient)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+// member returns a backend with the one member dana.
+func member(answer string, orgs ...uuid.UUID) *backend {
+	return &backend{accounts: map[string]account{tokenOf("dana"): {me: answer, orgs: orgs}}}
+}
+
+// checkRefused checks the kind of an error and that no secret and no answer is in its text.
+func checkRefused(t *testing.T, session *Session, err, want error) {
+	t.Helper()
+	if session != nil || !errors.Is(err, want) {
+		t.Errorf("got %v, %v, want no session and %v", session, err, want)
+	}
+	checkText(t, err)
+}
+
+func checkText(t *testing.T, err error) {
+	t.Helper()
+	text := fmt.Sprintf("%v %+v %#v", err, err, err)
+	if strings.Contains(text, "FAKE") || strings.Contains(text, answerMarker) {
+		t.Errorf("the error holds a credential or an answer: %s", text)
+	}
+}
+
+func TestOpenForAMember(t *testing.T) {
+	tests := []struct {
+		name, asked string
+		grants      []string
+		want        uuid.UUID
+	}{
+		{"the only organization", "", []string{grant(orgA, "read")}, orgA},
+		{
+			"one of several",
+			orgB.String(),
+			[]string{grant(orgA, "admin"), grant(orgB, "read")},
+			orgB,
+		},
+		{"without dashes", hex(orgB), []string{grant(orgA, "admin"), grant(orgB, "read")}, orgB},
+		{"several grants in one", "", []string{grant(orgA, "read"), grant(orgA, "write")}, orgA},
+		{
+			"no access is no grant", "",
+			[]string{grant(orgB, "no_access"), grant(orgA, "read")},
+			orgA,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			api := member(me("dana", notSuperuser, tt.grants...), orgB, orgA)
+			session, err := serve(
+				t,
+				api,
+				bySubject{},
+			).Open(t.Context(), callerNamed("dana"), tt.asked)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := session.Organization(); got.ID != tt.want ||
+				!strings.HasPrefix(got.Name, "Org ") {
+				t.Errorf("the organization is %+v, want %s", got, tt.want)
+			}
+			who := session.Member()
+			if who == nil || who.Email != "dana@permit.test" || who.Name != "dana" ||
+				who.ID.String() != "11111111-0000-4000-8000-000000000001" {
+				t.Errorf("the member is %+v", who)
+			}
+			if got := session.Grants(); len(got) != len(tt.grants) || got[0].ObjectType != "org" {
+				t.Errorf("the grants are %+v", got)
+			}
+			var used struct{ ID uuid.UUID }
+			if err := session.Get(
+				t.Context(),
+				&used,
+				nil,
+				"v2",
+				"echo",
+			); err != nil ||
+				used.ID != tt.want {
+				t.Errorf("a call ran in %s, %v, want %s", used.ID, err, tt.want)
+			}
+			requests := api.received()
+			if len(requests) != 3 {
+				t.Fatalf("two requests should open a session: %+v", requests)
+			}
+			for _, r := range requests[1:] {
+				if r.org != tt.want.String() || r.token != tokenOf("dana") {
+					t.Errorf("the request is %+v", r)
+				}
+			}
+		})
+	}
+}
+
+func TestOpenRefusesAMember(t *testing.T) {
+	inA := grant(orgA, "admin")
+	tests := []struct {
+		name, answer, asked string
+		want                error
+	}{
+		{"a superuser", me("dana", `"is_superuser": true,`, inA), "", ErrSuperuser},
+		{"no superuser field", me("dana", "", inA), "", ErrSuperuser},
+		{"a null superuser field", me("dana", `"is_superuser": null,`, inA), "", ErrSuperuser},
+		{"a superuser field as text", me("dana", `"is_superuser": "no",`, inA), "", ErrUnavailable},
+		{"an answer that is not JSON", "<html>" + answerMarker, "", ErrUnavailable},
+		{"an answer that is JSON null", "null", "", ErrSuperuser},
+		{"no organization", me("dana", notSuperuser), "", ErrOrganizationNotGranted},
+		{
+			"no access to its organization", me("dana", notSuperuser, grant(orgA, "no_access")), "",
+			ErrOrganizationNotGranted,
+		},
+		{
+			"no access to the one asked for", me("dana", notSuperuser, grant(orgA, "no_access")),
+			orgA.String(), ErrOrganizationNotGranted,
+		},
+		{
+			"another organization", me("dana", notSuperuser, inA), orgB.String(),
+			ErrOrganizationNotGranted,
+		},
+		{"not an id", me("dana", notSuperuser, inA), "key-a", ErrOrganizationNotGranted},
+		{
+			"the nil id", me("dana", notSuperuser, inA), uuid.Nil().String(),
+			ErrOrganizationNotGranted,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			client := serve(t, member(tt.answer, orgA), bySubject{})
+			session, err := client.Open(t.Context(), callerNamed("dana"), tt.asked)
+			checkRefused(t, session, err, tt.want)
+		})
+	}
+}
+
+func TestOpenAsksToChooseAnOrganization(t *testing.T) {
+	answer := me("dana", notSuperuser,
+		grant(orgB, "read"), grant(orgA, "admin"), grant(orgB, "write"), grant(orgC, "no_access"))
+	client := serve(t, member(answer, orgA, orgB, orgC), bySubject{})
+	session, err := client.Open(t.Context(), callerNamed("dana"), "")
+	choose, ok := errors.AsType[*ChooseOrganizationError](err)
+	if session != nil || !ok || !slices.Equal(choose.Organizations, []uuid.UUID{orgB, orgA}) {
+		t.Fatalf("got %v, %v", session, err)
+	}
+	if !strings.Contains(err.Error(), orgA.String()) ||
+		!strings.Contains(err.Error(), orgB.String()) {
+		t.Errorf("the error does not say what to choose from: %v", err)
+	}
+}
+
+// TestOpenRefusesAnOrganizationThatTheBackendSwaps has a member whose grant in B the backend does
+// not know of yet: it uses A and does not say so.
+func TestOpenRefusesAnOrganizationThatTheBackendSwaps(t *testing.T) {
+	api := member(me("dana", notSuperuser, grant(orgA, "admin"), grant(orgB, "admin")), orgA)
+	client := serve(t, api, bySubject{})
+	session, err := client.Open(t.Context(), callerNamed("dana"), orgB.String())
+	checkRefused(t, session, err, ErrOrganizationNotGranted)
+}
+
+// TestOpenNeedsTheIDOfAnOrganization has answers without one, which must not match each other.
+func TestOpenNeedsTheIDOfAnOrganization(t *testing.T) {
+	api := member(me("dana", notSuperuser, `{"object_type": "org", "access_level": "read"}`), orgA)
+	api.active = `{"key": "key-a", "name": "Org a"}`
+	session, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+	checkRefused(t, session, err, ErrOrganizationNotGranted)
+}
+
+// TestOpenByStatus has a backend that refuses one of the requests that open a session.
+func TestOpenByStatus(t *testing.T) {
+	const (
+		memberPath = "/v2/members/me"
+		orgPath    = "/v2/orgs/active/org"
+		keyPath    = "/v2/api-key/scope"
+	)
+	apiKey, err := credentials.NewAPIKey(logging.NewSecret(tokenOf("key")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dana := callerNamed("dana")
+	tests := []struct {
+		path   string
+		caller *oauth.Caller
+		status int
+		want   error
+	}{
+		{memberPath, dana, http.StatusUnauthorized, ErrSignInFirst},
+		{memberPath, dana, http.StatusTooManyRequests, ErrUnavailable},
+		{memberPath, dana, http.StatusInternalServerError, ErrUnavailable},
+		{orgPath, dana, http.StatusUnauthorized, ErrCredentialRefused},
+		{orgPath, dana, http.StatusForbidden, ErrOrganizationNotGranted},
+		{orgPath, dana, http.StatusNotFound, ErrOrganizationNotGranted},
+		{orgPath, dana, http.StatusBadGateway, ErrUnavailable},
+		{keyPath, nil, http.StatusUnauthorized, ErrCredentialRefused},
+		{keyPath, nil, http.StatusForbidden, ErrCredentialRefused},
+		{keyPath, nil, http.StatusServiceUnavailable, ErrUnavailable},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%s %d", tt.path, tt.status), func(t *testing.T) {
+			api := &backend{
+				accounts: map[string]account{
+					tokenOf("dana"): {
+						me:   me("dana", notSuperuser, grant(orgA, "admin")),
+						orgs: []uuid.UUID{orgA},
+					},
+					tokenOf("key"): {scope: scope(orgA), orgs: []uuid.UUID{orgA}},
+				},
+				status: map[string]int{tt.path: tt.status},
+			}
+			var source credentials.Source = apiKey
+			if tt.caller != nil {
+				source = bySubject{}
+			}
+			session, err := serve(t, api, source).Open(t.Context(), tt.caller, "")
+			checkRefused(t, session, err, tt.want)
+			if first := tt.path == memberPath &&
+				tt.status == 401; errors.Is(
+				err,
+				ErrSignInFirst,
+			) != first {
+				t.Errorf("the error tells to sign in first, or does not: %v", err)
+			}
+		})
+	}
+}
+
+func scope(org uuid.UUID) string {
+	return fmt.Sprintf(`{"organization_id": %q, "project_id": "22222222000040008000000000000002",
+		"environment_id": null}`, hex(org))
+}
+
+func TestOpenWithAnAPIKey(t *testing.T) {
+	source, err := credentials.NewAPIKey(logging.NewSecret(tokenOf("key")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, asked := range map[string]string{"none asked for": "", "its own": orgA.String()} {
+		t.Run(name, func(t *testing.T) {
+			api := &backend{accounts: map[string]account{
+				tokenOf("key"): {scope: scope(orgA), orgs: []uuid.UUID{orgA}},
+			}}
+			session, err := serve(t, api, source).Open(t.Context(), nil, asked)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := session.Organization().ID; got != orgA || session.Member() != nil {
+				t.Errorf("the organization is %s, the member %+v", got, session.Member())
+			}
+			got := session.Grants()
+			if len(got) != 1 || got[0].OrganizationID != orgA || got[0].ObjectType != "project" ||
+				got[0].ProjectID.String() != "22222222-0000-4000-8000-000000000002" {
+				t.Errorf("the grants are %+v", got)
+			}
+			if err := session.Get(t.Context(), &struct{}{}, nil, "v2", "echo"); err != nil {
+				t.Error(err)
+			}
+			if got := api.received(); len(got) != 2 || got[1].org != orgA.String() {
+				t.Errorf("one request should open a session: %+v", got)
+			}
+		})
+	}
+}
+
+func TestOpenSaysWhatAnAPIKeyIsFor(t *testing.T) {
+	source, err := credentials.NewAPIKey(logging.NewSecret(tokenOf("key")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = `"22222222000040008000000000000002"`
+	for want, ids := range map[string][2]string{
+		"org": {"null", "null"}, "project": {id, "null"}, "env": {id, id},
+	} {
+		api := &backend{accounts: map[string]account{tokenOf("key"): {
+			scope: fmt.Sprintf(`{"organization_id": %q, "project_id": %s, "environment_id": %s}`,
+				hex(orgA), ids[0], ids[1]),
+			orgs: []uuid.UUID{orgA},
+		}}}
+		session, err := serve(t, api, source).Open(t.Context(), nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := session.Grants(); len(got) != 1 || got[0].ObjectType != want {
+			t.Errorf("the grants are %+v, want one for %s", got, want)
+		}
+	}
+}
+
+func TestOpenRefusesAnAPIKey(t *testing.T) {
+	source, err := credentials.NewAPIKey(logging.NewSecret(tokenOf("key")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct {
+		asked, scope string
+		want         error
+	}{
+		"another organization": {orgB.String(), scope(orgA), ErrOrganizationNotGranted},
+		"the nil id":           {uuid.Nil().String(), scope(orgA), ErrOrganizationNotGranted},
+		"no organization":      {"", `{}`, ErrUnavailable},
+		"nothing readable":     {"", answerMarker, ErrUnavailable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := &backend{accounts: map[string]account{
+				tokenOf("key"): {scope: tt.scope, orgs: []uuid.UUID{orgA, orgB}},
+			}}
+			session, err := serve(t, api, source).Open(t.Context(), nil, tt.asked)
+			checkRefused(t, session, err, tt.want)
+		})
+	}
+}
+
+// TestOpenPassesOnTheErrorOfTheCredentials checks that a refused exchange does not read as a
+// member who never signed in, and that nothing is sent without a credential.
+func TestOpenPassesOnTheErrorOfTheCredentials(t *testing.T) {
+	apiKey, err := credentials.NewAPIKey(logging.NewSecret(tokenOf("key")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
+	session, err := serve(t, api, apiKey).Open(t.Context(), callerNamed("dana"), "")
+	checkRefused(t, session, err, ErrCredentialRefused)
+	if got := api.received(); errors.Is(err, ErrSignInFirst) || len(got) != 0 {
+		t.Errorf("the error is %v and the backend received %+v", err, got)
+	}
+}
+
+// sourceFunc is a source of credentials whose answer a test can change.
+type sourceFunc func() (logging.Secret, error)
+
+func (f sourceFunc) Token(context.Context, *oauth.Caller) (logging.Secret, error) {
+	return f()
+}
+
+// TestGetAsksForTheCredentialEachTime has a sign-in that ends after the session was opened.
+func TestGetAsksForTheCredentialEachTime(t *testing.T) {
+	ended := false
+	api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
+	client := serve(t, api, sourceFunc(func() (logging.Secret, error) {
+		if ended {
+			return logging.Secret{}, credentials.ErrRefused
+		}
+		return logging.NewSecret(tokenOf("dana")), nil
+	}))
+	session, err := client.Open(t.Context(), callerNamed("dana"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended = true
+	before := len(api.received())
+	err = session.Get(t.Context(), &struct{}{}, nil, "v2", "echo")
+	if !errors.Is(err, ErrCredentialRefused) || len(api.received()) != before {
+		t.Errorf("a request was sent after the sign-in ended: %v", err)
+	}
+}
+
+func TestGetErrors(t *testing.T) {
+	api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
+	api.status = map[string]int{"/v2/gone": 404, "/v2/later": 429, "/v2/out": 401, "/v2/down": 503}
+	session, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]error{
+		"gone": nil, "later": ErrUnavailable, "out": ErrCredentialRefused, "down": ErrUnavailable,
+	} {
+		err := session.Get(t.Context(), &struct{}{}, nil, "v2", path)
+		status, ok := errors.AsType[*StatusError](err)
+		if !ok || status.Code != api.status["/v2/"+path] || (want != nil && !errors.Is(err, want)) {
+			t.Errorf("%s gave %v", path, err)
+		}
+		if want == nil && (errors.Is(err, ErrUnavailable) || errors.Is(err, ErrCredentialRefused)) {
+			t.Errorf("%s gave the kind of another error: %v", path, err)
+		}
+		checkText(t, err)
+	}
+	if err := session.Get(t.Context(), &struct{}{}, nil, "v2", ".."); err == nil {
+		t.Error("a path that leaves its level was sent")
+	}
+}
+
+// TestGetIsBounded has servers that do not answer, answer too much or send the client elsewhere.
+func TestGetIsBounded(t *testing.T) {
+	elsewhere := make(chan string, 1)
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		elsewhere <- r.Header.Get("Authorization")
+	}))
+	t.Cleanup(other.Close)
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+
+	for name, handler := range map[string]http.HandlerFunc{
+		// Without a deadline in the client this answers in the end, and the test fails.
+		"slow": func(_ http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second):
+			}
+		},
+		"long": func(w http.ResponseWriter, _ *http.Request) {
+			// It is right in everything but its length.
+			_, _ = io.WriteString(w, me("dana", notSuperuser, grant(orgA, "admin"))+
+				strings.Repeat(" ", maxAnswerBytes))
+		},
+		"elsewhere": http.RedirectHandler(other.URL, http.StatusTemporaryRedirect).ServeHTTP,
+		"down":      nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			url := closed.URL
+			if handler != nil {
+				server := httptest.NewServer(handler)
+				t.Cleanup(server.Close)
+				url = server.URL
+			}
+			client := newClientWith(t, url, bySubject{}, &http.Client{})
+			if name == "slow" {
+				client.timeout = 20 * time.Millisecond
+			}
+			session, err := client.Open(t.Context(), callerNamed("dana"), "")
+			checkRefused(t, session, err, ErrUnavailable)
+			if name == "slow" && !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("the error is %v, want the deadline", err)
+			}
+		})
+	}
+	if len(elsewhere) > 0 {
+		t.Errorf("another host received the authorization %q", <-elsewhere)
+	}
+}
+
+// TestMembersDoNotMix opens sessions of two members at the same time, through an HTTP client that
+// keeps cookies.
+func TestMembersDoNotMix(t *testing.T) {
+	api := &backend{accounts: map[string]account{
+		tokenOf("dana"): {
+			me:   me("dana", notSuperuser, grant(orgA, "admin")),
+			orgs: []uuid.UUID{orgA},
+		},
+		tokenOf("noam"): {
+			me:   me("noam", notSuperuser, grant(orgB, "admin")),
+			orgs: []uuid.UUID{orgB},
+		},
+	}}
+	server := httptest.NewServer(api)
+	t.Cleanup(server.Close)
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newClientWith(t, server.URL, bySubject{}, &http.Client{Jar: jar})
+
+	var group sync.WaitGroup
+	for i := range 40 {
+		name, org := "dana", orgA
+		if i%2 == 1 {
+			name, org = "noam", orgB
+		}
+		group.Go(func() {
+			session, err := client.Open(t.Context(), callerNamed(name), "")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			var used struct{ ID uuid.UUID }
+			err = session.Get(t.Context(), &used, url.Values{"page": {"1"}}, "v2", "echo")
+			if err != nil || used.ID != org || session.Member().Name != name {
+				t.Errorf("%s got the member %+v in %s, %v", name, session.Member(), used.ID, err)
+			}
+		})
+	}
+	group.Wait()
+	for _, r := range api.received() {
+		if r.cookie != "" {
+			t.Fatalf("a cookie was sent: %+v", r)
+		}
+	}
+}
