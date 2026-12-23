@@ -7,7 +7,8 @@
 
 Version 2.0 will be a [Model Context Protocol](https://modelcontextprotocol.io) server for
 [Permit.io](https://permit.io), written from scratch in Go. So far this branch holds the module, its
-checks and a `permit-mcp` command that prints its version.
+checks, the first parts of the server, which has no tool and no transport yet, and a `permit-mcp`
+command that prints its version.
 
 ## Development
 
@@ -28,6 +29,12 @@ go run ./cmd/permit-mcp version
 | Path | Contents |
 | --- | --- |
 | `cmd/permit-mcp` | The command |
+| `internal/server` | Builds the MCP server |
+| `internal/tools` | Registers the tools of the server; there is none yet |
+| `internal/permitapi` | The only package that sends requests to the Permit API and the PDP |
+| `internal/credentials` | The interface that gives the credential for a call to the Permit API |
+| `internal/oauth` | The signed-in caller, the scopes, and reading a token without verifying it |
+| `internal/logging` | `Secret`, the type that keeps a credential out of logs |
 | `tools` | A Go module of its own for the checks: `cmd/checkgotest`, the tests of the CI scripts in `ci`, and the pinned versions of tools |
 | `.github/scripts` | What the workflows run |
 | `package.json` | The tools that check the TypeScript in `.github/scripts` |

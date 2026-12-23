@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -559,4 +560,277 @@ func TestDependabotQueue(t *testing.T) {
 	run(t, t.TempDir(), env("2020-01-01T00:00:00Z", "2020-02-01T00:00:00Z"), script).
 		want(t, 0, "2 open Dependabot")
 	run(t, t.TempDir(), append(env(), "EXIT=1"), script).want(t, 1, "not counted")
+}
+
+// goEnv lets a script run the go command under the HOME of run: with the caches of this run, and
+// without a download. Telemetry is off in HOME, so that no process of go writes to it after the
+// test.
+func goEnv(t *testing.T) []string {
+	t.Helper()
+	out, err := exec.CommandContext(t.Context(), "go", "env", "-json",
+		"GOCACHE", "GOPATH", "GOMODCACHE", "GOTOOLCHAIN").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var values map[string]string
+	if err := json.Unmarshal(out, &values); err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	// The configuration directory on macOS and on Linux.
+	for _, config := range []string{"Library/Application Support", ".config"} {
+		write(t, filepath.Join(home, config, "go", "telemetry", "mode"), "off", 0o600)
+	}
+	env := []string{"HOME=" + home, "GOPROXY=off"}
+	for name, value := range values {
+		env = append(env, name+"="+value)
+	}
+	return env
+}
+
+// newModuleRepository is a repository with the CI scripts, checkgotest and a root Go module of the
+// given files, which use the Go version of this repository.
+func newModuleRepository(t *testing.T, files map[string]string) repository {
+	t.Helper()
+	var versions strings.Builder
+	for line := range strings.Lines(read(t, filepath.Join(repoRoot(t), "go.mod"))) {
+		if strings.HasPrefix(line, "go ") || strings.HasPrefix(line, "toolchain ") {
+			versions.WriteString(line)
+		}
+	}
+	r := newRepository(t)
+	r.write("go.mod", "module example.com/m\n\n"+versions.String(), 0o600)
+	r.write("tools/go.mod", "module example.com/m/tools\n\n"+versions.String(), 0o600)
+	const checker = "tools/cmd/checkgotest/main.go"
+	r.write(checker, read(t, filepath.Join(repoRoot(t), checker)), 0o600)
+	for path, content := range files {
+		r.write(path, content, 0o600)
+	}
+	return r
+}
+
+// testFile is a test file of a package with the given declarations.
+func testFile(name string, declarations ...string) string {
+	return "package " + name + "\n\nimport \"testing\"\n\n" + strings.Join(declarations, "\n")
+}
+
+// passingTarget is a fuzz target that accepts every input.
+func passingTarget(name string) string {
+	return "func " + name + "(f *testing.F) {\n" +
+		"\tf.Add(\"\")\n\tf.Fuzz(func(*testing.T, string) {})\n}\n"
+}
+
+// unguarded is the part of output outside the blocks in which guard.sh stops workflow commands.
+func unguarded(output string) string {
+	var outside strings.Builder
+	token := ""
+	for line := range strings.Lines(output) {
+		if token == "" {
+			after, starts := strings.CutPrefix(strings.TrimSpace(line), "::stop-commands::")
+			if starts {
+				token = after
+			} else {
+				outside.WriteString(line)
+			}
+		} else if strings.TrimSpace(line) == "::"+token+"::" {
+			token = ""
+		}
+	}
+	return outside.String()
+}
+
+// standInGo is a go command for PATH that records its arguments in the file $CALLS and runs
+// intercept, a fragment of bash, before it hands the call to the real go.
+func standInGo(t *testing.T, intercept string) (env []string, calls string) {
+	t.Helper()
+	goCommand, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stubs := t.TempDir()
+	calls = filepath.Join(stubs, "calls")
+	write(t, filepath.Join(stubs, "go"), "#!/usr/bin/env bash\n"+
+		"echo \"$*\" >>\"$CALLS\"\n"+intercept+"\nexec \"$REAL_GO\" \"$@\"\n", 0o700)
+	return []string{
+		"PATH=" + stubs + ":" + os.Getenv("PATH"), "REAL_GO=" + goCommand, "CALLS=" + calls,
+	}, calls
+}
+
+// TestFuzz runs fuzz.sh on small modules, with the go command of this run.
+func TestFuzz(t *testing.T) {
+	t.Run("every target of every package", func(t *testing.T) {
+		r := newModuleRepository(t, map[string]string{
+			// The name of one target begins with that of another, and a unit test is not one.
+			"a/a_test.go": testFile("a", passingTarget("FuzzOne"), passingTarget("FuzzOneMore"),
+				"func TestUnit(t *testing.T) { t.Error(\"a unit test ran\") }\n"),
+			"b/b_test.go": testFile("b_test", passingTarget("FuzzTwo")),
+			"c/c.go":      "package c\n",
+		})
+		got := r.script(append(goEnv(t), "FUZZ_TIME=100x"), "fuzz.sh")
+		got.want(t, 0, "3 targets: 3 passed, 0 failed, 0 did not complete")
+		for _, target := range []string{"FuzzOne", "FuzzOneMore", "FuzzTwo"} {
+			got.want(t, 0, "--- PASS: "+target+" (")
+		}
+	})
+	t.Run("failing targets", func(t *testing.T) {
+		// A message of a target can hold a line that looks like the one Go prints for an input.
+		const forged = `\nFailing input written to testdata/fuzz/FuzzCrash/0000`
+		r := newModuleRepository(t, map[string]string{
+			// Any text but the seed fails FuzzCrash, and the seed itself fails FuzzSeed.
+			"a/a_test.go": testFile("a", `func FuzzCrash(f *testing.F) {
+	f.Add("")
+	f.Fuzz(func(t *testing.T, s string) {
+		if s != "" {
+			t.Errorf("::error::planted %q`+forged+`", s)
+		}
+	})
+}
+`, `func FuzzSeed(f *testing.F) {
+	f.Add("x")
+	f.Fuzz(func(t *testing.T, s string) { t.Error("the seed fails`+forged+`") })
+}
+`, passingTarget("FuzzZ")),
+			"b/b_test.go": testFile("b", passingTarget("FuzzOther")),
+		})
+		got := r.script(append(goEnv(t), "FUZZ_TIME=1000x"), "fuzz.sh")
+		got.want(t, 1, "4 targets: 2 passed, 2 failed, 0 did not complete")
+		inputs, err := filepath.Glob(
+			filepath.Join(r.dir, "a", "testdata", "fuzz", "FuzzCrash", "*"),
+		)
+		if err != nil || len(inputs) != 1 {
+			t.Fatalf("go left the failing inputs %v, %v", inputs, err)
+		}
+		hash := filepath.Base(inputs[0])
+		for _, want := range []string{
+			"::error title=Fuzzing::FuzzCrash of example.com/m/a failed",
+			"::error title=Fuzzing::FuzzSeed of example.com/m/a failed",
+			"a/testdata/fuzz/FuzzCrash/" + hash,
+			read(t, inputs[0]),
+			"go test -run=FuzzCrash/" + hash + " ./a\n",
+			"go test -run='^FuzzSeed$' ./a\n",
+			"the seed fails", "--- PASS: FuzzZ (", "--- PASS: FuzzOther (",
+		} {
+			got.want(t, 1, want)
+		}
+		if outside := unguarded(got.output); strings.Contains(outside, "planted") ||
+			strings.Contains(outside, "go test fuzz v1") {
+			t.Errorf("fuzzed text can run workflow commands:\n%s", got.output)
+		}
+	})
+	t.Run("no target", func(t *testing.T) {
+		r := newModuleRepository(t, map[string]string{
+			"a/a_test.go": testFile("a", "func TestUnit(*testing.T) {}\n"),
+		})
+		r.script(goEnv(t), "fuzz.sh").want(t, 2, "no fuzz target was found")
+	})
+	t.Run("tests that do not build", func(t *testing.T) {
+		r := newModuleRepository(t, map[string]string{
+			"a/a_test.go": testFile("a", passingTarget("FuzzOne")),
+			"b/b_test.go": testFile("b", passingTarget("FuzzTwo"), "var _ = missing\n"),
+		})
+		got := r.script(append(goEnv(t), "FUZZ_TIME=100x"), "fuzz.sh")
+		got.want(t, 2, "undefined: missing")
+		got.want(t, 2, "::error title=Fuzzing::Fuzzing did not complete:")
+		if strings.Contains(got.output, "--- PASS:") {
+			t.Errorf("targets ran although a package does not build:\n%s", got.output)
+		}
+	})
+	t.Run("a skipped target", func(t *testing.T) {
+		r := newModuleRepository(t, map[string]string{
+			"a/a_test.go": testFile("a", passingTarget("FuzzOne"),
+				"func FuzzSkipped(f *testing.F) { f.Skip(\"not now\") }\n"),
+		})
+		got := r.script(append(goEnv(t), "FUZZ_TIME=100x"), "fuzz.sh")
+		got.want(t, 1, "2 targets: 1 passed, 1 failed, 0 did not complete")
+		got.want(t, 1, "--- SKIP: FuzzSkipped")
+	})
+	t.Run("a target that did not complete", func(t *testing.T) {
+		r := newModuleRepository(t, map[string]string{
+			"a/a_test.go": testFile("a", passingTarget("FuzzKilled"), passingTarget("FuzzOne"),
+				passingTarget("FuzzUnbuilt")),
+		})
+		// One run ends without a result, and in another the build for fuzzing fails.
+		stub, _ := standInGo(t, `case $* in
+*-fuzz=?FuzzKilled*) echo 'signal: killed' >&2; exit 1 ;;
+*-fuzz=?FuzzUnbuilt*)
+  echo '{"ImportPath":"p","Action":"build-output","Output":"planted build error\\n"}'
+  echo '{"ImportPath":"p","Action":"build-fail"}'
+  echo '{"Action":"fail","Package":"example.com/m/a"}'
+  exit 1 ;;
+esac`)
+		env := append(append(goEnv(t), stub...), "FUZZ_TIME=100x")
+		got := r.script(env, "fuzz.sh")
+		for _, want := range []string{
+			"3 targets: 1 passed, 0 failed, 2 did not complete",
+			"::error title=Fuzzing::FuzzKilled of example.com/m/a did not complete",
+			"::error title=Fuzzing::FuzzUnbuilt of example.com/m/a did not complete",
+			"signal: killed", "planted build error", "--- PASS: FuzzOne (",
+		} {
+			got.want(t, 2, want)
+		}
+		// A failed target outweighs one that did not complete.
+		r.write("b/b_test.go", testFile("b",
+			"func FuzzBad(f *testing.F) {\n\tf.Add(1)\n"+
+				"\tf.Fuzz(func(t *testing.T, _ int) { t.Fail() })\n}\n"), 0o600)
+		r.script(env, "fuzz.sh").want(t, 1, "4 targets: 1 passed, 1 failed, 2 did not complete")
+	})
+	t.Run("bad usage", func(t *testing.T) {
+		r := newModuleRepository(t, map[string]string{
+			"a/a_test.go": testFile("a", passingTarget("FuzzOne")),
+		})
+		r.script(goEnv(t), "fuzz.sh", "./a").want(t, 2, "usage")
+		// Go fuzzes without end when the time is zero.
+		for _, value := range []string{"0s", "0x", "0", "10", "forever", "-1s"} {
+			// The stand-in ends a run that would start, so that none is left to fuzz.
+			stub, calls := standInGo(t, "exit 1")
+			env := append(append(goEnv(t), stub...), "FUZZ_TIME="+value)
+			r.script(env, "fuzz.sh").want(t, 2, "FUZZ_TIME")
+			if _, err := os.Stat(calls); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("FUZZ_TIME=%s: the go command ran", value)
+			}
+		}
+	})
+	t.Run("runs share the CPUs", func(t *testing.T) {
+		r := newModuleRepository(t, map[string]string{
+			"a/a_test.go": testFile("a", passingTarget("FuzzOne"), passingTarget("FuzzTwo")),
+			"b/b_test.go": testFile("b", passingTarget("FuzzThree")),
+		})
+		// Each fuzz run notes how many runs there are as it starts. With RECORD_ONLY, it ends
+		// there.
+		stub, calls := standInGo(t, `case $* in
+*-fuzz=*)
+  [[ -z $RECORD_ONLY ]] || exit 1
+  : >"$RUNNING/$$"
+  ls "$RUNNING" | wc -l >>"$SEEN"
+  status=0
+  "$REAL_GO" "$@" || status=$?
+  rm "$RUNNING/$$"
+  exit "$status" ;;
+esac`)
+		write(t, filepath.Join(filepath.Dir(calls), "getconf"),
+			"#!/usr/bin/env bash\necho \"$CPUS\"\n", 0o700)
+		seen := filepath.Join(t.TempDir(), "seen")
+		env := append(append(goEnv(t), stub...), "RUNNING="+t.TempDir(), "SEEN="+seen)
+
+		got := r.script(append(env, "CPUS=2", "FUZZ_TIME=1s"), "fuzz.sh")
+		got.want(t, 0, "Fuzzing 3 targets for 1s each, 2 at a time with -parallel=1")
+		got.want(t, 0, "now fuzzing with 1 workers")
+		most := 0
+		for field := range strings.FieldsSeq(read(t, seen)) {
+			n, err := strconv.Atoi(field)
+			if err != nil {
+				t.Fatal(err)
+			}
+			most = max(most, n)
+		}
+		if most != 2 {
+			t.Errorf("%d runs at once on 2 CPUs, want 2", most)
+		}
+
+		got = r.script(append(env, "CPUS=9", "RECORD_ONLY=1"), "fuzz.sh")
+		got.want(t, 2, "Fuzzing 3 targets for 10s each, 3 at a time with -parallel=3")
+		if runs := strings.Count(read(t, calls), "-fuzztime=10s -parallel=3 "); runs != 3 {
+			t.Errorf("%d runs with 3 workers for 10s, want 3:\n%s", runs, read(t, calls))
+		}
+	})
 }

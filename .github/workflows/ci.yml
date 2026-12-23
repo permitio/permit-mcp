@@ -49,7 +49,8 @@ jobs:
         run: >-
           .github/scripts/guard.sh bin/prek run --all-files --show-diff-on-failure --color=never
 
-  # The tests of the server and of the CI scripts, which run the pinned gitleaks.
+  # The tests of the server and of the CI scripts, which run the pinned gitleaks, and a short run of
+  # each fuzz target.
   test:
     name: Tests
     runs-on: ubuntu-24.04
@@ -68,6 +69,8 @@ jobs:
         run: .github/scripts/fetch-tool.sh gitleaks
       - name: Test
         run: .github/scripts/test.sh
+      - name: Fuzz
+        run: .github/scripts/fuzz.sh
 
   # The types, format, lint and tests of .github/scripts/*.ts, which post to Slack.
   slack:

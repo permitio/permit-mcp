@@ -23,6 +23,7 @@ bin/prek install
 | --- | --- |
 | Format and lint | `bin/prek run --all-files` |
 | Tests | `.github/scripts/test.sh` |
+| Tests | `.github/scripts/fuzz.sh` |
 | Slack scripts | see below |
 | Secrets | `.github/scripts/scan-secrets.sh origin/main..HEAD` |
 | Vulnerabilities | `.github/scripts/scan-vulnerabilities.sh` |
@@ -42,6 +43,8 @@ About the commands:
 
 - zizmor runs its online audits only with `GH_TOKEN` set, as CI does.
 - The tests must cover 90% of the statements of the root module. No test may skip.
+- `fuzz.sh` runs each fuzz target of the root module for 10 seconds, or for `FUZZ_TIME`. An input
+  that fails stays under `testdata/fuzz/`; commit it with the fix.
 - The scripts exit 0 when they pass, 1 on a finding and 2 when they did not complete.
 - A vulnerability without a fix is a warning. Once a release fixes it, it fails the scan.
 
