@@ -106,6 +106,7 @@ func TestCaller(t *testing.T) {
 	if reached == nil {
 		t.Fatalf("the token was refused: %s", env.log)
 	}
+	//nolint:forbidigo // no tool: the test looks at what Protect put into the request
 	info := auth.TokenInfoFromContext(reached.Context())
 	caller, err := CallerFrom(info)
 	if err != nil {
@@ -146,6 +147,7 @@ func TestUserID(t *testing.T) {
 		if reached == nil {
 			t.Fatalf("the token was refused: %s", env.log)
 		}
+		//nolint:forbidigo // no tool: the test looks at what Protect put into the request
 		return auth.TokenInfoFromContext(reached.Context()).UserID
 	}
 	first := userID(func(*testToken) {})

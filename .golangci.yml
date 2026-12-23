@@ -62,6 +62,11 @@ linters:
         # Any type matches, because a type that embeds *mcp.Server has the method too.
         - pattern: ^\w+\.\w+\.AddTool$
           msg: it validates neither input nor output; use the function mcp.AddTool
+        # The SDK gives the tools the token of the request itself. The one in the context can be that of
+        # another request, as a context outlives the request that it came with.
+        - pattern: ^auth\.TokenInfoFromContext$
+          pkg: ^github\.com/modelcontextprotocol/go-sdk/auth$
+          msg: use oauth.CallerFrom with the TokenInfo of the request
         - pattern: ^http\.(Get|Head|Post|PostForm|NewRequest|NewRequestWithContext)$
           pkg: ^net/http$
           msg: only permitapi, credentials and oauth send HTTP requests

@@ -1,0 +1,186 @@
+// Package config reads the settings of the server from environment variables. An error about them
+// names the variable and never says its value, which can be a secret.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"strconv"
+	"strings"
+
+	"github.com/permitio/permit-mcp/v2/internal/credentials"
+	"github.com/permitio/permit-mcp/v2/internal/logging"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
+)
+
+// The environment variables of the server.
+const (
+	APIURL         = "PERMIT_API_URL"
+	APIKey         = "PERMIT_API_KEY" //nolint:gosec // the name of a variable, not a key
+	APIAudience    = "PERMIT_API_AUDIENCE"
+	MCPURL         = "PERMIT_MCP_URL"
+	Listen         = "PERMIT_MCP_LISTEN"
+	AllowedHosts   = "PERMIT_MCP_ALLOWED_HOSTS"
+	Issuer         = "PERMIT_MCP_ISSUER"
+	JWKSURL        = "PERMIT_MCP_JWKS_URL"
+	Algorithms     = "PERMIT_MCP_ALGORITHMS"
+	TokenURL       = "PERMIT_MCP_TOKEN_URL" //nolint:gosec // the name of a variable, not a token
+	ClientID       = "PERMIT_MCP_CLIENT_ID"
+	ClientSecret   = "PERMIT_MCP_CLIENT_SECRET" //nolint:gosec // the name of a variable
+	AllowPlainHTTP = "PERMIT_MCP_ALLOW_PLAIN_HTTP"
+)
+
+const (
+	defaultAPIURL = "https://api.permit.io"
+	defaultListen = "127.0.0.1:8080"
+)
+
+// StdioSettings are the settings of a server that one local client starts.
+type StdioSettings struct {
+	// APIURL is the base URL of the Permit API.
+	APIURL string
+	// APIKey is the Permit API key that the server acts with.
+	APIKey logging.Secret
+}
+
+// HTTPSettings are the settings of a server that callers sign in to.
+type HTTPSettings struct {
+	// APIURL is the base URL of the Permit API.
+	APIURL string
+	// MCPURL is the URL of the MCP endpoint, as clients use it.
+	MCPURL string
+	// Listen is the address that the server listens on.
+	Listen string
+	// AllowedHosts are the hosts that requests may name besides the one of MCPURL.
+	AllowedHosts []string
+	// OAuth says which access tokens the server accepts.
+	OAuth oauth.Config
+	// Exchange says how an accepted token is exchanged for one for the Permit API.
+	Exchange credentials.ExchangeConfig
+}
+
+// Stdio reads the settings of the stdio mode with getenv.
+func Stdio(getenv func(string) string) (StdioSettings, error) {
+	e := newEnv(getenv)
+	settings := StdioSettings{
+		APIURL: e.url(APIURL, defaultAPIURL),
+		APIKey: logging.NewSecret(e.required(APIKey)),
+	}
+	return settings, errors.Join(e.problems...)
+}
+
+// HTTP reads the settings of the HTTP mode with getenv.
+func HTTP(getenv func(string) string) (HTTPSettings, error) {
+	e := newEnv(getenv)
+	if getenv(APIKey) != "" {
+		// Every caller would act with the key, whoever they are.
+		e.problem(APIKey, "is for the stdio mode only, so it must not be set")
+	}
+	mcpURL := e.url(MCPURL, "")
+	issuer := e.url(Issuer, "")
+	audience := e.required(APIAudience)
+	settings := HTTPSettings{
+		APIURL:       e.url(APIURL, defaultAPIURL),
+		MCPURL:       mcpURL,
+		Listen:       e.optional(Listen, defaultListen),
+		AllowedHosts: list(getenv(AllowedHosts)),
+		OAuth: oauth.Config{
+			Resource: mcpURL,
+			Issuers: []oauth.Issuer{{
+				URL:            issuer,
+				JWKSURL:        e.url(JWKSURL, ""),
+				Algorithms:     list(e.required(Algorithms)),
+				PermitAudience: audience,
+			}},
+		},
+		Exchange: credentials.ExchangeConfig{
+			MCPURL: mcpURL,
+			Issuers: []credentials.Issuer{{
+				URL:           issuer,
+				TokenEndpoint: e.url(TokenURL, ""),
+				ClientID:      e.required(ClientID),
+				ClientSecret:  logging.NewSecret(e.required(ClientSecret)),
+				Audience:      audience,
+			}},
+		},
+	}
+	return settings, errors.Join(e.problems...)
+}
+
+// env reads variables and collects what is wrong with them, so that all of it is said at once.
+type env struct {
+	get        func(string) string
+	allowPlain bool
+	problems   []error
+}
+
+func newEnv(getenv func(string) string) *env {
+	e := &env{get: getenv}
+	if text := getenv(AllowPlainHTTP); text != "" {
+		allow, err := strconv.ParseBool(text)
+		if err != nil {
+			e.problem(AllowPlainHTTP, "must be true or false")
+		}
+		e.allowPlain = allow
+	}
+	return e
+}
+
+func (e *env) problem(name, what string) {
+	e.problems = append(e.problems, fmt.Errorf("%s %s", name, what))
+}
+
+func (e *env) optional(name, fallback string) string {
+	if value := e.get(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func (e *env) required(name string) string {
+	value := e.get(name)
+	if value == "" {
+		e.problem(name, "is not set")
+	}
+	return value
+}
+
+// url reads a URL, which is required when there is no fallback. Tokens, keys and what they are
+// checked with travel to every one of them, so each must use https, unless it stays on this
+// machine or plain http is allowed.
+func (e *env) url(name, fallback string) string {
+	text := e.optional(name, fallback)
+	if text == "" {
+		e.problem(name, "is not set")
+		return ""
+	}
+	u, err := url.Parse(text)
+	switch {
+	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		u.User != nil || strings.ContainsAny(text, "?#"):
+		e.problem(name, "must be an http or https URL with a host, and without a user, a query"+
+			" or a fragment")
+	case u.Scheme == "http" && !e.allowPlain && !isLoopback(u.Hostname()):
+		e.problem(name, "must use https, unless its host is this machine or "+AllowPlainHTTP+
+			" is true")
+	}
+	return text
+}
+
+func isLoopback(host string) bool {
+	address, err := netip.ParseAddr(host)
+	return strings.EqualFold(host, "localhost") || (err == nil && address.IsLoopback())
+}
+
+// list returns the entries of a list that commas separate.
+func list(text string) []string {
+	var entries []string
+	for entry := range strings.SplitSeq(text, ",") {
+		if entry = strings.TrimSpace(entry); entry != "" {
+			entries = append(entries, entry)
+		}
+	}
+	return entries
+}

@@ -1,17 +1,26 @@
-// Command permit-mcp will be the Permit.io MCP server. It does not serve MCP yet: its one
-// command, version, prints the version of the build.
+// Command permit-mcp is the Permit.io MCP server. It serves MCP over HTTP to callers who sign in,
+// or over stdio to the one client that starts it.
 package main
 
 import (
+	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"os/signal"
 	"runtime/debug"
+	"syscall"
 )
 
-const usage = `usage: permit-mcp version
+const usage = `usage: permit-mcp <command>
 
-permit-mcp 2.0 is a work in progress and does not serve MCP yet.
+commands:
+  http     serve MCP over HTTP to callers who sign in
+  stdio    serve MCP over stdin and stdout to one client, with a Permit API key
+  version  print the version of the build
+
+The settings are environment variables; README.md lists them.
 `
 
 const (
@@ -21,21 +30,41 @@ const (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	// SIGTERM is how a container is stopped, and SIGINT how a terminal stops a command.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// A second signal ends the process at once.
+	context.AfterFunc(ctx, stop)
+	os.Exit(run(ctx, os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr))
 }
 
-// run runs the command that args names and returns the exit code of the process.
-func run(args []string, stdout, stderr io.Writer) int {
-	if len(args) != 1 || args[0] != "version" {
+// run runs the command that args names until it is done or ctx ends, and returns the exit code of
+// the process.
+func run(
+	ctx context.Context,
+	args []string,
+	getenv func(string) string,
+	stdin io.Reader,
+	stdout, stderr io.Writer,
+) int {
+	if len(args) != 1 {
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
-	if _, err := fmt.Fprintf(
-		stdout,
-		"permit-mcp %s\n",
-		version(debug.ReadBuildInfo()),
-	); err != nil {
-		fmt.Fprintf(stderr, "permit-mcp: writing the version: %v\n", err)
+	var err error
+	switch args[0] {
+	case "http":
+		// The logs of a deployed server are read by programs.
+		err = serveHTTP(ctx, getenv, slog.New(slog.NewJSONHandler(stderr, nil)))
+	case "stdio":
+		err = serveStdio(ctx, getenv, stdin, stdout, slog.New(slog.NewTextHandler(stderr, nil)))
+	case "version":
+		_, err = fmt.Fprintf(stdout, "permit-mcp %s\n", version(debug.ReadBuildInfo()))
+	default:
+		fmt.Fprint(stderr, usage)
+		return exitUsage
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "permit-mcp: %v\n", err)
 		return exitFailed
 	}
 	return exitOK

@@ -1,14 +1,38 @@
 # Permit MCP
 
 > [!IMPORTANT]
-> **2.0 is a work in progress and has nothing to use yet.** The current version is 1.x: its code,
+> **2.0 is a work in progress and has no tool to use yet.** The current version is 1.x: its code,
 > documentation and examples are on the
 > [`release/v1` branch](https://github.com/permitio/permit-mcp/tree/release/v1).
 
 Version 2.0 will be a [Model Context Protocol](https://modelcontextprotocol.io) server for
-[Permit.io](https://permit.io), written from scratch in Go. So far this branch holds the module, its
-checks, the first parts of the server, which has no tool and no transport yet, and a `permit-mcp`
-command that prints its version.
+[Permit.io](https://permit.io), written from scratch in Go. So far the `permit-mcp` command serves
+MCP over HTTP and over stdio, and has no tool yet.
+
+## Running the server
+
+`permit-mcp stdio` serves the one client that starts it, and acts with a Permit API key.
+`permit-mcp http` serves callers who sign in at an identity provider, and acts as each of them. It
+answers `/livez` and `/readyz` for probes, and expects a proxy in front of it that ends TLS. After
+SIGTERM it finishes the calls in flight, which can take 125 seconds: let a container run that long.
+
+The settings are environment variables. Each is required, unless it has a default or is optional.
+
+| Variable | Command | Meaning |
+| --- | --- | --- |
+| `PERMIT_API_URL` | both | The Permit API. The default is `https://api.permit.io` |
+| `PERMIT_API_KEY` | `stdio` | The Permit API key. `http` refuses to start when it is set |
+| `PERMIT_API_AUDIENCE` | `http` | The audience of access tokens for the Permit API |
+| `PERMIT_MCP_URL` | `http` | The URL that clients use, such as `https://mcp.example.com/mcp`. It is also the audience of the access tokens that the server accepts |
+| `PERMIT_MCP_LISTEN` | `http` | The address to listen on. The default is `127.0.0.1:8080` |
+| `PERMIT_MCP_ALLOWED_HOSTS` | `http` | Optional: further values of the `Host` header to accept, separated by commas |
+| `PERMIT_MCP_ISSUER` | `http` | The issuer of the access tokens, exactly as in their `iss` claim |
+| `PERMIT_MCP_JWKS_URL` | `http` | Where the issuer publishes its signing keys |
+| `PERMIT_MCP_ALGORITHMS` | `http` | The signing algorithms to accept, such as `RS256`, separated by commas |
+| `PERMIT_MCP_TOKEN_URL` | `http` | The token endpoint of the issuer, where the server exchanges a caller's token for one for the Permit API |
+| `PERMIT_MCP_CLIENT_ID` | `http` | The client that the server is at the issuer |
+| `PERMIT_MCP_CLIENT_SECRET` | `http` | The secret of that client |
+| `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` URLs to other machines, for a network that you trust. The default is `false` |
 
 ## Development
 
@@ -29,6 +53,7 @@ go run ./cmd/permit-mcp version
 | Path | Contents |
 | --- | --- |
 | `cmd/permit-mcp` | The command |
+| `internal/config` | Reads the settings from environment variables |
 | `internal/server` | Builds the MCP server and serves it over stateless HTTP and over stdio |
 | `internal/tools` | Registers the tools of the server; there is none yet |
 | `internal/permitapi` | The only package that sends requests to the Permit API and the PDP. A session checks the member and the organization first |
