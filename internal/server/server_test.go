@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"testing"
 
@@ -11,18 +12,71 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/tools"
 )
 
+// The two versions of the protocol that the server serves.
+const (
+	latest = "2026-07-28"
+	legacy = "2025-11-25"
+)
+
+// noDeps is what the tools of a test server work with.
+var noDeps = tools.Deps{}
+
+func newServer() *mcp.Server {
+	return server.New("v9.9.9", noDeps, slog.New(slog.DiscardHandler))
+}
+
+// addTool adds a tool named name that takes no input and answers with text.
+func addTool(s *mcp.Server, name string, text func() string) {
+	mcp.AddTool(s, &mcp.Tool{Name: name},
+		func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
+			return &mcp.CallToolResult{
+				Content: []mcp.Content{&mcp.TextContent{Text: text()}},
+			}, nil, nil
+		})
+}
+
+// connect connects a client to s in this process, asking for version, or the latest one when
+// version is empty.
+func connect(t *testing.T, s *mcp.Server, version string) *mcp.ClientSession {
+	t.Helper()
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	serverSession, err := s.Connect(t.Context(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), clientTransport,
+		&mcp.ClientSessionOptions{ProtocolVersion: version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := session.Close(); err != nil {
+			t.Error(err)
+		}
+		if err := serverSession.Wait(); err != nil {
+			t.Error(err)
+		}
+	})
+	return session
+}
+
 // TestNew connects a client in this process to the server, once with each way that a client of
 // MCP opens a connection.
 func TestNew(t *testing.T) {
 	tests := []struct {
 		method, ask, want string
 	}{
-		{method: "server/discover", want: "2026-07-28"},
-		{method: "initialize", ask: "2025-11-25", want: "2025-11-25"},
+		{method: "server/discover", want: latest},
+		{method: "initialize", ask: legacy, want: legacy},
+		// A version that the server does not serve is answered with one that it does.
+		{method: "initialize", ask: "2025-06-18", want: legacy},
+		{method: "initialize", ask: "2025-03-26", want: legacy},
+		{method: "initialize", ask: "2024-11-05", want: legacy},
 	}
 	for _, tt := range tests {
-		t.Run(tt.method, func(t *testing.T) {
-			s := server.New("v9.9.9", tools.Deps{})
+		t.Run(tt.method+" "+tt.ask, func(t *testing.T) {
+			s := newServer()
 			received := make(chan string, 20)
 			s.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 				return func(
@@ -37,27 +91,8 @@ func TestNew(t *testing.T) {
 					return result, err
 				}
 			})
-			serverTransport, clientTransport := mcp.NewInMemoryTransports()
-			serverSession, err := s.Connect(t.Context(), serverTransport, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-			session, err := client.Connect(t.Context(), clientTransport,
-				&mcp.ClientSessionOptions{ProtocolVersion: tt.ask})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if err := session.Close(); err != nil {
-					t.Error(err)
-				}
-				if err := serverSession.Wait(); err != nil {
-					t.Error(err)
-				}
-			})
 
-			result := session.InitializeResult()
+			result := connect(t, s, tt.ask).InitializeResult()
 			if result.ProtocolVersion != tt.want {
 				t.Errorf("the protocol version is %s, want %s", result.ProtocolVersion, tt.want)
 			}
@@ -74,5 +109,40 @@ func TestNew(t *testing.T) {
 				t.Errorf("the server answered %q, not %s", methods, tt.method)
 			}
 		})
+	}
+}
+
+// TestCapabilities checks what the server says that it can do: it has no logging capability, and
+// it has tools once one is added.
+func TestCapabilities(t *testing.T) {
+	for _, version := range []string{"", legacy} {
+		t.Run(version, func(t *testing.T) {
+			without := connect(t, newServer(), version).InitializeResult().Capabilities
+			//nolint:staticcheck // SA1019: the deprecated capability is what must be absent.
+			if without.Logging != nil || without.Tools != nil {
+				t.Errorf("without tools the server says %+v", without)
+			}
+
+			s := newServer()
+			addTool(s, "planted", func() string { return "" })
+			with := connect(t, s, version).InitializeResult().Capabilities
+			//nolint:staticcheck // SA1019: the deprecated capability is what must be absent.
+			if with.Logging != nil || with.Tools == nil || with.Tools.ListChanged {
+				t.Errorf("with a tool the server says %+v, tools %+v", with, with.Tools)
+			}
+		})
+	}
+}
+
+// TestListsArePrivate checks that no cache that is shared between users may keep a list.
+func TestListsArePrivate(t *testing.T) {
+	s := newServer()
+	addTool(s, "planted", func() string { return "" })
+	result, err := connect(t, s, "").ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.CacheScope != "private" {
+		t.Errorf("the list of tools has the cache scope %q", result.CacheScope)
 	}
 }

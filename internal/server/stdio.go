@@ -1,0 +1,215 @@
+package server
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// stdioDrain is how long the calls in flight have to end once a connection comes to its end.
+const stdioDrain = 10 * time.Second
+
+// ServeStdio serves s over in and out, one message to a line, until ctx or in ends. It writes
+// nothing but messages to out. It does not close in or out, and may still be reading in when it
+// returns.
+//
+// A connection comes to its end when ctx or in does, or with a line of in that is not one message.
+// No further message is then taken, and the calls in flight have 10s to be answered. It returns an
+// error for such a line, and for calls that were not answered in time.
+func ServeStdio(ctx context.Context, s *mcp.Server, in io.Reader, out io.Writer) error {
+	lines := bufio.NewScanner(in)
+	lines.Buffer(nil, mcp.DefaultMaxLineLength)
+	open := &calls{open: map[jsonrpc.ID]bool{}, changed: make(chan struct{}, 1)}
+	input := &messages{
+		lines: lines, calls: open, stop: ctx.Done(),
+		ended: make(chan error, 1), release: make(chan struct{}),
+	}
+	// The connection outlives ctx, until the calls in flight are answered.
+	session, err := s.Connect(context.WithoutCancel(ctx), &mcp.IOTransport{
+		Reader: io.NopCloser(input),
+		Writer: &answers{out: out, calls: open},
+	}, nil)
+	if err != nil {
+		return fmt.Errorf("server: stdio: %w", err)
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- session.Wait() }()
+	var refused error
+	select {
+	case err = <-closed: // The SDK gave the connection up, as it does when out fails.
+		close(input.release)
+		if err != nil && ctx.Err() == nil {
+			return fmt.Errorf("server: stdio: %w", err)
+		}
+		return nil
+	case refused = <-input.ended:
+	case <-ctx.Done():
+	}
+
+	drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), stdioDrain)
+	defer cancel()
+	answered, broken := open.wait(drain.Done())
+	// The SDK learns now that there is no more input, and cancels the calls that still run.
+	close(input.release)
+	// Close fails only where closing in or out does, which the wrappers never do.
+	go func() { _ = session.Close() }()
+	select {
+	case err = <-closed:
+	case <-drain.Done():
+		answered = false
+	}
+	switch {
+	case broken != nil:
+		return fmt.Errorf("server: stdio: %w", broken)
+	case !answered:
+		return fmt.Errorf("server: stdio: calls were still running after %s", stdioDrain)
+	case refused != nil:
+		return fmt.Errorf("server: stdio: %w", refused)
+	case err != nil && ctx.Err() == nil:
+		return fmt.Errorf("server: stdio: %w", err)
+	}
+	return nil
+}
+
+// messages gives the SDK the lines of a stream that each hold one message, and ends at a line that
+// does not. The SDK would serve a batch, which only 2025-03-26 has, when it comes before
+// initialize.
+type messages struct {
+	lines   *bufio.Scanner
+	calls   *calls
+	stop    <-chan struct{} // closed when no further message is to be taken
+	ended   chan error      // gets why there are no more messages, nil at the end of the stream
+	release chan struct{}   // closed when the SDK may be told that there are none
+	rest    []byte          // of the line that is being read
+}
+
+// Read reads the next message. After the last one it waits to be released: once the SDK learns
+// that there is nothing more to read, it cancels the calls in flight and answers none.
+func (m *messages) Read(p []byte) (int, error) {
+	if len(m.rest) == 0 && !m.next() {
+		<-m.release
+		return 0, io.EOF
+	}
+	n := copy(p, m.rest)
+	m.rest = m.rest[n:]
+	return n, nil
+}
+
+// next makes the next message the rest to read, and reports whether there is one to serve.
+func (m *messages) next() bool {
+	for m.lines.Scan() {
+		select {
+		case <-m.stop:
+			return false
+		default:
+		}
+		line := bytes.TrimSpace(m.lines.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		message, err := jsonrpc.DecodeMessage(line)
+		// DecodeMessage passes over what follows the first value of a line.
+		if err != nil || !json.Valid(line) {
+			m.ended <- errors.New("a line of input is not one JSON-RPC message")
+			return false
+		}
+		if request, ok := message.(*jsonrpc.Request); ok {
+			m.calls.note(request)
+		}
+		// The line is in the buffer of the scanner, which the next Scan reuses.
+		m.rest = append(bytes.Clone(line), '\n')
+		return true
+	}
+	m.ended <- m.lines.Err()
+	return false
+}
+
+// calls follows the calls of a connection until their answers are out.
+type calls struct {
+	mu      sync.Mutex
+	open    map[jsonrpc.ID]bool // those that have no answer yet
+	writing int                 // answers on their way out
+	broken  error               // why nothing more can be written
+	changed chan struct{}       // gets a value, when it has room, as any of these changes
+}
+
+func (c *calls) update(change func()) {
+	c.mu.Lock()
+	change()
+	c.mu.Unlock()
+	select {
+	case c.changed <- struct{}{}:
+	default:
+	}
+}
+
+// note takes a request or a notification of the client into account.
+func (c *calls) note(request *jsonrpc.Request) {
+	if request.IsCall() {
+		c.update(func() { c.open[request.ID] = true })
+		return
+	}
+	// The SDK sends no answer to some calls that their client cancels, so none is waited for.
+	var params map[string]any
+	if request.Method == "notifications/cancelled" &&
+		json.Unmarshal(request.Params, &params) == nil {
+		if id, err := jsonrpc.MakeID(params["requestId"]); err == nil {
+			c.update(func() { delete(c.open, id) })
+		}
+	}
+}
+
+// wait waits until the answer to every call is out, until none can be sent any more, or until done
+// is closed. It reports whether all are out, and why none can be sent.
+func (c *calls) wait(done <-chan struct{}) (answered bool, broken error) {
+	for {
+		c.mu.Lock()
+		answered, broken = len(c.open) == 0 && c.writing == 0, c.broken
+		c.mu.Unlock()
+		if answered || broken != nil {
+			return answered, broken
+		}
+		select {
+		case <-c.changed:
+		case <-done:
+			return false, nil
+		}
+	}
+}
+
+// answers writes the messages of the server, one to a Write, and notes the calls that they answer.
+type answers struct {
+	out   io.Writer
+	calls *calls
+}
+
+func (a *answers) Write(p []byte) (int, error) {
+	message, decodeErr := jsonrpc.DecodeMessage(p)
+	if response, ok := message.(*jsonrpc.Response); ok && decodeErr == nil {
+		// The call is off the open ones before its answer goes out, as a client that has read
+		// the answer may use the id again at once.
+		a.calls.update(func() {
+			delete(a.calls.open, response.ID)
+			a.calls.writing++
+		})
+		defer a.calls.update(func() { a.calls.writing-- })
+	}
+	n, err := a.out.Write(p)
+	if err != nil {
+		// The SDK writes nothing more after a failure.
+		a.calls.update(func() { a.calls.broken = err })
+	}
+	return n, err
+}
+
+// Close leaves out open.
+func (a *answers) Close() error { return nil }

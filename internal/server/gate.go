@@ -1,0 +1,168 @@
+package server
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// gate reads the body of a POST before the SDK does, up to limit bytes. It refuses what the server
+// does not serve, and gives a call that asks for its progress to stream, and everything else to
+// plain.
+func gate(limit int64, plain, stream http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			plain.ServeHTTP(w, r) // The SDK answers 405.
+			return
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
+		if err != nil {
+			status := http.StatusBadRequest
+			if tooLarge := new(http.MaxBytesError); errors.As(err, &tooLarge) {
+				status = http.StatusRequestEntityTooLarge
+			}
+			http.Error(w, http.StatusText(status), status)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		// The SDK decodes with this function too, so both see the same call. A body that is not
+		// one message, such as a batch, has none.
+		message, _ := jsonrpc.DecodeMessage(body)
+		call, _ := message.(*jsonrpc.Request)
+		if initializes(call) {
+			// A client agrees on a version by the body of initialize. The SDK would refuse a
+			// header that names a version that is not served, where the client is to be answered
+			// with one that is.
+			r.Header.Del("Mcp-Protocol-Version")
+		}
+		if refusal := refuse(r.Header, call); refusal != nil {
+			writeRefusal(w, call, refusal)
+			return
+		}
+		// DecodeMessage, and so the SDK, passes over what follows the first value of a body.
+		if !json.Valid(body) {
+			writeRefusal(w, call, &jsonrpc.Error{
+				Code: jsonrpc.CodeParseError, Message: "the body is not one JSON value",
+			})
+			return
+		}
+		if wantsProgress(call) {
+			stream.ServeHTTP(w, r)
+			return
+		}
+		plain.ServeHTTP(w, r)
+	})
+}
+
+// refuse returns why a request with this header and this call is not served, or nil. The call is
+// nil when the body is not one request.
+func refuse(header http.Header, call *jsonrpc.Request) *jsonrpc.Error {
+	versions := header.Values("Mcp-Protocol-Version")
+	switch {
+	case len(versions) == 0 && initializes(call):
+		// A client that sends initialize has agreed on no version yet.
+	case len(versions) != 1 || !slices.Contains(protocolVersions(), versions[0]):
+		// Without a version the SDK would serve the request as 2025-03-26, batches included.
+		return unsupportedVersion(strings.Join(versions, ", "))
+	}
+	// The SDK compares these headers with the body for 2026-07-28 only. A proxy that trusts them
+	// does not know that, so a false one is refused with every version.
+	if call != nil && !slices.Equal(versions, []string{version20260728}) &&
+		!headersMatch(header, call) {
+		return &jsonrpc.Error{
+			Code:    mcp.CodeHeaderMismatch,
+			Message: "header mismatch: Mcp-Method or Mcp-Name does not match the body",
+		}
+	}
+	return nil
+}
+
+// initializes reports whether call is initialize.
+func initializes(call *jsonrpc.Request) bool {
+	return call != nil && call.IsCall() && call.Method == "initialize"
+}
+
+func unsupportedVersion(asked string) *jsonrpc.Error {
+	// A struct of strings always encodes.
+	data, _ := json.Marshal(mcp.UnsupportedProtocolVersionData{
+		Supported: protocolVersions(), Requested: asked,
+	})
+	return &jsonrpc.Error{
+		Code:    mcp.CodeUnsupportedProtocolVersion,
+		Message: "unsupported protocol version",
+		Data:    data,
+	}
+}
+
+// headersMatch reports whether Mcp-Method and Mcp-Name, where they are sent, say what the call
+// itself says. Nothing else reads them: the method and the name are those of the body.
+func headersMatch(header http.Header, call *jsonrpc.Request) bool {
+	methods := header.Values("Mcp-Method")
+	if len(methods) > 1 || (len(methods) == 1 && methods[0] != call.Method) {
+		return false
+	}
+	var named string // the parameter that Mcp-Name repeats
+	switch call.Method {
+	case "tools/call", "prompts/get":
+		named = "name"
+	case "resources/read":
+		named = "uri"
+	}
+	names := header.Values("Mcp-Name")
+	if named == "" || len(names) == 0 {
+		return true
+	}
+	name, ok := decodeName(names[0])
+	var params map[string]any
+	return len(names) == 1 && ok && json.Unmarshal(call.Params, &params) == nil &&
+		params[named] == name
+}
+
+// decodeName returns the name that a value of Mcp-Name stands for. A name that cannot be in a
+// header as it is comes in Base64, as =?base64?...?=.
+func decodeName(value string) (string, bool) {
+	encoded, ok := strings.CutPrefix(value, "=?base64?")
+	if ok {
+		encoded, ok = strings.CutSuffix(encoded, "?=")
+	}
+	if !ok {
+		return value, true
+	}
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	return string(decoded), err == nil
+}
+
+// writeRefusal answers 400 with refusal, as the answer to call when there is one.
+func writeRefusal(w http.ResponseWriter, call *jsonrpc.Request, refusal *jsonrpc.Error) {
+	answer := &jsonrpc.Response{Error: refusal}
+	if call != nil {
+		answer.ID = call.ID
+	}
+	body, err := jsonrpc.EncodeMessage(answer)
+	if err != nil {
+		http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusBadRequest)
+	// A client that is gone cannot be told.
+	_, _ = w.Write(body)
+}
+
+// wantsProgress reports whether call is a call of a tool that asks to be told of its progress.
+// Only a stream can carry that.
+func wantsProgress(call *jsonrpc.Request) bool {
+	var params struct {
+		Meta map[string]any `json:"_meta"`
+	}
+	return call != nil && call.Method == "tools/call" &&
+		json.Unmarshal(call.Params, &params) == nil && params.Meta["progressToken"] != nil
+}

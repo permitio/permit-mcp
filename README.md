@@ -29,7 +29,7 @@ go run ./cmd/permit-mcp version
 | Path | Contents |
 | --- | --- |
 | `cmd/permit-mcp` | The command |
-| `internal/server` | Builds the MCP server |
+| `internal/server` | Builds the MCP server and serves it over stateless HTTP and over stdio |
 | `internal/tools` | Registers the tools of the server; there is none yet |
 | `internal/permitapi` | The only package that sends requests to the Permit API and the PDP. A session checks the member and the organization first |
 | `internal/credentials` | The credential for a call to the Permit API: an API key, or a token that the identity provider gives in exchange for the caller's |
