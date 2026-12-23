@@ -47,10 +47,16 @@ func (h *HTTPServer) Serve(ctx context.Context, l net.Listener) error {
 func (h *HTTPServer) drain(ctx context.Context, srv *http.Server) error {
 	ctx, cancel := context.WithTimeout(ctx, h.cfg.DrainTimeout)
 	defer cancel()
-	if err := srv.Shutdown(ctx); err != nil {
-		return errors.Join(
-			fmt.Errorf("server: calls were cut off after %s: %w", h.cfg.DrainTimeout, err),
-			srv.Close())
+	err := srv.Shutdown(ctx)
+	if err == nil {
+		return nil
 	}
-	return nil
+	err = errors.Join(
+		fmt.Errorf("server: calls were cut off after %s: %w", h.cfg.DrainTimeout, err),
+		srv.Close())
+	// Closing the connections cancels the calls of 2026-07-28. Those of 2025-11-25 go on.
+	for begun := time.Now(); h.calls.Load() > 0 && time.Since(begun) < canceledCalls; {
+		time.Sleep(10 * time.Millisecond)
+	}
+	return err
 }

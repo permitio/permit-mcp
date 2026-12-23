@@ -516,7 +516,8 @@ func TestReplicas(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(tools.Tools) != 1 || tools.CacheScope != "private" {
+			// Those are whoami and the one of this test.
+			if len(tools.Tools) != 2 || tools.CacheScope != "private" {
 				t.Errorf("%d tools with the cache scope %q", len(tools.Tools), tools.CacheScope)
 			}
 			answered := map[string]int{}

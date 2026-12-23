@@ -17,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/server"
 )
 
@@ -31,7 +32,9 @@ func TestMain(m *testing.M) {
 	// With no logger the server logs to stderr, never to stdout.
 	s := server.New("v1", noDeps, nil)
 	addTool(s, "planted", func() string { return "done" })
-	if err := server.ServeStdio(context.Background(), s, os.Stdin, os.Stdout); err != nil {
+	err := server.ServeStdio(
+		context.Background(), s, audit.New(nil, nil), os.Stdin, os.Stdout)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
@@ -141,7 +144,7 @@ func serveStdioThrough(t *testing.T, s *mcp.Server, wrap func(io.Writer) io.Writ
 	done := make(chan error, 1)
 	out := wrap(outWriter)
 	go func() {
-		done <- server.ServeStdio(ctx, s, inReader, out)
+		done <- server.ServeStdio(ctx, s, discard, inReader, out)
 		// A server that has returned reads and writes no more, and the test must not wait.
 		_ = inReader.Close()
 		_ = outWriter.Close()
@@ -249,7 +252,8 @@ func TestStdioAnswersTheCallInFlight(t *testing.T) {
 	}
 }
 
-// TestStdioGivesUp checks that a call that does not end does not keep the server.
+// TestStdioGivesUp checks that a call that does not end, although it is canceled after 10s, does
+// not keep the server.
 func TestStdioGivesUp(t *testing.T) {
 	for _, tt := range connectionEnds {
 		t.Run(tt.name, func(t *testing.T) {
@@ -271,7 +275,7 @@ func TestStdioGivesUp(t *testing.T) {
 				err := <-s.done
 				waited := time.Since(before)
 				if err == nil || !strings.Contains(err.Error(), "still running") ||
-					waited != 10*time.Second {
+					waited != 11*time.Second {
 					t.Errorf("ServeStdio returned %v after %s for a call that does not end",
 						err, waited)
 				}

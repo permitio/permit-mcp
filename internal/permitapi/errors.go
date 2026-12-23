@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 	"uuid"
 
 	"github.com/permitio/permit-mcp/v2/internal/credentials"
@@ -38,6 +39,8 @@ var (
 type ChooseOrganizationError struct {
 	// Organizations are the ones to choose from.
 	Organizations []uuid.UUID
+	// Account says what is known of the member without one.
+	Account *Account
 }
 
 // Error implements error.
@@ -54,6 +57,8 @@ func (e *ChooseOrganizationError) Error() string {
 type StatusError struct {
 	// Code is the HTTP status.
 	Code int
+	// RetryAfter is how long the Permit API asks to wait, or zero when it does not say.
+	RetryAfter time.Duration
 }
 
 // Error implements error.

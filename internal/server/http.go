@@ -25,6 +25,7 @@ type HTTPServer struct {
 	cfg      HTTPConfig
 	handler  http.Handler
 	draining atomic.Bool
+	calls    atomic.Int64 // requests to the endpoint that are being served
 }
 
 // NewHTTPServer returns the HTTP server of s, whose MCP endpoint only auth.Protect opens.
@@ -49,8 +50,8 @@ func NewHTTPServer(s *mcp.Server, cfg HTTPConfig, auth Auth) (*HTTPServer, error
 
 	h := &HTTPServer{cfg: cfg}
 	// The body is read only after the caller is known.
-	protected := auth.Protect(
-		gate(cfg.MaxRequestBodyBytes, h.transport(s, true), h.transport(s, false)))
+	protected := auth.Protect(gate(
+		cfg.MaxRequestBodyBytes, cfg.Audit, h.transport(s, true), h.transport(s, false)))
 	if protected == nil {
 		return nil, errors.New("server: Auth.Protect returned no handler")
 	}
@@ -63,6 +64,8 @@ func NewHTTPServer(s *mcp.Server, cfg HTTPConfig, auth Auth) (*HTTPServer, error
 		}
 		switch r.URL.Path {
 		case ep.path:
+			h.calls.Add(1)
+			defer h.calls.Add(-1)
 			mcpEndpoint.ServeHTTP(w, r)
 		case LivenessPath:
 			w.WriteHeader(http.StatusOK)

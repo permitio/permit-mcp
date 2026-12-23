@@ -1,20 +1,22 @@
 # Permit MCP
 
 > [!IMPORTANT]
-> **2.0 is a work in progress and has no tool to use yet.** The current version is 1.x: its code,
-> documentation and examples are on the
+> **2.0 is a work in progress, and its only tool so far is `whoami`.** The current version is 1.x:
+> its code, documentation and examples are on the
 > [`release/v1` branch](https://github.com/permitio/permit-mcp/tree/release/v1).
 
 Version 2.0 will be a [Model Context Protocol](https://modelcontextprotocol.io) server for
 [Permit.io](https://permit.io), written from scratch in Go. So far the `permit-mcp` command serves
-MCP over HTTP and over stdio, and has no tool yet.
+MCP over HTTP and over stdio, with one tool: `whoami` shows who the server acts as, and the
+organizations, projects and environments within reach.
 
 ## Running the server
 
 `permit-mcp stdio` serves the one client that starts it, and acts with a Permit API key.
 `permit-mcp http` serves callers who sign in at an identity provider, and acts as each of them. It
 answers `/livez` and `/readyz` for probes, and expects a proxy in front of it that ends TLS. After
-SIGTERM it finishes the calls in flight, which can take 125 seconds: let a container run that long.
+SIGTERM it finishes the calls in flight and sends the last traces, which can take 131 seconds: let
+a container run that long.
 
 The settings are environment variables. Each is required, unless it has a default or is optional.
 
@@ -33,6 +35,17 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_CLIENT_ID` | `http` | The client that the server is at the issuer |
 | `PERMIT_MCP_CLIENT_SECRET` | `http` | The secret of that client |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` URLs to other machines, for a network that you trust. The default is `false` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) apply too. Without it no trace leaves the server |
+
+## Logs and limits
+
+The server logs to stderr: `http` in JSON, and `stdio` as text. Each call of a tool has one record,
+`tool call`, with the time, organization, member, client, tool, operation, target ids, tier, outcome
+and trace id, and nothing of its input or result. The outcome is `ok`, `unknown_tool`,
+`invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled` or `failed`.
+
+Each caller can make 120 calls of tools in a minute, 30 of them at once, and all members of an
+organization together 600, 100 of them at once. Every replica counts for itself.
 
 ## Development
 
@@ -55,12 +68,15 @@ go run ./cmd/permit-mcp version
 | `cmd/permit-mcp` | The command |
 | `internal/config` | Reads the settings from environment variables |
 | `internal/server` | Builds the MCP server and serves it over stateless HTTP and over stdio |
-| `internal/tools` | Registers the tools of the server; there is none yet |
+| `internal/tools` | The tools. `add` registers each one, checks the scope and the limits of its calls, and maps its errors |
+| `internal/audit` | The audit record and the trace of each call of a tool |
+| `internal/limits` | Bounds how many calls a caller or an organization can make |
 | `internal/permitapi` | The only package that sends requests to the Permit API and the PDP. A session checks the member and the organization first |
 | `internal/credentials` | The credential for a call to the Permit API: an API key, or a token that the identity provider gives in exchange for the caller's |
-| `internal/credentials/httpcall` | Sends a request, bounds its answer and keeps the answer out of errors |
+| `internal/credentials/httpcall` | Sends a request with a span of its own, bounds its answer and keeps the answer out of errors |
 | `internal/oauth` | Verifies the access token of a request, and gives the tools the signed-in caller and its scopes |
-| `internal/logging` | `Secret`, the type that keeps a credential out of logs |
+| `internal/logging` | The loggers of the commands, which redact credentials, and `Secret`, the type that keeps one out of logs |
+| `internal/tracing` | Starts the OpenTelemetry traces and sends them to a collector when there is one |
 | `tools` | A Go module of its own for the checks: `cmd/checkgotest`, the tests of the CI scripts in `ci`, and the pinned versions of tools |
 | `.github/scripts` | What the workflows run |
 | `package.json` | The tools that check the TypeScript in `.github/scripts` |

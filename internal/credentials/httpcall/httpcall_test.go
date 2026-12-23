@@ -22,8 +22,8 @@ func call(ctx context.Context, t *testing.T, client *http.Client, url string) (i
 	if err != nil {
 		t.Fatal(err)
 	}
-	status, body, err := Do(client, req, 10)
-	return status, string(body), err
+	answer, err := Do(client, req, "test", 10)
+	return answer.Status, string(answer.Body), err
 }
 
 func answering(t *testing.T, handler http.HandlerFunc) *httptest.Server {

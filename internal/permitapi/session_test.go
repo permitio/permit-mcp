@@ -16,6 +16,11 @@ import (
 	"time"
 	"uuid"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
 	"github.com/permitio/permit-mcp/v2/internal/credentials"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
@@ -49,6 +54,8 @@ type backend struct {
 	status map[string]int
 	// active, when it is set, is the answer of /v2/orgs/active/org.
 	active string
+	// retryAfter is the header of that name in every refusal.
+	retryAfter string
 
 	mu       sync.Mutex
 	requests []received
@@ -75,6 +82,9 @@ func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	who, known := b.accounts[token]
 	if status := b.status[r.URL.Path]; status != 0 {
+		if b.retryAfter != "" {
+			w.Header().Set("Retry-After", b.retryAfter)
+		}
 		refuse(w, status)
 		return
 	}
@@ -96,6 +106,12 @@ func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, who.scope)
 	case r.URL.Path == "/v2/orgs/active/org" && b.active != "":
 		_, _ = io.WriteString(w, b.active)
+	case r.URL.Path == "/v2/orgs":
+		listed := make([]string, len(who.orgs))
+		for i, id := range who.orgs {
+			listed[i] = organization(id)
+		}
+		_, _ = io.WriteString(w, "["+strings.Join(listed, ",")+"]")
 	case r.URL.Path == "/v2/orgs/active/org", r.URL.Path == "/v2/echo":
 		_, _ = io.WriteString(w, organization(active))
 	default:
@@ -313,6 +329,48 @@ func TestOpenAsksToChooseAnOrganization(t *testing.T) {
 	if !strings.Contains(err.Error(), orgA.String()) ||
 		!strings.Contains(err.Error(), orgB.String()) {
 		t.Errorf("the error does not say what to choose from: %v", err)
+	}
+	// What the member can choose from is known without a session.
+	account := choose.Account
+	if account.Member() == nil || account.Member().Name != "dana" || len(account.Grants()) != 4 {
+		t.Errorf("the account is %+v with the grants %+v", account.Member(), account.Grants())
+	}
+	checkOrganizations(t, account, orgA, orgB, orgC)
+	if strings.Contains(fmt.Sprintf("%v %+v", err, err), "dana") {
+		t.Errorf("the error names the member: %+v", err)
+	}
+}
+
+// checkOrganizations checks which organizations the Permit API lists for an account.
+func checkOrganizations(t *testing.T, account *Account, want ...uuid.UUID) {
+	t.Helper()
+	listed, err := account.Organizations(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != len(want) {
+		t.Fatalf("the organizations are %+v", listed)
+	}
+	for i, id := range want {
+		letter := id.String()[:1]
+		if listed[i] != (Organization{ID: id, Key: "key-" + letter, Name: "Org " + letter}) {
+			t.Errorf("the organization %d is %+v", i, listed[i])
+		}
+	}
+}
+
+func TestOrganizationsOfASession(t *testing.T) {
+	api := member(me("dana", notSuperuser, grant(orgA, "admin"), grant(orgB, "read")), orgA, orgB)
+	client := serve(t, api, bySubject{})
+	session, err := client.Open(t.Context(), callerNamed("dana"), orgB.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkOrganizations(t, &session.Account, orgA, orgB)
+
+	api.status = map[string]int{"/v2/orgs": http.StatusBadGateway}
+	if _, err := session.Organizations(t.Context()); !errors.Is(err, ErrUnavailable) {
+		t.Errorf("the error is %v", err)
 	}
 }
 
@@ -542,6 +600,67 @@ func TestGetErrors(t *testing.T) {
 	}
 	if err := session.Get(t.Context(), &struct{}{}, nil, "v2", ".."); err == nil {
 		t.Error("a path that leaves its level was sent")
+	}
+}
+
+// TestRetryAfter checks that an answer of 429 says when to try again, if the Permit API does.
+func TestRetryAfter(t *testing.T) {
+	inAMinute := time.Now().Add(time.Minute).UTC().Format(http.TimeFormat)
+	for header, want := range map[string]time.Duration{
+		"": 0, "7": 7 * time.Second, inAMinute: time.Minute, "0": 0, "-1": 0, "soon": 0,
+		"Thu, 01 Jan 2026 00:00:00 GMT": 0,
+		// Nobody waits for longer than a day. The last one is 6 seconds once it has overflowed.
+		"86401": 0, "18446744080": 0,
+	} {
+		api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
+		api.status = map[string]int{"/v2/members/me": http.StatusTooManyRequests}
+		api.retryAfter = header
+		_, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+		status, ok := errors.AsType[*StatusError](err)
+		if !ok || !errors.Is(err, ErrUnavailable) || status.RetryAfter > want ||
+			status.RetryAfter < want-5*time.Second {
+			t.Errorf("Retry-After %q gave %+v, want %s", header, status, want)
+		}
+	}
+}
+
+// TestSpans checks that each request has a span in the trace of its call, which says how it went
+// and nothing of what it was about.
+func TestSpans(t *testing.T) {
+	spans := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(spans))
+	ctx, call := provider.Tracer("").Start(t.Context(), "call")
+	defer call.End()
+	api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
+	api.status = map[string]int{"/v2/planted": http.StatusBadGateway}
+	session, err := serve(t, api, bySubject{}).Open(ctx, callerNamed("dana"), orgA.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	query := url.Values{"planted": {"planted"}}
+	if err := session.Get(ctx, &struct{}{}, query, "v2", "planted"); err == nil {
+		t.Error("a failed request gave no error")
+	}
+	ended := spans.GetSpans()
+	if len(ended) != 3 {
+		t.Fatalf("%d spans, want one for each of 3 requests", len(ended))
+	}
+	for i, wantStatus := range []int{200, 200, 502} {
+		span := ended[i]
+		want := []attribute.KeyValue{
+			attribute.String("http.request.method", "GET"),
+			attribute.Int("http.response.status_code", wantStatus),
+		}
+		if span.Name != "Permit API GET" || !slices.Equal(span.Attributes, want) ||
+			len(span.Events) > 0 || span.Status.Description != "" {
+			t.Errorf("the span is %+v", span)
+		}
+		if failed := span.Status.Code == codes.Error; failed != (wantStatus == 502) {
+			t.Errorf("status %d gave a span with %v", wantStatus, span.Status)
+		}
+		if span.SpanContext.TraceID() != call.SpanContext().TraceID() {
+			t.Error("the span is not in the trace of the call")
+		}
 	}
 }
 

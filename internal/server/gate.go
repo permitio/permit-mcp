@@ -10,14 +10,18 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
 
 // gate reads the body of a POST before the SDK does, up to limit bytes. It refuses what the server
 // does not serve, and gives a call that asks for its progress to stream, and everything else to
-// plain.
-func gate(limit int64, plain, stream http.Handler) http.Handler {
+// plain. A call of a tool gets its audit record, whoever refuses it.
+func gate(limit int64, log *audit.Log, plain, stream http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			plain.ServeHTTP(w, r) // The SDK answers 405.
@@ -37,6 +41,13 @@ func gate(limit int64, plain, stream http.Handler) http.Handler {
 		// one message, such as a batch, has none.
 		message, _ := jsonrpc.DecodeMessage(body)
 		call, _ := message.(*jsonrpc.Request)
+		if call != nil && call.Method == "tools/call" {
+			ctx, pending := log.Follow(r.Context(), signedIn(r))
+			pending.Read(ctx, call)
+			// The handlers of the SDK return once the call is over.
+			defer pending.Close(ctx)
+			r = r.WithContext(ctx)
+		}
 		if initializes(call) {
 			// A client agrees on a version by the body of initialize. The SDK would refuse a
 			// header that names a version that is not served, where the client is to be answered
@@ -60,6 +71,16 @@ func gate(limit int64, plain, stream http.Handler) http.Handler {
 		}
 		plain.ServeHTTP(w, r)
 	})
+}
+
+// signedIn returns the caller that Protect let through, or nil.
+func signedIn(r *http.Request) *oauth.Caller {
+	//nolint:forbidigo // This is the context of the request itself, before the SDK gets it.
+	caller, err := oauth.CallerFrom(auth.TokenInfoFromContext(r.Context()))
+	if err != nil {
+		return nil
+	}
+	return caller
 }
 
 // refuse returns why a request with this header and this call is not served, or nil. The call is

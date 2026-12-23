@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/server"
 )
 
@@ -123,14 +124,16 @@ func TestNothingSecretIsLogged(t *testing.T) {
 	for _, line := range []string{
 		"no JSON " + secret, `{"value":"` + secret + `"}`, "[" + body(legacy) + "]",
 	} {
-		err := server.ServeStdio(t.Context(), s, strings.NewReader(line+"\n"), io.Discard)
+		err := server.ServeStdio(t.Context(), s, audit.New(logger, nil),
+			strings.NewReader(line+"\n"), io.Discard)
 		if err == nil || strings.Contains(err.Error(), secret) {
 			t.Errorf("ServeStdio returned %v for %q", err, line)
 		}
 	}
 	// A call that comes before initialize is one that the server logs.
 	early := strings.NewReader(body(legacy) + "\n")
-	if err := server.ServeStdio(t.Context(), s, early, io.Discard); err != nil {
+	err := server.ServeStdio(t.Context(), s, audit.New(logger, nil), early, io.Discard)
+	if err != nil {
 		t.Error(err)
 	}
 

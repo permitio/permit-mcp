@@ -28,11 +28,18 @@ const noAccess = "no_access"
 // organization, the Permit API runs a request in another organization of theirs and does not say
 // so, and only opening a session finds that out.
 type Session struct {
-	client       *Client
-	caller       *oauth.Caller
+	Account
+
 	organization Organization
-	member       *Member
-	grants       []Grant
+}
+
+// Account is who the credential of a caller belongs to at Permit, and what it gives access to. It
+// is the same in every organization, so it needs none.
+type Account struct {
+	client *Client
+	caller *oauth.Caller
+	member *Member
+	grants []Grant
 }
 
 // Organization is the organization that the requests of a session run in.
@@ -141,33 +148,32 @@ func (s *Session) openMember(ctx context.Context) error {
 		return ErrSuperuser
 	}
 	s.member, s.grants = &member.Member, member.Grants
-	if s.organization.ID, err = choose(s.organization.ID, member.Grants); err != nil {
-		return err
+	asked := s.organization.ID
+	granted := granted(member.Grants)
+	switch {
+	case slices.Contains(granted, asked):
+	case asked != uuid.Nil():
+		return fmt.Errorf("%w that was asked for", ErrOrganizationNotGranted)
+	case len(granted) == 0:
+		return fmt.Errorf("%w: the member has none", ErrOrganizationNotGranted)
+	case len(granted) > 1:
+		return &ChooseOrganizationError{Organizations: granted, Account: &s.Account}
+	default:
+		s.organization.ID = granted[0]
 	}
 	return s.confirmOrganization(ctx)
 }
 
-// choose returns the organization that was asked for, or the only one of the grants when asked is
-// the nil UUID.
-func choose(asked uuid.UUID, grants []Grant) (uuid.UUID, error) {
-	var granted []uuid.UUID
+// granted returns the organizations that grants give access to.
+func granted(grants []Grant) []uuid.UUID {
+	var ids []uuid.UUID
 	for _, grant := range grants {
 		id := grant.OrganizationID
-		if grant.AccessLevel != noAccess && id != uuid.Nil() && !slices.Contains(granted, id) {
-			granted = append(granted, id)
+		if grant.AccessLevel != noAccess && id != uuid.Nil() && !slices.Contains(ids, id) {
+			ids = append(ids, id)
 		}
 	}
-	switch {
-	case slices.Contains(granted, asked):
-		return asked, nil
-	case asked != uuid.Nil():
-		return uuid.Nil(), fmt.Errorf("%w that was asked for", ErrOrganizationNotGranted)
-	case len(granted) == 0:
-		return uuid.Nil(), fmt.Errorf("%w: the member has none", ErrOrganizationNotGranted)
-	case len(granted) > 1:
-		return uuid.Nil(), &ChooseOrganizationError{Organizations: granted}
-	}
-	return granted[0], nil
+	return ids
 }
 
 // confirmOrganization asks the Permit API which organization it uses for this session. It ignores
@@ -194,44 +200,62 @@ func (s *Session) Organization() Organization {
 	return s.organization
 }
 
-// Member returns the signed-in member, or nil for an API key.
-func (s *Session) Member() *Member {
-	return s.member
-}
-
-// Grants returns all grants of the member, those in other organizations too, or the one scope of
-// the API key.
-func (s *Session) Grants() []Grant {
-	return s.grants
-}
-
 // Get requests the path that segments name and decodes the JSON of the answer into out. An answer
 // that is not a success is a StatusError.
 func (s *Session) Get(ctx context.Context, out any, query url.Values, segments ...string) error {
-	token, err := s.client.credentials.Token(ctx, s.caller)
+	return s.get(ctx, s.organization.ID, out, query, segments...)
+}
+
+// Member returns the signed-in member, or nil for an API key.
+func (a *Account) Member() *Member {
+	return a.member
+}
+
+// Grants returns the grants of the member in every organization, or the one scope of the API key.
+func (a *Account) Grants() []Grant {
+	return a.grants
+}
+
+// Organizations asks the Permit API for the organizations that the account has access to, with
+// their keys and names.
+func (a *Account) Organizations(ctx context.Context) ([]Organization, error) {
+	var organizations []Organization
+	err := a.get(ctx, uuid.Nil(), &organizations, nil, "v2", "orgs")
+	return organizations, err
+}
+
+// get sends a request that runs in organization, or in the one that the Permit API picks when it
+// is the nil UUID. Only a request whose answer is the same in each may go without it.
+func (a *Account) get(
+	ctx context.Context,
+	organization uuid.UUID,
+	out any,
+	query url.Values,
+	segments ...string,
+) error {
+	token, err := a.client.credentials.Token(ctx, a.caller)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, s.client.timeout)
+	ctx, cancel := context.WithTimeout(ctx, a.client.timeout)
 	defer cancel()
-	req, err := s.client.newRequest(ctx, http.MethodGet, segments, query)
+	req, err := a.client.newRequest(ctx, http.MethodGet, segments, query)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token.Reveal())
-	// Only the first request of a session can go without it: the one that finds the organization.
-	if s.organization.ID != uuid.Nil() {
-		req.Header.Set("X-Permit-Active-Org-Id", s.organization.ID.String())
+	if organization != uuid.Nil() {
+		req.Header.Set("X-Permit-Active-Org-Id", organization.String())
 	}
-	status, body, err := httpcall.Do(s.client.http, req, maxAnswerBytes)
+	answer, err := httpcall.Do(a.client.http, req, "Permit API "+req.Method, maxAnswerBytes)
 	if err != nil {
 		return fmt.Errorf("%w: the request to the Permit API failed: %w", ErrUnavailable, err)
 	}
-	if status < 200 || status > 299 {
-		return &StatusError{Code: status}
+	if answer.Status < 200 || answer.Status > 299 {
+		return &StatusError{Code: answer.Status, RetryAfter: answer.RetryAfter}
 	}
-	if json.Unmarshal(body, out) != nil {
+	if json.Unmarshal(answer.Body, out) != nil {
 		// The error of the decoder can quote the answer.
 		return fmt.Errorf("%w: the answer of the Permit API cannot be read", ErrUnavailable)
 	}

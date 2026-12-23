@@ -13,28 +13,44 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/permitio/permit-mcp/v2/internal/audit"
 )
 
 // stdioDrain is how long the calls in flight have to end once a connection comes to its end.
 const stdioDrain = 10 * time.Second
+
+// canceledCalls is how long calls that are canceled at the end have to return, and to leave their
+// audit records.
+const canceledCalls = time.Second
 
 // ServeStdio serves s over in and out, one message to a line, until ctx or in ends. It writes
 // nothing but messages to out. It does not close in or out, and may still be reading in when it
 // returns.
 //
 // A connection comes to its end when ctx or in does, or with a line of in that is not one message.
-// No further message is then taken, and the calls in flight have 10s to be answered. It returns an
-// error for such a line, and for calls that were not answered in time.
-func ServeStdio(ctx context.Context, s *mcp.Server, in io.Reader, out io.Writer) error {
+// No further message is then taken, and the calls in flight have 10s to be answered. Those that are
+// not are canceled and have another second to return. It returns an error for such a line, and for
+// calls that were not answered in time.
+//
+// log writes the records of the calls that are refused before a tool is looked for. It is the one
+// of the tools.
+func ServeStdio(
+	ctx context.Context, s *mcp.Server, log *audit.Log, in io.Reader, out io.Writer,
+) error {
 	lines := bufio.NewScanner(in)
 	lines.Buffer(nil, mcp.DefaultMaxLineLength)
-	open := &calls{open: map[jsonrpc.ID]bool{}, changed: make(chan struct{}, 1)}
+	// The connection outlives ctx, until the calls in flight are answered.
+	connection, pending := log.Follow(context.WithoutCancel(ctx), nil)
+	defer pending.Close(connection)
+	open := &calls{
+		open: map[jsonrpc.ID]bool{}, changed: make(chan struct{}, 1), pending: pending,
+	}
 	input := &messages{
 		lines: lines, calls: open, stop: ctx.Done(),
 		ended: make(chan error, 1), release: make(chan struct{}),
 	}
-	// The connection outlives ctx, until the calls in flight are answered.
-	session, err := s.Connect(context.WithoutCancel(ctx), &mcp.IOTransport{
+	session, err := s.Connect(connection, &mcp.IOTransport{
 		Reader: io.NopCloser(input),
 		Writer: &answers{out: out, calls: open},
 	}, nil)
@@ -65,7 +81,11 @@ func ServeStdio(ctx context.Context, s *mcp.Server, in io.Reader, out io.Writer)
 	select {
 	case err = <-closed:
 	case <-drain.Done():
-		answered = false
+		select {
+		case err = <-closed:
+		case <-time.After(canceledCalls):
+			answered = false
+		}
 	}
 	switch {
 	case broken != nil:
@@ -140,6 +160,7 @@ type calls struct {
 	writing int                 // answers on their way out
 	broken  error               // why nothing more can be written
 	changed chan struct{}       // gets a value, when it has room, as any of these changes
+	pending *audit.Pending      // the calls of tools that have no audit record yet
 }
 
 func (c *calls) update(change func()) {
@@ -154,6 +175,7 @@ func (c *calls) update(change func()) {
 
 // note takes a request or a notification of the client into account.
 func (c *calls) note(request *jsonrpc.Request) {
+	c.pending.Read(context.Background(), request)
 	if request.IsCall() {
 		c.update(func() { c.open[request.ID] = true })
 		return
@@ -202,6 +224,7 @@ func (a *answers) Write(p []byte) (int, error) {
 			a.calls.writing++
 		})
 		defer a.calls.update(func() { a.calls.writing-- })
+		a.calls.pending.Answered(context.Background(), response.ID)
 	}
 	n, err := a.out.Write(p)
 	if err != nil {

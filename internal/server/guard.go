@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"runtime/debug"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -57,16 +58,32 @@ func fixedTools(capabilities *mcp.ServerCapabilities) {
 
 // warnings returns logger without what is below a warning. The SDK gets such a logger: below a
 // warning it logs values of the params of a client, such as why it cancels a call, and lines for
-// each request. A warning of the SDK can still name the method and the id of a request.
+// each request. A warning of the SDK can still name the method and the id of a request, which the
+// client chooses, so a long value is cut.
 func warnings(logger *slog.Logger) *slog.Logger {
 	return slog.New(fromWarn{logger.Handler()})
 }
 
-// fromWarn is a handler that takes warnings and errors only.
+// maxValueBytes is how much of a value the SDK logs.
+const maxValueBytes = 256
+
+// fromWarn is a handler that takes warnings and errors only, and cuts long values.
 type fromWarn struct{ slog.Handler }
 
 func (h fromWarn) Enabled(ctx context.Context, level slog.Level) bool {
 	return level >= slog.LevelWarn && h.Handler.Enabled(ctx, level)
+}
+
+func (h fromWarn) Handle(ctx context.Context, record slog.Record) error {
+	short := slog.NewRecord(record.Time, record.Level, record.Message, record.PC)
+	record.Attrs(func(attr slog.Attr) bool {
+		if text := attr.Value.String(); len(text) > maxValueBytes {
+			attr.Value = slog.StringValue(strings.ToValidUTF8(text[:maxValueBytes], "") + "...")
+		}
+		short.AddAttrs(attr)
+		return true
+	})
+	return h.Handler.Handle(ctx, short)
 }
 
 func (h fromWarn) WithAttrs(attrs []slog.Attr) slog.Handler {

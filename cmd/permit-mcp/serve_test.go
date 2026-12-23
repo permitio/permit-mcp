@@ -8,10 +8,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
+	"log" //nolint:depguard // To check where it writes to.
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +28,10 @@ const (
 	testMCPURL   = "https://mcp.example.test/mcp"
 	testAudience = "https://permit-api.example.test"
 	testAPIKey   = "permit_key_FAKE" //nolint:gosec // a fake key
+
+	orgA     = "aaaaaaaa-0000-4000-8000-00000000000a"
+	orgB     = "bbbbbbbb-0000-4000-8000-00000000000b"
+	projectA = "0000000a-0000-4000-8000-0000000000aa"
 )
 
 func getenv(vars map[string]string) func(string) string {
@@ -52,25 +58,125 @@ func newIssuer(t *testing.T) *issuer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	provider := httptest.NewServer(http.HandlerFunc(
-		func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(keys) }))
+	provider := &issuer{key: key}
+	provider.Server = httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/token" {
+				_, _ = w.Write(keys)
+				return
+			}
+			if r.PostFormValue("client_secret") != testAPIKey ||
+				r.PostFormValue("audience") != testAudience ||
+				r.PostFormValue("subject_token") == "" {
+				http.Error(w, "planted-answer", http.StatusBadRequest)
+				return
+			}
+			//nolint:gosec // G101: the token is made here.
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"access_token": provider.token(t, testAudience, testMCPURL), "token_type": "Bearer",
+				"issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
+			})
+		}))
 	t.Cleanup(provider.Close)
-	return &issuer{Server: provider, key: key}
+	return provider
 }
 
-// token returns an access token of a member for audience.
-func (i *issuer) token(t *testing.T, audience string) string {
+// token returns an access token that a member got through client for audience.
+func (i *issuer) token(t *testing.T, audience, client string) string {
 	t.Helper()
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
-		"iss": i.URL, "aud": audience, "sub": "member", "azp": "client", "typ": "Bearer",
+		"iss": i.URL, "aud": audience, "sub": "member", "azp": client, "typ": "Bearer",
 		"scope": "permit:read", "exp": time.Now().Add(5 * time.Minute).Unix(),
 	})
 	token.Header["kid"] = "1"
 	signed, err := token.SignedString(i.key)
 	if err != nil {
-		t.Fatal(err)
+		t.Error(err)
 	}
 	return signed
+}
+
+// newPermitAPI returns the URL of a stand-in for the Permit API with two organizations. It serves
+// a member who has a grant in both, by a token that is for the Permit API, and testAPIKey, which
+// is for the first.
+func newPermitAPI(t *testing.T) string {
+	t.Helper()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		credential := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		claims := jwt.MapClaims{}
+		_, _, err := jwt.NewParser().ParseUnverified(credential, claims)
+		signedIn := err == nil && claims["aud"] == testAudience
+		if !signedIn && credential != testAPIKey {
+			http.Error(w, "planted-answer", http.StatusUnauthorized)
+			return
+		}
+		grant := `{"object_type": "org", "access_level": "admin", "organization_id": "` + orgA +
+			`"}, {"object_type": "org", "access_level": "read", "organization_id": "` + orgB + `"}`
+		answers := map[string]string{
+			"/v2/orgs/active/org": `{"id": "` + r.Header.Get("X-Permit-Active-Org-Id") + `"}`,
+			"/v2/orgs": `[{"id": "` + orgA + `", "key": "a", "name": "First"},
+				{"id": "` + orgB + `", "key": "b", "name": "Second"}]`,
+			"/v2/projects": `[{"id": "` + projectA + `", "key": "shop", "name": "Shop"}]`,
+			"/v2/projects/" + projectA + "/envs": `[{"id": "` + orgA + `", "key": "dev",
+				"name": "Development", "jwks": "planted-answer"}]`,
+		}
+		if signedIn {
+			answers["/v2/members/me"] = `{"id": "` + projectA + `", "email": "dana@permit.test",
+				"is_superuser": false, "grants": [` + grant + `]}`
+		} else {
+			answers["/v2/api-key/scope"] = `{"organization_id": "` + orgA + `"}`
+		}
+		answer, ok := answers[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusForbidden)
+			answer = "planted-answer"
+		}
+		_, _ = io.WriteString(w, answer)
+	}))
+	t.Cleanup(api.Close)
+	return api.URL
+}
+
+// whoami is what the tests read of the result of the tool.
+type whoami struct {
+	ActingAs       string `json:"acting_as"`
+	Member         *struct{ Email string }
+	OrganizationID string `json:"organization_id"`
+	Organizations  []struct {
+		ID, Name string
+		Grants   []struct{ Level, Access string }
+	}
+	Projects []struct {
+		Key          string
+		Environments []struct{ Key string }
+	}
+	Note string
+}
+
+// callWhoami calls the tool, and checks that its result has no more than it should.
+func callWhoami(t *testing.T, session *mcp.ClientSession, arguments map[string]any) whoami {
+	t.Helper()
+	result, err := session.CallTool(t.Context(),
+		&mcp.CallToolParams{Name: "whoami", Arguments: arguments})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError || strings.Contains(string(text), "planted") {
+		t.Fatalf("whoami answers %s", text)
+	}
+	structured, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got whoami
+	if err := json.Unmarshal(structured, &got); err != nil {
+		t.Fatal(err)
+	}
+	return got
 }
 
 // settings are the variables of an HTTP server that accepts the tokens of the issuer.
@@ -152,7 +258,9 @@ func connect(t *testing.T, transport mcp.Transport) (*mcp.ClientSession, error) 
 func TestHTTP(t *testing.T) {
 	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
 	provider := newIssuer(t)
-	address, stop := startHTTP(t, provider.settings())
+	settings := provider.settings()
+	settings[config.APIURL] = newPermitAPI(t)
+	address, stop := startHTTP(t, settings)
 
 	for path, want := range map[string]int{
 		"/readyz": http.StatusOK,
@@ -176,8 +284,9 @@ func TestHTTP(t *testing.T) {
 		}
 	}
 
+	token := provider.token(t, testMCPURL, "a-client")
 	session, err := connect(t, &mcp.StreamableClientTransport{
-		Endpoint: testMCPURL, HTTPClient: proxy(address, provider.token(t, testMCPURL)),
+		Endpoint: testMCPURL, HTTPClient: proxy(address, token),
 	})
 	if err != nil {
 		t.Fatalf("a member with a token for the server cannot connect: %v", err)
@@ -185,11 +294,22 @@ func TestHTTP(t *testing.T) {
 	if name := session.InitializeResult().ServerInfo.Name; name != "permit-mcp" {
 		t.Errorf("the server is %q", name)
 	}
+	all := callWhoami(t, session, nil)
+	if all.Member == nil || all.Member.Email != "dana@permit.test" || all.ActingAs != "member" ||
+		len(all.Organizations) != 2 || all.Organizations[1].Name != "Second" ||
+		all.Organizations[1].Grants[0].Access != "read" || all.Projects != nil || all.Note == "" {
+		t.Errorf("without an organization whoami says %+v", all)
+	}
+	second := callWhoami(t, session, map[string]any{"organization_id": orgB})
+	if second.OrganizationID != orgB || len(second.Organizations) != 2 ||
+		len(second.Projects) != 1 || second.Projects[0].Environments[0].Key != "dev" {
+		t.Errorf("in the second organization whoami says %+v", second)
+	}
 	if err := session.Close(); err != nil {
 		t.Error(err)
 	}
 
-	other := provider.token(t, testAudience)
+	other := provider.token(t, testAudience, "a-client")
 	if _, err := connect(t, &mcp.StreamableClientTransport{
 		Endpoint: testMCPURL, HTTPClient: proxy(address, other), MaxRetries: -1,
 	}); err == nil {
@@ -200,19 +320,61 @@ func TestHTTP(t *testing.T) {
 	if code != exitOK {
 		t.Errorf("exit code %d after the signal, want %d; the log is %s", code, exitOK, logs)
 	}
-	if strings.Contains(logs, other) || strings.Contains(logs, testAPIKey) {
-		t.Errorf("the log holds a credential: %s", logs)
+	for _, secret := range []string{token, other, testAPIKey, "eyJ", "planted", "dana@"} {
+		if strings.Contains(logs, secret) {
+			t.Errorf("the log holds %q: %s", secret, logs)
+		}
+	}
+	var organizations []string
+	for line := range strings.Lines(logs) {
+		var record struct {
+			Msg, Member, Client, Tool, Outcome, Organization string
+			TraceID                                          string `json:"trace_id"`
+		}
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("%v: %s", err, line)
+		}
+		if record.Msg != "tool call" {
+			continue
+		}
+		organizations = append(organizations, record.Organization)
+		if record.Member != "member" || record.Client != "a-client" || record.Tool != "whoami" ||
+			record.Outcome != "ok" || len(record.TraceID) != 32 {
+			t.Errorf("a record is %s", line)
+		}
+	}
+	if !slices.Equal(organizations, []string{"", orgB}) {
+		t.Errorf("the records are of %q: %s", organizations, logs)
 	}
 }
 
+// TestStdio runs whoami with an API key, and has the spans sent to a collector.
 func TestStdio(t *testing.T) {
+	var spans strings.Builder // Only the handler uses it until the command has ended.
+	collector := httptest.NewServer(http.HandlerFunc(
+		func(_ http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("X-Key") != "planted-key" {
+				t.Errorf("the collector got the headers %v", r.Header)
+			}
+			_, _ = io.Copy(&spans, r.Body)
+		}))
+	defer collector.Close()
+	vars := map[string]string{
+		config.APIKey: testAPIKey, config.APIURL: newPermitAPI(t),
+		"OTEL_EXPORTER_OTLP_ENDPOINT": collector.URL,
+		"OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+		"OTEL_EXPORTER_OTLP_HEADERS":  "x-key=planted-key",
+	}
+	for name, value := range vars {
+		t.Setenv(name, value) // The exporter reads its variables itself.
+	}
+
 	stdin, toServer := io.Pipe()
 	fromServer, stdout := io.Pipe()
 	var stderr strings.Builder
 	code := make(chan int, 1)
 	go func() {
-		code <- run(t.Context(), []string{"stdio"},
-			getenv(map[string]string{config.APIKey: testAPIKey}), stdin, stdout, &stderr)
+		code <- run(t.Context(), []string{"stdio"}, getenv(vars), stdin, stdout, &stderr)
 	}()
 	session, err := connect(t, &mcp.IOTransport{Reader: fromServer, Writer: toServer})
 	if err != nil {
@@ -221,12 +383,62 @@ func TestStdio(t *testing.T) {
 	if name := session.InitializeResult().ServerInfo.Name; name != "permit-mcp" {
 		t.Errorf("the server is %q", name)
 	}
+	got := callWhoami(t, session, nil)
+	if got.ActingAs != "api_key" || got.Member != nil || got.OrganizationID != orgA ||
+		len(got.Organizations) != 1 || len(got.Projects) != 1 {
+		t.Errorf("with an API key whoami says %+v", got)
+	}
 	// The client ends the server by closing its stdin.
 	if err := session.Close(); err != nil {
 		t.Error(err)
 	}
-	if got := <-code; got != exitOK || strings.Contains(stderr.String(), testAPIKey) {
+	if got := <-code; got != exitOK {
 		t.Errorf("exit code %d, stderr %q", got, stderr.String())
+	}
+	collector.Close() // It waits for the handler.
+
+	_, trace, _ := strings.Cut(stderr.String(), "trace_id=")
+	trace = strings.TrimSpace(trace)
+	if strings.Count(stderr.String(), "tool call") != 1 || len(trace) != 32 {
+		t.Errorf("stderr has no single audit record: %q", stderr.String())
+	}
+	// JSON has the ids in upper case.
+	for _, want := range []string{strings.ToUpper(trace), "tools/call whoami", "Permit API GET"} {
+		if !strings.Contains(spans.String(), want) {
+			t.Errorf("the spans have no %q: %s", want, spans.String())
+		}
+	}
+	for _, secret := range []string{testAPIKey, "planted", "First", "/projects"} {
+		if strings.Contains(stderr.String()+spans.String(), secret) {
+			t.Errorf("stderr or a span holds %q: %s\n%s", secret, stderr.String(), spans.String())
+		}
+	}
+}
+
+// TestStdioHidesItsKey has a key without the shape of one. It is the address of a Permit API that
+// cannot be reached, so that the log of a failed call would have it.
+func TestStdioHidesItsKey(t *testing.T) {
+	gone := httptest.NewServer(nil)
+	address := strings.TrimPrefix(gone.URL, "http://")
+	gone.Close()
+	call := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":` +
+		`"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"whoami"}}` + "\n"
+	var stdout, stderr strings.Builder
+	code := run(t.Context(), []string{"stdio"},
+		getenv(map[string]string{config.APIKey: address, config.APIURL: gone.URL}),
+		strings.NewReader(call), &stdout, &stderr)
+	if code != exitOK || !strings.Contains(stderr.String(), "[redacted]") ||
+		strings.Contains(stderr.String()+stdout.String(), address) {
+		t.Errorf("exit code %d, stdout %s, stderr %s", code, stdout.String(), stderr.String())
+	}
+
+	// net/http logs what a server sends unasked with the package log, and that can be the key.
+	stderr.Reset()
+	log.Printf("unasked: %s", address)
+	if !strings.Contains(stderr.String(), "unasked: [redacted]") {
+		t.Errorf("the package log does not write to the same place: %q", stderr.String())
 	}
 }
 
@@ -237,9 +449,11 @@ func TestServeRefusesItsSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer taken.Close()
-	with := func(name, value string) map[string]string {
+	with := func(pairs ...string) map[string]string {
 		vars := provider.settings()
-		vars[name] = value
+		for i := 0; i+1 < len(pairs); i += 2 {
+			vars[pairs[i]] = pairs[i+1]
+		}
 		return vars
 	}
 	tests := []struct {
@@ -254,17 +468,37 @@ func TestServeRefusesItsSettings(t *testing.T) {
 		{"no host", "http", with(config.AllowedHosts, "https://x.test"), "AllowedHosts[0]"},
 		{"a port in use", "http", with(config.Listen, taken.Addr().String()), "listening"},
 		{"one audience for both", "http", with(config.APIAudience, testMCPURL), "udience"},
+		{
+			"a collector without a scheme", "http",
+			with("OTEL_EXPORTER_OTLP_ENDPOINT", "permit_key_FAKE.test"),
+			"OTEL_EXPORTER_OTLP_ENDPOINT must be",
+		},
+		{"a key as the address", "http", with(config.Listen, testAPIKey), "[redacted]"},
+		{
+			"the client secret as the address", "http",
+			with(config.Listen, "planted-secret", config.ClientSecret, "planted-secret"),
+			"[redacted]",
+		},
+		{
+			"the key of the collector as the address", "http",
+			with(config.Listen, "planted-key", "OTEL_EXPORTER_OTLP_HEADERS", "x-key=planted-key",
+				"OTEL_EXPORTER_OTLP_ENDPOINT", provider.URL), "[redacted]",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// A server that accepts the settings would serve until its context ends.
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
 			var stdout, stderr strings.Builder
-			code := run(t.Context(), []string{tt.command}, getenv(tt.vars),
+			code := run(ctx, []string{tt.command}, getenv(tt.vars),
 				strings.NewReader(""), &stdout, &stderr)
 			if code != exitFailed || !strings.Contains(stderr.String(), tt.want) {
 				t.Errorf("exit code %d with stderr %q, want %d and %q",
 					code, stderr.String(), exitFailed, tt.want)
 			}
-			if stdout.Len() > 0 || strings.Contains(stderr.String(), testAPIKey) {
+			if stdout.Len() > 0 || strings.Contains(stderr.String(), testAPIKey) ||
+				strings.Contains(stderr.String(), "planted") {
 				t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
 			}
 		})

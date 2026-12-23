@@ -10,6 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/logging"
 )
 
 // The defaults of HTTPConfig.
@@ -57,6 +60,9 @@ type HTTPConfig struct {
 	DrainTimeout time.Duration
 	// Logger receives the logs of the transport. They go to stderr when it is nil.
 	Logger *slog.Logger
+	// Audit writes the records of the calls that are refused before a tool is looked for. It is
+	// the one of the tools. When it is nil the records go to Logger.
+	Audit *audit.Log
 }
 
 // Auth is how the MCP endpoint knows its caller.
@@ -125,7 +131,10 @@ func complete(cfg HTTPConfig) (HTTPConfig, endpoint, error) {
 	cfg.IdleTimeout = cmp.Or(cfg.IdleTimeout, defaultIdleTimeout)
 	cfg.ShutdownDelay = cmp.Or(cfg.ShutdownDelay, defaultShutdownDelay)
 	cfg.DrainTimeout = cmp.Or(cfg.DrainTimeout, cfg.WriteTimeout)
-	cfg.Logger = orStderr(cfg.Logger)
+	cfg.Logger = logging.OrStderr(cfg.Logger)
+	if cfg.Audit == nil {
+		cfg.Audit = audit.New(cfg.Logger, nil)
+	}
 	return cfg, ep, nil
 }
 

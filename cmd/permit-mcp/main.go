@@ -6,11 +6,12 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"os/signal"
 	"runtime/debug"
 	"syscall"
+
+	"github.com/permitio/permit-mcp/v2/internal/logging"
 )
 
 const usage = `usage: permit-mcp <command>
@@ -46,25 +47,26 @@ func run(
 	stdin io.Reader,
 	stdout, stderr io.Writer,
 ) int {
+	// No secret of the settings gets through it, in a log or in an error.
+	out := logging.NewOutput(stderr)
 	if len(args) != 1 {
-		fmt.Fprint(stderr, usage)
+		fmt.Fprint(out, usage)
 		return exitUsage
 	}
 	var err error
 	switch args[0] {
 	case "http":
-		// The logs of a deployed server are read by programs.
-		err = serveHTTP(ctx, getenv, slog.New(slog.NewJSONHandler(stderr, nil)))
+		err = serveHTTP(ctx, getenv, out)
 	case "stdio":
-		err = serveStdio(ctx, getenv, stdin, stdout, slog.New(slog.NewTextHandler(stderr, nil)))
+		err = serveStdio(ctx, getenv, stdin, stdout, out)
 	case "version":
 		_, err = fmt.Fprintf(stdout, "permit-mcp %s\n", version(debug.ReadBuildInfo()))
 	default:
-		fmt.Fprint(stderr, usage)
+		fmt.Fprint(out, usage)
 		return exitUsage
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "permit-mcp: %v\n", err)
+		fmt.Fprintf(out, "permit-mcp: %v\n", err)
 		return exitFailed
 	}
 	return exitOK

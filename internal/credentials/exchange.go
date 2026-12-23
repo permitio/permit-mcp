@@ -287,15 +287,15 @@ func (e *Exchange) request(
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	status, body, err := httpcall.Do(e.http, req, maxAnswerBytes)
+	response, err := httpcall.Do(e.http, req, "token exchange", maxAnswerBytes)
 	if err != nil {
 		return answer{}, fmt.Errorf("%w: token exchange: %w", ErrUnavailable, err)
 	}
-	if status != http.StatusOK {
-		return answer{}, statusError(status)
+	if response.Status != http.StatusOK {
+		return answer{}, statusError(response.Status)
 	}
 	var got answer
-	if err := json.Unmarshal(body, &got); err != nil {
+	if err := json.Unmarshal(response.Body, &got); err != nil {
 		return answer{}, fmt.Errorf("%w: the answer to the token exchange is not JSON",
 			ErrUnavailable)
 	}

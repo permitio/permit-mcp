@@ -8,6 +8,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/server"
 	"github.com/permitio/permit-mcp/v2/internal/tools"
 )
@@ -20,6 +21,9 @@ const (
 
 // noDeps is what the tools of a test server work with.
 var noDeps = tools.Deps{}
+
+// discard is an audit log that nobody reads.
+var discard = audit.New(slog.New(slog.DiscardHandler), nil)
 
 func newServer() *mcp.Server {
 	return server.New("v9.9.9", noDeps, slog.New(slog.DiscardHandler))
@@ -112,23 +116,15 @@ func TestNew(t *testing.T) {
 	}
 }
 
-// TestCapabilities checks what the server says that it can do: it has no logging capability, and
-// it has tools once one is added.
+// TestCapabilities checks what the server says that it can do: it has tools, whose list does not
+// change, and no logging capability.
 func TestCapabilities(t *testing.T) {
 	for _, version := range []string{"", legacy} {
 		t.Run(version, func(t *testing.T) {
-			without := connect(t, newServer(), version).InitializeResult().Capabilities
+			got := connect(t, newServer(), version).InitializeResult().Capabilities
 			//nolint:staticcheck // SA1019: the deprecated capability is what must be absent.
-			if without.Logging != nil || without.Tools != nil {
-				t.Errorf("without tools the server says %+v", without)
-			}
-
-			s := newServer()
-			addTool(s, "planted", func() string { return "" })
-			with := connect(t, s, version).InitializeResult().Capabilities
-			//nolint:staticcheck // SA1019: the deprecated capability is what must be absent.
-			if with.Logging != nil || with.Tools == nil || with.Tools.ListChanged {
-				t.Errorf("with a tool the server says %+v, tools %+v", with, with.Tools)
+			if got.Logging != nil || got.Tools == nil || got.Tools.ListChanged {
+				t.Errorf("the server says %+v, tools %+v", got, got.Tools)
 			}
 		})
 	}
