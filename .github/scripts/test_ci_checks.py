@@ -652,6 +652,29 @@ def test_the_check_report_without_the_audit_s_artifact_is_an_error(tmp_path: Pat
     assert json.loads(report.read_text())["result"] == "error"
 
 
+# --- audit.sh ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("unscanned", "status"), [("", 0), ("uv.lock", 2), ("floor/requirements.txt", 2)]
+)
+def test_the_lockfile_audit_needs_a_result_for_each_file_it_scans(
+    tmp_path: Path, unscanned: str, status: int
+) -> None:
+    python_uv(tmp_path, 'while [[ $1 != -o ]]; do shift; done\necho "p==1" >"$2"')
+    stand_in(
+        tmp_path,
+        "trivy",
+        """while [[ $1 != --output ]]; do shift; done
+cd "$3" && find * -type f | grep -v "${UNSCANNED:-^$}" |
+  jq -Rn '{Results: [inputs | {Target: .}]}' >"$2"
+""",
+    )
+    completed = run_script(tmp_path, "audit.sh", env={"UNSCANNED": unscanned})
+    assert completed.returncode == status, completed.stdout + completed.stderr
+    assert ("(0 high, 0 critical)" in completed.stdout) == (status == 0)
+
+
 # --- audit-deps.sh -----------------------------------------------------------------------
 
 

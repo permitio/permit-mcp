@@ -35,7 +35,7 @@ jobs:
         with:
           version: ${{ env.UV_VERSION }}
           enable-cache: false
-      - name: Check runtime bounds and both locks
+      - name: Check runtime bounds and uv.lock
         id: audit
         run: |
           set -euo pipefail

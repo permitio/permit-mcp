@@ -16,8 +16,6 @@ repos:
       - id: check-merge-conflict
       - id: check-toml
       - id: check-yaml
-        # pnpm 12 records its toolchain and dependencies in separate documents.
-        args: [--allow-multiple-documents]
       - id: detect-private-key
       - id: mixed-line-ending
         args: [--fix=lf]
@@ -77,12 +75,6 @@ repos:
         entry: uv run --locked zizmor --offline
         language: system
         files: ^\.github/workflows/.*\.ya?ml$
-      - id: notification-checks
-        name: Lint and type check notifications
-        entry: pnpm run check
-        language: system
-        files: ^(\.github/scripts/.*\.(ts|json)|package\.json|pnpm-(lock|workspace)\.yaml)$
-        pass_filenames: false
       - id: shfmt
         name: Check shell formatting
         entry: shfmt -i 2 -d

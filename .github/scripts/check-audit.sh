@@ -4,7 +4,7 @@ set -euo pipefail
 # Do not emit arbitrary scanner data as runner commands or send it to Slack.
 if ! counts=$(jq -er '
   select((.Results | map(.Target) | sort) ==
-    ["ceiling/requirements.txt","floor/requirements.txt","workspace/pnpm-lock.yaml","workspace/uv.lock"])
+    ["ceiling/requirements.txt","floor/requirements.txt","workspace/uv.lock"])
   | select(all(.Results[]; (has("Vulnerabilities") | not) or (.Vulnerabilities | type == "array")))
   | [.Results[].Vulnerabilities[]?]
   | select(all(.[]; (.Severity == "HIGH" or .Severity == "CRITICAL")

@@ -8,10 +8,8 @@ follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 You need [uv](https://docs.astral.sh/uv/) 0.13.4 or newer on `PATH`. `pyproject.toml` requires
 it, and the hooks run `uv run --locked` and `uv lock --check` with the `uv` they find on `PATH`.
-uv installs the Python the project needs (3.11 to 3.15). Install Node from `.nvmrc`,
-pnpm from `packageManager` in `package.json`, ShellCheck and shfmt for the repository checks. Run
-`pnpm audit --audit-level=moderate` and `pnpm install --frozen-lockfile --ignore-scripts`
-to install the notification tools.
+uv installs the Python the project needs (3.11 to 3.15). Install ShellCheck and shfmt for the
+repository checks.
 
 ```shell
 uv sync --locked                 # the project and the dev tools, as uv.lock pins them
@@ -186,9 +184,9 @@ The `CI` check passes only when every job below succeeded. Only pull requests ru
 | `workflow-hardening` | actionlint, and zizmor with its online audits |
 | `gitleaks` | gitleaks on the whole history |
 
-`codeql.yml` is a workflow of its own. It scans the Python, the TypeScript and the workflows with
-CodeQL on every pull request and every push to `release/v1`. GitHub's default setup of CodeQL must
-stay off, as GitHub then rejects the results of a workflow.
+`codeql.yml` is a workflow of its own. It scans the Python and the workflows with CodeQL on every
+pull request and every push to `release/v1`. GitHub's default setup of CodeQL must stay off, as
+GitHub then rejects the results of a workflow.
 
 ### Slack messages
 
