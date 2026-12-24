@@ -44,22 +44,6 @@ About the commands:
 - The scripts exit 0 when they pass, 1 on a finding and 2 when they did not complete.
 - A vulnerability without a fix is a warning. Once a release fixes it, it fails the scan.
 
-## Changing CI
-
-- A new job in `ci.yml` goes into the `needs` of the `ci` job, and `EXPECTED_JOBS` changes to match.
-- Logic goes into a script in `.github/scripts` with a test in `tools/ci`. Print the output of other
-  programs through `guard.sh`, so that it cannot run workflow commands.
-- Pin an action to a commit, with its version in a comment.
-- Leave GitHub's default setup of CodeQL off: with it on, GitHub rejects the results of the `codeql`
-  job. A new language in the repository goes into the matrix of that job.
-- Keep the names `ci.yml` and `security.yml` and their `workflow_dispatch` triggers:
-  `v1-weekly.yml` starts the workflows of those names on `release/v1`.
-
-A reviewed false positive of gitleaks goes into `.github/gitleaks-accept.txt`, with its reason. The
-entry takes effect once it is merged. `main` and `release/v1` each have a list of their own, and
-the scheduled scan of either reads the history of every branch, so add the entry to both lists. A
-real secret is revoked, never accepted.
-
 ## Slack messages
 
 The workflows post to Slack with the action `permitio/actions/slack-notify`. `message` in a step
@@ -77,6 +61,22 @@ test fails while `dry-run` is there.
 The last step of each of these jobs posts with curl when the action did not start. When GitHub
 cannot download the action, no step runs, and only the failed run shows it. Nothing escapes the text
 of the last step, so put no branch name or other text from outside in it.
+
+## Changing CI
+
+- A new job in `ci.yml` goes into the `needs` of the `ci` job, and `EXPECTED_JOBS` changes to match.
+- Logic goes into a script in `.github/scripts` with a test in `tools/ci`. Print the output of other
+  programs through `guard.sh`, so that it cannot run workflow commands.
+- Pin an action to a commit, with its version in a comment.
+- Leave GitHub's default setup of CodeQL off: with it on, GitHub rejects the results of the `codeql`
+  job. A new language in the repository goes into the matrix of that job.
+- Keep the names `ci.yml` and `security.yml` and their `workflow_dispatch` triggers:
+  `v1-weekly.yml` starts the workflows of those names on `release/v1`.
+
+A reviewed false positive of gitleaks goes into `.github/gitleaks-accept.txt`, with its reason. The
+entry takes effect once it is merged. `main` and `release/v1` each have a list of their own, and
+the scheduled scan of either reads the history of every branch, so add the entry to both lists. A
+real secret is revoked, never accepted.
 
 ## Updating versions
 
