@@ -1,0 +1,41 @@
+# Compares the published API specifications with the pinned ones in internal/catalog/spec/ once a
+# week, and lists the operations that differ in one issue. It never changes the pin. Drift does not
+# fail the run; a check that did not complete does.
+name: Specification drift
+
+on:
+  schedule:
+    - cron: "17 7 * * 2"
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time, on any branch, so that two runs never open two issues.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+
+jobs:
+  compare:
+    name: Compare the specifications
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write  # opens or updates the issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compare the specifications
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/allow-findings.sh .github/scripts/spec-drift.sh

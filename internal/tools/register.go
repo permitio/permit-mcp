@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
@@ -34,22 +35,14 @@ var (
 	organizationLimit = limits.Limit{PerMinute: 600, Burst: 100}
 )
 
-// Tier says how much harm a tool can do.
-type Tier string
-
-// The tiers of the tools.
-const (
-	TierRead        Tier = "read"
-	TierDataWrite   Tier = "data_write"
-	TierPolicyWrite Tier = "policy_write"
-	TierDelete      Tier = "delete"
-	TierAdmin       Tier = "admin"
-)
-
 // Deps is what the tools work with.
 type Deps struct {
 	// API sends the requests of the tools to the Permit API.
 	API *permitapi.Client
+	// Catalog has the operations of the Permit API. When it is nil there are none.
+	Catalog *catalog.Catalog
+	// PDP answers the questions of the decision tools.
+	PDP *permitapi.PDP
 	// APIKey says that the server acts with an API key for one local client, so that nobody signs
 	// in. Without it, a call that has no signed-in caller is refused.
 	APIKey bool
@@ -66,7 +59,7 @@ type Info struct {
 	Scope string
 	// Operation is what the audit record calls the tool, whatever its name becomes.
 	Operation string
-	Tier      Tier
+	Tier      catalog.Tier
 }
 
 // Register registers the tools on s and returns what there is to know of them. Add the middleware
@@ -74,6 +67,13 @@ type Info struct {
 func Register(s *mcp.Server, deps Deps) []Info {
 	r := newRegistry(s, deps)
 	add(r, whoami())
+	add(r, searchOperations())
+	add(r, describeOperation())
+	add(r, read())
+	add(r, checkTool())
+	add(r, checkBulkTool())
+	add(r, whoCanTool())
+	add(r, whatCanTool())
 	return r.infos
 }
 
@@ -82,7 +82,7 @@ func Register(s *mcp.Server, deps Deps) []Info {
 type definition[In, Out any] struct {
 	name, title, description string
 	scope, operation         string
-	tier                     Tier
+	tier                     catalog.Tier
 	// destructive says that the tool can change or remove what is there, and idempotent that a
 	// second call with the same input changes nothing more.
 	destructive, idempotent bool
@@ -110,6 +110,9 @@ type registry struct {
 // newRegistry returns a registry, and has s run every call through it.
 func newRegistry(s *mcp.Server, deps Deps) *registry {
 	deps.Logger = logging.OrStderr(deps.Logger)
+	if deps.Catalog == nil {
+		deps.Catalog = new(catalog.Catalog)
+	}
 	if deps.Audit == nil {
 		deps.Audit = audit.New(deps.Logger, nil)
 	}
@@ -138,7 +141,7 @@ func add[In, Out any](r *registry, d definition[In, Out]) {
 		Name: d.name, Title: d.title, Description: d.description,
 		Annotations: &mcp.ToolAnnotations{
 			Title:           d.title,
-			ReadOnlyHint:    d.tier == TierRead,
+			ReadOnlyHint:    d.tier.Scope() == oauth.ScopeRead,
 			DestructiveHint: &d.destructive,
 			IdempotentHint:  d.idempotent,
 		},
@@ -172,25 +175,17 @@ func add[In, Out any](r *registry, d definition[In, Out]) {
 
 // check returns what is wrong with a tool.
 func check(info Info, destructive bool) error {
-	switch info.Scope {
-	case oauth.ScopeRead, oauth.ScopeDataWrite, oauth.ScopePolicyWrite, oauth.ScopeDelete,
-		oauth.ScopeAdmin:
-	default:
-		return errors.New("the scope is none of this server")
-	}
-	switch info.Tier {
-	case TierRead, TierDataWrite, TierPolicyWrite, TierDelete, TierAdmin:
-	default:
-		return errors.New("the tier does not exist")
-	}
+	scope := info.Tier.Scope()
 	switch {
 	case info.Name == "" || len(info.Name) > maxNameLength:
 		return fmt.Errorf("a name has 1 to %d characters", maxNameLength)
 	case info.Operation == "":
 		return errors.New("there is no operation")
-	case (info.Tier == TierRead) != (info.Scope == oauth.ScopeRead):
-		return errors.New("the tier read and the scope to read go together")
-	case info.Tier == TierRead && destructive, info.Tier == TierDelete && !destructive:
+	case scope == "":
+		return errors.New("the tier does not exist")
+	case info.Scope != scope:
+		return errors.New("the scope is not the one of the tier")
+	case scope == oauth.ScopeRead && destructive, info.Tier == catalog.TierDelete && !destructive:
 		return errors.New("a tool that reads destroys nothing, and one that deletes does")
 	}
 	return nil

@@ -1,11 +1,13 @@
 package tools_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,39 +15,67 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/tools"
 )
 
 // allowedIdentityInputs lists, by tool, the inputs that may name a user because the user is the
 // subject of a question and not who asks it. An input is written as its path in the input schema
 // of the tool, such as /properties/checks/items/properties/user, and only that input is allowed.
-var allowedIdentityInputs = map[string][]string{}
+var allowedIdentityInputs = map[string][]string{
+	"check":      {"/properties/user"},
+	"check_bulk": {"/properties/questions/items/properties/user"},
+	"what_can":   {"/properties/user"},
+}
+
+// allowedOpenInputs lists, in the same way, the objects in the inputs that take names which their
+// schema does not list. A name of an acting identity could pass there without being seen.
+var allowedOpenInputs = map[string][]string{
+	// What read takes depends on the operation. Before it does anything else, its handler checks
+	// the arguments against the input schema of the operation, which allows no other names.
+	"read": {"/properties/arguments"},
+}
 
 // TestNoToolTakesAUser checks every tool that Register registers: the acting user comes from how
 // the server authenticated its caller, so no input may name one.
 func TestNoToolTakesAUser(t *testing.T) {
 	s := newServer()
 	tools.Register(s, tools.Deps{})
-	for _, problem := range inputProblems(listTools(t, s), allowedIdentityInputs) {
+	listed := listTools(t, s)
+	for _, problem := range inputProblems(listed, allowedIdentityInputs, allowedOpenInputs) {
 		t.Error(problem)
 	}
 }
 
 // inputProblems returns, in order, what is wrong with the inputs of the tools and with the entries
-// of allowed.
-func inputProblems(listed []*mcp.Tool, allowed map[string][]string) []string {
-	var problems []string
-	found := map[string][]string{}
+// of the two allow-lists.
+func inputProblems(
+	listed []*mcp.Tool,
+	allowedIdentities, allowedOpen map[string][]string,
+) []string {
+	identities, open := map[string][]string{}, map[string][]string{}
 	for _, tool := range listed {
-		schema, ok := tool.InputSchema.(map[string]any)
-		if !ok || schema["additionalProperties"] != false {
-			problems = append(problems,
-				tool.Name+": the input object must set additionalProperties to false")
-		}
-		found[tool.Name] = identityInputs(schema, "")
-		for _, path := range found[tool.Name] {
-			if !slices.Contains(allowed[tool.Name], path) {
-				problems = append(problems, tool.Name+": "+path+" names an acting identity")
+		var found inputs
+		found.look(tool.InputSchema, "")
+		identities[tool.Name], open[tool.Name] = found.identities, found.open
+	}
+	problems := slices.Concat(
+		notAllowed(identities, allowedIdentities, " names an acting identity"),
+		notAllowed(open, allowedOpen, " must set additionalProperties to false"),
+	)
+	slices.Sort(problems)
+	return problems
+}
+
+// notAllowed returns a problem for each path in found that is not in allowed, and for each entry of
+// allowed that is not in found. Both have the paths by the name of their tool.
+func notAllowed(found, allowed map[string][]string, problem string) []string {
+	var problems []string
+	for tool, paths := range found {
+		for _, path := range paths {
+			if !slices.Contains(allowed[tool], path) {
+				problems = append(problems,
+					tool+": "+cmp.Or(path, "the input object")+problem)
 			}
 		}
 	}
@@ -60,20 +90,28 @@ func inputProblems(listed []*mcp.Tool, allowed map[string][]string) []string {
 			}
 		}
 	}
-	slices.Sort(problems)
 	return problems
 }
 
-// identityInputs returns the paths of the inputs in schema, at any depth, whose names are for an
-// acting identity. The path of schema itself is at.
-func identityInputs(schema any, at string) []string {
-	var found []string
+// inputs are the paths of what is found in the input schema of a tool.
+type inputs struct {
+	// identities are the inputs whose names are for an acting identity.
+	identities []string
+	// open are the objects that take names which their schema does not list.
+	open []string
+}
+
+// look adds what is in schema, at any depth. The path of schema itself is at.
+func (found *inputs) look(schema any, at string) {
 	switch schema := schema.(type) {
 	case []any:
 		for i, item := range schema {
-			found = append(found, identityInputs(item, fmt.Sprintf("%s/%d", at, i))...)
+			found.look(item, fmt.Sprintf("%s/%d", at, i))
 		}
 	case map[string]any:
+		if isOpen(schema) {
+			found.open = append(found.open, at)
+		}
 		for keyword, value := range schema {
 			path := at + "/" + keyword
 			switch keyword {
@@ -87,16 +125,23 @@ func identityInputs(schema any, at string) []string {
 				isInput := keyword == "properties" || keyword == "patternProperties"
 				for name, named := range byName {
 					if isInput && namesIdentity(name) {
-						found = append(found, path+"/"+name)
+						found.identities = append(found.identities, path+"/"+name)
 					}
-					found = append(found, identityInputs(named, path+"/"+name)...)
+					found.look(named, path+"/"+name)
 				}
 			default:
-				found = append(found, identityInputs(value, path)...)
+				found.look(value, path)
 			}
 		}
 	}
-	return found
+}
+
+// isOpen reports whether schema is that of an object which takes names that it does not list.
+func isOpen(schema map[string]any) bool {
+	types, _ := schema["type"].([]any)
+	_, named := schema["properties"]
+	isObject := named || schema["type"] == "object" || slices.Contains(types, any("object"))
+	return isObject && schema["additionalProperties"] != false
 }
 
 var (
@@ -187,11 +232,16 @@ type (
 	mapInput struct {
 		Checks map[string]userInput `json:"checks"`
 	}
+	openInput struct {
+		Operation string         `json:"operation"`
+		Arguments map[string]any `json:"arguments"`
+	}
 )
 
 func TestInputProblems(t *testing.T) {
 	const (
-		closed  = "planted: the input object must set additionalProperties to false"
+		open    = " must set additionalProperties to false"
+		closed  = "planted: the input object" + open
 		item    = "/properties/checks/items/properties/user"
 		named   = " names an acting identity"
 		badUser = "planted: /properties/user" + named
@@ -200,7 +250,9 @@ func TestInputProblems(t *testing.T) {
 		name    string
 		add     func(*mcp.Server)
 		allowed map[string][]string
-		want    []string
+		// allowedOpen is the allow-list of the open objects.
+		allowedOpen map[string][]string
+		want        []string
 	}{
 		{name: "good", add: addTool[goodInput]("")},
 		{name: "no input", add: addTool[struct{}]("")},
@@ -219,6 +271,7 @@ func TestInputProblems(t *testing.T) {
 			name: "value of a map",
 			add:  addTool[mapInput](""),
 			want: []string{
+				"planted: /properties/checks" + open,
 				"planted: /properties/checks/additionalProperties/properties/user" + named,
 			},
 		},
@@ -233,7 +286,9 @@ func TestInputProblems(t *testing.T) {
 				"allOf": [{"anyOf": [{"oneOf": [{"properties": {"requester": {}}}]}]}]
 			}`),
 			want: []string{
+				"planted: /$defs/check" + open,
 				"planted: /$defs/check/properties/subject" + named,
+				"planted: /allOf/0/anyOf/0/oneOf/0" + open,
 				"planted: /allOf/0/anyOf/0/oneOf/0/properties/requester" + named,
 				"planted: /patternProperties/^actor$" + named,
 			},
@@ -245,8 +300,11 @@ func TestInputProblems(t *testing.T) {
 				"type": "object",
 				"additionalProperties": false,
 				"properties": {
-					"default": {"type": "object", "properties": {"user": {"type": "string"}}},
-					"query": {"type": "object", "default": {"properties": {"user": 1}}}
+					"default": {
+						"type": "object", "additionalProperties": false,
+						"properties": {"user": {"type": "string"}}
+					},
+					"query": {"default": {"properties": {"user": 1}}}
 				},
 				"$defs": {"user": {"type": "string"}}
 			}`),
@@ -254,6 +312,43 @@ func TestInputProblems(t *testing.T) {
 		},
 		{name: "any input", add: addTool[any](""), want: []string{closed}},
 		{name: "free-form input", add: addTool[map[string]any](""), want: []string{closed}},
+		{
+			name: "free-form object in the input",
+			add:  addTool[openInput](""),
+			want: []string{"planted: /properties/arguments" + open},
+		},
+		{
+			name: "objects at any depth that take other names",
+			add: addTool[map[string]any](`{
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {
+					"one": {"type": ["null", "object"]},
+					"many": {"type": "array", "items": {"type": "object",
+						"additionalProperties": {"type": "string"}}},
+					"closed": {"type": "object", "additionalProperties": false}
+				}
+			}`),
+			want: []string{
+				"planted: /properties/many/items" + open, "planted: /properties/one" + open,
+			},
+		},
+		{
+			name:        "allowed to be open",
+			add:         addTool[openInput](""),
+			allowedOpen: map[string][]string{"planted": {"/properties/arguments"}},
+		},
+		{
+			name: "allowed to be open and closed",
+			add:  addTool[goodInput](""),
+			allowedOpen: map[string][]string{
+				"planted": {"/properties/arguments"}, "other": {"/properties/arguments"},
+			},
+			want: []string{
+				"other: the allowed input /properties/arguments does not exist or needs no entry",
+				"planted: the allowed input /properties/arguments does not exist or needs no entry",
+			},
+		},
 		{
 			name:    "allowed",
 			add:     addTool[itemInput](""),
@@ -292,7 +387,8 @@ func TestInputProblems(t *testing.T) {
 			if len(listed) != 1 {
 				t.Fatalf("the client sees %d tools, want 1", len(listed))
 			}
-			if got := inputProblems(listed, tt.allowed); !slices.Equal(got, tt.want) {
+			got := inputProblems(listed, tt.allowed, tt.allowedOpen)
+			if !slices.Equal(got, tt.want) {
 				t.Errorf("got %q, want %q", got, tt.want)
 			}
 		})
@@ -319,6 +415,53 @@ func TestNamesIdentity(t *testing.T) {
 	} {
 		if namesIdentity(name) {
 			t.Errorf("%s is reported", name)
+		}
+	}
+}
+
+// allowedIdentityParameters lists the parameters of the Permit API that may name a user, because
+// each is a filter or what the question is about, and never who asks.
+var allowedIdentityParameters = []string{
+	"actor_display_name", // Filters the history by who did something.
+	"actor_id",           // Filters the history by the same, given by id.
+	"actor_type",         // Filters the history by the same: a member, a user or an API key.
+	"subject",            // Filters relationship tuples by the resource instance on their left.
+	"subject_type",       // Filters relationship tuples by the type of that instance.
+	"user",               // Filters role assignments by the users who have them.
+	"user_id",            // The user to get, or the one whose access requests to get.
+	"user_invite_id",     // The invitation to get.
+	"users",              // Filters audit logs by the users whose access was checked.
+}
+
+// TestNoReadTakesWhoAsks checks what the tool read passes on: the parameters of every operation of
+// the Permit API that it could run, exposed or not. None may name an acting identity or, but for
+// org_id, which read fills in by itself, an organization.
+func TestNoReadTakesWhoAsks(t *testing.T) {
+	file, err := catalog.PermitAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []string
+	for _, operation := range file.Operations {
+		if operation.Method != http.MethodGet {
+			continue
+		}
+		for _, parameter := range operation.Parameters {
+			name := parameter.Name
+			if namesIdentity(name) {
+				found = append(found, name)
+				if !slices.Contains(allowedIdentityParameters, name) {
+					t.Errorf("%s: %s names an acting identity", operation.ID, name)
+				}
+			}
+			if name != "org_id" && strings.Contains(strings.ToLower(name), "org") {
+				t.Errorf("%s: %s speaks of an organization", operation.ID, name)
+			}
+		}
+	}
+	for _, name := range allowedIdentityParameters {
+		if !slices.Contains(found, name) {
+			t.Errorf("the allowed parameter %s does not exist or needs no entry", name)
 		}
 	}
 }

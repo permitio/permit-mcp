@@ -2,6 +2,7 @@ package httpcall
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"io"
 	"log/slog"
@@ -55,7 +56,7 @@ func TestStopsReadingALongAnswer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	status, body, err := call(ctx, t, server.Client(), server.URL)
-	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+	if !errors.Is(err, ErrTooLong) || status != 0 || body != "" {
 		t.Errorf("got %d, %q, %v", status, body, err)
 	}
 }
@@ -111,6 +112,107 @@ func TestErrorsSayWhy(t *testing.T) {
 				t.Errorf("the error holds the URL: %v", err)
 			}
 		})
+	}
+}
+
+// TestConnectionFailed has servers that end the connection too early, and other failures, which are
+// told apart from that.
+func TestConnectionFailed(t *testing.T) {
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+		return ErrRedirect
+	}}
+	// secure returns a server with TLS that asks for the certificate of its client.
+	secure := func(t *testing.T) *httptest.Server {
+		server := httptest.NewUnstartedServer(http.NotFoundHandler())
+		server.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
+		server.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MinVersion: tls.VersionTLS13}
+		server.StartTLS()
+		t.Cleanup(server.Close)
+		return server
+	}
+	// open returns the URL of a server that answers with text and ends the connection as end does.
+	open := func(t *testing.T, text string, end func(*net.TCPConn) error) string {
+		return answering(t, func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_, _ = io.WriteString(conn, text)
+			if tcp, ok := conn.(*net.TCPConn); !ok || end(tcp) != nil {
+				t.Error("the connection did not end")
+			}
+		}).URL
+	}
+	reset := func(conn *net.TCPConn) error {
+		return errors.Join(conn.SetLinger(0), conn.Close())
+	}
+	const head = "HTTP/1.1 200 OK\r\nSecret: " + secret + "\r\nContent-Length: 9\r\n"
+
+	for name, tt := range map[string]struct {
+		server func(*testing.T) (*http.Client, string)
+		want   bool
+	}{
+		"nothing listens": {
+			func(*testing.T) (*http.Client, string) { return client, closed.URL }, true,
+		},
+		"closed before the answer": {func(t *testing.T) (*http.Client, string) {
+			return client, open(t, "", (*net.TCPConn).Close)
+		}, true},
+		"closed in the headers": {func(t *testing.T) (*http.Client, string) {
+			return client, open(t, head, (*net.TCPConn).Close)
+		}, true},
+		"closed in the body": {func(t *testing.T) (*http.Client, string) {
+			return client, open(t, head+"\r\nFAKE", (*net.TCPConn).Close)
+		}, true},
+		"reset": {func(t *testing.T) (*http.Client, string) {
+			return client, open(t, "", reset)
+		}, true},
+		"no HTTP": {func(t *testing.T) (*http.Client, string) {
+			return client, open(t, secret+"\r\n\r\n", (*net.TCPConn).Close)
+		}, false},
+		"an answer that is too long": {func(t *testing.T) (*http.Client, string) {
+			return client, answering(t, func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, "0123456789+")
+			}).URL
+		}, false},
+		"a redirect that is refused": {func(t *testing.T) (*http.Client, string) {
+			return client, answering(t, http.RedirectHandler("/", http.StatusFound).ServeHTTP).URL
+		}, false},
+		"a certificate that the client refuses": {func(t *testing.T) (*http.Client, string) {
+			return client, secure(t).URL
+		}, false},
+		"a certificate that the server misses": {func(t *testing.T) (*http.Client, string) {
+			server := secure(t)
+			return server.Client(), server.URL
+		}, false},
+		"the deadline": {func(t *testing.T) (*http.Client, string) {
+			return client, answering(t, func(_ http.ResponseWriter, r *http.Request) {
+				<-r.Context().Done()
+			}).URL
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			timeout := 10 * time.Second
+			if name == "the deadline" {
+				timeout = 20 * time.Millisecond
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), timeout)
+			defer cancel()
+			client, url := tt.server(t)
+			_, _, err := call(ctx, t, client, url)
+			if err == nil || ConnectionFailed(err) != tt.want {
+				t.Errorf("ConnectionFailed(%v) is not %v", err, tt.want)
+			}
+			if err != nil && strings.Contains(err.Error(), "FAKE") {
+				t.Errorf("the error holds the URL or the answer: %v", err)
+			}
+		})
+	}
+	if ConnectionFailed(nil) {
+		t.Error("no error is a failed connection")
 	}
 }
 

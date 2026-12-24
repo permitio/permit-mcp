@@ -620,6 +620,7 @@ func TestOpenByStatus(t *testing.T) {
 		{memberPath, dana, http.StatusUnauthorized, ErrSignInFirst},
 		{memberPath, dana, http.StatusTooManyRequests, ErrUnavailable},
 		{memberPath, dana, http.StatusInternalServerError, ErrUnavailable},
+		{memberPath, dana, http.StatusNotFound, ErrUnavailable},
 		{orgPath, dana, http.StatusUnauthorized, ErrCredentialRefused},
 		{orgPath, dana, http.StatusForbidden, ErrOrganizationNotGranted},
 		{orgPath, dana, http.StatusNotFound, ErrOrganizationNotGranted},
@@ -627,6 +628,7 @@ func TestOpenByStatus(t *testing.T) {
 		{keyPath, nil, http.StatusUnauthorized, ErrCredentialRefused},
 		{keyPath, nil, http.StatusForbidden, ErrCredentialRefused},
 		{keyPath, nil, http.StatusServiceUnavailable, ErrUnavailable},
+		{keyPath, nil, http.StatusNotFound, ErrUnavailable},
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("%s %d", tt.path, tt.status), func(t *testing.T) {
@@ -806,8 +808,48 @@ func TestGetErrors(t *testing.T) {
 		}
 		checkText(t, err)
 	}
-	if err := session.Get(t.Context(), &struct{}{}, nil, "v2", ".."); err == nil {
-		t.Error("a path that leaves its level was sent")
+	if err := session.Get(t.Context(), &struct{}{}, nil, "v2", ".."); !errors.Is(err, ErrSegment) {
+		t.Errorf("a path that leaves its level gave %v", err)
+	}
+}
+
+// TestErrorCode checks that a StatusError has the code of the answer, and nothing else that is
+// where the code should be.
+func TestErrorCode(t *testing.T) {
+	long := strings.Repeat("A", 64)
+	for name, tt := range map[string]struct{ answer, want string }{
+		"a code": {
+			`{"error_code": "POLICY_GUARD_PROTECTED", "message": "` + answerMarker + `"}`,
+			"POLICY_GUARD_PROTECTED",
+		},
+		"one letter":       {`{"error_code": "E"}`, "E"},
+		"64 characters":    {`{"error_code": "` + long + `"}`, long},
+		"65 characters":    {`{"error_code": "` + long + `A"}`, ""},
+		"no code":          {`{"detail": "NOT_IT"}`, ""},
+		"an empty one":     {`{"error_code": ""}`, ""},
+		"lowercase":        {`{"error_code": "not_found"}`, ""},
+		"a digit first":    {`{"error_code": "4XX"}`, ""},
+		"a line after it":  {`{"error_code": "CODE\n"}`, ""},
+		"a sentence":       {`{"error_code": "CODE ` + answerMarker + `"}`, ""},
+		"not a string":     {`{"error_code": ["CODE"]}`, ""},
+		"nested":           {`{"error": {"error_code": "CODE"}}`, ""},
+		"in a list":        {`[{"error_code": "CODE"}]`, ""},
+		"not JSON":         {`error_code: CODE`, ""},
+		"JSON and no more": {`{"error_code": "CODE"} ` + answerMarker, ""},
+		"nothing":          {``, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := &script{answers: []answer{body(403, nil, strings.NewReader(tt.answer))}}
+			err := sessionOver(t, api, bySubject{}).Get(t.Context(), &struct{}{}, nil, "v2")
+			status, ok := errors.AsType[*StatusError](err)
+			if !ok || status.Code != 403 || status.ErrorCode != tt.want {
+				t.Fatalf("got %#v, want the code %q", err, tt.want)
+			}
+			if err.Error() != "the Permit API answered with the status 403" {
+				t.Errorf("the text is %q", err)
+			}
+			checkText(t, err)
+		})
 	}
 }
 

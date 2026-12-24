@@ -79,6 +79,10 @@ type Call struct {
 	// Organization is the one that the call acts in. Set it only once the Permit API has confirmed
 	// it, as until then it is what the client says.
 	Organization uuid.UUID
+	// Operation is the one that the record names, which Begin takes from the tool. A tool that
+	// runs one of several sets it to the id of that one, once it has found it. Never set it to what
+	// the client wrote.
+	Operation string
 	// Targets are the ids of what the call is about.
 	Targets []uuid.UUID
 	// Outcome is how the call ended. An empty one is recorded as Failed.
@@ -117,7 +121,7 @@ func (l *Log) begin(
 	// of the record.
 	ctx, span := l.tracer.Start(ctx, name, trace.WithNewRoot(),
 		trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(attributes...))
-	call := &Call{log: l, tool: tool, span: span}
+	call := &Call{Operation: tool.Operation, log: l, tool: tool, span: span}
 	if caller != nil {
 		call.member, call.client = cut(caller.Subject), cut(caller.ClientID)
 	}
@@ -146,7 +150,7 @@ func (c *Call) End(ctx context.Context) {
 		slog.String("member", c.member),
 		slog.String("client", c.client),
 		slog.String("tool", c.tool.Name),
-		slog.String("operation", c.tool.Operation),
+		slog.String("operation", c.Operation),
 		slog.Any("target_ids", targets),
 		slog.String("tier", c.tool.Tier),
 		slog.String("outcome", string(c.Outcome)),

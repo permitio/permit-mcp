@@ -7,6 +7,7 @@ import (
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log" //nolint:depguard // To check where it writes to.
 	"math/big"
@@ -28,6 +29,8 @@ const (
 	testMCPURL   = "https://mcp.example.test/mcp"
 	testAudience = "https://permit-api.example.test"
 	testAPIKey   = "permit_key_FAKE" //nolint:gosec // a fake key
+	// testEnvironmentKey is the key that the Permit API gives for an environment.
+	testEnvironmentKey = "permit_key_FAKE_dev"
 
 	orgA     = "aaaaaaaa-0000-4000-8000-00000000000a"
 	orgB     = "bbbbbbbb-0000-4000-8000-00000000000b"
@@ -119,6 +122,8 @@ func newPermitAPI(t *testing.T) string {
 			"/v2/projects": `[{"id": "` + projectA + `", "key": "shop", "name": "Shop"}]`,
 			"/v2/projects/" + projectA + "/envs": `[{"id": "` + orgA + `", "key": "dev",
 				"name": "Development", "jwks": "planted-answer"}]`,
+			"/v2/api-key/shop/dev": fmt.Sprintf(`{"organization_id": %q, "secret": %q}`,
+				r.Header.Get("X-Permit-Active-Org-Id"), testEnvironmentKey),
 		}
 		if signedIn {
 			answers["/v2/members/me"] = `{"id": "` + projectA + `", "email": "dana@permit.test",
@@ -135,6 +140,46 @@ func newPermitAPI(t *testing.T) string {
 	}))
 	t.Cleanup(api.Close)
 	return api.URL
+}
+
+// newPDP returns the URL of a stand-in for the PDP, which allows what is asked with the key of the
+// environment.
+func newPDP(t *testing.T) string {
+	t.Helper()
+	pdp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/allowed" ||
+			r.Header.Get("Authorization") != "Bearer "+testEnvironmentKey {
+			http.Error(w, "planted-answer", http.StatusUnauthorized)
+			return
+		}
+		_, _ = io.WriteString(w, `{"allow": true, "debug": "planted-answer"}`)
+	}))
+	t.Cleanup(pdp.Close)
+	return pdp.URL
+}
+
+// callCheck asks one question in the first organization, which the PDP of newPDP allows.
+func callCheck(t *testing.T, session *mcp.ClientSession) {
+	t.Helper()
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name: "check",
+		Arguments: map[string]any{
+			"organization_id": orgA, "project": "shop", "environment": "dev", "user": "asked-user",
+			"action": "read", "resource_type": "document", "tenant": "default",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	structured, ok := result.StructuredContent.(map[string]any)
+	if result.IsError || !ok || structured["allowed"] != true ||
+		strings.Contains(string(text), "planted") || strings.Contains(string(text), testAPIKey) {
+		t.Errorf("check answers %s", text)
+	}
 }
 
 // whoami is what the tests read of the result of the tool.
@@ -177,6 +222,26 @@ func callWhoami(t *testing.T, session *mcp.ClientSession, arguments map[string]a
 		t.Fatal(err)
 	}
 	return got
+}
+
+// callRead lists the projects of the first organization with the tool read, which has to know the
+// operations of the Permit API for that.
+func callRead(t *testing.T, session *mcp.ClientSession) {
+	t.Helper()
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name:      "read",
+		Arguments: map[string]any{"operation": "list_projects", "organization_id": orgA},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError || !strings.Contains(string(text), `"key":"shop"`) {
+		t.Errorf("read answers %s", text)
+	}
 }
 
 // settings are the variables of an HTTP server that accepts the tokens of the issuer.
@@ -260,6 +325,7 @@ func TestHTTP(t *testing.T) {
 	provider := newIssuer(t)
 	settings := provider.settings()
 	settings[config.APIURL] = newPermitAPI(t)
+	settings[config.PDPURL] = newPDP(t)
 	address, stop := startHTTP(t, settings)
 
 	for path, want := range map[string]int{
@@ -305,6 +371,8 @@ func TestHTTP(t *testing.T) {
 		len(second.Projects) != 1 || second.Projects[0].Environments[0].Key != "dev" {
 		t.Errorf("in the second organization whoami says %+v", second)
 	}
+	callRead(t, session)
+	callCheck(t, session)
 	if err := session.Close(); err != nil {
 		t.Error(err)
 	}
@@ -320,12 +388,14 @@ func TestHTTP(t *testing.T) {
 	if code != exitOK {
 		t.Errorf("exit code %d after the signal, want %d; the log is %s", code, exitOK, logs)
 	}
-	for _, secret := range []string{token, other, testAPIKey, "eyJ", "planted", "dana@"} {
+	for _, secret := range []string{
+		token, other, testAPIKey, "eyJ", "planted", "dana@", "asked-user",
+	} {
 		if strings.Contains(logs, secret) {
 			t.Errorf("the log holds %q: %s", secret, logs)
 		}
 	}
-	var organizations []string
+	var calls []string
 	for line := range strings.Lines(logs) {
 		var record struct {
 			Msg, Member, Client, Tool, Outcome, Organization string
@@ -337,18 +407,21 @@ func TestHTTP(t *testing.T) {
 		if record.Msg != "tool call" {
 			continue
 		}
-		organizations = append(organizations, record.Organization)
-		if record.Member != "member" || record.Client != "a-client" || record.Tool != "whoami" ||
+		calls = append(calls, record.Tool+" "+record.Organization)
+		if record.Member != "member" || record.Client != "a-client" ||
 			record.Outcome != "ok" || len(record.TraceID) != 32 {
 			t.Errorf("a record is %s", line)
 		}
 	}
-	if !slices.Equal(organizations, []string{"", orgB}) {
-		t.Errorf("the records are of %q: %s", organizations, logs)
+	if !slices.Equal(
+		calls,
+		[]string{"whoami ", "whoami " + orgB, "read " + orgA, "check " + orgA},
+	) {
+		t.Errorf("the records are of %q: %s", calls, logs)
 	}
 }
 
-// TestStdio runs whoami with an API key, and has the spans sent to a collector.
+// TestStdio runs three tools with an API key, and has the spans sent to a collector.
 func TestStdio(t *testing.T) {
 	var spans strings.Builder // Only the handler uses it until the command has ended.
 	collector := httptest.NewServer(http.HandlerFunc(
@@ -360,7 +433,7 @@ func TestStdio(t *testing.T) {
 		}))
 	defer collector.Close()
 	vars := map[string]string{
-		config.APIKey: testAPIKey, config.APIURL: newPermitAPI(t),
+		config.APIKey: testAPIKey, config.APIURL: newPermitAPI(t), config.PDPURL: newPDP(t),
 		"OTEL_EXPORTER_OTLP_ENDPOINT": collector.URL,
 		"OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
 		"OTEL_EXPORTER_OTLP_HEADERS":  "x-key=planted-key",
@@ -388,6 +461,8 @@ func TestStdio(t *testing.T) {
 		len(got.Organizations) != 1 || len(got.Projects) != 1 {
 		t.Errorf("with an API key whoami says %+v", got)
 	}
+	callRead(t, session)
+	callCheck(t, session)
 	// The client ends the server by closing its stdin.
 	if err := session.Close(); err != nil {
 		t.Error(err)
@@ -398,17 +473,19 @@ func TestStdio(t *testing.T) {
 	collector.Close() // It waits for the handler.
 
 	_, trace, _ := strings.Cut(stderr.String(), "trace_id=")
-	trace = strings.TrimSpace(trace)
-	if strings.Count(stderr.String(), "tool call") != 1 || len(trace) != 32 {
-		t.Errorf("stderr has no single audit record: %q", stderr.String())
+	trace, _, _ = strings.Cut(trace, "\n")
+	if strings.Count(stderr.String(), "tool call") != 3 || len(trace) != 32 {
+		t.Errorf("stderr does not have one audit record for each call: %q", stderr.String())
 	}
 	// JSON has the ids in upper case.
-	for _, want := range []string{strings.ToUpper(trace), "tools/call whoami", "Permit API GET"} {
+	for _, want := range []string{
+		strings.ToUpper(trace), "tools/call whoami", "Permit API GET", "PDP POST",
+	} {
 		if !strings.Contains(spans.String(), want) {
 			t.Errorf("the spans have no %q: %s", want, spans.String())
 		}
 	}
-	for _, secret := range []string{testAPIKey, "planted", "First", "/projects"} {
+	for _, secret := range []string{testAPIKey, "planted", "First", "/projects", "asked-user"} {
 		if strings.Contains(stderr.String()+spans.String(), secret) {
 			t.Errorf("stderr or a span holds %q: %s\n%s", secret, stderr.String(), spans.String())
 		}
@@ -466,6 +543,15 @@ func TestServeRefusesItsSettings(t *testing.T) {
 		{"an API key for http", "http", with(config.APIKey, testAPIKey), config.APIKey},
 		{"a shared secret", "http", with(config.Algorithms, "HS256"), "Algorithms"},
 		{"no host", "http", with(config.AllowedHosts, "https://x.test"), "AllowedHosts[0]"},
+		{
+			"a PDP without a scheme", "http", with(config.PDPURL, "permit_key_FAKE.test"),
+			config.PDPURL + " must",
+		},
+		{
+			"a PDP that is no web server", "stdio",
+			with(config.APIKey, testAPIKey, config.PDPURL, "ftp://pdp.example.test"),
+			config.PDPURL + " must",
+		},
 		{"a port in use", "http", with(config.Listen, taken.Addr().String()), "listening"},
 		{"one audience for both", "http", with(config.APIAudience, testMCPURL), "udience"},
 		{

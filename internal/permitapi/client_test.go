@@ -1,6 +1,7 @@
 package permitapi
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -98,6 +99,11 @@ func TestNewRequest(t *testing.T) {
 			want: "https://api.permit.test",
 		},
 		{
+			name: "a slash at the end", baseURL: "https://api.permit.test", method: "GET",
+			segments: []string{"templates", ""}, query: url.Values{"page": {"2"}},
+			want: "https://api.permit.test/templates/?page=2",
+		},
+		{
 			name: "a query", baseURL: "https://api.permit.test", method: "DELETE",
 			segments: []string{"users"},
 			query:    url.Values{"search": {"a&b=c#d"}, "page": {"2"}},
@@ -122,7 +128,7 @@ func TestNewRequest(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			client := newClient(t, tt.baseURL, &http.Client{})
-			req, err := client.newRequest(t.Context(), tt.method, tt.segments, tt.query)
+			req, err := client.newRequest(t.Context(), tt.method, tt.segments, tt.query, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -131,6 +137,9 @@ func TestNewRequest(t *testing.T) {
 			}
 			if req.Method != tt.method || req.Context() != t.Context() {
 				t.Errorf("the request has the method %s and another context", req.Method)
+			}
+			if req.Body != nil || req.ContentLength != 0 {
+				t.Errorf("the request has a body of %d bytes", req.ContentLength)
 			}
 			// No credential is set here: the request is only built.
 			if got := req.Header.Get("Authorization"); got != "" {
@@ -146,7 +155,9 @@ func TestNewRequestRefuses(t *testing.T) {
 		{""},
 		{"."},
 		{".."},
-		{"users", ""},
+		{"", "users"},
+		{"users", "", "roles"},
+		{"users", "", ""},
 		{"users", ".."},
 		{"..", "users"},
 		{"users", "a/b"},
@@ -154,12 +165,15 @@ func TestNewRequestRefuses(t *testing.T) {
 		{"../.."},
 		{"/"},
 	} {
-		if req, err := client.newRequest(t.Context(), "GET", segments, nil); err == nil {
-			t.Errorf("the segments %q gave %s", segments, req.URL)
+		_, err := client.newRequest(t.Context(), "GET", segments, nil, nil)
+		// A user can have given the segment, so the error is the same for each.
+		if !errors.Is(err, ErrSegment) || err.Error() != ErrSegment.Error() {
+			t.Errorf("the segments %q gave %v", segments, err)
 		}
 	}
-	if _, err := client.newRequest(t.Context(), "bad method", nil, nil); err == nil {
-		t.Error("a bad method was accepted")
+	if _, err := client.newRequest(t.Context(), "bad method", nil, nil, nil); err == nil ||
+		errors.Is(err, ErrSegment) {
+		t.Errorf("a bad method gave %v", err)
 	}
 }
 
@@ -173,7 +187,7 @@ func TestSegmentsReachTheServer(t *testing.T) {
 	client := newClient(t, server.URL, server.Client())
 	segments := []string{"a%b", "c d", "e%2Ff", "g?h#i", "j;k,l", `m\n`, "ü", "\x00"}
 
-	req, err := client.newRequest(t.Context(), http.MethodGet, segments, nil)
+	req, err := client.newRequest(t.Context(), http.MethodGet, segments, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,6 +195,28 @@ func TestSegmentsReachTheServer(t *testing.T) {
 	path := <-received
 	if got := unescaped(t, path); !slices.Equal(got, segments) {
 		t.Errorf("the server received %s, which holds %q, want %q", path, got, segments)
+	}
+}
+
+func TestBodyReachesTheServer(t *testing.T) {
+	for _, body := range [][]byte{nil, []byte(`{"a": "ü"}`)} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			got, err := io.ReadAll(r.Body)
+			if err != nil || !bytes.Equal(got, body) || r.ContentLength != int64(len(body)) {
+				t.Errorf("the server received %q of %d bytes, %v, want %q",
+					got, r.ContentLength, err, body)
+			}
+			_, _ = io.WriteString(w, "received")
+		}))
+		t.Cleanup(server.Close)
+		client := newClient(t, server.URL, server.Client())
+		req, err := client.newRequest(t.Context(), http.MethodPost, []string{"a"}, nil, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := send(t, client, req); got != "received" {
+			t.Errorf("the answer is %q", got)
+		}
 	}
 }
 
@@ -235,7 +271,7 @@ func port(address string) string {
 // follow sends a request, with a credential, to the path /go of the server.
 func follow(t *testing.T, client *Client) (string, error) {
 	t.Helper()
-	req, err := client.newRequest(t.Context(), http.MethodGet, []string{"go"}, nil)
+	req, err := client.newRequest(t.Context(), http.MethodGet, []string{"go"}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

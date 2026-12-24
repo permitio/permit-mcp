@@ -102,7 +102,12 @@ func (c *Client) Open(
 	if caller == nil {
 		open = s.openAPIKey
 	}
-	if err := open(ctx); err != nil {
+	err := open(ctx)
+	if hasStatus(err, http.StatusNotFound) {
+		// The path has nothing that the caller gave, so the base URL must be of another server.
+		return nil, fmt.Errorf("%w: it does not have what opens a session: %w", ErrUnavailable, err)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -328,7 +333,7 @@ func (a *Account) send(
 	}
 	ctx, cancel := context.WithTimeout(ctx, a.client.timeout)
 	defer cancel()
-	req, err := a.client.newRequest(ctx, method, segments, query)
+	req, err := a.client.newRequest(ctx, method, segments, query, nil)
 	if err != nil {
 		return err
 	}
@@ -338,11 +343,16 @@ func (a *Account) send(
 		req.Header.Set("X-Permit-Active-Org-Id", organization.String())
 	}
 	answer, err := httpcall.Do(a.client.http, req, "Permit API "+req.Method, maxAnswerBytes)
-	if err != nil {
+	switch {
+	case httpcall.ConnectionFailed(err):
+		return fmt.Errorf("%w: %w", errConnection, err)
+	case err != nil:
 		return fmt.Errorf("%w: the request to the Permit API failed: %w", ErrUnavailable, err)
 	}
 	if answer.Status < 200 || answer.Status > 299 {
-		return &StatusError{Code: answer.Status, RetryAfter: answer.RetryAfter}
+		return &StatusError{
+			Code: answer.Status, ErrorCode: errorCode(answer.Body), RetryAfter: answer.RetryAfter,
+		}
 	}
 	if json.Unmarshal(answer.Body, out) != nil {
 		// The error of the decoder can quote the answer.

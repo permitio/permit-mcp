@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"uuid"
 
+	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
@@ -95,7 +96,7 @@ func whoami() definition[whoamiInput, whoamiOutput] {
 			" reach: the signed-in member or the API key, the organizations and the access to" +
 			" each, the granted scopes and the limits. With organization_id, or when there is" +
 			" only one organization, it also lists the projects and environments with their ids.",
-		scope: oauth.ScopeRead, operation: "account.read", tier: TierRead, idempotent: true,
+		scope: oauth.ScopeRead, operation: "account.read", tier: catalog.TierRead, idempotent: true,
 		targets: func(in whoamiInput) []string { return []string{in.OrganizationID} },
 		run:     runWhoami,
 	}

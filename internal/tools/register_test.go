@@ -22,6 +22,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
@@ -199,7 +200,7 @@ type output struct {
 func planted(run func(context.Context, *call, input) (output, error)) definition[input, output] {
 	return definition[input, output]{
 		name: "planted", title: "A planted tool", description: "It does what a test wants.",
-		scope: oauth.ScopeRead, operation: "test.read", tier: TierRead, idempotent: true,
+		scope: oauth.ScopeRead, operation: "test.read", tier: catalog.TierRead, idempotent: true,
 		targets: func(in input) []string { return []string{in.Organization, "no id"} },
 		run:     run,
 	}
@@ -260,7 +261,7 @@ func TestEveryToolGoesThroughAdd(t *testing.T) {
 			t.Errorf("%s has no title, description or output schema", tool.Name)
 		}
 		if hints := tool.Annotations; hints == nil || hints.DestructiveHint == nil ||
-			hints.ReadOnlyHint != (info.Tier == TierRead) {
+			hints.ReadOnlyHint != (info.Tier.Scope() == oauth.ScopeRead) {
 			t.Errorf("%s of the tier %s has the hints %+v", tool.Name, info.Tier, hints)
 		}
 	}
@@ -278,13 +279,13 @@ func TestAddRefuses(t *testing.T) {
 		"an unknown one": func(d *definition[input, output]) { d.scope = "openid" },
 		"no tier":        func(d *definition[input, output]) { d.tier = "" },
 		"a tool that writes with the scope to read": func(d *definition[input, output]) {
-			d.tier = TierDataWrite
+			d.tier = catalog.TierDataWrite
 		},
 		"a tool that reads and destroys": func(d *definition[input, output]) {
 			d.destructive = true
 		},
 		"a tool that deletes and does not destroy": func(d *definition[input, output]) {
-			d.tier, d.scope = TierDelete, oauth.ScopeDelete
+			d.tier, d.scope = catalog.TierDelete, oauth.ScopeDelete
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -413,7 +414,7 @@ func TestAnInvalidResultIsAFailure(t *testing.T) {
 	b := newBench(t, false, nil)
 	add(b.registry, definition[input, map[string]any]{
 		name: "planted", title: "t", description: "d", scope: oauth.ScopeRead,
-		operation: "test.read", tier: TierRead,
+		operation: "test.read", tier: catalog.TierRead,
 		targets: func(input) []string { return nil },
 		run: func(context.Context, *call, input) (map[string]any, error) {
 			return map[string]any{secret: func() {}}, nil
@@ -612,9 +613,26 @@ func TestExplain(t *testing.T) {
 		"429 without one": {
 			&permitapi.StatusError{Code: 429}, false, audit.Limited, "Try again in a minute.",
 		},
-		"403":     {&permitapi.StatusError{Code: 403}, false, audit.Refused, "no access"},
+		"403": {&permitapi.StatusError{Code: 403}, false, audit.Refused, "no access"},
+		"403 with a code": {
+			&permitapi.StatusError{Code: 403, ErrorCode: "ANOTHER"}, false,
+			audit.Refused, "no access",
+		},
+		"403 of a policy guard": {
+			&permitapi.StatusError{Code: 403, ErrorCode: "POLICY_GUARD_PROTECTED"}, false,
+			audit.Refused, "policy guard",
+		},
+		"404": {&permitapi.StatusError{Code: 404}, false, audit.InvalidInput, "ids and keys"},
+		"400": {&permitapi.StatusError{Code: 400}, false, audit.InvalidInput, "input schema"},
+		"422": {&permitapi.StatusError{Code: 422}, false, audit.InvalidInput, "input schema"},
+		"a segment": {
+			permitapi.ErrSegment, false, audit.InvalidInput, "id of the object instead of its key",
+		},
 		"500":     {&permitapi.StatusError{Code: 500}, false, audit.Unavailable, "Try again"},
 		"another": {errors.New(host), false, audit.Failed, "went wrong"},
+		"an input": {
+			inputError("Say what to look for."), false, audit.InvalidInput, "Say what to look for.",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			outcome, text := explain(fmt.Errorf("wrapped %s: %w", host, tt.err), tt.apiKey)
@@ -625,6 +643,20 @@ func TestExplain(t *testing.T) {
 				t.Errorf("the user sees the text of the error: %q", text)
 			}
 		})
+	}
+}
+
+// TestTheRecordNamesTheOperation has a tool that runs one of several operations.
+func TestTheRecordNamesTheOperation(t *testing.T) {
+	b := newBench(t, false, nil)
+	add(b.registry, planted(func(_ context.Context, c *call, _ input) (output, error) {
+		c.record.Operation = "list_users"
+		return output{}, nil
+	}))
+	b.call("planted", input{})
+	if records := b.records(); len(records) != 1 || records[0]["operation"] != "list_users" ||
+		records[0]["tool"] != "planted" {
+		t.Errorf("the records are %v", records)
 	}
 }
 

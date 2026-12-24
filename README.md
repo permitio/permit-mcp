@@ -1,14 +1,29 @@
 # Permit MCP
 
 > [!IMPORTANT]
-> **2.0 is a work in progress, and its only tool so far is `whoami`.** The current version is 1.x:
-> its code, documentation and examples are on the
+> **2.0 is a work in progress, and it has few tools so far.** The current version is 1.x: its
+> code, documentation and examples are on the
 > [`release/v1` branch](https://github.com/permitio/permit-mcp/tree/release/v1).
 
 Version 2.0 will be a [Model Context Protocol](https://modelcontextprotocol.io) server for
 [Permit.io](https://permit.io), written from scratch in Go. So far the `permit-mcp` command serves
-MCP over HTTP and over stdio, with one tool: `whoami` shows who the server acts as, and the
-organizations, projects and environments within reach.
+MCP over HTTP and over stdio, with these tools, none of which changes anything:
+
+| Tool | What it does |
+| --- | --- |
+| `whoami` | Shows who the server acts as, and the organizations, projects and environments within reach |
+| `search_operations` | Finds operations of the Permit API by a few words |
+| `describe_operation` | Shows what an operation takes, which fields it answers with, its tier, its scope and its side effects |
+| `read` | Runs an operation that reads, and answers with those fields only |
+| `check` | Whether a user may do an action on a resource |
+| `check_bulk` | The same for up to 100 questions at once |
+| `who_can` | Which users may do an action |
+| `what_can` | What a user may do |
+
+`read` lists 30 items at a time unless it is asked for more, and up to 100, or 1000 where the Permit
+API allows it. A result has at most 64 KiB of data. The result says when something is left out, and
+how to get the rest. When the Permit API cannot be reached, or answers with 429 or a server error,
+`read` tries up to three times.
 
 ## Running the server
 
@@ -23,6 +38,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | Variable | Command | Meaning |
 | --- | --- | --- |
 | `PERMIT_API_URL` | both | The Permit API. The default is `https://api.permit.io` |
+| `PERMIT_PDP_URL` | both | The policy decision point (PDP) that answers [decisions](#decisions). The questions go there with the API key of the environment that they are about. The default is the cloud PDP of Permit, `https://cloud-pdp.api.permit.io`, which evaluates no ABAC rules and no custom Rego |
 | `PERMIT_API_KEY` | `stdio` | The Permit API key. `http` refuses to start when it is set |
 | `PERMIT_API_AUDIENCE` | `http` | The audience of access tokens for the Permit API |
 | `PERMIT_MCP_URL` | `http` | The URL that clients use, such as `https://mcp.example.com/mcp`. It is also the audience of the access tokens that the server accepts |
@@ -37,12 +53,28 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` URLs to other machines, for a network that you trust. The default is `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. Without a collector no trace leaves the server |
 
+## Decisions
+
+`check`, `check_bulk`, `who_can` and `what_can` ask the PDP with the API key of the environment,
+which the server gets from the Permit API as the caller. Permit gives that key only to a member with
+write access to the environment, and in some older environments only to one with admin access.
+Reading is not enough. A server whose own API key is one of that very environment uses it, and gets
+none.
+
+A key that the server got is kept in memory for 5 minutes, so a member who loses the access can go
+on asking for up to that long.
+
+The cloud PDP [limits the requests](https://docs.permit.io/concepts/pdp/cloud-pdp-capabilities/) from
+one IP address in a minute. All callers of one server share those limits.
+
 ## Logs and limits
 
 The server logs to stderr: `http` in JSON, and `stdio` as text. Each call of a tool has one record,
 `tool call`, with the time, organization, member, client, tool, operation, target ids, tier, outcome
 and trace id, and nothing of its input or result. The outcome is `ok`, `unknown_tool`,
-`invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled` or `failed`.
+`invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled` or `failed`. The
+operation in the record of `read` and `describe_operation` is the one that the call names, once it is
+known to exist.
 
 Each caller can make 120 calls of tools in a minute, 30 of them at once, and all members of an
 organization together 600, 100 of them at once. A call may take 80 seconds.
@@ -105,6 +137,7 @@ go run ./cmd/permit-mcp version
 | `internal/config` | Reads the settings from environment variables |
 | `internal/server` | Builds the MCP server and serves it over stateless HTTP and over stdio |
 | `internal/tools` | The tools. `add` registers each one, checks the scope and the limits of its calls, and maps its errors |
+| `internal/catalog` | The operations of the Permit API: what each takes and answers, generated from the pinned specification, and what the tools may do with it |
 | `internal/audit` | The audit record and the trace of each call of a tool |
 | `internal/limits` | Bounds how many calls a caller or an organization can make |
 | `internal/permitapi` | The only package that sends requests to the Permit API and the PDP. A session checks the member and the organization first |

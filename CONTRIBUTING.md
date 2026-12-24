@@ -84,6 +84,35 @@ entry takes effect once it is merged. `main` and `release/v1` each have a list o
 the scheduled scan of either reads the history of every branch, so add the entry to both lists. A
 real secret is revoked, never accepted.
 
+## API specifications
+
+`internal/catalog/spec/` pins the specifications of the Permit API and the PDP, byte for byte as
+published. `<version>` below is a directory under `api/` on the `gh-pages` branch of `permitio/PDP`;
+the pinned one is `v0.10.0-rc2`, so change it here with the pin. Each download goes to a new file
+first, as `curl --output` keeps the part of a transfer that broke off:
+
+```sh
+new=$(mktemp)
+curl --fail --location --proto '=https' --output "$new" https://api.permit.io/v2/openapi.json &&
+  cp "$new" internal/catalog/spec/permit-api.json
+
+new=$(mktemp)
+curl --fail --location --proto '=https' --output "$new" \
+  'https://permitio.github.io/PDP/api/<version>/openapi.json' &&
+  cp "$new" internal/catalog/spec/pdp.json
+```
+
+Then run `go generate ./internal/catalog` and commit the pin with the catalog that it writes; a test
+fails when a catalog is out of date. If the generator stops at an operation that it cannot read,
+naming its method and path, change the generator in `internal/catalog/gen`.
+
+`spec-drift.yml` compares the published specifications with the pins every Tuesday, or when started
+by hand. It compares what the generator makes of them, so examples and titles do not count, and of
+the PDP the highest version and only the paths of the catalog. It lists the operations added,
+removed or changed in one issue: it updates the open one, or else opens one. It never changes a pin
+or closes the issue. Differences do not fail the run; a specification that cannot be fetched or read
+does.
+
 ## Updating versions
 
 Dependabot updates the Go modules, the actions, the hooks, the npm packages and the base of the
