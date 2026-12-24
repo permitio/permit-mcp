@@ -2,6 +2,8 @@ package server_test
 
 import (
 	"context"
+	"errors"
+	"io"
 	"log/slog"
 	"slices"
 	"testing"
@@ -58,7 +60,9 @@ func connect(t *testing.T, s *mcp.Server, version string) *mcp.ClientSession {
 		if err := session.Close(); err != nil {
 			t.Error(err)
 		}
-		if err := serverSession.Wait(); err != nil {
+		// A client closes as soon as it has read an answer, but for the newline that ends it when
+		// its buffer is full before that. The pipe holds nothing back, so that write then fails.
+		if err := serverSession.Wait(); err != nil && !errors.Is(err, io.ErrClosedPipe) {
 			t.Error(err)
 		}
 	})

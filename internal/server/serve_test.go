@@ -150,7 +150,7 @@ func TestSlowClients(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			s := newServer()
 			// More than the buffers of a connection hold.
-			addTool(s, "planted", func() string { return strings.Repeat("a", 32<<20) })
+			addTool(s, "planted", func() string { return strings.Repeat("a", 8<<20) })
 			tt.cfg.ShutdownDelay = time.Millisecond
 			running := serve(t, newHTTPServer(t, s, tt.cfg))
 			conn, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", running.addr)

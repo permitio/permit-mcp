@@ -67,7 +67,7 @@ docker build --file Dockerfile --tag permit-mcp bin/image
 
 ```sh
 docker run --rm permit-mcp version
-docker run --rm --read-only --cap-drop=ALL --stop-timeout 130 \
+docker run --rm --read-only --cap-drop=ALL --stop-timeout 135 \
   --publish 127.0.0.1:8080:8080 --env-file permit-mcp.env permit-mcp
 ```
 

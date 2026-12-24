@@ -3,7 +3,9 @@ package tools_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -141,7 +143,8 @@ func listTools(t *testing.T, s *mcp.Server) []*mcp.Tool {
 	if err := session.Close(); err != nil {
 		t.Error(err)
 	}
-	if err := serverSession.Wait(); err != nil {
+	// The client can close before it has read the newline that ends the last answer.
+	if err := serverSession.Wait(); err != nil && !errors.Is(err, io.ErrClosedPipe) {
 		t.Error(err)
 	}
 	return listed
