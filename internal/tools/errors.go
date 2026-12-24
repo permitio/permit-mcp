@@ -26,6 +26,13 @@ func (e *limitError) Error() string {
 	return fmt.Sprintf("%s too many calls. %s", e.who, tryAgain(e.wait))
 }
 
+// inputError says what is wrong with the input of a call. The user sees its text, so it is written
+// in this server and repeats nothing that the client or Permit sent.
+type inputError string
+
+// Error implements error.
+func (e inputError) Error() string { return string(e) }
+
 // tryAgain says when to try again. A wait of zero is one that is not known.
 func tryAgain(wait time.Duration) string {
 	if wait <= 0 {
@@ -39,15 +46,21 @@ func tryAgain(wait time.Duration) string {
 	return fmt.Sprintf("Try again in %d seconds.", seconds)
 }
 
+// policyGuard is the error code of the Permit API for what a policy guard does not allow.
+const policyGuard = "POLICY_GUARD_PROTECTED"
+
 // explain returns how a call that failed with err ended, and what to tell the user: what to do
 // next, in a text that has nothing of what the error says about the server or the account.
 func explain(err error, apiKey bool) (audit.Outcome, string) {
 	limit, limited := errors.AsType[*limitError](err)
+	input, invalid := errors.AsType[inputError](err)
 	status, answered := errors.AsType[*permitapi.StatusError](err)
 	_, choose := errors.AsType[*permitapi.ChooseOrganizationError](err)
 	switch {
 	case limited:
 		return audit.Limited, limit.Error()
+	case invalid:
+		return audit.InvalidInput, input.Error()
 	case answered && status.Code == http.StatusTooManyRequests:
 		return audit.Limited, "The Permit API allows no more requests now. " +
 			tryAgain(status.RetryAfter)
@@ -80,6 +93,19 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 		return audit.Refused, "Permit does not accept your sign-in. Sign in again."
 	case errors.Is(err, permitapi.ErrUnavailable):
 		return audit.Unavailable, "Permit cannot be reached at the moment. Try again in a minute."
+	case errors.Is(err, permitapi.ErrSegment):
+		return audit.InvalidInput, `A value for the path cannot be empty, "." or "..", and cannot` +
+			" have a slash. Use the id of the object instead of its key."
+	case answered && (status.Code == http.StatusBadRequest ||
+		status.Code == http.StatusUnprocessableEntity):
+		return audit.InvalidInput, "Permit does not accept the arguments. Check them against the" +
+			" input schema of the operation."
+	case answered && status.Code == http.StatusNotFound:
+		return audit.InvalidInput, "Permit has nothing there that you can see. Check the ids and" +
+			" keys in the arguments."
+	case answered && status.Code == http.StatusForbidden && status.ErrorCode == policyGuard:
+		return audit.Refused, "A policy guard protects this environment at Permit. Ask an" +
+			" administrator of the organization for help."
 	case answered && status.Code == http.StatusForbidden:
 		return audit.Refused, "You have no access to this at Permit. Ask an administrator of the" +
 			" organization for it."

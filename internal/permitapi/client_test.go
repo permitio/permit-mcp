@@ -98,6 +98,11 @@ func TestNewRequest(t *testing.T) {
 			want: "https://api.permit.test",
 		},
 		{
+			name: "a slash at the end", baseURL: "https://api.permit.test", method: "GET",
+			segments: []string{"templates", ""}, query: url.Values{"page": {"2"}},
+			want: "https://api.permit.test/templates/?page=2",
+		},
+		{
 			name: "a query", baseURL: "https://api.permit.test", method: "DELETE",
 			segments: []string{"users"},
 			query:    url.Values{"search": {"a&b=c#d"}, "page": {"2"}},
@@ -146,7 +151,9 @@ func TestNewRequestRefuses(t *testing.T) {
 		{""},
 		{"."},
 		{".."},
-		{"users", ""},
+		{"", "users"},
+		{"users", "", "roles"},
+		{"users", "", ""},
 		{"users", ".."},
 		{"..", "users"},
 		{"users", "a/b"},
@@ -154,12 +161,15 @@ func TestNewRequestRefuses(t *testing.T) {
 		{"../.."},
 		{"/"},
 	} {
-		if req, err := client.newRequest(t.Context(), "GET", segments, nil); err == nil {
-			t.Errorf("the segments %q gave %s", segments, req.URL)
+		_, err := client.newRequest(t.Context(), "GET", segments, nil)
+		// A user can have given the segment, so the error is the same for each.
+		if !errors.Is(err, ErrSegment) || err.Error() != ErrSegment.Error() {
+			t.Errorf("the segments %q gave %v", segments, err)
 		}
 	}
-	if _, err := client.newRequest(t.Context(), "bad method", nil, nil); err == nil {
-		t.Error("a bad method was accepted")
+	if _, err := client.newRequest(t.Context(), "bad method", nil, nil); err == nil ||
+		errors.Is(err, ErrSegment) {
+		t.Errorf("a bad method gave %v", err)
 	}
 }
 

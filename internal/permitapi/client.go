@@ -80,8 +80,10 @@ func sameHost(
 
 // newRequest builds a request to the server of the client. Each segment is one level of the path
 // and is escaped, so that no text in it names another host, adds a level or starts a query. A
-// segment that is empty, "." or ".." is refused. So is one with a slash, even though it would be
-// escaped: servers may unescape the path before they split it, and would then see one more level.
+// segment that is empty, "." or ".." is refused with ErrSegment. So is one with a slash, even
+// though it would be escaped: servers may unescape the path before they split it, and would then
+// see one more level. Only the last of several may be empty, for a path that ends in a slash, so a
+// caller who puts a value there has to refuse an empty one.
 func (c *Client) newRequest(
 	ctx context.Context,
 	method string,
@@ -90,9 +92,11 @@ func (c *Client) newRequest(
 ) (*http.Request, error) {
 	var target strings.Builder
 	target.WriteString(c.root)
-	for _, segment := range segments {
-		if segment == "" || segment == "." || segment == ".." || strings.Contains(segment, "/") {
-			return nil, fmt.Errorf("permitapi: %q cannot be a segment of a path", segment)
+	for i, segment := range segments {
+		endsInSlash := segment == "" && i > 0 && i == len(segments)-1
+		if segment == "" && !endsInSlash || segment == "." || segment == ".." ||
+			strings.Contains(segment, "/") {
+			return nil, ErrSegment
 		}
 		target.WriteString("/" + url.PathEscape(segment))
 	}

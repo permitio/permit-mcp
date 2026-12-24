@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/config"
 	"github.com/permitio/permit-mcp/v2/internal/credentials"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
@@ -51,8 +52,13 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 	if err != nil {
 		return err
 	}
+	operations, err := catalog.Default()
+	if err != nil {
+		return err
+	}
 	httpServer, err := server.NewHTTPServer(
-		server.New(version(debug.ReadBuildInfo()), tools.Deps{API: api, Audit: log}, logger),
+		server.New(version(debug.ReadBuildInfo()),
+			tools.Deps{API: api, Catalog: operations, Audit: log}, logger),
 		server.HTTPConfig{
 			PublicURL:    settings.MCPURL,
 			AllowedHosts: settings.AllowedHosts,
@@ -109,8 +115,12 @@ func serveStdio(
 	if err != nil {
 		return err
 	}
+	operations, err := catalog.Default()
+	if err != nil {
+		return err
+	}
 	mcpServer := server.New(version(debug.ReadBuildInfo()),
-		tools.Deps{API: api, APIKey: true, Audit: log}, logger)
+		tools.Deps{API: api, APIKey: true, Catalog: operations, Audit: log}, logger)
 	return server.ServeStdio(ctx, mcpServer, log, stdin, stdout)
 }
 

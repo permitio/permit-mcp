@@ -1,0 +1,43 @@
+package permitapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"net/url"
+	"time"
+)
+
+// errConnection says that there was no connection to the Permit API, or that it ended before the
+// answer did. The token exchange fails for the same reasons, and its errors are not of this kind.
+var errConnection = fmt.Errorf("%w: the connection to the Permit API failed", ErrUnavailable)
+
+// Read does what Get does, for the tools that read. After a failure that may be over soon it tries
+// again, twice at most: when the connection failed, and when the answer was 429 or any 5xx. It
+// waits as long as the Permit API asks, or else for about half a second and then a second. When
+// that would last until the deadline of ctx, it returns the error at once instead.
+func (s *Session) Read(ctx context.Context, out any, query url.Values, segments ...string) error {
+	for _, about := range []time.Duration{500 * time.Millisecond, time.Second} {
+		err := s.Get(ctx, out, query, segments...)
+		status, answered := errors.AsType[*StatusError](err)
+		// The statuses that make the Permit API unavailable are the ones to try again after.
+		if !errors.Is(err, errConnection) && (!answered || !errors.Is(status, ErrUnavailable)) {
+			return err
+		}
+		// Up to a quarter less or more, so that callers who failed together come back apart.
+		wait := about*3/4 + rand.N(about/2) //nolint:gosec // nothing depends on it being secret
+		if answered {
+			wait = max(wait, status.RetryAfter)
+		}
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= wait {
+			return err
+		}
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return fmt.Errorf("%w: waiting to try again: %w", ErrUnavailable, ctx.Err())
+		}
+	}
+	return s.Get(ctx, out, query, segments...)
+}

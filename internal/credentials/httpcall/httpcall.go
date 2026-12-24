@@ -21,6 +21,8 @@ import (
 // ErrRedirect is what a rule for redirects returns for one that leaves the host. Do passes it on.
 var ErrRedirect = errors.New("refusing a redirect to another host")
 
+var errClosed = errors.New("the server closed the connection before the end of the answer")
+
 // Answer is the answer to a request.
 type Answer struct {
 	// Status is the HTTP status.
@@ -109,5 +111,16 @@ func reason(err error) error {
 	if certificate, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
 		return certificate
 	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return errClosed
+	}
 	return errors.New("no valid HTTP answer")
+}
+
+// ConnectionFailed reports whether err, which Do returned, says that there was no connection, or
+// that it ended before the answer did.
+func ConnectionFailed(err error) bool {
+	network, ok := errors.AsType[*net.OpError](err)
+	// An alert of TLS, for example about a certificate, has this type too, but names no network.
+	return errors.Is(err, errClosed) || ok && network.Net != ""
 }

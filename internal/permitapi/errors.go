@@ -1,9 +1,11 @@
 package permitapi
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 	"uuid"
@@ -32,6 +34,9 @@ var (
 	// ErrUnavailable says that the identity provider or the Permit API cannot be reached or gave
 	// an answer that cannot be used.
 	ErrUnavailable = credentials.ErrUnavailable
+	// ErrSegment says that a value cannot be a segment of the path of a request. It does not hold
+	// the value, which can come from a user.
+	ErrSegment = errors.New(`a segment of a path cannot be empty, "." or "..", or have a slash`)
 )
 
 // ChooseOrganizationError says that the member can use several organizations and that none was
@@ -57,8 +62,26 @@ func (e *ChooseOrganizationError) Error() string {
 type StatusError struct {
 	// Code is the HTTP status.
 	Code int
+	// ErrorCode is what the Permit API calls the error, such as "POLICY_GUARD_PROTECTED", or empty
+	// when it does not say. It is all that is kept of the answer.
+	ErrorCode string
 	// RetryAfter is how long the Permit API asks to wait, or zero when it does not say.
 	RetryAfter time.Duration
+}
+
+// errorCodes is what an error code of the Permit API looks like. Any other text is dropped, since
+// it could say something of the account.
+var errorCodes = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+
+// errorCode returns the error code in the body of an answer, or nothing when it has none.
+func errorCode(body []byte) string {
+	var answer struct {
+		ErrorCode string `json:"error_code"`
+	}
+	if json.Unmarshal(body, &answer) != nil || !errorCodes.MatchString(answer.ErrorCode) {
+		return ""
+	}
+	return answer.ErrorCode
 }
 
 // Error implements error.

@@ -179,6 +179,26 @@ func callWhoami(t *testing.T, session *mcp.ClientSession, arguments map[string]a
 	return got
 }
 
+// callRead lists the projects of the first organization with the tool read, which has to know the
+// operations of the Permit API for that.
+func callRead(t *testing.T, session *mcp.ClientSession) {
+	t.Helper()
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name:      "read",
+		Arguments: map[string]any{"operation": "list_projects", "organization_id": orgA},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.IsError || !strings.Contains(string(text), `"key":"shop"`) {
+		t.Errorf("read answers %s", text)
+	}
+}
+
 // settings are the variables of an HTTP server that accepts the tokens of the issuer.
 func (i *issuer) settings() map[string]string {
 	return map[string]string{
@@ -305,6 +325,7 @@ func TestHTTP(t *testing.T) {
 		len(second.Projects) != 1 || second.Projects[0].Environments[0].Key != "dev" {
 		t.Errorf("in the second organization whoami says %+v", second)
 	}
+	callRead(t, session)
 	if err := session.Close(); err != nil {
 		t.Error(err)
 	}
@@ -325,7 +346,7 @@ func TestHTTP(t *testing.T) {
 			t.Errorf("the log holds %q: %s", secret, logs)
 		}
 	}
-	var organizations []string
+	var calls []string
 	for line := range strings.Lines(logs) {
 		var record struct {
 			Msg, Member, Client, Tool, Outcome, Organization string
@@ -337,18 +358,18 @@ func TestHTTP(t *testing.T) {
 		if record.Msg != "tool call" {
 			continue
 		}
-		organizations = append(organizations, record.Organization)
-		if record.Member != "member" || record.Client != "a-client" || record.Tool != "whoami" ||
+		calls = append(calls, record.Tool+" "+record.Organization)
+		if record.Member != "member" || record.Client != "a-client" ||
 			record.Outcome != "ok" || len(record.TraceID) != 32 {
 			t.Errorf("a record is %s", line)
 		}
 	}
-	if !slices.Equal(organizations, []string{"", orgB}) {
-		t.Errorf("the records are of %q: %s", organizations, logs)
+	if !slices.Equal(calls, []string{"whoami ", "whoami " + orgB, "read " + orgA}) {
+		t.Errorf("the records are of %q: %s", calls, logs)
 	}
 }
 
-// TestStdio runs whoami with an API key, and has the spans sent to a collector.
+// TestStdio runs two tools with an API key, and has the spans sent to a collector.
 func TestStdio(t *testing.T) {
 	var spans strings.Builder // Only the handler uses it until the command has ended.
 	collector := httptest.NewServer(http.HandlerFunc(
@@ -388,6 +409,7 @@ func TestStdio(t *testing.T) {
 		len(got.Organizations) != 1 || len(got.Projects) != 1 {
 		t.Errorf("with an API key whoami says %+v", got)
 	}
+	callRead(t, session)
 	// The client ends the server by closing its stdin.
 	if err := session.Close(); err != nil {
 		t.Error(err)
@@ -398,9 +420,9 @@ func TestStdio(t *testing.T) {
 	collector.Close() // It waits for the handler.
 
 	_, trace, _ := strings.Cut(stderr.String(), "trace_id=")
-	trace = strings.TrimSpace(trace)
-	if strings.Count(stderr.String(), "tool call") != 1 || len(trace) != 32 {
-		t.Errorf("stderr has no single audit record: %q", stderr.String())
+	trace, _, _ = strings.Cut(trace, "\n")
+	if strings.Count(stderr.String(), "tool call") != 2 || len(trace) != 32 {
+		t.Errorf("stderr does not have one audit record for each call: %q", stderr.String())
 	}
 	// JSON has the ids in upper case.
 	for _, want := range []string{strings.ToUpper(trace), "tools/call whoami", "Permit API GET"} {

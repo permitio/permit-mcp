@@ -613,9 +613,26 @@ func TestExplain(t *testing.T) {
 		"429 without one": {
 			&permitapi.StatusError{Code: 429}, false, audit.Limited, "Try again in a minute.",
 		},
-		"403":     {&permitapi.StatusError{Code: 403}, false, audit.Refused, "no access"},
+		"403": {&permitapi.StatusError{Code: 403}, false, audit.Refused, "no access"},
+		"403 with a code": {
+			&permitapi.StatusError{Code: 403, ErrorCode: "ANOTHER"}, false,
+			audit.Refused, "no access",
+		},
+		"403 of a policy guard": {
+			&permitapi.StatusError{Code: 403, ErrorCode: "POLICY_GUARD_PROTECTED"}, false,
+			audit.Refused, "policy guard",
+		},
+		"404": {&permitapi.StatusError{Code: 404}, false, audit.InvalidInput, "ids and keys"},
+		"400": {&permitapi.StatusError{Code: 400}, false, audit.InvalidInput, "input schema"},
+		"422": {&permitapi.StatusError{Code: 422}, false, audit.InvalidInput, "input schema"},
+		"a segment": {
+			permitapi.ErrSegment, false, audit.InvalidInput, "id of the object instead of its key",
+		},
 		"500":     {&permitapi.StatusError{Code: 500}, false, audit.Unavailable, "Try again"},
 		"another": {errors.New(host), false, audit.Failed, "went wrong"},
+		"an input": {
+			inputError("Say what to look for."), false, audit.InvalidInput, "Say what to look for.",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			outcome, text := explain(fmt.Errorf("wrapped %s: %w", host, tt.err), tt.apiKey)
@@ -626,6 +643,20 @@ func TestExplain(t *testing.T) {
 				t.Errorf("the user sees the text of the error: %q", text)
 			}
 		})
+	}
+}
+
+// TestTheRecordNamesTheOperation has a tool that runs one of several operations.
+func TestTheRecordNamesTheOperation(t *testing.T) {
+	b := newBench(t, false, nil)
+	add(b.registry, planted(func(_ context.Context, c *call, _ input) (output, error) {
+		c.record.Operation = "list_users"
+		return output{}, nil
+	}))
+	b.call("planted", input{})
+	if records := b.records(); len(records) != 1 || records[0]["operation"] != "list_users" ||
+		records[0]["tool"] != "planted" {
+		t.Errorf("the records are %v", records)
 	}
 }
 

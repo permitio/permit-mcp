@@ -39,6 +39,8 @@ var (
 type Deps struct {
 	// API sends the requests of the tools to the Permit API.
 	API *permitapi.Client
+	// Catalog has the operations of the Permit API. When it is nil there are none.
+	Catalog *catalog.Catalog
 	// APIKey says that the server acts with an API key for one local client, so that nobody signs
 	// in. Without it, a call that has no signed-in caller is refused.
 	APIKey bool
@@ -63,6 +65,9 @@ type Info struct {
 func Register(s *mcp.Server, deps Deps) []Info {
 	r := newRegistry(s, deps)
 	add(r, whoami())
+	add(r, searchOperations())
+	add(r, describeOperation())
+	add(r, read())
 	return r.infos
 }
 
@@ -99,6 +104,9 @@ type registry struct {
 // newRegistry returns a registry, and has s run every call through it.
 func newRegistry(s *mcp.Server, deps Deps) *registry {
 	deps.Logger = logging.OrStderr(deps.Logger)
+	if deps.Catalog == nil {
+		deps.Catalog = new(catalog.Catalog)
+	}
 	if deps.Audit == nil {
 		deps.Audit = audit.New(deps.Logger, nil)
 	}
