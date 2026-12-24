@@ -5,7 +5,7 @@
 # requires-python floor. The audit job of ci.yml, the scan job of release.yml
 # and ci.yml's notify job run it from the repository root.
 #
-# Usage: audit-report.sh summary CONTEXT | gate | slack
+# Usage: audit-report.sh summary CONTEXT | gate | check-report FILE
 #
 #   summary CONTEXT  Appends the job summary to GITHUB_STEP_SUMMARY; CONTEXT says
 #       what was scanned.
@@ -14,8 +14,7 @@
 #       missing, unreadable, scanned nothing or scanned other than its tree.
 #       With GATE_DEV_TREE false, only the runtime-* trees are annotated and
 #       gated; the others are in the summary only.
-#   slack  Writes the Slack message as the step output `text` to GITHUB_OUTPUT,
-#       with REPO, RUN_URL, the branch (GITHUB_REF_NAME) and CI's result (CI_RESULT).
+#   check-report FILE  Writes the JSON report that the Slack message reads to FILE.
 set -euo pipefail
 
 # Exits 2, as a check that did not run, when a variable it reads is unset.
@@ -63,26 +62,18 @@ gate() {
   exit "$status"
 }
 
-slack() {
-  require GITHUB_OUTPUT GITHUB_REF_NAME REPO RUN_URL CI_RESULT
-  local delimiter
-  delimiter="EOF_$(openssl rand -hex 16)"
-  {
-    echo "text<<${delimiter}"
-    format_audit "${trees[@]}" --slack --repo "$REPO" --branch "$GITHUB_REF_NAME" \
-      --run-url "$RUN_URL" --ci-result "$CI_RESULT"
-    echo "${delimiter}"
-  } >>"$GITHUB_OUTPUT"
+check-report() {
+  format_audit "${trees[@]}" --check-report >"${1:?usage: audit-report.sh check-report FILE}"
 }
 
 case ${1:-} in
-summary | gate | slack)
+summary | gate | check-report)
   require AUDIT_DIR AUDIT_TREES
   read -ra trees <<<"$AUDIT_TREES"
   "$@"
   ;;
 *)
-  echo "usage: audit-report.sh summary CONTEXT | gate | slack" >&2
+  echo "usage: audit-report.sh summary CONTEXT | gate | check-report FILE" >&2
   exit 2
   ;;
 esac

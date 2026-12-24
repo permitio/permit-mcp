@@ -2,7 +2,7 @@
 
 When each workflow, job and step runs (triggers, `if:`s, needs, timeouts), what each
 step that runs a command runs and with which inputs, the tests matrix, that nothing
-may fail but notify's artifact download, the concurrency groups, what each release.yml
+may fail but two steps of notify, the concurrency groups, what each release.yml
 job is granted and that it grants the workflows it calls what their jobs ask for, and
 the tools pinned in more than one place. What each gate decides is tested on its
 script, in the other files.
@@ -111,16 +111,6 @@ STEPS = r"""
 ci.yml prek
   Check that CI needs every job
     run: .github/scripts/ci-steps.sh needs
-  Install pinned pnpm
-    run: curl -fsSL
-      "https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-linux-x64.tar.gz" -o
-      "$RUNNER_TEMP/pnpm.tar.gz" echo
-      "a53b536f534d100d1b1d7e7409495910bd52b2014a73156ae1dd463db8b61eaf
-      $RUNNER_TEMP/pnpm.tar.gz" | sha256sum -c - tar -xzf "$RUNNER_TEMP/pnpm.tar.gz" -C
-      "$RUNNER_TEMP" pnpm echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-  Install notification tools
-    run: set -euo pipefail pnpm audit --audit-level=moderate pnpm install --frozen-lockfile
-      --ignore-scripts pnpm test
   Install pinned shfmt
     run: curl -fsSL
       "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64" -o
@@ -128,7 +118,7 @@ ci.yml prek
       "f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41 $RUNNER_TEMP/shfmt" |
       sha256sum -c - chmod +x "$RUNNER_TEMP/shfmt" echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
   Run hooks
-    env EXPECTED_HOOKS: 25
+    env EXPECTED_HOOKS: 24
     run: .github/scripts/ci-steps.sh hooks
 ci.yml tests
   Install from the ranges in pyproject.toml
@@ -181,7 +171,7 @@ ci.yml audit
     run: .github/scripts/fetch-binary.sh "$TRIVY_URL" "$TRIVY_SHA256" trivy "$RUNNER_TEMP/bin"
   Scan the dependency trees
     run: .github/scripts/audit-deps.sh "$AUDIT_DIR"
-  Check runtime bounds, uv.lock and pnpm-lock.yaml
+  Check runtime bounds and uv.lock
     if: github.event_name == 'pull_request' || github.event_name == 'push'
     run: .github/scripts/audit.sh
   Write the job summary
@@ -227,25 +217,20 @@ ci.yml ci
     env PULL_REQUEST_JOBS: dependency-review
     run: .github/scripts/ci-steps.sh results
 ci.yml notify
-  Warn that the Slack webhook is not set
-    if: env.SLACK_WEBHOOK_URL == ''
-    run: echo "::warning title=Slack::SLACK_WEBHOOK_URL is not set, so this run's result was not
-      posted to Slack."
-  actions/checkout
-    if: env.SLACK_WEBHOOK_URL != ''
-  astral-sh/setup-uv
-    if: env.SLACK_WEBHOOK_URL != ''
-  actions/download-artifact
-    if: env.SLACK_WEBHOOK_URL != ''
-  Render the message
-    if: env.SLACK_WEBHOOK_URL != ''
-    env REPO: ${{ github.repository }}
-    env RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{
-      github.run_id }}
-    env CI_RESULT: ${{ needs.ci.result }}
-    run: .github/scripts/audit-report.sh slack
-  slackapi/slack-github-action
-    if: env.SLACK_WEBHOOK_URL != ''
+  Read the audit
+    run: .github/scripts/audit-report.sh check-report "$RUNNER_TEMP/audit-check.json"
+  Post how CI ended
+    if: always()
+  Post that the message was not posted
+    if: always() && steps.post.outputs.outcome == ''
+    env WEBHOOK: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+    env TEXT: :warning: ${{ github.repository }}: CI on release/v1 ended with ${{
+      needs.ci.result }}. The message with the details was not posted.
+    env RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    run: jq -n --arg text "$TEXT <$RUN|View the run>" '{text: $text}' | curl --fail --silent
+      --show-error --proto '=https' --max-time 10 --retry 2 \ --header 'Content-Type:
+      application/json' --data-binary @- \ --config <(printf 'url = "%s"\n' "$WEBHOOK")
+      >/dev/null
 mutation.yml mutation
   Install from uv.lock
     run: uv sync --locked
@@ -434,7 +419,7 @@ def test_the_tests_matrix_covers_every_python_and_resolution(
     }
 
 
-def test_only_notify_s_artifact_download_may_fail(workflows: dict[str, dict[str, Any]]) -> None:
+def test_only_two_steps_of_notify_may_fail(workflows: dict[str, dict[str, Any]]) -> None:
     allowed = []
     for name, workflow in workflows.items():
         for job_name, job in workflow["jobs"].items():
@@ -444,7 +429,10 @@ def test_only_notify_s_artifact_download_may_fail(workflows: dict[str, dict[str,
                 for step in job.get("steps", [])
                 if "continue-on-error" in step
             ]
-    assert allowed == [("ci.yml", "notify", "actions/download-artifact")]
+    assert allowed == [
+        ("ci.yml", "notify", "actions/download-artifact"),
+        ("ci.yml", "notify", "Post how CI ended"),
+    ]
 
 
 @pytest.mark.parametrize("name", list(JOBS))

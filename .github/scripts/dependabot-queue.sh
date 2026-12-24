@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Counts the open Dependabot pull requests and how many days the oldest has been
-# open, for the weekly Slack notice (the notify job of ci.yml): step outputs
+# open, for the weekly Slack message (the notify job of security.yml): step outputs
 # `open` and `oldest_days` (empty when none is open). Needs GH_TOKEN with
 # pull-requests: read, and GITHUB_REPOSITORY.
 #

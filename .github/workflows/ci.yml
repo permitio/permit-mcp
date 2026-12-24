@@ -95,23 +95,6 @@ jobs:
           version-file: uv.lock
           python-version: "3.11"
           enable-cache: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      # The version is packageManager's in package.json.
-      - name: Install pinned pnpm
-        run: |
-          curl -fsSL "https://github.com/pnpm/pnpm/releases/download/v12.29.0/pnpm-linux-x64.tar.gz" -o "$RUNNER_TEMP/pnpm.tar.gz"
-          echo "a53b536f534d100d1b1d7e7409495910bd52b2014a73156ae1dd463db8b61eaf  $RUNNER_TEMP/pnpm.tar.gz" | sha256sum -c -
-          tar -xzf "$RUNNER_TEMP/pnpm.tar.gz" -C "$RUNNER_TEMP" pnpm
-          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-      - name: Install notification tools
-        run: |
-          set -euo pipefail
-          pnpm audit --audit-level=moderate
-          pnpm install --frozen-lockfile --ignore-scripts
-          pnpm test
       - name: Install pinned shfmt
         run: |
           curl -fsSL "https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64" -o "$RUNNER_TEMP/shfmt"
@@ -121,7 +104,7 @@ jobs:
       # Change EXPECTED_HOOKS when a hook is added or removed.
       - name: Run hooks
         env:
-          EXPECTED_HOOKS: 25
+          EXPECTED_HOOKS: 24
         run: .github/scripts/ci-steps.sh hooks
 
   # The offline suite on every supported Python, installed the way a consumer
@@ -340,9 +323,9 @@ jobs:
         run: .github/scripts/fetch-binary.sh "$TRIVY_URL" "$TRIVY_SHA256" trivy "$RUNNER_TEMP/bin"
       - name: Scan the dependency trees
         run: .github/scripts/audit-deps.sh "$AUDIT_DIR"
-      # Use the same pinned Trivy to check both lockfiles on PRs and release/v1.
+      # Use the same pinned Trivy to check the lockfile on PRs and release/v1.
       # The release workflow gates only on the runtime dependencies.
-      - name: Check runtime bounds, uv.lock and pnpm-lock.yaml
+      - name: Check runtime bounds and uv.lock
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         run: .github/scripts/audit.sh
       # The summary and the gate read the same reports with the same tested
@@ -551,10 +534,7 @@ jobs:
   # Posts on release/v1 failures and scheduled and manual runs, when no pull request
   # reads the result: the audit's findings, or that it did not complete, and
   # CI's result. A called run never notifies: its github.workflow is the caller's
-  # name, not CI.
-  # Without SLACK_WEBHOOK_URL the job warns and passes. The message is rendered
-  # from the audit's artifact by the tested format_audit.py, and toJSON quotes
-  # it into the payload, so advisory text cannot break out of it.
+  # name, not CI. Without the webhook the job warns and passes.
   notify:
     name: notify
     needs: [audit, ci]
@@ -569,45 +549,77 @@ jobs:
     concurrency:
       group: ${{ github.workflow }}-${{ github.ref }}-notify-${{ github.run_id }}
       cancel-in-progress: false
-    # The secrets context is not available in a step's `if:`, so the steps
-    # test this variable instead.
-    env:
-      SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
     steps:
-      - name: Warn that the Slack webhook is not set
-        if: env.SLACK_WEBHOOK_URL == ''
-        run: >-
-          echo "::warning title=Slack::SLACK_WEBHOOK_URL is not set, so this run's result
-          was not posted to Slack."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        if: env.SLACK_WEBHOOK_URL != ''
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        if: env.SLACK_WEBHOOK_URL != ''
         with:
           version-file: uv.lock
           enable-cache: false
-      # A missing artifact is not an error here: the message then says the
-      # audit did not complete. The only step in this workflow allowed to fail.
+      # A missing artifact is not an error here: the message then says that the audit
+      # gave no result.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        if: env.SLACK_WEBHOOK_URL != ''
         continue-on-error: true
         with:
           name: dependency-audit
           path: ${{ env.AUDIT_DIR }}
-      - name: Render the message
-        id: message
-        if: env.SLACK_WEBHOOK_URL != ''
-        env:
-          REPO: ${{ github.repository }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          CI_RESULT: ${{ needs.ci.result }}
-        run: .github/scripts/audit-report.sh slack
-      - uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa  # v4.1.0
-        if: env.SLACK_WEBHOOK_URL != ''
+      - name: Read the audit
+        run: .github/scripts/audit-report.sh check-report "$RUNNER_TEMP/audit-check.json"
+      - name: Post how CI ended
+        id: post
+        if: always()
+        # The run does not fail when Slack refuses the message.
+        continue-on-error: true
+        uses: permitio/actions/slack-notify@6b18f2be28883bd66ee2efdf44cdf98fa789cc4d  # v1.0.0
         with:
-          webhook: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
-          webhook-type: incoming-webhook
-          payload: |
-            text: ${{ toJSON(steps.message.outputs.text) }}
+          webhook-url: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          if-no-webhook: warn
+          message: checks
+          needs: ${{ toJSON(needs) }}
+          steps: ${{ toJSON(steps) }}
+          config: |
+            {
+              "title": "CI",
+              "post": "always",
+              "jobs": ["ci"],
+              "parts": [
+                {"type": "job", "title": "CI", "job": "ci"},
+                {
+                  "type": "check", "title": "Dependency audit", "level": "notice",
+                  "file": "${{ runner.temp }}/audit-check.json",
+                  "passed": "No known advisories.",
+                  "counts": [
+                    {
+                      "key": "fixable",
+                      "one": "fixable HIGH or CRITICAL advisory",
+                      "many": "fixable HIGH or CRITICAL advisories"
+                    },
+                    {
+                      "key": "unfixed",
+                      "one": "HIGH or CRITICAL advisory with no fix yet",
+                      "many": "HIGH or CRITICAL advisories with no fix yet"
+                    },
+                    {
+                      "key": "lower",
+                      "one": "lower advisory", "many": "lower advisories"
+                    }
+                  ]
+                }
+              ]
+            }
+      # Without an outcome the action did not start, such as on a runner without its version of
+      # Node.js. Nothing escapes TEXT, so it holds no branch, tag or other text from outside.
+      - name: Post that the message was not posted
+        if: always() && steps.post.outputs.outcome == ''
+        env:
+          WEBHOOK: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          TEXT: >-
+            :warning: ${{ github.repository }}: CI on release/v1 ended with
+            ${{ needs.ci.result }}. The message with the details was not posted.
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          jq -n --arg text "$TEXT <$RUN|View the run>" '{text: $text}' |
+            curl --fail --silent --show-error --proto '=https' --max-time 10 --retry 2 \
+              --header 'Content-Type: application/json' --data-binary @- \
+              --config <(printf 'url = "%s"\n' "$WEBHOOK") >/dev/null

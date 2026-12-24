@@ -40,4 +40,3 @@ htmlcov/
 credentials*.json
 .pypirc
 .npmrc
-node_modules/
