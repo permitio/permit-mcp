@@ -48,10 +48,11 @@ func gate(limit int64, log *audit.Log, plain, stream http.Handler) http.Handler 
 			defer pending.Close(ctx)
 			r = r.WithContext(ctx)
 		}
-		if initializes(call) {
+		if initializes(call) && meta(call)[mcp.MetaKeyProtocolVersion] == nil {
 			// A client agrees on a version by the body of initialize. The SDK would refuse a
 			// header that names a version that is not served, where the client is to be answered
-			// with one that is.
+			// with one that is. A request that names its version in _meta is of 2026-07-28 or
+			// later, which have no initialize, and the SDK tells its client so.
 			r.Header.Del("Mcp-Protocol-Version")
 		}
 		if refusal := refuse(r.Header, call); refusal != nil {
@@ -181,9 +182,16 @@ func writeRefusal(w http.ResponseWriter, call *jsonrpc.Request, refusal *jsonrpc
 // wantsProgress reports whether call is a call of a tool that asks to be told of its progress.
 // Only a stream can carry that.
 func wantsProgress(call *jsonrpc.Request) bool {
+	return call != nil && call.Method == "tools/call" && meta(call)["progressToken"] != nil
+}
+
+// meta returns the _meta of call, or nil when it has none that can be read.
+func meta(call *jsonrpc.Request) map[string]any {
 	var params struct {
 		Meta map[string]any `json:"_meta"`
 	}
-	return call != nil && call.Method == "tools/call" &&
-		json.Unmarshal(call.Params, &params) == nil && params.Meta["progressToken"] != nil
+	if json.Unmarshal(call.Params, &params) != nil {
+		return nil
+	}
+	return params.Meta
 }

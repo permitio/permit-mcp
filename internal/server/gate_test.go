@@ -178,6 +178,13 @@ func TestVersions(t *testing.T) {
 			answered: legacy,
 		},
 		{
+			name:     "initialize of " + latest + " that says so in its header",
+			versions: []string{latest},
+			body:     initialize(latest),
+			status:   200,
+			answered: legacy,
+		},
+		{
 			name:     "a call and more",
 			versions: []string{legacy},
 			body:     call(legacy) + "more",
@@ -259,6 +266,20 @@ func TestDiscover(t *testing.T) {
 	if !slices.Equal(got.Result.SupportedVersions, []string{latest, legacy}) ||
 		got.Result.CacheScope != "private" {
 		t.Errorf("got %+v", got)
+	}
+}
+
+// TestTheLatestVersionHasNoInitialize sends initialize as a request of 2026-07-28, which removed it
+// and says that a method that does not exist gets 404.
+func TestTheLatestVersionHasNoInitialize(t *testing.T) {
+	s, _ := planted()
+	header := versioned(latest)
+	header.Set("Mcp-Method", "initialize")
+	header.Del("Mcp-Name")
+	body := strings.Replace(call(latest), `"tools/call"`, `"initialize"`, 1)
+	res := send(t, listen(t, s, server.HTTPConfig{}), request{header: header, body: body})
+	if res.status != http.StatusNotFound || parse(res).code() != jsonrpc.CodeMethodNotFound {
+		t.Errorf("status %d: %s", res.status, res.body)
 	}
 }
 
