@@ -47,7 +47,7 @@ permit-mcp = "permit_mcp.server:main"
 # The range matrix uses httpx2 and cryptography as resolved for the runtime.
 # The docs tests type-check their examples with mypy.
 range-test = [
-    "mypy==2.4.1",
+    "mypy==2.5.0",
     "pytest==9.2.0",
     "pytest-asyncio==1.5.0",
     "pytest-cov==7.1.0",
@@ -62,8 +62,8 @@ dev = [
     "httpx2==2.18.1",
     "mutmut==3.10.0",
     "prek==0.6.1",
-    "ruff==0.17.7",
-    "ty==1.4.0",
+    "ruff==0.17.8",
+    "ty==1.5.0",
     "typos==1.53.0",
     "uv==0.13.15",
     "zizmor==1.33.1",
