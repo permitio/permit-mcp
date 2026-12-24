@@ -72,7 +72,7 @@ dev = [
 docs = [
     "mkdocstrings==1.0.8",
     "mkdocstrings-python==2.0.11",
-    "zensical==0.1.6",
+    "zensical==0.1.7",
 ]
 # release.yml's verify job: checks the PEP 740 attestations PyPI holds for a release.
 # Not installed by `uv sync`.
