@@ -185,11 +185,14 @@ func TestWorkflowRules(t *testing.T) {
 
 func TestDependabot(t *testing.T) {
 	type update struct {
-		Ecosystem string         `yaml:"package-ecosystem"`
-		Directory string         `yaml:"directory"`
-		Target    string         `yaml:"target-branch"`
-		Cooldown  map[string]int `yaml:"cooldown"`
-		Ignore    []struct {
+		Ecosystem string `yaml:"package-ecosystem"`
+		Directory string `yaml:"directory"`
+		Target    string `yaml:"target-branch"`
+		Cooldown  struct {
+			Days    int      `yaml:"default-days"`
+			Exclude []string `yaml:"exclude"`
+		} `yaml:"cooldown"`
+		Ignore []struct {
 			Name  string   `yaml:"dependency-name"`
 			Types []string `yaml:"update-types"`
 		} `yaml:"ignore"`
@@ -201,8 +204,13 @@ func TestDependabot(t *testing.T) {
 	var got []string
 	for _, u := range config.Updates {
 		got = append(got, strings.TrimSpace(u.Target+" "+u.Ecosystem+" "+u.Directory))
-		if u.Cooldown["default-days"] < 7 {
+		if u.Cooldown.Days < 7 {
 			t.Errorf("%s in %s waits less than 7 days for a release", u.Ecosystem, u.Directory)
+		}
+		for _, name := range u.Cooldown.Exclude {
+			if !strings.HasPrefix(name, "permitio/actions") {
+				t.Errorf("%s waits for no release of %s, which is not ours", u.Ecosystem, name)
+			}
 		}
 		// GitHub rejects a pull request of Dependabot that changes npm files under .github.
 		if u.Ecosystem == "npm" &&
