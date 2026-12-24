@@ -8,7 +8,10 @@ update:
 repos:
   - repo: builtin
     hooks:
+      # internal/catalog/spec/ has the specifications as they were published, byte for byte,
+      # and permit-api.json is what the generator makes of one.
       - id: check-added-large-files
+        exclude: ^internal/catalog/(spec/|permit-api\.json$)
       - id: check-case-conflict
       - id: check-executables-have-shebangs
       - id: check-json
@@ -22,9 +25,12 @@ repos:
         args: [--allow-multiple-documents]
       - id: detect-private-key
       - id: end-of-file-fixer
+        exclude: ^internal/catalog/spec/
       - id: mixed-line-ending
         args: [--fix=lf]
+        exclude: ^internal/catalog/spec/
       - id: trailing-whitespace
+        exclude: ^internal/catalog/spec/
 
   - repo: local
     hooks:

@@ -22,6 +22,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
@@ -199,7 +200,7 @@ type output struct {
 func planted(run func(context.Context, *call, input) (output, error)) definition[input, output] {
 	return definition[input, output]{
 		name: "planted", title: "A planted tool", description: "It does what a test wants.",
-		scope: oauth.ScopeRead, operation: "test.read", tier: TierRead, idempotent: true,
+		scope: oauth.ScopeRead, operation: "test.read", tier: catalog.TierRead, idempotent: true,
 		targets: func(in input) []string { return []string{in.Organization, "no id"} },
 		run:     run,
 	}
@@ -260,7 +261,7 @@ func TestEveryToolGoesThroughAdd(t *testing.T) {
 			t.Errorf("%s has no title, description or output schema", tool.Name)
 		}
 		if hints := tool.Annotations; hints == nil || hints.DestructiveHint == nil ||
-			hints.ReadOnlyHint != (info.Tier == TierRead) {
+			hints.ReadOnlyHint != (info.Tier.Scope() == oauth.ScopeRead) {
 			t.Errorf("%s of the tier %s has the hints %+v", tool.Name, info.Tier, hints)
 		}
 	}
@@ -278,13 +279,13 @@ func TestAddRefuses(t *testing.T) {
 		"an unknown one": func(d *definition[input, output]) { d.scope = "openid" },
 		"no tier":        func(d *definition[input, output]) { d.tier = "" },
 		"a tool that writes with the scope to read": func(d *definition[input, output]) {
-			d.tier = TierDataWrite
+			d.tier = catalog.TierDataWrite
 		},
 		"a tool that reads and destroys": func(d *definition[input, output]) {
 			d.destructive = true
 		},
 		"a tool that deletes and does not destroy": func(d *definition[input, output]) {
-			d.tier, d.scope = TierDelete, oauth.ScopeDelete
+			d.tier, d.scope = catalog.TierDelete, oauth.ScopeDelete
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -413,7 +414,7 @@ func TestAnInvalidResultIsAFailure(t *testing.T) {
 	b := newBench(t, false, nil)
 	add(b.registry, definition[input, map[string]any]{
 		name: "planted", title: "t", description: "d", scope: oauth.ScopeRead,
-		operation: "test.read", tier: TierRead,
+		operation: "test.read", tier: catalog.TierRead,
 		targets: func(input) []string { return nil },
 		run: func(context.Context, *call, input) (map[string]any, error) {
 			return map[string]any{secret: func() {}}, nil
