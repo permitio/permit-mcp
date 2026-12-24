@@ -405,6 +405,75 @@ func TestReadStaysInTheOrganizationOfTheSession(t *testing.T) {
 	}
 }
 
+// TestReadForASuperuser runs every exposed read of the Permit API for a superuser with a grant in
+// the organization A. All of them work there but the list of organizations, which would have every
+// organization there is, and none works in another organization.
+func TestReadForASuperuser(t *testing.T) {
+	t.Parallel()
+	c, err := catalog.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := catalog.PermitAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	me := fmt.Sprintf(`{"id": %q, "is_superuser": true, "grants": [%s]}`,
+		memberID, grantOf("org", "read", orgA, "", ""))
+	works := 0
+	for _, operation := range c.Operations() {
+		if !operation.Exposed || operation.Tier != catalog.TierRead {
+			continue
+		}
+		answer, err := json.Marshal(sample(t, file.Schemas, operation.Response, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		opens := map[string]string{
+			"/v2/members/me": me, "/v2/projects": `[]`,
+			"/v2/orgs/active/org": `{"id": "` + orgA + `", "key": "k", "name": "n"}`,
+		}
+		var asked []string
+		b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+			if text, first := opens[r.URL.Path]; first {
+				delete(opens, r.URL.Path)
+				_, _ = io.WriteString(w, text)
+				return
+			}
+			asked = append(asked, r.RequestURI)
+			_, _ = w.Write(answer)
+		})
+		b.registry.deps.Catalog = c
+		add(b.registry, read())
+		arguments := map[string]any{}
+		for _, parameter := range operation.Parameters {
+			if isInput(parameter) {
+				arguments[parameter.Name] = sample(t, file.Schemas, parameter.Schema, 0)
+			}
+		}
+		in := readInput{Operation: operation.ID, OrganizationID: orgA, Arguments: arguments}
+		text, failed := b.call("read", in)
+		if operation.ID == "list_organizations" {
+			if !failed || len(asked) != 0 || !strings.Contains(text, "superuser can only read") {
+				t.Errorf("%s asked for %q and answers %s", operation.ID, asked, text)
+			}
+			continue
+		}
+		works++
+		if failed || len(asked) != 1 {
+			t.Errorf("%s asked for %q and answers %s", operation.ID, asked, text)
+		}
+		asked, opens = nil, map[string]string{"/v2/members/me": me}
+		in.OrganizationID = orgB
+		if text, failed = b.call("read", in); !failed || len(asked) != 0 {
+			t.Errorf("%s asked for %q in another organization: %s", operation.ID, asked, text)
+		}
+	}
+	if works == 0 {
+		t.Error("no read is exposed")
+	}
+}
+
 // TestReadKeepsWhatCustomersWriteInTheData has a name that reads like an instruction, in a list
 // that is cut.
 func TestReadKeepsWhatCustomersWriteInTheData(t *testing.T) {
