@@ -116,9 +116,9 @@ type Entry struct {
 	Description string
 	// Fields are the fields of the answer that a caller gets to see, and no others. Each is a path
 	// from the answer, or from one item of a list, with dots between the names, such as "key" or
-	// "roles.key"; an array on the way stands for each of its items. A path ends at a value that
-	// is no object. One that ends in ".*" takes everything below it, which is for data of the
-	// customer that has no schema.
+	// "roles.key"; an array on the way stands for each of its items. A "*" stands for every key of
+	// a map, as in "actions.*.name". A path ends at a value that is no object. One that ends in
+	// ".*" takes everything below it, which is for data of the customer that has no schema.
 	Fields []string
 	// Effects says what else changes, such as what is deleted along with it. It is empty when
 	// nothing does.
@@ -139,7 +139,7 @@ type Catalog struct {
 }
 
 // New returns the operations of file with their entries. Each operation needs one, and each entry
-// an operation. The error names all that are wrong.
+// an operation. The error names all that are wrong, in themselves too.
 func New(file File, entries map[string]Entry) (*Catalog, error) {
 	c := &Catalog{schemas: file.Schemas}
 	var problems []error
@@ -152,6 +152,7 @@ func New(file File, entries map[string]Entry) (*Catalog, error) {
 			continue
 		}
 		delete(left, definition.ID)
+		problems = append(problems, check(definition, entry, file.Schemas)...)
 		c.operations = append(c.operations, Operation{Definition: definition, Entry: entry})
 	}
 	for _, id := range slices.Sorted(maps.Keys(left)) {

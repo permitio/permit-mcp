@@ -10,9 +10,10 @@ import (
 
 func TestNewJoinsOperationsAndEntries(t *testing.T) {
 	t.Parallel()
-	file := File{Operations: []Definition{{ID: "list_b"}, {ID: "get_a"}}}
+	file := File{Operations: []Definition{{ID: "list_b"}, {ID: "get_a", Method: "POST"}}}
 	c, err := New(file, map[string]Entry{
-		"get_a": {Exposed: true, Tier: TierRead}, "list_b": {Reason: "a test", Tier: TierAdmin},
+		"get_a":  {Exposed: true, Tier: TierDataWrite, Description: "Adds an a."},
+		"list_b": {Reason: "a test", Tier: TierAdmin},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +36,8 @@ func TestNewJoinsOperationsAndEntries(t *testing.T) {
 func TestNewNamesWhatDoesNotMatch(t *testing.T) {
 	t.Parallel()
 	file := File{Operations: []Definition{{ID: "known"}, {ID: "twice"}, {ID: "twice"}, {ID: "new"}}}
-	_, err := New(file, map[string]Entry{"known": {}, "twice": {}, "gone": {}})
+	entry := Entry{Reason: "a test", Tier: TierAdmin}
+	_, err := New(file, map[string]Entry{"known": entry, "twice": entry, "gone": entry})
 	if err == nil {
 		t.Fatal("no error")
 	}

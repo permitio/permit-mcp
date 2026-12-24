@@ -1,0 +1,761 @@
+package catalog
+
+import "slices"
+
+var (
+	// schemaConditionSetFields are shown of a user set or resource set. Its conditions are the rule
+	// that the customer wrote.
+	schemaConditionSetFields = []string{
+		"id", "key", "name", "description", "type", "conditions.*", "parent_id", "resource_id",
+		"resource.key", "resource.name", "render_issue.code", "render_issue.message",
+		"render_issue.since", "created_at", "updated_at",
+	}
+
+	// schemaGroupLinkFields are shown of a group in the lists of its links to other groups. The id
+	// there is that of the link and not of the group.
+	schemaGroupLinkFields = []string{
+		"group_instance_key", "group_resource_type_key", "group_tenant",
+	}
+
+	// schemaGroupFields are shown of a group.
+	schemaGroupFields = slices.Concat([]string{"id"}, schemaGroupLinkFields)
+
+	// schemaGroupWriteFields are shown of a group in the answer to a change of it. The ids of all
+	// its users are left out: list_group_users has them in pages.
+	schemaGroupWriteFields = slices.Concat(schemaGroupLinkFields, []string{"assigned_roles"})
+
+	// schemaResourceFields are shown of a resource type, with everything that belongs to it.
+	schemaResourceFields = []string{
+		"id", "key", "name", "description", "urn", "type_attributes.*",
+		"actions.*.id", "actions.*.key", "actions.*.name", "actions.*.description",
+		"action_groups.*",
+		"attributes.*.id", "attributes.*.key", "attributes.*.type", "attributes.*.description",
+		"relations.*.resource",
+		"roles.*.id", "roles.*.key", "roles.*.name", "roles.*.description", "roles.*.permissions",
+		"roles.*.extends", "roles.*.granted_to.users_with_role.role",
+		"roles.*.granted_to.users_with_role.on_resource",
+		"roles.*.granted_to.users_with_role.linked_by_relation",
+		"roles.*.granted_to.users_with_role.when.no_direct_roles_on_object",
+		"roles.*.granted_to.when.no_direct_roles_on_object",
+		"created_at", "updated_at",
+	}
+
+	// schemaActionGroupFields are shown of an action group.
+	schemaActionGroupFields = []string{
+		"id", "key", "name", "description", "actions", "attributes.*", "resource_id", "created_at",
+		"updated_at",
+	}
+
+	// schemaActionFields are shown of an action.
+	schemaActionFields = []string{
+		"id", "key", "name", "description", "permission_name", "attributes.*", "resource_id",
+		"created_at", "updated_at",
+	}
+
+	// schemaAttributeFields are shown of an attribute of a resource type or of users.
+	schemaAttributeFields = []string{
+		"id", "key", "type", "description", "built_in", "resource_key", "resource_id",
+		"created_at", "updated_at",
+	}
+
+	// schemaRelationFields are shown of a relation.
+	schemaRelationFields = []string{
+		"id", "key", "name", "description", "subject_resource", "subject_resource_id",
+		"object_resource", "object_resource_id", "created_at", "updated_at",
+	}
+
+	// schemaDerivedRoleRuleFields are shown of a rule that derives a role from another one.
+	schemaDerivedRoleRuleFields = []string{
+		"role", "on_resource", "linked_by_relation", "when.no_direct_roles_on_object",
+	}
+
+	// schemaRoleFields are shown of a role.
+	schemaRoleFields = []string{
+		"id", "key", "name", "description", "permissions", "extends", "attributes.*",
+		"granted_to.users_with_role.role", "granted_to.users_with_role.on_resource",
+		"granted_to.users_with_role.linked_by_relation",
+		"granted_to.users_with_role.when.no_direct_roles_on_object",
+		"granted_to.when.no_direct_roles_on_object", "created_at", "updated_at",
+	}
+
+	// schemaResourceRoleFields are shown of a role of a resource type.
+	schemaResourceRoleFields = slices.Concat(schemaRoleFields, []string{"resource", "resource_id"})
+
+	// schemaRoleListFields are shown of the roles above or below a role.
+	schemaRoleListFields = []string{
+		"roles.id", "roles.key", "roles.name", "roles.description", "roles.permissions",
+		"roles.extends", "roles.attributes.*", "roles.granted_to.users_with_role.role",
+		"roles.granted_to.users_with_role.on_resource",
+		"roles.granted_to.users_with_role.linked_by_relation",
+		"roles.granted_to.users_with_role.when.no_direct_roles_on_object",
+		"roles.granted_to.when.no_direct_roles_on_object", "roles.created_at", "roles.updated_at",
+	}
+
+	// schemaResourceRoleListFields are shown of the roles above or below a role of a resource type.
+	schemaResourceRoleListFields = slices.Concat(
+		schemaRoleListFields, []string{"roles.resource", "roles.resource_id"},
+	)
+)
+
+// schemaEntries are the decisions about the operations below /v2/schema.
+var schemaEntries = map[string]Entry{
+	"bulk_create_or_replace_roles": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Creates or replaces many roles at once, environment roles and the roles of " +
+			"resource types alike. update_role and update_resource_role change one role, and " +
+			"only the fields that they are given.",
+		Fields: []string{"created", "updated"},
+		Effects: "A role that exists gets the name, description, attributes and permissions of " +
+			"the body: what the body leaves out of these is emptied, and permissions that it " +
+			"does not list are revoked from everyone who has the role. Permissions through " +
+			"action groups stay. extends and granted_to replace the roles that it extends and " +
+			"its derived role rules when they are given, and a null granted_to deletes the " +
+			"rules. Roles that the body does not name stay, and so do all role assignments. Also " +
+			"creates a user set for each new role.",
+	},
+	"list_condition_sets": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the condition sets of an environment with their conditions: user " +
+			"sets, which match users by their attributes, and resource sets, which match " +
+			"resource instances. Nobody is assigned to a set as to a role; list_set_permissions " +
+			"has the rules that say what a user set may do on a resource set. The sets that " +
+			"Permit creates for roles and resources are left out.",
+		Fields: schemaConditionSetFields,
+	},
+	"create_condition_set": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Creates a user set or a resource set from conditions on attributes. It " +
+			"gives no access by itself: assign_set_permissions allows a user set an action on a " +
+			"resource set.",
+		Fields: schemaConditionSetFields,
+	},
+	"get_condition_set": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Gets a user set or resource set with its conditions and, when its policy " +
+			"cannot be generated, what is wrong with it. get_condition_set_ancestors has the " +
+			"sets whose conditions apply to it as well.",
+		Fields: schemaConditionSetFields,
+	},
+	"update_condition_set": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Changes the name, description, conditions or parent of a condition set. " +
+			"Its key, type and resource cannot change. assign_set_permissions and " +
+			"unassign_set_permissions change the rules that name it.",
+		Fields: schemaConditionSetFields,
+		Effects: "conditions replaces all conditions of the set. That changes which users or " +
+			"resource instances it matches, and so who has access through every rule that names " +
+			"it or a set below it. parent_id moves the set below another one, whose conditions " +
+			"then apply too, and null takes it out from under its parent.",
+	},
+	"delete_condition_set": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Deletes a user set or resource set. unassign_set_permissions removes a " +
+			"single rule and keeps the set.",
+		Effects: "Also deletes all sets below it, at every depth, and every condition set rule " +
+			"that names one of the deleted sets, which revokes the access that these rules give.",
+	},
+	"get_condition_set_ancestors": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the sets above a condition set: its parent, the parent of that, and " +
+			"so on. A set matches only what also fits the conditions of all of these. " +
+			"get_condition_set_descendants has the sets below it.",
+		Fields: schemaConditionSetFields,
+	},
+	"get_condition_set_descendants": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the sets below a condition set, at every depth, which take over its " +
+			"conditions and are deleted with it. get_condition_set_ancestors has the sets above " +
+			"it.",
+		Fields: schemaConditionSetFields,
+	},
+	"list_group": {
+		Tier:   TierRead,
+		Reason: "Deprecated: list_direct_group replaces it.",
+	},
+	"create_group": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Creates an empty group in a tenant. A group is a resource instance of a " +
+			"type that has a member role; its members get the roles that the group has. " +
+			"assign_user_to_group adds users, assign_role_to_group roles.",
+		Fields: schemaGroupWriteFields,
+		Effects: "Creates the resource instance of the group. Creates the resource type as well, " +
+			"with the actions read, write, delete and update, when there is none with that key. " +
+			"Adds the member role to the type when it has none, which makes a group of every " +
+			"other instance of that type.",
+	},
+	"list_direct_group": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the groups of an environment, also by tenant or resource type. A " +
+			"group is a resource instance of a type that has a member role. list_group_users, " +
+			"list_group_roles, list_group_parents and list_group_children tell what belongs to " +
+			"one group.",
+		Fields: schemaGroupFields,
+	},
+	"get_direct_group": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Gets one group with its resource type and tenant. list_group_users has its " +
+			"users and list_group_roles its roles.",
+		Fields: schemaGroupFields,
+	},
+	"get_group": {
+		Tier:   TierRead,
+		Reason: "Deprecated: get_direct_group replaces it.",
+	},
+	"delete_group": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Deletes a group. remove_user_from_group and remove_role_from_group take a " +
+			"single user or role out of it.",
+		Effects: "Deletes the resource instance that the key names, also when it is not a group, " +
+			"with its relationships, the role assignments on it and the invites to it. Its " +
+			"members lose the roles that they have only through it; the users stay. When no " +
+			"other instance of its type is left, also deletes the member role of the type.",
+	},
+	"assign_group_to_group": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Makes a group a member of another group of the same type: the members of " +
+			"the group in the path get the roles of the group in the body. assign_user_to_group " +
+			"adds a single user.",
+		Fields: schemaGroupWriteFields,
+		Effects: "The first time for a resource type, also creates a relation of the type to " +
+			"itself and a derived role rule that gives its member role over that relation.",
+	},
+	"remove_group_from_group": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Ends the membership of the group in the path in the group in the body, " +
+			"which assign_group_to_group made. Both groups stay.",
+		Effects: "The members of the group in the path lose the roles that they have only " +
+			"through the group in the body.",
+	},
+	"list_group_children": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the groups that a group is a member of, whose roles its members get. " +
+			"list_group_parents has the opposite direction. Name the group as type:key: with an " +
+			"id the list is empty.",
+		Fields: schemaGroupLinkFields,
+	},
+	"list_group_parents": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the groups that are members of a group, whose members get its roles. " +
+			"list_group_children has the opposite direction. Name the group as type:key: with an " +
+			"id the list is empty.",
+		Fields: schemaGroupLinkFields,
+	},
+	"list_group_roles": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the roles that a group gives to its members, each with the resource " +
+			"type and instance on which they have it. Roles through other groups are left out: " +
+			"list_group_children has those groups. Name the group as type:key: with an id the " +
+			"list is empty.",
+		Fields: []string{
+			"key", "resource.id", "resource.key", "resource_instance.id", "resource_instance.key",
+		},
+	},
+	"assign_role_to_group": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Gives all members of a group a role on one resource instance. assign_role " +
+			"gives a role to one user.",
+		Fields: schemaGroupWriteFields,
+		Effects: "Creates the resource instance in the tenant of the group when there is none. " +
+			"The first time for this role and type of group, also creates a relation between the " +
+			"two resource types and a derived role rule that gives the role to the members over " +
+			"it.",
+	},
+	"remove_role_from_group": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Takes a role on one resource instance away from a group. unassign_role " +
+			"takes a role away from one user.",
+		Effects: "The members of the group lose the role on that instance, unless they also have " +
+			"it in another way. When no group of the type has a role with this key on any " +
+			"instance anymore, also deletes the derived role rule that gave it.",
+	},
+	"list_group_users": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the users who are members of a group themselves. Members through " +
+			"another group are left out: list_group_parents has those groups. Name the group as " +
+			"type:key: with an id the list is empty.",
+		Fields: []string{"id", "key"},
+	},
+	"assign_user_to_group": {
+		Exposed: true,
+		Tier:    TierDataWrite,
+		Description: "Makes a user a member of a group, which gives them the roles of the group. " +
+			"assign_group_to_group adds all members of another group.",
+		Fields:  schemaGroupWriteFields,
+		Effects: "Also makes the user a member of the tenant of the group.",
+	},
+	"remove_user_from_group": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Ends the membership of a user in a group. remove_group_from_group does it " +
+			"for all members of another group.",
+		Effects: "The user loses the roles that they have only through the group. When " +
+			"membership of the group was their last role in its tenant and on the resource " +
+			"instances there, also ends their membership of the tenant.",
+	},
+	"list_resources": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the resource types of an environment, each with its actions, action " +
+			"groups, attributes, relations and roles: most of the policy model in one answer. " +
+			"list_resource_instances has the objects of these types, and list_roles the roles " +
+			"that belong to no resource type.",
+		Fields: schemaResourceFields,
+	},
+	"create_resource": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Creates a resource type, a kind of object that the policy protects, with " +
+			"the actions, attributes, relations and roles in the body. create_resource_instance " +
+			"creates a single object of it.",
+		Fields: schemaResourceFields,
+		Effects: "Also creates a resource set that matches every instance of the type. When the " +
+			"environment has default roles turned on and a signed-in member makes the call, also " +
+			"grants these roles their default actions on the new type, and creates the ones that " +
+			"are missing, so users who have them get access to it.",
+	},
+	"get_resource": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Gets one resource type with its actions, action groups, attributes, " +
+			"relations and roles. get_resource_instance gets a single object of a type.",
+		Fields: schemaResourceFields,
+	},
+	"replace_resource": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Replaces the definition of a resource type, or creates the type when there " +
+			"is none with that key. update_resource changes only the fields that it is given.",
+		Fields: schemaResourceFields,
+		Effects: "Deletes every action that the body does not list, also from the roles, action " +
+			"groups and condition set rules that have it. When the body has attributes, " +
+			"relations or roles, deletes the ones that it does not list: an attribute with the " +
+			"condition sets of the type that use it, a relation with its relationships and " +
+			"derived role rules, a role with its assignments and permissions. Fields that the " +
+			"body leaves out stay as they are. When it creates the type, it has the effects of " +
+			"create_resource.",
+	},
+	"update_resource": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Changes the fields of a resource type that the body has. " +
+			"create_resource_action, create_resource_attribute, create_resource_relation and " +
+			"create_resource_role add a single item without touching the others.",
+		Fields: schemaResourceFields,
+		Effects: "actions, attributes, relations and roles each replace the whole map: what a " +
+			"given map leaves out is deleted. An action is also deleted from the roles, action " +
+			"groups and condition set rules that have it, an attribute with the condition sets " +
+			"of the type that use it, a relation with its relationships and derived role rules, " +
+			"a role with its assignments and permissions. type_attributes replaces the whole map " +
+			"too. In a role that stays, permissions, extends and granted_to do what they do in " +
+			"update_resource_role.",
+	},
+	"delete_resource": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Deletes a resource type with everything that belongs to it. " +
+			"delete_resource_instance deletes a single object of it.",
+		Effects: "Also deletes its actions, action groups, attributes and roles, its relations " +
+			"and those of other types to it, all its instances with their relationships and role " +
+			"assignments, the resource sets on it with their rules, the derived role rules that " +
+			"use it, and the invites to its instances and with its roles. All access that comes " +
+			"from these ends.",
+	},
+	"list_resource_action_groups": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the action groups of a resource type. An action group is a key for " +
+			"several actions, which a role can have as one permission. list_resource_actions has " +
+			"the actions.",
+		Fields: schemaActionGroupFields,
+	},
+	"create_resource_action_group": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Creates an action group of a resource type from actions that it has. No " +
+			"role has it yet: assign_permissions_to_role and assign_permissions_to_resource_role " +
+			"grant it.",
+		Fields: schemaActionGroupFields,
+	},
+	"get_resource_action_group": {
+		Exposed:     true,
+		Tier:        TierRead,
+		Description: "Gets one action group of a resource type with the keys of its actions.",
+		Fields:      schemaActionGroupFields,
+	},
+	"update_resource_action_group": {
+		Exposed:     true,
+		Tier:        TierPolicyWrite,
+		Description: "Changes the name, description, attributes or actions of an action group.",
+		Fields:      schemaActionGroupFields,
+		Effects: "actions replaces the whole list. Everyone who has a role with the group gains " +
+			"the actions that are added and loses the ones that are left out. attributes " +
+			"replaces the whole map.",
+	},
+	"delete_resource_action_group": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Deletes an action group of a resource type. delete_resource_action deletes " +
+			"an action itself.",
+		Effects: "Also takes the group out of the permissions of every role, so users lose the " +
+			"actions that they have only through it. The actions stay, and so do the permissions " +
+			"that a role has on them directly.",
+	},
+	"list_resource_actions": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the actions of a resource type, which are what a permission allows. " +
+			"list_resource_action_groups has the groups of them.",
+		Fields: schemaActionFields,
+	},
+	"create_resource_action": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Adds an action to a resource type. No role has it yet: " +
+			"assign_permissions_to_role and assign_permissions_to_resource_role grant it.",
+		Fields: schemaActionFields,
+	},
+	"get_resource_action": {
+		Exposed:     true,
+		Tier:        TierRead,
+		Description: "Gets one action of a resource type.",
+		Fields:      schemaActionFields,
+	},
+	"update_resource_action": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Changes the name, description or attributes of an action. Its key cannot " +
+			"change.",
+		Fields:  schemaActionFields,
+		Effects: "attributes replaces the whole map.",
+	},
+	"delete_resource_action": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Deletes an action of a resource type. remove_permissions_from_role and " +
+			"remove_permissions_from_resource_role take it from a single role and keep it.",
+		Effects: "Also takes the action out of the permissions of every role and out of all " +
+			"action groups, and deletes the condition set rules that allow it.",
+	},
+	"list_resource_attributes": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the attributes that instances of a resource type can have, with " +
+			"their types. The conditions of resource sets use them. list_user_attributes has " +
+			"those of users.",
+		Fields: schemaAttributeFields,
+	},
+	"create_resource_attribute": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Declares an attribute that instances of a resource type can have, for the " +
+			"conditions of resource sets. update_resource_instance sets its value on an instance.",
+		Fields: schemaAttributeFields,
+	},
+	"get_resource_attribute": {
+		Exposed:     true,
+		Tier:        TierRead,
+		Description: "Gets one attribute of a resource type with its data type.",
+		Fields:      schemaAttributeFields,
+	},
+	"update_resource_attribute": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Changes the data type or the description of an attribute of a resource " +
+			"type. Its key cannot change, and neither can a built-in attribute.",
+		Fields: schemaAttributeFields,
+	},
+	"delete_resource_attribute": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Deletes an attribute of a resource type. A built-in attribute cannot be " +
+			"deleted.",
+		Effects: "Also deletes the resource sets of that type whose conditions use the " +
+			"attribute, unless only inside a not, all sets below them and the condition set " +
+			"rules that name any of these, which revokes the access that the rules give.",
+	},
+	"list_resource_relations": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the relations that other resource types can have to a resource type, " +
+			"such as parent from folder to document. Relationships between single instances are " +
+			"in list_relationship_tuples.",
+		Fields: schemaRelationFields,
+	},
+	"create_resource_relation": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Adds a relation to the resource type in the path, the object, from the " +
+			"type in the body, the subject. create_relationship_tuple then relates two " +
+			"instances, and create_implicit_grant derives a role over the relation.",
+		Fields: schemaRelationFields,
+	},
+	"get_resource_relation": {
+		Exposed:     true,
+		Tier:        TierRead,
+		Description: "Gets one relation of a resource type with its subject and object.",
+		Fields:      schemaRelationFields,
+	},
+	"delete_resource_relation": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Deletes a relation between two resource types. delete_relationship_tuple " +
+			"deletes the relationship of two instances and keeps the relation.",
+		Effects: "Also deletes all relationships between instances in this relation and the " +
+			"derived role rules that use it, so users lose the roles that they have only over it.",
+	},
+	"list_resource_roles": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the roles of a resource type. A user has such a role on single " +
+			"instances of the type, and its permissions are actions of that type. list_roles has " +
+			"the roles that a user has in a whole tenant.",
+		Fields: schemaResourceRoleFields,
+	},
+	"create_resource_role": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Creates a role of a resource type, which users get on single instances of " +
+			"it. create_role creates one for a whole tenant.",
+		Fields: schemaResourceRoleFields,
+		Effects: "With granted_to, everyone who fits its derived role rules has the role without " +
+			"an assignment.",
+	},
+	"get_resource_role": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Gets one role of a resource type with its permissions and, in granted_to, " +
+			"the rules that derive it from roles on related instances. get_role gets a role that " +
+			"belongs to no resource type.",
+		Fields: schemaResourceRoleFields,
+	},
+	"update_resource_role": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Changes a role of a resource type. assign_permissions_to_resource_role and " +
+			"remove_permissions_from_resource_role change single permissions, " +
+			"create_implicit_grant and delete_implicit_grant single derived role rules.",
+		Fields: schemaResourceRoleFields,
+		Effects: "permissions replaces the whole list, with the permissions through action " +
+			"groups: everyone who has the role, or a role that extends it, loses what the list " +
+			"leaves out. extends replaces all roles that it extends. users_with_role in " +
+			"granted_to replaces all its derived role rules, and a null granted_to deletes them. " +
+			"attributes replaces the whole map.",
+	},
+	"delete_resource_role": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Deletes a role of a resource type. delete_role deletes one that belongs to " +
+			"no resource type, and unassign_role takes a role away from one user.",
+		Effects: "Also deletes all assignments of the role, its permissions, the derived role " +
+			"rules that give it or that start from it, its permission levels in Elements, and " +
+			"the invites with it. Roles that extend it lose the permissions that they have from " +
+			"it.",
+	},
+	"get_resource_role_ancestors": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the roles that a role of a resource type extends, directly or " +
+			"through others, whose permissions it has as well. get_resource_role_descendants has " +
+			"the roles that extend it.",
+		Fields: schemaResourceRoleListFields,
+	},
+	"get_resource_role_descendants": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the roles that extend a role of a resource type, directly or through " +
+			"others, and so have its permissions as well. get_resource_role_ancestors has the " +
+			"roles that it extends.",
+		Fields: schemaResourceRoleListFields,
+	},
+	"create_implicit_grant": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Adds a derived role rule to a role of a resource type: whoever has a given " +
+			"role on a related instance also has this role, such as the editors of a folder on " +
+			"its documents. assign_role gives a role directly.",
+		Fields: schemaDerivedRoleRuleFields,
+		Effects: "Everyone who fits the rule has the role without an assignment. when in the " +
+			"body has no effect: update_implicit_grants_conditions sets that condition for all " +
+			"rules of the role.",
+	},
+	"delete_implicit_grant": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Deletes one derived role rule of a role of a resource type, named by its " +
+			"role, resource and relation. update_resource_role replaces all rules at once.",
+		Effects: "Users who have the role only through this rule lose it. Direct assignments of " +
+			"the role stay.",
+	},
+	"update_implicit_grants_conditions": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Sets whether the derived role rules of a role skip an instance on which " +
+			"the user already has a role directly. create_implicit_grant and " +
+			"delete_implicit_grant change the rules.",
+		Fields: []string{"no_direct_roles_on_object"},
+		Effects: "Applies to all derived role rules of the role at once, so users can gain or " +
+			"lose the role on many instances. When the body leaves the setting out, it becomes " +
+			"false.",
+	},
+	"assign_permissions_to_resource_role": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Adds actions or action groups of the resource type to one of its roles and " +
+			"keeps the permissions that it has. assign_permissions_to_role does it for a role " +
+			"that belongs to no resource type.",
+		Fields:  schemaResourceRoleFields,
+		Effects: "Everyone who has the role, or a role that extends it, gains these permissions.",
+	},
+	"remove_permissions_from_resource_role": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Removes the named permissions from a role of a resource type and keeps the " +
+			"others. remove_permissions_from_role does it for a role that belongs to no resource " +
+			"type.",
+		Fields: schemaResourceRoleFields,
+		Effects: "Everyone who has the role, or a role that extends it, loses these permissions, " +
+			"unless they also have them in another way.",
+	},
+	"list_roles": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the roles of an environment that a user has in a whole tenant, with " +
+			"permissions written as resource:action. list_resource_roles has the roles of one " +
+			"resource type, which users have on single instances, and list_role_assignments who " +
+			"has a role.",
+		Fields: schemaRoleFields,
+	},
+	"create_role": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Creates a role that users get in a whole tenant, with permissions on any " +
+			"resource type. create_resource_role creates one for single instances of a resource " +
+			"type.",
+		Fields: schemaRoleFields,
+		Effects: "Also creates a user set that matches the users who have the role. With " +
+			"granted_to, everyone who fits its derived role rules has the role without an " +
+			"assignment.",
+	},
+	"get_role": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Gets one role that users have in a whole tenant, with its permissions and " +
+			"the roles that it extends. get_resource_role gets a role of a resource type.",
+		Fields: schemaRoleFields,
+	},
+	"update_role": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Changes a role that users have in a whole tenant. " +
+			"assign_permissions_to_role and remove_permissions_from_role change single " +
+			"permissions. update_resource_role changes a role of a resource type.",
+		Fields: schemaRoleFields,
+		Effects: "permissions replaces the whole list, with the permissions through action " +
+			"groups: everyone who has the role, or a role that extends it, loses what the list " +
+			"leaves out. extends replaces all roles that it extends. users_with_role in " +
+			"granted_to replaces all its derived role rules, and a null granted_to deletes them. " +
+			"attributes replaces the whole map.",
+	},
+	"delete_role": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Deletes a role that users have in a whole tenant. delete_resource_role " +
+			"deletes a role of a resource type, and unassign_role takes a role away from one user.",
+		Effects: "Also deletes all assignments of the role, its permissions, the derived role " +
+			"rules that give it or that start from it, the user set that matches its users with " +
+			"the sets below it and their rules, its permission levels in Elements, and the " +
+			"invites with it. Roles that extend it lose the permissions that they have from it.",
+	},
+	"get_role_ancestors": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the roles that a role extends, directly or through others, whose " +
+			"permissions it has as well. get_role_descendants has the roles that extend it, and " +
+			"get_resource_role_ancestors does the same for a role of a resource type.",
+		Fields: schemaRoleListFields,
+	},
+	"get_role_descendants": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the roles that extend a role, directly or through others, and so " +
+			"have its permissions as well. get_role_ancestors has the roles that it extends, and " +
+			"get_resource_role_descendants does the same for a role of a resource type.",
+		Fields: schemaRoleListFields,
+	},
+	"assign_permissions_to_role": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Adds permissions, written as resource:action, to a role that users have in " +
+			"a whole tenant, and keeps the ones that it has. assign_permissions_to_resource_role " +
+			"does it for a role of a resource type.",
+		Fields:  schemaRoleFields,
+		Effects: "Everyone who has the role, or a role that extends it, gains these permissions.",
+	},
+	"remove_permissions_from_role": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Removes the named permissions from a role that users have in a whole " +
+			"tenant and keeps the others. remove_permissions_from_resource_role does it for a " +
+			"role of a resource type.",
+		Fields: schemaRoleFields,
+		Effects: "Everyone who has the role, or a role that extends it, loses these permissions, " +
+			"unless they also have them in another way.",
+	},
+	"list_user_attributes": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Lists the attributes that users can have, with their types. The conditions " +
+			"of user sets use them. list_resource_attributes has those of a resource type.",
+		Fields: schemaAttributeFields,
+	},
+	"create_user_attribute": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Declares an attribute that users can have, for the conditions of user " +
+			"sets. update_user sets its value on a user.",
+		Fields: schemaAttributeFields,
+	},
+	"get_user_attribute": {
+		Exposed: true,
+		Tier:    TierRead,
+		Description: "Gets one attribute that users can have, with its data type. get_user has " +
+			"the values of a user.",
+		Fields: schemaAttributeFields,
+	},
+	"update_user_attribute": {
+		Exposed: true,
+		Tier:    TierPolicyWrite,
+		Description: "Changes the data type or the description of an attribute that users can " +
+			"have. Its key cannot change, and neither can a built-in attribute.",
+		Fields: schemaAttributeFields,
+	},
+	"delete_user_attribute": {
+		Exposed: true,
+		Tier:    TierDelete,
+		Description: "Deletes an attribute that users can have. A built-in attribute cannot be " +
+			"deleted.",
+		Effects: "Also deletes the user sets whose conditions use the attribute, unless only " +
+			"inside a not, all sets below them and the condition set rules that name any of " +
+			"these, which revokes the access that the rules give.",
+	},
+}
