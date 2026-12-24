@@ -694,36 +694,44 @@ func TestExchangeCachesPerCaller(t *testing.T) {
 }
 
 func TestExchangeForgetsAnExpiredToken(t *testing.T) {
-	tests := []struct {
-		name            string
-		callerTTL, made time.Duration
-	}{
-		{"the token of the caller expires first", 10 * time.Minute, time.Hour},
-		{"the new token expires first", time.Hour, 10 * time.Minute},
+	p := newProvider(t, "a")
+	e := newExchange(t, p)
+	move := clock(e)
+	caller := p.caller("user-1", time.Hour)
+	expires := time.Unix(time.Now().Add(10*time.Minute).Unix(), 0)
+	p.claims = setClaim("exp", expires.Unix())
+	exchanged(t, e, caller)
+
+	move(expires.Add(-expiryMargin - time.Second))
+	if requested(t, e, p, caller) {
+		t.Error("the token was not used again before the margin")
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	p.claims = nil
+	move(expires.Add(-expiryMargin + time.Second))
+	if !requested(t, e, p, caller) {
+		t.Error("the token was used again within the margin")
+	}
+}
+
+// TestExchangeOnceUntilTheSignInEnds has tokens that last as long as the sign-in or longer. Another
+// exchange gives no more time than they have, and one call of a tool can ask for a token more than
+// 20 times.
+func TestExchangeOnceUntilTheSignInEnds(t *testing.T) {
+	for name, longer := range map[string]time.Duration{"as long": 0, "longer": time.Hour} {
+		t.Run(name, func(t *testing.T) {
 			p := newProvider(t, "a")
 			e := newExchange(t, p)
 			move := clock(e)
-			caller := p.caller("user-1", tt.callerTTL)
-			made := time.Now().Add(tt.made)
-			p.claims = setClaim("exp", made.Unix())
-			first := caller.ExpiresAt
-			if made.Before(first) {
-				first = time.Unix(made.Unix(), 0)
-			}
+			caller := p.caller("user-1", 10*time.Minute)
+			p.claims = setClaim("exp", caller.ExpiresAt.Add(longer).Unix())
 			exchanged(t, e, caller)
 
-			move(first.Add(-expiryMargin - time.Second))
+			move(caller.ExpiresAt.Add(-time.Second))
 			if requested(t, e, p, caller) {
-				t.Error("the token was not used again before the margin")
+				t.Error("the token was not used until the sign-in ended")
 			}
-			p.claims = nil
-			move(first.Add(-expiryMargin + time.Second))
-			if !requested(t, e, p, caller) {
-				t.Error("the token was used again within the margin")
-			}
+			move(caller.ExpiresAt)
+			fails(t, e, caller, ErrRefused, p)
 		})
 	}
 }
@@ -847,7 +855,7 @@ func TestExchangeBoundsTheCache(t *testing.T) {
 
 	// A new entry removes every expired one, even when there is room.
 	e.maxEntries = 10
-	move(late.ExpiresAt.Add(-time.Second))
+	move(late.ExpiresAt)
 	exchanged(t, e, p.caller("new", time.Hour))
 	if len(e.cache) != 1 {
 		t.Errorf("the cache holds %d entries", len(e.cache))
@@ -939,7 +947,8 @@ func TestExchangeGoesOnWhenACallerGivesUp(t *testing.T) {
 
 	cancel()
 	got := <-first
-	if !errors.Is(got.err, context.Canceled) || got.token != "" {
+	if !errors.Is(got.err, context.Canceled) || !errors.Is(got.err, ErrUnavailable) ||
+		got.token != "" {
 		t.Errorf("the caller who gave up got %v", got.err)
 	}
 	noLeak(t, e, got.err, caller, p)

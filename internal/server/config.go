@@ -12,17 +12,21 @@ import (
 	"time"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 )
 
 // The defaults of HTTPConfig.
 const (
-	defaultMaxRequestBodyBytes = 1 << 20
-	defaultReadHeaderTimeout   = 10 * time.Second
-	defaultReadTimeout         = 30 * time.Second
-	defaultWriteTimeout        = 2 * time.Minute
-	defaultIdleTimeout         = 2 * time.Minute
-	defaultShutdownDelay       = 5 * time.Second
+	defaultMaxRequestBodyBytes     = 64 << 10
+	defaultCallerRequestsPerMinute = 600
+	defaultCallerRequestsBurst     = 200
+	defaultCallerRequestsAtOnce    = 20
+	defaultReadHeaderTimeout       = 10 * time.Second
+	defaultReadTimeout             = 30 * time.Second
+	defaultWriteTimeout            = 2 * time.Minute
+	defaultIdleTimeout             = 2 * time.Minute
+	defaultShutdownDelay           = 5 * time.Second
 )
 
 // HTTPConfig configures the HTTP transport. A limit or a timeout that is zero takes its default.
@@ -38,8 +42,15 @@ type HTTPConfig struct {
 	// does not let a page of another origin read its answers. A request without an Origin header
 	// does not come from a web page and is always allowed.
 	AllowedOrigins []string
-	// MaxRequestBodyBytes is the largest body that a request may have. The default is 1 MiB.
+	// MaxRequestBodyBytes is the largest body that a request may have. The default is 64 KiB. A
+	// body that is decoded can take more than 50 times its size in memory.
 	MaxRequestBodyBytes int64
+	// CallerRequests is how many requests one caller may send, whatever they ask for: 600 a minute
+	// and 200 at once by default. What is over it is refused before its body is read.
+	CallerRequests limits.Limit
+	// CallerRequestsAtOnce is how many requests of one caller are served at the same time: 20 by
+	// default. Each keeps its body, and what was decoded from it, in memory until it is answered.
+	CallerRequestsAtOnce int
 	// ReadHeaderTimeout is how long a client has to send the header of a request: 10s by default.
 	ReadHeaderTimeout time.Duration
 	// ReadTimeout is how long a client has to send a whole request: 30s by default.
@@ -119,12 +130,18 @@ func complete(cfg HTTPConfig) (HTTPConfig, endpoint, error) {
 		ep.origins[strings.ToLower(u.Scheme+"://"+withoutDefaultPort(u))] = true
 	}
 
-	if min(cfg.MaxRequestBodyBytes, int64(cfg.ReadHeaderTimeout), int64(cfg.ReadTimeout),
-		int64(cfg.WriteTimeout), int64(cfg.IdleTimeout), int64(cfg.ShutdownDelay),
-		int64(cfg.DrainTimeout)) < 0 {
+	if min(cfg.MaxRequestBodyBytes, int64(cfg.CallerRequests.PerMinute),
+		int64(cfg.CallerRequests.Burst), int64(cfg.CallerRequestsAtOnce),
+		int64(cfg.ReadHeaderTimeout), int64(cfg.ReadTimeout), int64(cfg.WriteTimeout),
+		int64(cfg.IdleTimeout), int64(cfg.ShutdownDelay), int64(cfg.DrainTimeout)) < 0 {
 		return cfg, ep, errors.New("server: a limit or a timeout of HTTPConfig is below zero")
 	}
 	cfg.MaxRequestBodyBytes = cmp.Or(cfg.MaxRequestBodyBytes, defaultMaxRequestBodyBytes)
+	cfg.CallerRequests = limits.Limit{
+		PerMinute: cmp.Or(cfg.CallerRequests.PerMinute, defaultCallerRequestsPerMinute),
+		Burst:     cmp.Or(cfg.CallerRequests.Burst, defaultCallerRequestsBurst),
+	}
+	cfg.CallerRequestsAtOnce = cmp.Or(cfg.CallerRequestsAtOnce, defaultCallerRequestsAtOnce)
 	cfg.ReadHeaderTimeout = cmp.Or(cfg.ReadHeaderTimeout, defaultReadHeaderTimeout)
 	cfg.ReadTimeout = cmp.Or(cfg.ReadTimeout, defaultReadTimeout)
 	cfg.WriteTimeout = cmp.Or(cfg.WriteTimeout, defaultWriteTimeout)

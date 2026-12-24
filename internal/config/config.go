@@ -111,19 +111,16 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 
 // env reads variables and collects what is wrong with them, so that all of it is said at once.
 type env struct {
-	get        func(string) string
-	allowPlain bool
-	problems   []error
+	get      func(string) string
+	problems []error
 }
 
 func newEnv(getenv func(string) string) *env {
 	e := &env{get: getenv}
 	if text := getenv(AllowPlainHTTP); text != "" {
-		allow, err := strconv.ParseBool(text)
-		if err != nil {
+		if _, err := strconv.ParseBool(text); err != nil {
 			e.problem(AllowPlainHTTP, "must be true or false")
 		}
-		e.allowPlain = allow
 	}
 	return e
 }
@@ -162,11 +159,24 @@ func (e *env) url(name, fallback string) string {
 		u.User != nil || strings.ContainsAny(text, "?#"):
 		e.problem(name, "must be an http or https URL with a host, and without a user, a query"+
 			" or a fragment")
-	case u.Scheme == "http" && !e.allowPlain && !isLoopback(u.Hostname()):
-		e.problem(name, "must use https, unless its host is this machine or "+AllowPlainHTTP+
-			" is true")
+	default:
+		if err := RequireHTTPS(u, e.get); err != nil {
+			e.problem(name, err.Error())
+		}
 	}
 	return text
+}
+
+// RequireHTTPS returns an error when a secret that is sent to u could be read on its way: u does
+// not use https, its host is not this machine, and AllowPlainHTTP does not say that the network is
+// trusted. The error does not name u.
+func RequireHTTPS(u *url.URL, getenv func(string) string) error {
+	allowed, err := strconv.ParseBool(getenv(AllowPlainHTTP))
+	if u.Scheme == "https" || isLoopback(u.Hostname()) || (err == nil && allowed) {
+		return nil
+	}
+	return errors.New("must use https, unless its host is this machine or " + AllowPlainHTTP +
+		" is true")
 }
 
 func isLoopback(host string) bool {

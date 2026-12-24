@@ -28,8 +28,8 @@ const (
 	// maxAnswerBytes is the size of the longest answer that is read.
 	maxAnswerBytes = 64 << 10
 	// expiryMargin is how long before its end a token is not used again, so that it does not end on
-	// its way to the Permit API. Within it every call makes an exchange, and a provider allows few
-	// of them, so it is short.
+	// its way to the Permit API. A token that lasts about as long as the sign-in is used to its
+	// end, as another one would not last longer.
 	expiryMargin = 10 * time.Second
 	// refusalKept is how long a refused token is not tried again, so that one caller cannot use up
 	// the exchanges that the provider allows for all.
@@ -157,8 +157,8 @@ func (e *Exchange) Token(ctx context.Context, caller *oauth.Caller) (logging.Sec
 		}
 		return found.token, found.err
 	case <-ctx.Done():
-		return logging.Secret{}, fmt.Errorf("credentials: waiting for the token exchange: %w",
-			ctx.Err())
+		return logging.Secret{}, fmt.Errorf("%w: waiting for the token exchange: %w",
+			ErrUnavailable, ctx.Err())
 	}
 }
 
@@ -189,7 +189,10 @@ func (e *Exchange) lookup(ctx context.Context, issuer Issuer, caller oauth.Calle
 			if caller.ExpiresAt.Before(expires) {
 				expires = caller.ExpiresAt
 			}
-			added.expires = expires.Add(-expiryMargin)
+			if caller.ExpiresAt.Sub(expires) > expiryMargin {
+				expires = expires.Add(-expiryMargin)
+			}
+			added.expires = expires
 		case errors.Is(err, ErrRefused):
 			added.expires = e.now().Add(refusalKept)
 		case e.cache[k] == added:

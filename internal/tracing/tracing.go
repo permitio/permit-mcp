@@ -19,6 +19,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
+	"github.com/permitio/permit-mcp/v2/internal/config"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 )
 
@@ -47,6 +48,8 @@ func (s *Settings) hide(text string) {
 // Read reads the settings with getenv. An error names the variable and never says its value.
 func Read(getenv func(string) string) (Settings, error) {
 	var settings Settings
+	// The headers can hold a key. Without them, nothing that is sent is a secret.
+	keyed := getenv(prefix+"HEADERS")+getenv(prefix+"TRACES_HEADERS") != ""
 	// A variable for the traces takes the place of the one for all signals.
 	for _, name := range []string{"TRACES_ENDPOINT", "ENDPOINT"} {
 		text := strings.TrimSpace(getenv(prefix + name))
@@ -58,6 +61,11 @@ func Read(getenv func(string) string) (Settings, error) {
 			u.User != nil {
 			return Settings{}, fmt.Errorf("%s must be an http or https URL with a host, and"+
 				" without a user", prefix+name)
+		}
+		if keyed && !settings.Export { // The exporter uses the first one only.
+			if err := config.RequireHTTPS(u, getenv); err != nil {
+				return Settings{}, fmt.Errorf("%s %w", prefix+name, err)
+			}
 		}
 		settings.Export = true
 		for segment := range strings.SplitSeq(u.Path, "/") {

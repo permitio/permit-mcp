@@ -460,6 +460,29 @@ func TestACancelledCall(t *testing.T) {
 	}
 }
 
+// TestACallHasADeadline has a tool that would wait for as long as it may. Its call is to be
+// answered and recorded before the HTTP server stops writing answers, two minutes after a request
+// came. The body can take 30 seconds of those.
+func TestACallHasADeadline(t *testing.T) {
+	b := newBench(t, false, nil)
+	var left time.Duration
+	add(b.registry, planted(func(ctx context.Context, _ *call, _ input) (output, error) {
+		deadline, _ := ctx.Deadline()
+		left = time.Until(deadline)
+		return output{}, fmt.Errorf("%w: %w", permitapi.ErrUnavailable, context.DeadlineExceeded)
+	}))
+	text, failed := b.call("planted", input{})
+	if left <= time.Minute || left > 90*time.Second {
+		t.Errorf("the call has %s", left)
+	}
+	if !failed || !strings.Contains(text, "Try again") {
+		t.Errorf("the answer is %q", text)
+	}
+	if records := b.records(); len(records) != 1 || records[0]["outcome"] != "unavailable" {
+		t.Errorf("the records are %v", records)
+	}
+}
+
 // TestTheModeIsNotGuessed checks that a call without a caller acts with the API key only where the
 // configuration says so.
 func TestTheModeIsNotGuessed(t *testing.T) {

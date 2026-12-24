@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/server"
 )
 
@@ -365,6 +366,11 @@ func TestNewHTTPServerRefuses(t *testing.T) {
 		{
 			name: "a limit below zero",
 			cfg:  server.HTTPConfig{MaxRequestBodyBytes: -1},
+			want: "below zero",
+		},
+		{
+			name: "a limit of requests below zero",
+			cfg:  server.HTTPConfig{CallerRequests: limits.Limit{Burst: -1}},
 			want: "below zero",
 		},
 		{

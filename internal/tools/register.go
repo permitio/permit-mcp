@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 	"uuid"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -21,6 +22,10 @@ import (
 
 // maxNameLength is the longest name of a tool that every client takes.
 const maxNameLength = 64
+
+// callTimeout is how long a call may take. The server has two minutes to answer a request, and its
+// body may take 30 seconds of those, so a call that runs into this is still answered and recorded.
+const callTimeout = 80 * time.Second
 
 // The limits of the calls. They are far above what one person or agent needs, and keep one that
 // runs wild from using up what the Permit API allows for all.
@@ -225,7 +230,7 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 		defer record.End(ctx)
 
 		c := &call{registry: r, record: record}
-		if wait := r.callers.Take(callerKey(caller)); wait > 0 {
+		if wait := r.callers.Take(caller.Key()); wait > 0 {
 			return c.refuse(ctx, &limitError{"You make", wait}), nil
 		}
 		// This holds until the tool runs.
@@ -233,7 +238,9 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 		if !known {
 			record.Outcome = audit.UnknownTool
 		}
-		res, err := next(context.WithValue(ctx, callKey{}, c), method, req)
+		running, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+		res, err := next(context.WithValue(running, callKey{}, c), method, req)
 		if err != nil && record.Outcome == audit.OK {
 			// The result does not fit the schema of the tool. The error can quote it.
 			record.Outcome = audit.Failed
@@ -251,12 +258,4 @@ func callerOf(req *mcp.CallToolRequest) (*oauth.Caller, error) {
 		return nil, oauth.ErrNoCaller
 	}
 	return oauth.CallerFrom(req.Extra.TokenInfo)
-}
-
-// callerKey is what a caller is counted by. A subject is unique at its issuer only.
-func callerKey(caller *oauth.Caller) string {
-	if caller == nil {
-		return ""
-	}
-	return caller.Issuer + "\n" + caller.Subject
 }

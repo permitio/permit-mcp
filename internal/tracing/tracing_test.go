@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/permitio/permit-mcp/v2/internal/config"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/tracing"
 )
@@ -222,6 +223,28 @@ func TestHeadersDoNotDamageTheLog(t *testing.T) {
 	}
 }
 
+// TestReadAcceptsPlainHTTP has collectors that no key travels to in the clear, or only over a
+// network that the operator trusts.
+func TestReadAcceptsPlainHTTP(t *testing.T) {
+	const plain, key = "http://collector.test:4318", "api-key=planted-secret"
+	for name, vars := range map[string]map[string]string{
+		"no key":       {endpoint: plain},
+		"this machine": {endpoint: "http://localhost:4318", headers: key},
+		"allowed":      {endpoint: plain, headers: key, config.AllowPlainHTTP: "true"},
+		"not that of the traces": {
+			endpoint: plain, headers: key,
+			"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "https://collector.test",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			settings, err := tracing.Read(func(variable string) string { return vars[variable] })
+			if err != nil || !settings.Export {
+				t.Errorf("got %v, %v", settings.Export, err)
+			}
+		})
+	}
+}
+
 func TestReadRefuses(t *testing.T) {
 	for name, vars := range map[string]map[string]string{
 		"gRPC":      {endpoint: "http://collector.test:4317", protocol: "grpc"},
@@ -231,6 +254,13 @@ func TestReadRefuses(t *testing.T) {
 		"a password":      {endpoint: "https://user:planted-secret@collector.test"},
 		"no host":         {endpoint: "https:///planted-secret"},
 		"the traces' own": {"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "planted-secret"},
+		"a key over plain http": {
+			endpoint: "http://planted-secret.test", headers: "api-key=planted-secret",
+		},
+		"a key of the traces over plain http": {
+			endpoint: "http://planted-secret.test", config.AllowPlainHTTP: "false",
+			"OTEL_EXPORTER_OTLP_TRACES_HEADERS": "api-key=planted-secret",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := tracing.Read(func(variable string) string { return vars[variable] })

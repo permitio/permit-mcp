@@ -18,6 +18,7 @@ import (
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/credentials"
+	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
@@ -136,8 +137,9 @@ func TestAClientThatIsGoneHasOneRecord(t *testing.T) {
 		t.Run(version, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s, log, logs := audited()
-				h, err := server.NewHTTPServer(s, config(server.HTTPConfig{Audit: log}),
-					server.Auth{Protect: signIn})
+				h, err := server.NewHTTPServer(s, config(server.HTTPConfig{
+					Audit: log, CallerRequests: limits.Limit{PerMinute: calls, Burst: calls},
+				}), server.Auth{Protect: signIn})
 				if err != nil {
 					t.Fatal(err)
 				}

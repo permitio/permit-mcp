@@ -73,7 +73,7 @@ func gate(limit int64, log *audit.Log, plain, stream http.Handler) http.Handler 
 	})
 }
 
-// signedIn returns the caller that Protect let through, or nil.
+// signedIn returns the caller that Protect let through, or nil when it did not say who that is.
 func signedIn(r *http.Request) *oauth.Caller {
 	//nolint:forbidigo // This is the context of the request itself, before the SDK gets it.
 	caller, err := oauth.CallerFrom(auth.TokenInfoFromContext(r.Context()))

@@ -273,7 +273,14 @@ func TestBodyLimit(t *testing.T) {
 	}{
 		{name: "at the limit", limit: int64(len(body)), body: body, status: 200, runs: 1},
 		{name: "over the limit", limit: int64(len(body)) - 1, body: body, status: 413},
-		{name: "over the default", body: body + strings.Repeat(" ", 1<<20), status: 413},
+		{
+			name: "at the default", body: body + strings.Repeat(" ", 64<<10-len(body)),
+			status: 200, runs: 1,
+		},
+		{
+			name: "over the default", body: body + strings.Repeat(" ", 64<<10-len(body)+1),
+			status: 413,
+		},
 		// The SDK stops at 4 MiB unless it is told the limit.
 		{
 			name:   "a limit above the SDK's",

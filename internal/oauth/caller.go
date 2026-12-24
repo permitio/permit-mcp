@@ -48,6 +48,15 @@ type Caller struct {
 	Token logging.Secret
 }
 
+// Key is what the caller is counted by, whatever token it has. A subject is unique at its issuer
+// only. The key of a nil Caller is empty.
+func (c *Caller) Key() string {
+	if c == nil {
+		return ""
+	}
+	return c.Issuer + "\n" + c.Subject
+}
+
 // HasScope reports whether the token of the caller grants scope. A nil Caller has no scope.
 func (c *Caller) HasScope(scope string) bool {
 	return c != nil && slices.Contains(c.Scopes, scope)
