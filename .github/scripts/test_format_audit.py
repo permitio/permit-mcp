@@ -1,4 +1,4 @@
-"""Tests for format_audit.py, the dependency audit's summary, annotations, Slack and gate.
+"""Tests for format_audit.py, the dependency audit's summary, annotations, JSON report and gate.
 
 Run with:
 uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_format_audit.py
@@ -20,13 +20,12 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from format_audit import (  # noqa: E402 - importable once sys.path has its directory
     NO_FIX,
-    CiRun,
     Finding,
     merge,
     parse_trivy,
     render,
     render_annotations,
-    render_slack,
+    render_check_report,
     trivy_scanned_nothing,
 )
 
@@ -252,7 +251,7 @@ def test_a_malformed_result_alongside_a_clean_one_is_incomplete(
     tree = write(tmp_path, "floor", report)
     assert audit(tmp_path, tree, "--gate").returncode == 2
     assert "The audit did not complete" in audit(tmp_path, tree).stdout
-    assert "Dependency audit: did not complete" in audit(tmp_path, tree, "--slack").stdout
+    assert json.loads(audit(tmp_path, tree, "--check-report").stdout)["result"] == "error"
 
 
 def test_gate_passes_an_empty_vulnerability_list(tmp_path: Path) -> None:
@@ -393,94 +392,85 @@ def test_annotations_cover_blocking_findings_only() -> None:
     assert "CVE-NOFIX" not in out
 
 
-def test_slack_text_is_entity_escaped() -> None:
-    advisory = finding(package="<!channel>&", vuln_id="<!here>", fixed="2&3")
-    out = render_slack(
-        [advisory], [], CiRun(repo="o/r", branch="<!here>", url="", result="success")
-    )
-    assert "`&lt;!channel&gt;&amp;`" in out
-    assert "&lt;!here&gt; fixed in `2&amp;3`" in out
-    assert "<!" not in out
+# --- the JSON report -----------------------------------------------------------
 
 
-# --- the Slack message ---------------------------------------------------------
-
-
-RUN_URL = "https://example.invalid/run"
+def check_report(findings: list[Finding], errors: list[str] | None = None) -> dict[str, Any]:
+    report: dict[str, Any] = json.loads(render_check_report(findings, errors or []))
+    return report
 
 
 @pytest.mark.parametrize(
-    ("ci_result", "title"),
+    ("findings", "result", "counts"),
     [
-        ("success", ":white_check_mark: *o/r: CI passed on release/v1*"),
-        ("failure", ":x: *o/r: CI failed on release/v1*"),
-        ("cancelled", ":x: *o/r: CI was cancelled on release/v1*"),
-        ("skipped", ":x: *o/r: CI did not run on release/v1*"),
-        ("", ":x: *o/r: CI ended without a result on release/v1*"),
+        ([], "passed", (0, 0, 0)),
+        ([finding("HIGH"), finding("CRITICAL")], "found", (2, 0, 0)),
+        ([finding("HIGH", NO_FIX)], "found", (0, 1, 0)),
+        ([finding("MEDIUM"), finding("LOW", NO_FIX), finding("UNKNOWN")], "found", (0, 0, 3)),
+        ([finding("HIGH"), finding("HIGH", NO_FIX), finding("LOW")], "found", (1, 1, 1)),
     ],
+    ids=["none", "fixable", "no fix", "lower", "one of each"],
 )
-def test_slack_titles_the_message_with_the_ci_result(ci_result: str, title: str) -> None:
-    out = render_slack(
-        [], [], CiRun(repo="o/r", branch="release/v1", url=RUN_URL, result=ci_result)
-    )
-    assert out.split("\n") == [
-        title,
-        ">Dependency audit: no known advisories.",
-        f"><{RUN_URL}|View the run>",
+def test_the_report_counts_each_kind_of_advisory(
+    findings: list[Finding], result: str, counts: tuple[int, int, int]
+) -> None:
+    report = check_report(findings)
+    assert report["result"] == result
+    assert (report["fixable"], report["unfixed"], report["lower"]) == counts
+
+
+def test_the_report_lists_the_worst_kind_of_advisory_only() -> None:
+    fixable = finding("HIGH", package="fixable")
+    unfixed = finding("CRITICAL", NO_FIX, package="unfixed")
+    lower = finding("LOW", package="lower")
+    assert check_report([unfixed, fixable, lower])["lines"] == [
+        "`fixable` 1.0: 1 advisory (HIGH worst), CVE-1 fixed in `2.0`"
+    ]
+    assert check_report([unfixed, lower])["lines"] == [
+        "`unfixed` 1.0: 1 advisory (CRITICAL worst), no fix available"
+    ]
+    assert check_report([lower])["lines"] == [
+        "`lower` 1.0: 1 advisory (LOW worst), CVE-1 fixed in `2.0`"
     ]
 
 
-@pytest.mark.parametrize(
-    ("findings", "errors", "line"),
-    [
-        ([finding("LOW")], [], ">Dependency audit: 1 advisory, none HIGH/CRITICAL."),
-        (
-            [finding("HIGH", NO_FIX)],
-            [],
-            ">Dependency audit: 1 advisory, *HIGH/CRITICAL* with no fix yet.",
-        ),
-        ([], ["trivy:floor: missing"], ">Dependency audit: did not complete."),
-    ],
-    ids=["low", "no fix", "incomplete"],
-)
-def test_slack_warns_when_ci_passed_but_the_audit_has_something_to_say(
-    findings: list[Finding], errors: list[str], line: str
+def test_the_report_lists_each_package_once_with_the_fix_for_each_advisory(
+    tmp_path: Path,
 ) -> None:
-    out = render_slack(
-        findings, errors, CiRun(repo="o/r", branch="release/v1", url=RUN_URL, result="success")
-    )
-    title, detail, *_ = out.split("\n")
-    assert title == ":warning: *o/r: CI passed on release/v1*"
-    assert detail.startswith(line)
-
-
-def test_slack_says_the_audit_did_not_complete(tmp_path: Path) -> None:
-    result = audit(tmp_path, "absent", "--slack", "--repo", "o/r")
-    assert result.returncode == 0
-    assert "Dependency audit: did not complete" in result.stdout
-    assert ":white_check_mark:" not in result.stdout
-
-
-def test_slack_lists_each_package_once_with_the_fix_for_each_advisory(tmp_path: Path) -> None:
-    report = trivy_report(
+    trivy = trivy_report(
         vuln(FixedVersion="3.14.10"),
         vuln(VulnerabilityID="CVE-2026-0002", FixedVersion="3.14.9", Severity="CRITICAL"),
     )
-    result = audit(tmp_path, write(tmp_path, "floor", report), "--slack", "--ci-result", "failure")
-    assert "2 advisories, *HIGH/CRITICAL and fixable*" in result.stdout
-    assert result.stdout.count(">• `aiohttp`") == 1
-    assert "3.14.3: 2 advisories (CRITICAL worst)" in result.stdout
-    assert "CVE-2026-0001 fixed in `3.14.10`" in result.stdout
-    assert "CVE-2026-0002 fixed in `3.14.9`" in result.stdout
-    assert result.stdout.startswith(":x: ")
-    assert "CI failed" in result.stdout.splitlines()[0]
+    result = audit(tmp_path, write(tmp_path, "floor", trivy), "--check-report")
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == {
+        "result": "found",
+        "fixable": 2,
+        "unfixed": 0,
+        "lower": 0,
+        "lines": [
+            (
+                "`aiohttp` 3.14.3: 2 advisories (CRITICAL worst), CVE-2026-0002 fixed in "
+                "`3.14.9`, CVE-2026-0001 fixed in `3.14.10`"
+            )
+        ],
+    }
 
 
-def test_slack_caps_the_package_list() -> None:
-    findings = [finding(package=f"pkg{index:02}") for index in range(12)]
-    out = render_slack(findings, [], CiRun(repo="o/r", branch="", url="", result=""))
-    assert ">…and 2 more packages." in out
-    assert "pkg11" not in out
+def test_the_report_lists_every_package_by_name() -> None:
+    names = [f"pkg{index:02}" for index in range(12)]
+    lines = check_report([finding(package=name) for name in reversed(names)])["lines"]
+    assert [line.split("`")[1] for line in lines] == names
+
+
+def test_the_report_of_an_incomplete_audit_is_an_error_without_findings(tmp_path: Path) -> None:
+    vulnerable = write(tmp_path, "ceiling", trivy_report(vuln()))
+    result = audit(tmp_path, vulnerable, "absent", "--check-report")
+    assert result.returncode == 0
+    assert json.loads(result.stdout) == {
+        "result": "error",
+        "reason": "A scan report is missing or unreadable.",
+    }
 
 
 # --- parsing and merging -------------------------------------------------------

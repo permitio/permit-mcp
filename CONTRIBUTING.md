@@ -190,8 +190,27 @@ The `CI` check passes only when every job below succeeded. Only pull requests ru
 CodeQL on every pull request and every push to `release/v1`. GitHub's default setup of CodeQL must
 stay off, as GitHub then rejects the results of a workflow.
 
-CI's weekly run each Monday, and a manual run, also post to Slack: CI's result
-as the title, then the audit's.
+### Slack messages
+
+`CI` posts its result and the audit's after each weekly and manual run on `release/v1`, and after
+a push on which it did not pass. `Security report` posts when a scan found something or did not
+complete. Both post with the action `permitio/actions/slack-notify`: `message` in the step says
+which kind of message it is, and `config` holds its titles and texts, and which counts it shows.
+[The action's README](https://github.com/permitio/actions/blob/main/slack-notify/README.md)
+describes both.
+
+To change a text, change `config` in the workflow. The audit in CI's message comes from
+`format_audit.py --check-report`, and the counts of the security report from the outputs of its
+jobs.
+
+To try a message without posting it, work on a branch: add `dry-run: true` to the inputs of the
+step, let the `if` of its job pass there, and start the workflow by hand. The output `payload` of
+the step is the message as JSON. Never print that of the security report, as the logs are public.
+A test fails while `dry-run` is there.
+
+The last step of each of these jobs posts with curl when the action did not start. When GitHub
+cannot download the action, no step runs, and only the failed run shows it. Nothing escapes the
+text of the last step, so put no branch name or other text from outside in it.
 
 ### End-to-end tests
 

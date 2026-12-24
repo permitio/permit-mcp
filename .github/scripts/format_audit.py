@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Render Trivy reports as a job summary, annotations or a Slack message, and gate on them.
+"""Render Trivy reports as a job summary, annotations or a JSON report, and gate on them.
 
-Usage: format_audit.py --dir DIR TREE... [--gate | --annotations | --slack]
+Usage: format_audit.py --dir DIR TREE... [--gate | --annotations | --check-report]
 
 Reads the layout audit-deps.sh writes: for each TREE, DIR/TREE/requirements.txt
 and its Trivy JSON report DIR/trivy-TREE.json. A report counts as complete only
@@ -10,7 +10,8 @@ when it lists exactly the package names and versions the tree pins. The modes:
 * default: the markdown job summary on stdout. Exits 0 whatever the reports
   hold, so the summary is written even when a report is broken; it says so.
 * --annotations: one `::error` workflow command per blocking advisory.
-* --slack: the Slack message text: CI's result on --branch, then what the audit found.
+* --check-report: the JSON that the Slack message of ci.yml's notify job reads: whether the
+  audit found something, how much, and a line per package of the worst kind found.
 * --gate: exits 0 when no fixable HIGH or CRITICAL advisory is present, 1 when
   one is, and 2 when a report is missing, unreadable, scanned nothing or
   scanned other than the tree's packages, so a scan that did not complete
@@ -48,14 +49,6 @@ FENCE = "~~~~~~"
 _ANNOTATION_MAX_CHARS = 200
 _CELL_MAX_CHARS = 140
 _DETAIL_MAX_CHARS = 1200
-_SLACK_MAX_PACKAGES = 10
-# Each result GitHub gives a job: the Slack title's icon and words.
-_CI_RESULTS = {
-    "success": (":white_check_mark:", "passed"),
-    "failure": (":x:", "failed"),
-    "cancelled": (":x:", "was cancelled"),
-    "skipped": (":x:", "did not run"),
-}
 
 
 @dataclass(kw_only=True)
@@ -322,72 +315,42 @@ def render_annotations(findings: list[Finding]) -> str:
     return "\n".join(lines)
 
 
-def _slack_escape(text: str) -> str:
-    return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+def _package_line(package: str, findings: list[Finding]) -> str:
+    worst = min(findings, key=lambda finding: SEVERITY_ORDER.index(finding.severity))
+    fixes = ", ".join(
+        f"{finding.vuln_id} fixed in `{finding.fixed}`"
+        for finding in findings
+        if finding.fixed != NO_FIX
+    )
+    count = f"{len(findings)} {'advisory' if len(findings) == 1 else 'advisories'}"
+    return (
+        f"`{package}` {worst.installed}: {count} ({worst.severity} worst), "
+        f"{fixes or 'no fix available'}"
+    )
 
 
-def _advisories(count: int) -> str:
-    return f"{count} {'advisory' if count == 1 else 'advisories'}"
+def render_check_report(findings: list[Finding], errors: list[str]) -> str:
+    """The audit as the JSON report that a `check` part of the Slack message reads.
 
-
-def _slack_findings(findings: list[Finding]) -> list[str]:
-    blockers = [finding for finding in findings if finding.blocking]
-    severe = [finding for finding in findings if finding.severity in BLOCKING_SEVERITIES]
-    if not findings:
-        return [">Dependency audit: no known advisories."]
-    if blockers:
-        headline = f"{_advisories(len(blockers))}, *HIGH/CRITICAL and fixable*"
-    elif severe:
-        headline = f"{_advisories(len(severe))}, *HIGH/CRITICAL* with no fix yet"
-    else:
-        headline = f"{_advisories(len(findings))}, none HIGH/CRITICAL"
-    lines = [f">Dependency audit: {headline}."]
-
-    by_package: dict[str, list[Finding]] = {}
-    for finding in blockers or severe or findings:
-        by_package.setdefault(finding.package, []).append(finding)
-    for package in sorted(by_package)[:_SLACK_MAX_PACKAGES]:
-        group = by_package[package]
-        worst = min(group, key=lambda finding: SEVERITY_ORDER.index(finding.severity))
-        fixes = ", ".join(
-            f"{_slack_escape(finding.vuln_id)} fixed in `{_slack_escape(finding.fixed)}`"
-            for finding in group
-            if finding.fixed != NO_FIX
-        )
-        lines.append(
-            f">• `{_slack_escape(package)}` {_slack_escape(worst.installed)}: "
-            f"{_advisories(len(group))} ({worst.severity} worst), {fixes or 'no fix available'}"
-        )
-    if len(by_package) > _SLACK_MAX_PACKAGES:
-        lines.append(f">…and {len(by_package) - _SLACK_MAX_PACKAGES} more packages.")
-    return lines
-
-
-@dataclass(kw_only=True, frozen=True)
-class CiRun:
-    """The CI run a Slack message is about."""
-
-    repo: str
-    branch: str
-    url: str
-    result: str
-
-
-def render_slack(findings: list[Finding], errors: list[str], run: CiRun) -> str:
-    """The Slack message: CI's result on the branch as the title, then what the audit found.
-
-    The title names CI, so that a CI run does not read as a security alert.
+    The lines are about the fixable HIGH and CRITICAL advisories. Without one they are about
+    those with no fix, and without these about the lower ones. The Slack action escapes them.
     """
     if errors:
-        lines = [">Dependency audit: did not complete. A scan report is missing or unreadable."]
-    else:
-        lines = _slack_findings(findings)
-    icon, ended = _CI_RESULTS.get(run.result, (":x:", "ended without a result"))
-    if run.result == "success" and (errors or findings):
-        icon = ":warning:"
-    title = f"{icon} *{_slack_escape(run.repo)}: CI {ended} on {_slack_escape(run.branch)}*"
-    link = f"><{run.url}|View the run>" if run.url else ">See the workflow run."
-    return "\n".join([title, *lines, link])
+        return json.dumps({"result": "error", "reason": "A scan report is missing or unreadable."})
+    severe = [finding for finding in findings if finding.severity in BLOCKING_SEVERITIES]
+    fixable = [finding for finding in severe if finding.blocking]
+    by_package: dict[str, list[Finding]] = {}
+    for finding in fixable or severe or findings:
+        by_package.setdefault(finding.package, []).append(finding)
+    return json.dumps(
+        {
+            "result": "found" if findings else "passed",
+            "fixable": len(fixable),
+            "unfixed": len(severe) - len(fixable),
+            "lower": len(findings) - len(severe),
+            "lines": [_package_line(*package) for package in sorted(by_package.items())],
+        }
+    )
 
 
 HOW_TO_FIX = (
@@ -473,12 +436,8 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--gate", action="store_true", help="exit 0, 1 or 2; print nothing")
     mode.add_argument("--annotations", action="store_true", help="print ::error commands")
-    mode.add_argument("--slack", action="store_true", help="print the Slack message text")
+    mode.add_argument("--check-report", action="store_true", help="print the JSON for Slack")
     parser.add_argument("--context", default="", help="what was scanned, for the summary")
-    parser.add_argument("--repo", default="", help="repository name, for the Slack message")
-    parser.add_argument("--branch", default="", help="the branch CI ran on, for Slack")
-    parser.add_argument("--run-url", default="", help="workflow run URL, for the Slack message")
-    parser.add_argument("--ci-result", default="", help="the CI job's result, for Slack")
     args = parser.parse_args()
 
     findings, errors = load_reports(args.dir, args.trees)
@@ -499,9 +458,8 @@ def main() -> int:
         if rendered:
             print(rendered)
         return 0
-    if args.slack:
-        run = CiRun(repo=args.repo, branch=args.branch, url=args.run_url, result=args.ci_result)
-        print(render_slack(findings, errors, run))
+    if args.check_report:
+        print(render_check_report(findings, errors))
         return 0
     sys.stdout.write(render(findings, errors, args.context))
     return 0

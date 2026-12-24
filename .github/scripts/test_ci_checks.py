@@ -630,29 +630,26 @@ def test_the_audit_summary_reads_every_tree(tmp_path: Path) -> None:
     assert "CVE-1" in summary.read_text()
 
 
-def test_the_slack_message_carries_the_ci_result(tmp_path: Path) -> None:
-    output = tmp_path / "output"
-    env = plant_reports(tmp_path) | {"GITHUB_OUTPUT": str(output), "REPO": "o/r"}
-    env |= {"RUN_URL": "https://example.invalid/run", "CI_RESULT": "success"}
-    env |= {"GITHUB_REF_NAME": "release/v1"}
-    completed = run_script(tmp_path, "audit-report.sh", "slack", env=env)
+def test_the_check_report_reads_every_tree(tmp_path: Path) -> None:
+    report = tmp_path / "audit-check.json"
+    env = plant_reports(tmp_path, "release-ceiling")
+    completed = run_script(tmp_path, "audit-report.sh", "check-report", report, env=env)
     assert completed.returncode == 0, completed.stdout + completed.stderr
-    text = output.read_text().splitlines()
-    assert text[0].startswith("text<<EOF_")
-    assert text[-1] == text[0].removeprefix("text<<")
-    assert text[1:-1] == [
-        ":white_check_mark: *o/r: CI passed on release/v1*",
-        ">Dependency audit: no known advisories.",
-        "><https://example.invalid/run|View the run>",
-    ]
+    assert json.loads(report.read_text()) == {
+        "result": "found",
+        "fixable": 1,
+        "unfixed": 0,
+        "lower": 0,
+        "lines": ["`p` ?: 1 advisory (HIGH worst), CVE-1 fixed in `2`"],
+    }
 
 
-def test_the_slack_message_needs_the_ci_result(tmp_path: Path) -> None:
-    env = plant_reports(tmp_path) | {"GITHUB_OUTPUT": str(tmp_path / "output"), "REPO": "o/r"}
-    env |= {"GITHUB_REF_NAME": "release/v1", "RUN_URL": ""}
-    completed = run_script(tmp_path, "audit-report.sh", "slack", env=env)
-    assert completed.returncode == 2
-    assert "did not run: CI_RESULT unset" in completed.stdout
+def test_the_check_report_without_the_audit_s_artifact_is_an_error(tmp_path: Path) -> None:
+    report = tmp_path / "audit-check.json"
+    env = plant_reports(tmp_path) | {"AUDIT_DIR": str(tmp_path / "gone")}
+    completed = run_script(tmp_path, "audit-report.sh", "check-report", report, env=env)
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert json.loads(report.read_text())["result"] == "error"
 
 
 # --- audit-deps.sh -----------------------------------------------------------------------

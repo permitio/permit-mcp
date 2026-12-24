@@ -2,7 +2,7 @@
 
 When each workflow, job and step runs (triggers, `if:`s, needs, timeouts), what each
 step that runs a command runs and with which inputs, the tests matrix, that nothing
-may fail but notify's artifact download, the concurrency groups, what each release.yml
+may fail but two steps of notify, the concurrency groups, what each release.yml
 job is granted and that it grants the workflows it calls what their jobs ask for, and
 the tools pinned in more than one place. What each gate decides is tested on its
 script, in the other files.
@@ -227,25 +227,20 @@ ci.yml ci
     env PULL_REQUEST_JOBS: dependency-review
     run: .github/scripts/ci-steps.sh results
 ci.yml notify
-  Warn that the Slack webhook is not set
-    if: env.SLACK_WEBHOOK_URL == ''
-    run: echo "::warning title=Slack::SLACK_WEBHOOK_URL is not set, so this run's result was not
-      posted to Slack."
-  actions/checkout
-    if: env.SLACK_WEBHOOK_URL != ''
-  astral-sh/setup-uv
-    if: env.SLACK_WEBHOOK_URL != ''
-  actions/download-artifact
-    if: env.SLACK_WEBHOOK_URL != ''
-  Render the message
-    if: env.SLACK_WEBHOOK_URL != ''
-    env REPO: ${{ github.repository }}
-    env RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{
-      github.run_id }}
-    env CI_RESULT: ${{ needs.ci.result }}
-    run: .github/scripts/audit-report.sh slack
-  slackapi/slack-github-action
-    if: env.SLACK_WEBHOOK_URL != ''
+  Read the audit
+    run: .github/scripts/audit-report.sh check-report "$RUNNER_TEMP/audit-check.json"
+  Post how CI ended
+    if: always()
+  Post that the message was not posted
+    if: always() && steps.post.outputs.outcome == ''
+    env WEBHOOK: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+    env TEXT: :warning: ${{ github.repository }}: CI on release/v1 ended with ${{
+      needs.ci.result }}. The message with the details was not posted.
+    env RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    run: jq -n --arg text "$TEXT <$RUN|View the run>" '{text: $text}' | curl --fail --silent
+      --show-error --proto '=https' --max-time 10 --retry 2 \ --header 'Content-Type:
+      application/json' --data-binary @- \ --config <(printf 'url = "%s"\n' "$WEBHOOK")
+      >/dev/null
 mutation.yml mutation
   Install from uv.lock
     run: uv sync --locked
@@ -434,7 +429,7 @@ def test_the_tests_matrix_covers_every_python_and_resolution(
     }
 
 
-def test_only_notify_s_artifact_download_may_fail(workflows: dict[str, dict[str, Any]]) -> None:
+def test_only_two_steps_of_notify_may_fail(workflows: dict[str, dict[str, Any]]) -> None:
     allowed = []
     for name, workflow in workflows.items():
         for job_name, job in workflow["jobs"].items():
@@ -444,7 +439,10 @@ def test_only_notify_s_artifact_download_may_fail(workflows: dict[str, dict[str,
                 for step in job.get("steps", [])
                 if "continue-on-error" in step
             ]
-    assert allowed == [("ci.yml", "notify", "actions/download-artifact")]
+    assert allowed == [
+        ("ci.yml", "notify", "actions/download-artifact"),
+        ("ci.yml", "notify", "Post how CI ended"),
+    ]
 
 
 @pytest.mark.parametrize("name", list(JOBS))
