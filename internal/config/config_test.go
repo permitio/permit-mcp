@@ -1,0 +1,173 @@
+package config_test
+
+import (
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/permitio/permit-mcp/v2/internal/config"
+	"github.com/permitio/permit-mcp/v2/internal/credentials"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
+)
+
+// valid returns the variables that the HTTP mode needs, and no other.
+func valid() map[string]string {
+	return map[string]string{
+		config.MCPURL:       "https://mcp.example.test/mcp",
+		config.Issuer:       "https://issuer.example.test/",
+		config.JWKSURL:      "https://issuer.example.test/keys",
+		config.TokenURL:     "https://issuer.example.test/token",
+		config.Algorithms:   "RS256",
+		config.APIAudience:  "https://api.example.test/",
+		config.ClientID:     "permit-mcp",
+		config.ClientSecret: "permit_key_FAKEsecret",
+	}
+}
+
+func getenv(vars map[string]string) func(string) string {
+	return func(name string) string { return vars[name] }
+}
+
+func TestStdio(t *testing.T) {
+	vars := map[string]string{config.APIKey: "permit_key_FAKE"}
+	got, err := config.Stdio(getenv(vars))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.APIURL != "https://api.permit.io" || got.APIKey.Reveal() != "permit_key_FAKE" {
+		t.Errorf("the API URL is %q and the key %q", got.APIURL, got.APIKey.Reveal())
+	}
+
+	vars[config.APIURL] = "http://localhost:8000"
+	if got, err = config.Stdio(getenv(vars)); err != nil || got.APIURL != vars[config.APIURL] {
+		t.Errorf("the API URL is %q, %v", got.APIURL, err)
+	}
+
+	if _, err = config.Stdio(getenv(nil)); err == nil ||
+		err.Error() != "PERMIT_API_KEY is not set" {
+		t.Errorf("without a key: %v", err)
+	}
+}
+
+func TestHTTP(t *testing.T) {
+	got, err := config.HTTP(getenv(valid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.APIURL != "https://api.permit.io" || got.Listen != "127.0.0.1:8080" ||
+		got.MCPURL != "https://mcp.example.test/mcp" || got.AllowedHosts != nil {
+		t.Errorf("the settings are %+v", got)
+	}
+	// The packages accept what was read, so no variable went to a wrong field unnoticed.
+	if _, err = credentials.NewExchange(got.Exchange, &http.Client{}); err != nil {
+		t.Error(err)
+	}
+	if err = checkOAuth(got.OAuth); err != nil {
+		t.Error(err)
+	}
+	exchange := got.Exchange.Issuers[0]
+	if exchange.ClientSecret.Reveal() != "permit_key_FAKEsecret" ||
+		exchange.ClientID != "permit-mcp" ||
+		exchange.TokenEndpoint != "https://issuer.example.test/token" ||
+		exchange.Audience != "https://api.example.test/" ||
+		got.Exchange.MCPURL != got.MCPURL {
+		t.Errorf("the exchange is %+v", got.Exchange)
+	}
+
+	vars := valid()
+	vars[config.Listen] = ":9000"
+	vars[config.AllowedHosts] = " mcp.internal:8080, ,other.test "
+	vars[config.Algorithms] = "RS256,ES256"
+	if got, err = config.HTTP(getenv(vars)); err != nil {
+		t.Fatal(err)
+	}
+	if got.Listen != ":9000" ||
+		!slices.Equal(got.AllowedHosts, []string{"mcp.internal:8080", "other.test"}) ||
+		!slices.Equal(got.OAuth.Issuers[0].Algorithms, []string{"RS256", "ES256"}) {
+		t.Errorf("the settings are %+v", got)
+	}
+}
+
+func checkOAuth(got oauth.Config) error {
+	issuer := got.Issuers[0]
+	if got.Resource != "https://mcp.example.test/mcp" ||
+		issuer.URL != "https://issuer.example.test/" ||
+		issuer.JWKSURL != "https://issuer.example.test/keys" ||
+		issuer.PermitAudience != "https://api.example.test/" ||
+		!slices.Equal(issuer.Algorithms, []string{"RS256"}) {
+		return fmt.Errorf("the OAuth configuration is %+v", got)
+	}
+	return nil
+}
+
+// TestHTTPNamesEveryMissingVariable starts with nothing set: one run says all that is needed.
+func TestHTTPNamesEveryMissingVariable(t *testing.T) {
+	_, err := config.HTTP(getenv(nil))
+	if err == nil {
+		t.Fatal("no error")
+	}
+	lines := strings.Split(err.Error(), "\n")
+	slices.Sort(lines)
+	var want []string
+	for _, name := range slices.Sorted(maps.Keys(valid())) {
+		want = append(want, name+" is not set")
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("the errors are %q, want %q", lines, want)
+	}
+}
+
+func TestHTTPRefuses(t *testing.T) {
+	const secret = "permit_key_FAKEsecret" //nolint:gosec // a fake key
+	tests := []struct{ name, variable, value, want string }{
+		{"an API key", config.APIKey, secret, "is for the stdio mode only"},
+		{"plain http to the API", config.APIURL, "http://api.example.test", "must use https"},
+		{"plain http from clients", config.MCPURL, "http://mcp.example.test", "must use https"},
+		{"plain http to the keys", config.JWKSURL, "http://10.0.0.1/keys", "must use https"},
+		{"plain http to the token URL", config.TokenURL, "http://idp.test/token", "must use https"},
+		{"a host that looks local", config.TokenURL, "http://localhost.test/", "must use https"},
+		{"a user", config.APIURL, "https://user:" + secret + "@api.example.test", "without a user"},
+		{"a query", config.Issuer, "https://issuer.example.test/?" + secret, "without a user"},
+		{"no host", config.JWKSURL, "https:///" + secret, "with a host"},
+		{"another scheme", config.JWKSURL, "file:///" + secret, "http or https"},
+		{"no URL", config.TokenURL, "https://%zz" + secret, "http or https"},
+		{"a switch that is neither", config.AllowPlainHTTP, secret, "must be true or false"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vars := valid()
+			vars[tt.variable] = tt.value
+			_, err := config.HTTP(getenv(vars))
+			if err == nil || !strings.HasPrefix(err.Error(), tt.variable+" ") ||
+				!strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("the error is %v, want one that %s %s", err, tt.variable, tt.want)
+			}
+			if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "\n") {
+				t.Errorf("the error says a value, or more than one thing: %v", err)
+			}
+		})
+	}
+}
+
+func TestPlainHTTP(t *testing.T) {
+	for _, host := range []string{"localhost:8000", "LOCALHOST", "127.0.0.1:8000", "[::1]:8000"} {
+		vars := valid()
+		vars[config.APIURL] = "http://" + host
+		if _, err := config.HTTP(getenv(vars)); err != nil {
+			t.Errorf("%s: %v", host, err)
+		}
+	}
+	vars := valid()
+	vars[config.TokenURL] = "http://keycloak:8080/token"
+	vars[config.AllowPlainHTTP] = "false"
+	if _, err := config.HTTP(getenv(vars)); err == nil {
+		t.Error("plain http is accepted although it is not allowed")
+	}
+	vars[config.AllowPlainHTTP] = "true"
+	if _, err := config.HTTP(getenv(vars)); err != nil {
+		t.Errorf("plain http is refused although it is allowed: %v", err)
+	}
+}

@@ -1,0 +1,68 @@
+package tools
+
+import (
+	"context"
+	"errors"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
+	"github.com/permitio/permit-mcp/v2/internal/permitapi"
+)
+
+// callKey is where the context of a call holds it.
+type callKey struct{}
+
+// call is what a tool gets to do its work with. It has no way to the Permit API but open, which
+// keeps to the limit of the organization and names it in the audit record.
+type call struct {
+	registry *registry
+	record   *audit.Call
+	// caller is nil when the server acts with an API key.
+	caller *oauth.Caller
+}
+
+// authorize finds out who makes the call, and refuses it unless they granted scope. The
+// configuration alone says whether there has to be a caller. An API key has no scopes: what it may
+// do is up to the Permit API.
+func (c *call) authorize(req *mcp.CallToolRequest, scope string) error {
+	if c.registry.deps.APIKey {
+		return nil
+	}
+	caller, err := callerOf(req)
+	if err != nil {
+		return err
+	}
+	c.caller = caller
+	return caller.RequireScope(scope)
+}
+
+// open opens a session in the organization with that id, which may be empty for a member of only
+// one and for an API key. A tool opens one session for each call. A call that ends without a
+// session counts for its caller only.
+func (c *call) open(ctx context.Context, organization string) (*permitapi.Session, error) {
+	session, err := c.registry.deps.API.Open(ctx, c.caller, organization)
+	if err != nil {
+		return nil, err
+	}
+	// The Permit API has confirmed that the caller has access, so the call counts for it.
+	c.record.Organization = session.Organization().ID
+	if wait := c.registry.organizations.Take(c.record.Organization.String()); wait > 0 {
+		return nil, &limitError{"The members of this organization make", wait}
+	}
+	return session, nil
+}
+
+// refuse returns the answer to a call that failed with err, and records how it ended. The user is
+// told what to do next. Why it failed is for the log, as an error can name what is inside the
+// network of the server.
+func (c *call) refuse(ctx context.Context, err error) *mcp.CallToolResult {
+	outcome, text := explain(err, c.registry.deps.APIKey)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		outcome, text = audit.Canceled, "The call was canceled."
+	}
+	c.record.Outcome = outcome
+	c.log(ctx, outcome, err)
+	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: text}}}
+}

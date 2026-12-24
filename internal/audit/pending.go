@@ -1,0 +1,129 @@
+package audit
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"sync"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
+)
+
+// pendingKey is where a context holds the Pending of its connection.
+type pendingKey struct{}
+
+// Pending follows the calls of tools that a transport reads from one client, and writes a record
+// for those that never begin: the SDK refuses some calls, such as one without params, before any
+// code of this server sees them, and drops one that is cancelled while it waits for its turn.
+type Pending struct {
+	log    *Log
+	caller *oauth.Caller
+
+	mu    sync.Mutex
+	calls map[jsonrpc.ID]*requests
+}
+
+// requests are the calls with one id. There is more than one when a client uses the id of a call
+// that still runs. The SDK refuses the second one without an answer, so its record is written when
+// the connection ends.
+type requests struct {
+	waiting  int // read and not begun
+	begun    int // begun and not answered
+	canceled bool
+}
+
+// Follow returns a Pending for the calls of caller, and the context to serve them with.
+func (l *Log) Follow(ctx context.Context, caller *oauth.Caller) (context.Context, *Pending) {
+	pending := &Pending{log: l, caller: caller, calls: map[jsonrpc.ID]*requests{}}
+	return context.WithValue(ctx, pendingKey{}, pending), pending
+}
+
+// Read takes note of a message of the client, before the SDK gets it.
+func (p *Pending) Read(ctx context.Context, message *jsonrpc.Request) {
+	if message.Method == "tools/call" && !message.IsCall() {
+		// The SDK neither runs nor answers a call without an id, so nothing would end it here.
+		p.record(ctx, false)
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch message.Method {
+	case "tools/call":
+		if p.calls[message.ID] == nil {
+			p.calls[message.ID] = new(requests)
+		}
+		p.calls[message.ID].waiting++
+	case "notifications/cancelled":
+		var params struct {
+			RequestID any `json:"requestId"`
+		}
+		if json.Unmarshal(message.Params, &params) != nil {
+			return
+		}
+		if id, err := jsonrpc.MakeID(params.RequestID); err == nil && p.calls[id] != nil {
+			p.calls[id].canceled = true
+		}
+	}
+}
+
+// begun takes note that the call has a record of its own.
+func (p *Pending) begun(id jsonrpc.ID) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if with := p.calls[id]; with != nil && with.waiting > 0 {
+		with.waiting--
+		with.begun++
+	}
+}
+
+// Answered takes note that the answer to a request goes out. When it is that of a call that never
+// began, the call gets its record.
+func (p *Pending) Answered(ctx context.Context, id jsonrpc.ID) {
+	p.mu.Lock()
+	with := p.calls[id]
+	refused := false
+	switch {
+	case with == nil:
+	case with.begun > 0:
+		with.begun--
+	case with.waiting > 0:
+		with.waiting--
+		refused = true
+	}
+	var canceled bool
+	if with != nil {
+		canceled = with.canceled
+		if with.waiting == 0 && with.begun == 0 {
+			delete(p.calls, id)
+		}
+	}
+	p.mu.Unlock()
+	if refused {
+		p.record(ctx, canceled)
+	}
+}
+
+// Close writes the records of the calls that have none, once the SDK has ended its work on all.
+func (p *Pending) Close(ctx context.Context) {
+	p.mu.Lock()
+	left := p.calls
+	p.calls = map[jsonrpc.ID]*requests{}
+	p.mu.Unlock()
+	gone := errors.Is(ctx.Err(), context.Canceled)
+	for _, with := range left {
+		for range with.waiting {
+			p.record(ctx, with.canceled || gone)
+		}
+	}
+}
+
+func (p *Pending) record(ctx context.Context, canceled bool) {
+	ctx, call := p.log.begin(ctx, p.caller, Tool{})
+	call.Outcome = InvalidInput
+	if canceled {
+		call.Outcome = Canceled
+	}
+	call.End(ctx)
+}

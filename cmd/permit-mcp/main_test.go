@@ -15,6 +15,7 @@ import (
 // TestBinary builds the command and runs it as a user does, so that the exit codes and the
 // streams are those of the process.
 func TestBinary(t *testing.T) {
+	t.Parallel()
 	binary := filepath.Join(t.TempDir(), "permit-mcp")
 	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".").
 		CombinedOutput(); err != nil {
@@ -33,20 +34,28 @@ func TestBinary(t *testing.T) {
 			wantStdout: `^permit-mcp \S+\n$`,
 			wantStderr: `^$`,
 		},
-		{name: "no command", wantCode: 2, wantStdout: `^$`, wantStderr: `does not serve MCP yet`},
+		{
+			name: "no command", wantCode: 2,
+			wantStdout: `^$`, wantStderr: `^usage: permit-mcp <command>\n`,
+		},
+		{
+			name: "no settings", args: []string{"http"}, wantCode: 1,
+			wantStdout: `^$`, wantStderr: `PERMIT_MCP_URL is not set\n`,
+		},
 		{
 			name: "unknown command", args: []string{"serve"}, wantCode: 2,
-			wantStdout: `^$`, wantStderr: `^usage: permit-mcp version\n`,
+			wantStdout: `^$`, wantStderr: `^usage: permit-mcp <command>\n`,
 		},
 		{
 			name: "extra argument", args: []string{"version", "x"}, wantCode: 2,
-			wantStdout: `^$`, wantStderr: `^usage: permit-mcp version\n`,
+			wantStdout: `^$`, wantStderr: `^usage: permit-mcp <command>\n`,
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			cmd := exec.CommandContext(t.Context(), binary, tt.args...)
+			cmd.Env = []string{} // no variable of the developer reaches the server
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			err := cmd.Run()
 			var exit *exec.ExitError
@@ -68,20 +77,14 @@ func TestBinary(t *testing.T) {
 
 func TestRun(t *testing.T) {
 	var stdout, stderr strings.Builder
-	if code := run([]string{"version"}, &stdout, &stderr); code != exitOK {
-		t.Errorf("run(version) = %d, want %d", code, exitOK)
-	}
-	if !strings.HasPrefix(stdout.String(), "permit-mcp ") || stderr.Len() > 0 {
-		t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
+	code := run(t.Context(), []string{"version"}, nil, nil, &stdout, &stderr)
+	if code != exitOK || !strings.HasPrefix(stdout.String(), "permit-mcp ") || stderr.Len() > 0 {
+		t.Errorf("run(version) = %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
 	}
 
-	if code := run(nil, &stdout, &stderr); code != exitUsage || stderr.String() != usage {
-		t.Errorf(
-			"run() = %d with stderr %q, want %d and the usage",
-			code,
-			stderr.String(),
-			exitUsage,
-		)
+	code = run(t.Context(), nil, nil, nil, &stdout, &stderr)
+	if code != exitUsage || stderr.String() != usage {
+		t.Errorf("run() = %d, stderr %q, want %d and the usage", code, stderr.String(), exitUsage)
 	}
 }
 
@@ -94,11 +97,10 @@ func TestRunReportsAFailedWrite(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stderr strings.Builder
-	if code := run([]string{"version"}, closed, &stderr); code != exitFailed {
-		t.Errorf("run(version) = %d, want %d", code, exitFailed)
-	}
-	if !strings.Contains(stderr.String(), "writing the version") {
-		t.Errorf("stderr %q does not say what failed", stderr.String())
+	code := run(t.Context(), []string{"version"}, nil, nil, closed, &stderr)
+	if code != exitFailed || !strings.Contains(stderr.String(), "permit-mcp: write ") {
+		t.Errorf("run(version) = %d, stderr %q, want %d and what failed",
+			code, stderr.String(), exitFailed)
 	}
 }
 

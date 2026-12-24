@@ -1,0 +1,146 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"runtime/debug"
+	"time"
+
+	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/config"
+	"github.com/permitio/permit-mcp/v2/internal/credentials"
+	"github.com/permitio/permit-mcp/v2/internal/logging"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
+	"github.com/permitio/permit-mcp/v2/internal/permitapi"
+	"github.com/permitio/permit-mcp/v2/internal/server"
+	"github.com/permitio/permit-mcp/v2/internal/tools"
+	"github.com/permitio/permit-mcp/v2/internal/tracing"
+)
+
+// serveHTTP serves MCP to callers who sign in, until ctx ends. Every call acts as its caller.
+func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Output) error {
+	settings, err := config.HTTP(getenv)
+	if err != nil {
+		return err
+	}
+	for _, issuer := range settings.Exchange.Issuers {
+		out.Hide(issuer.ClientSecret)
+	}
+	logger := out.JSON() // The logs of a deployed server are read by programs.
+	traces, err := observe(ctx, getenv, out, logger)
+	if err != nil {
+		return err
+	}
+	defer traces.Stop(ctx)
+	log := audit.New(logger, traces)
+
+	client := newHTTPClient()
+	resource, err := oauth.New(settings.OAuth, client, logger)
+	if err != nil {
+		return err
+	}
+	exchange, err := credentials.NewExchange(settings.Exchange, client)
+	if err != nil {
+		return err
+	}
+	api, err := permitapi.New(settings.APIURL, exchange, client)
+	if err != nil {
+		return err
+	}
+	httpServer, err := server.NewHTTPServer(
+		server.New(version(debug.ReadBuildInfo()), tools.Deps{API: api, Audit: log}, logger),
+		server.HTTPConfig{
+			PublicURL:    settings.MCPURL,
+			AllowedHosts: settings.AllowedHosts,
+			Logger:       logger,
+			Audit:        log,
+		},
+		server.Auth{
+			Protect: resource.Protect,
+			Metadata: map[string]http.Handler{
+				resource.MetadataPath(): resource.MetadataHandler(),
+			},
+		},
+	)
+	if err != nil {
+		return err
+	}
+
+	listener, err := new(net.ListenConfig).Listen(ctx, "tcp", settings.Listen)
+	if err != nil {
+		return fmt.Errorf("listening: %w", err)
+	}
+	logger.InfoContext(ctx, "serving MCP over HTTP",
+		"address", listener.Addr().String(), "url", settings.MCPURL)
+	return httpServer.Serve(ctx, listener)
+}
+
+// serveStdio serves MCP to the one client that started the process, until ctx or stdin ends. Every
+// call acts with the API key of the settings.
+func serveStdio(
+	ctx context.Context,
+	getenv func(string) string,
+	stdin io.Reader,
+	stdout io.Writer,
+	out *logging.Output,
+) error {
+	settings, err := config.Stdio(getenv)
+	if err != nil {
+		return err
+	}
+	out.Hide(settings.APIKey)
+	logger := out.Text()
+	traces, err := observe(ctx, getenv, out, logger)
+	if err != nil {
+		return err
+	}
+	defer traces.Stop(ctx)
+	log := audit.New(logger, traces)
+
+	key, err := credentials.NewAPIKey(settings.APIKey)
+	if err != nil {
+		return err
+	}
+	api, err := permitapi.New(settings.APIURL, key, newHTTPClient())
+	if err != nil {
+		return err
+	}
+	mcpServer := server.New(version(debug.ReadBuildInfo()),
+		tools.Deps{API: api, APIKey: true, Audit: log}, logger)
+	return server.ServeStdio(ctx, mcpServer, log, stdin, stdout)
+}
+
+// observe makes logger the one of the whole process, and starts the traces as the variables of
+// OpenTelemetry ask for. Those can hold a key for the collector, which out hides.
+func observe(
+	ctx context.Context, getenv func(string) string, out *logging.Output, logger *slog.Logger,
+) (*tracing.Provider, error) {
+	settings, err := tracing.Read(getenv)
+	if err != nil {
+		return nil, err
+	}
+	for _, secret := range settings.Secrets {
+		out.Hide(secret)
+	}
+	// It is also where the package log writes to from now on. net/http uses that one, for example
+	// for what a server sends unasked, which can repeat a credential.
+	slog.SetDefault(logger)
+	return tracing.Start(ctx, settings, version(debug.ReadBuildInfo()), logger)
+}
+
+// newHTTPClient returns the client for the identity provider and the Permit API. Those who use it
+// set the deadline of each request.
+func newHTTPClient() *http.Client {
+	return &http.Client{Transport: &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		ForceAttemptHTTP2:   true,
+		TLSHandshakeTimeout: 10 * time.Second,
+		IdleConnTimeout:     90 * time.Second,
+		// All requests go to two hosts, so the default of 2 would close most connections.
+		MaxIdleConnsPerHost: 32,
+	}}
+}

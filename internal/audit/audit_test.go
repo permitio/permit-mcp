@@ -1,0 +1,270 @@
+package audit_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+	"uuid"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"go.opentelemetry.io/otel/codes"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
+
+	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/logging"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
+)
+
+var (
+	org    = uuid.MustParse("aaaaaaaa-0000-4000-8000-00000000000a")
+	caller = &oauth.Caller{
+		Issuer: "https://issuer.test", Subject: "dana", ClientID: "client",
+		Token: logging.NewSecret("planted-secret"),
+	}
+	tool = audit.Tool{Name: "a_tool", Operation: "thing.read", Tier: "read"}
+)
+
+// newLog returns a Log, and functions that return the records and the spans so far.
+func newLog(t *testing.T) (*audit.Log, func() []map[string]any, func() tracetest.SpanStubs) {
+	t.Helper()
+	var written bytes.Buffer
+	spans := tracetest.NewInMemoryExporter()
+	provider := sdktrace.NewTracerProvider(sdktrace.WithSyncer(spans))
+	log := audit.New(slog.New(slog.NewJSONHandler(&written, nil)), provider)
+	return log, func() []map[string]any {
+		var records []map[string]any
+		for line := range strings.Lines(written.String()) {
+			record := map[string]any{}
+			if err := json.Unmarshal([]byte(line), &record); err != nil {
+				t.Fatal(err)
+			}
+			records = append(records, record)
+		}
+		return records
+	}, spans.GetSpans
+}
+
+func id(t *testing.T, value any) jsonrpc.ID {
+	t.Helper()
+	made, err := jsonrpc.MakeID(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return made
+}
+
+func request(t *testing.T, id jsonrpc.ID, method, params string) *jsonrpc.Request {
+	t.Helper()
+	return &jsonrpc.Request{ID: id, Method: method, Params: json.RawMessage(params)}
+}
+
+func TestRecordOfACall(t *testing.T) {
+	log, records, spans := newLog(t)
+	ctx, call := log.Begin(t.Context(), id(t, "1"), caller, tool)
+	call.Organization = org
+	call.Targets = []uuid.UUID{org}
+	call.Outcome = audit.OK
+	call.End(ctx)
+
+	got := records()
+	if len(got) != 1 {
+		t.Fatalf("%d records, want 1", len(got))
+	}
+	span := spans()[0]
+	want := map[string]any{
+		"level": "INFO", "msg": "tool call", "time": got[0]["time"],
+		"organization": org.String(), "member": "dana", "client": "client", "tool": "a_tool",
+		"operation": "thing.read", "target_ids": []any{org.String()}, "tier": "read",
+		"outcome": "ok", "trace_id": span.SpanContext.TraceID().String(),
+	}
+	wantText, gotText := asJSON(t, want), asJSON(t, got[0])
+	if gotText != wantText {
+		t.Errorf("the record is\n%s, want\n%s", gotText, wantText)
+	}
+	if span.Name != "tools/call a_tool" || span.Status.Code == codes.Error {
+		t.Errorf("the span is %q with the status %v", span.Name, span.Status)
+	}
+	if text := asJSON(t, span.Attributes); strings.Contains(text, "dana") ||
+		strings.Contains(text, org.String()) {
+		t.Errorf("the span has the attributes %s", text)
+	}
+}
+
+func asJSON(t *testing.T, value any) string {
+	t.Helper()
+	text, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(text)
+}
+
+// TestARecordStartsAsAFailure checks what is recorded of a call that sets nothing, as one that
+// panics may.
+func TestARecordStartsAsAFailure(t *testing.T) {
+	log, records, spans := newLog(t)
+	ctx, call := log.Begin(t.Context(), id(t, "1"), nil, audit.Tool{})
+	call.End(ctx)
+	got := records()[0]
+	for _, name := range []string{
+		"organization", "member", "client", "tool", "operation", "tier",
+	} {
+		if got[name] != "" {
+			t.Errorf("%s is %v", name, got[name])
+		}
+	}
+	if targets, ok := got["target_ids"].([]any); !ok || len(targets) != 0 {
+		t.Errorf("target_ids is %v, want an empty list", got["target_ids"])
+	}
+	if got["outcome"] != "failed" {
+		t.Errorf("the outcome is %v", got["outcome"])
+	}
+	if span := spans()[0]; span.Name != "tools/call" || span.Status.Code != codes.Error {
+		t.Errorf("the span is %q with the status %v", span.Name, span.Status)
+	}
+}
+
+// TestLongNamesAreCut has a client whose id is a URL that it chose.
+func TestLongNamesAreCut(t *testing.T) {
+	log, records, _ := newLog(t)
+	long := &oauth.Caller{
+		Subject: strings.Repeat("s", 10_000), ClientID: strings.Repeat("é", 10_000),
+	}
+	ctx, call := log.Begin(t.Context(), id(t, "1"), long, tool)
+	call.End(ctx)
+	for _, name := range []string{"member", "client"} {
+		if text, ok := records()[0][name].(string); !ok || len(text) == 0 || len(text) > 300 {
+			t.Errorf("%s has %d bytes", name, len(text))
+		}
+	}
+}
+
+// TestTheTraceIsTheServersOwn has a context with the trace of another party.
+func TestTheTraceIsTheServersOwn(t *testing.T) {
+	log, _, spans := newLog(t)
+	outer, other := sdktrace.NewTracerProvider().Tracer("").Start(t.Context(), "outer")
+	defer other.End()
+	ctx, call := log.Begin(outer, id(t, "1"), caller, tool)
+	call.End(ctx)
+	if got := spans()[0]; got.Parent.IsValid() ||
+		got.SpanContext.TraceID() == other.SpanContext().TraceID() {
+		t.Error("the call is part of the other trace")
+	}
+}
+
+// step is something that happens to the calls of a connection.
+type step func(context.Context, *audit.Log, *audit.Pending)
+
+// TestPending checks that every call that a transport reads gets one record, whatever becomes of
+// it. want has the outcomes that each case records.
+func TestPending(t *testing.T) {
+	one, two := id(t, "1"), id(t, float64(2))
+	read := func(method string, id jsonrpc.ID, params string) step {
+		return func(ctx context.Context, _ *audit.Log, p *audit.Pending) {
+			p.Read(ctx, request(t, id, method, params))
+		}
+	}
+	call := func(id jsonrpc.ID) step { return read("tools/call", id, `{"name":"planted-secret"}`) }
+	run := func(id jsonrpc.ID) step {
+		return func(ctx context.Context, log *audit.Log, _ *audit.Pending) {
+			ctx, call := log.Begin(ctx, id, caller, tool)
+			call.Outcome = audit.OK
+			call.End(ctx)
+		}
+	}
+	answer := func(id jsonrpc.ID) step {
+		return func(ctx context.Context, _ *audit.Log, p *audit.Pending) { p.Answered(ctx, id) }
+	}
+	cancel := read("notifications/cancelled", jsonrpc.ID{}, `{"requestId":"1"}`)
+
+	for name, tt := range map[string]struct {
+		steps []step
+		want  []string
+	}{
+		"served":            {[]step{call(one), run(one), answer(one)}, []string{"ok"}},
+		"served, no answer": {[]step{call(one), run(one)}, []string{"ok"}},
+		"refused":           {[]step{call(one), answer(one)}, []string{"invalid_input"}},
+		"never answered":    {[]step{call(one)}, []string{"invalid_input"}},
+		"without an id":     {[]step{call(jsonrpc.ID{})}, []string{"invalid_input"}},
+		"cancelled before it ran": {
+			[]step{call(one), cancel}, []string{"canceled"},
+		},
+		"cancelled as it ran": {
+			[]step{call(one), run(one), cancel}, []string{"ok"},
+		},
+		"two at once": {
+			[]step{call(one), call(two), run(two), run(one), answer(one), answer(two)},
+			[]string{"ok", "ok"},
+		},
+		"one after the other with one id": {
+			[]step{call(one), run(one), answer(one), call(one), run(one), answer(one)},
+			[]string{"ok", "ok"},
+		},
+		// The SDK answers the second one without its id.
+		"an id that is in use": {
+			[]step{call(one), run(one), call(one), answer(jsonrpc.ID{}), answer(one)},
+			[]string{"ok", "invalid_input"},
+		},
+		"not a call of a tool": {
+			[]step{read("tools/list", one, `{}`), answer(one), cancel}, nil,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			log, records, _ := newLog(t)
+			ctx, pending := log.Follow(t.Context(), caller)
+			for _, do := range tt.steps {
+				do(ctx, log, pending)
+			}
+			pending.Close(ctx)
+			pending.Close(ctx) // It has nothing left to record.
+			var got []string
+			for _, record := range records() {
+				if outcome, ok := record["outcome"].(string); ok {
+					got = append(got, outcome)
+				}
+				if record["member"] != "dana" || record["trace_id"] == "" {
+					t.Errorf("the record is %v", record)
+				}
+				if keys := slices.Sorted(maps.Keys(record)); len(keys) != 12 {
+					t.Errorf("the record has the fields %q", keys)
+				}
+				if strings.Contains(asJSON(t, record), "planted") {
+					t.Errorf("the record has what the client sent: %v", record)
+				}
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("the outcomes are %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestACallWithoutAnIDHasItsRecordAtOnce checks that it does not wait for the end of a connection,
+// which can take hours. No answer ends such a call.
+func TestACallWithoutAnIDHasItsRecordAtOnce(t *testing.T) {
+	log, records, _ := newLog(t)
+	ctx, pending := log.Follow(t.Context(), nil)
+	pending.Read(ctx, request(t, jsonrpc.ID{}, "tools/call", `{}`))
+	if got := records(); len(got) != 1 || got[0]["outcome"] != "invalid_input" {
+		t.Errorf("the records are %v", got)
+	}
+}
+
+// TestPendingOfAClientThatIsGone has a call whose request ended before the call ran.
+func TestPendingOfAClientThatIsGone(t *testing.T) {
+	log, records, _ := newLog(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	_, pending := log.Follow(ctx, nil)
+	pending.Read(ctx, request(t, id(t, "1"), "tools/call", `{}`))
+	cancel()
+	pending.Close(ctx)
+	if got := records(); len(got) != 1 || got[0]["outcome"] != "canceled" {
+		t.Errorf("the records are %v", got)
+	}
+}

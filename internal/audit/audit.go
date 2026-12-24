@@ -1,0 +1,179 @@
+// Package audit writes one record for each call of a tool, and gives each call its trace.
+package audit
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+	"uuid"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+	"go.opentelemetry.io/otel/trace/noop"
+
+	"github.com/permitio/permit-mcp/v2/internal/logging"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
+)
+
+// Outcome says how a call ended.
+type Outcome string
+
+// The outcomes of a call.
+const (
+	OK Outcome = "ok"
+	// UnknownTool is a call of a tool that does not exist.
+	UnknownTool Outcome = "unknown_tool"
+	// InvalidInput is a call that is not one, or whose input the tool does not take.
+	InvalidInput Outcome = "invalid_input"
+	// MissingScope is a call whose token does not grant the scope of the tool.
+	MissingScope Outcome = "missing_scope"
+	// Limited is a call over a limit of this server or of the Permit API.
+	Limited Outcome = "limited"
+	// Refused is a call that the caller may not make.
+	Refused Outcome = "refused"
+	// Unavailable is a call that failed because another service did.
+	Unavailable Outcome = "unavailable"
+	// Canceled is a call that its client gave up.
+	Canceled Outcome = "canceled"
+	// Failed is a call that failed in this server.
+	Failed Outcome = "failed"
+)
+
+// maxNameBytes is how much of a name from an access token is recorded. An identity provider may
+// let a client choose its own id.
+const maxNameBytes = 256
+
+// Tool is what a record says of the tool.
+type Tool struct {
+	// Name is the name that clients call the tool by.
+	Name string
+	// Operation is what the tool does, such as "account.read". It stays when the name changes.
+	Operation string
+	// Tier is how much harm the tool can do.
+	Tier string
+}
+
+// Log writes the records.
+type Log struct {
+	logger *slog.Logger
+	tracer trace.Tracer
+}
+
+// New returns a Log that writes to logger, and to stderr when logger is nil. The calls get their
+// traces from tracers; when it is nil they have none.
+func New(logger *slog.Logger, tracers trace.TracerProvider) *Log {
+	if tracers == nil {
+		tracers = noop.NewTracerProvider()
+	}
+	return &Log{
+		logger: logging.OrStderr(logger),
+		tracer: tracers.Tracer("github.com/permitio/permit-mcp/v2/internal/audit"),
+	}
+}
+
+// Call is a call that is under way. What runs the call fills in the fields as it learns them; End
+// writes them.
+type Call struct {
+	// Organization is the one that the call acts in. Set it only once the Permit API has confirmed
+	// it, as until then it is what the client says.
+	Organization uuid.UUID
+	// Targets are the ids of what the call is about.
+	Targets []uuid.UUID
+	// Outcome is how the call ended. An empty one is recorded as Failed.
+	Outcome Outcome
+
+	log            *Log
+	tool           Tool
+	member, client string
+	span           trace.Span
+}
+
+// Begin starts the record and the trace of a call that caller makes. id is that of its JSON-RPC
+// request. caller is nil when nobody signed in, and tool is empty when it does not exist: its name
+// is then only what the client wrote, which has no place in the record.
+//
+// End the call with the context that Begin returns.
+func (l *Log) Begin(
+	ctx context.Context, id jsonrpc.ID, caller *oauth.Caller, tool Tool,
+) (context.Context, *Call) {
+	if pending, ok := ctx.Value(pendingKey{}).(*Pending); ok {
+		pending.begun(id)
+	}
+	return l.begin(ctx, caller, tool)
+}
+
+func (l *Log) begin(
+	ctx context.Context, caller *oauth.Caller, tool Tool,
+) (context.Context, *Call) {
+	name := "tools/call"
+	attributes := []attribute.KeyValue{attribute.String("mcp.method.name", name)}
+	if tool.Name != "" {
+		name += " " + tool.Name
+		attributes = append(attributes, attribute.String("gen_ai.tool.name", tool.Name))
+	}
+	// A trace that a client sends along is not taken over, as the client would choose the trace id
+	// of the record.
+	ctx, span := l.tracer.Start(ctx, name, trace.WithNewRoot(),
+		trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(attributes...))
+	call := &Call{log: l, tool: tool, span: span}
+	if caller != nil {
+		call.member, call.client = cut(caller.Subject), cut(caller.ClientID)
+	}
+	return ctx, call
+}
+
+// End writes the record and ends the span. Call it once.
+func (c *Call) End(ctx context.Context) {
+	if c.Outcome == "" {
+		c.Outcome = Failed
+	}
+	var organization string
+	if c.Organization != uuid.Nil() {
+		organization = c.Organization.String()
+	}
+	targets := make([]string, len(c.Targets))
+	for i, target := range c.Targets {
+		targets[i] = target.String()
+	}
+	var traceID string
+	if c.span.SpanContext().HasTraceID() {
+		traceID = c.span.SpanContext().TraceID().String()
+	}
+	c.log.logger.LogAttrs(ctx, slog.LevelInfo, "tool call",
+		slog.String("organization", organization),
+		slog.String("member", c.member),
+		slog.String("client", c.client),
+		slog.String("tool", c.tool.Name),
+		slog.String("operation", c.tool.Operation),
+		slog.Any("target_ids", targets),
+		slog.String("tier", c.tool.Tier),
+		slog.String("outcome", string(c.Outcome)),
+		slog.String("trace_id", traceID),
+	)
+	if c.Outcome != OK {
+		c.span.SetAttributes(attribute.String("error.type", string(c.Outcome)))
+		c.span.SetStatus(codes.Error, "")
+	}
+	c.span.End()
+}
+
+// TooManyRequests writes that requests of caller are refused before they are read, because there
+// are too many. It is not a record of a call, as nobody knows what they asked for.
+func (l *Log) TooManyRequests(ctx context.Context, caller *oauth.Caller) {
+	var member, client string
+	if caller != nil {
+		member, client = cut(caller.Subject), cut(caller.ClientID)
+	}
+	l.logger.LogAttrs(ctx, slog.LevelWarn, "too many requests",
+		slog.String("member", member), slog.String("client", client))
+}
+
+// cut returns the start of a name that is too long to record.
+func cut(name string) string {
+	if len(name) <= maxNameBytes {
+		return name
+	}
+	return strings.ToValidUTF8(name[:maxNameBytes], "")
+}

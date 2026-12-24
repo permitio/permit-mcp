@@ -15,6 +15,7 @@ linters:
     - errname
     - errorlint
     - exhaustive
+    - forbidigo
     - forcetypeassert
     - gochecknoinits
     - godoclint
@@ -54,6 +55,31 @@ linters:
       check-type-assertions: true
     exhaustive:
       default-signifies-exhaustive: true
+    forbidigo:
+      analyze-types: true
+      forbid:
+        # The text of a method is package.Type.Method, so the function mcp.AddTool does not match.
+        # Any type matches, because a type that embeds *mcp.Server has the method too.
+        - pattern: ^\w+\.\w+\.AddTool$
+          msg: it validates neither input nor output; use add of internal/tools
+        # A tool that is registered another way has no scope check, limit or audit record.
+        - pattern: ^mcp\.AddTool$
+          pkg: ^github\.com/modelcontextprotocol/go-sdk/mcp$
+          msg: only add of internal/tools registers a tool
+        # The SDK gives the tools the token of the request itself. The one in the context can be that of
+        # another request, as a context outlives the request that it came with.
+        - pattern: ^auth\.TokenInfoFromContext$
+          pkg: ^github\.com/modelcontextprotocol/go-sdk/auth$
+          msg: use oauth.CallerFrom with the TokenInfo of the request
+        - pattern: ^http\.(Get|Head|Post|PostForm|NewRequest|NewRequestWithContext)$
+          pkg: ^net/http$
+          msg: only permitapi, credentials and oauth send HTTP requests
+        - pattern: ^http\.(DefaultClient|DefaultTransport)$
+          pkg: ^net/http$
+          msg: only permitapi, credentials and oauth send HTTP requests
+        - pattern: ^http\.(Client\.(Do|Get|Head|Post|PostForm)|\w+\.RoundTrip)$
+          pkg: ^net/http$
+          msg: only permitapi, credentials and oauth send HTTP requests
     gomoddirectives:
       check-module-path: true
     govet:
@@ -77,6 +103,17 @@ linters:
       - path: _test\.go$
         linters: [gosec]
         text: '^G(204|304|306|703):'
+      # The packages that send HTTP requests, and the tests, which send them to local servers.
+      - path: ^internal/(permitapi|credentials|oauth)/|_test\.go$
+        linters: [forbidigo]
+        text: only permitapi, credentials and oauth send HTTP requests
+      # The tests of the server add tools of their own.
+      - path: _test\.go$
+        linters: [forbidigo]
+        text: only add of internal/tools registers a tool
+      # A struct tag cannot be split, and this one describes the field to clients.
+      - source: jsonschema:"
+        linters: [lll]
       # A tool of CI is pinned by a tool directive, which only the tools module may have.
       - path: ^tools/go\.mod$
         linters: [gomoddirectives]

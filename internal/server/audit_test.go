@@ -1,0 +1,360 @@
+package server_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/credentials"
+	"github.com/permitio/permit-mcp/v2/internal/limits"
+	"github.com/permitio/permit-mcp/v2/internal/logging"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
+	"github.com/permitio/permit-mcp/v2/internal/permitapi"
+	"github.com/permitio/permit-mcp/v2/internal/server"
+	"github.com/permitio/permit-mcp/v2/internal/tools"
+)
+
+// signIn is Protect for a member who granted no scope of the tools.
+func signIn(next http.Handler) http.Handler {
+	verify := func(context.Context, string, *http.Request) (*auth.TokenInfo, error) {
+		return &auth.TokenInfo{Expiration: time.Now().Add(time.Hour), Extra: map[string]any{
+			"permit.caller": &oauth.Caller{
+				Issuer: "https://issuer.test", Subject: "dana", ClientID: "a-client",
+			},
+		}}, nil
+	}
+	return auth.RequireBearerToken(verify, nil)(next)
+}
+
+// audited returns a server with its audit log, and the log that both write to.
+func audited() (*mcp.Server, *audit.Log, *lockedBuffer) {
+	logs := new(lockedBuffer)
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	log := audit.New(logger, nil)
+	return server.New("v9.9.9", tools.Deps{Audit: log}, logger), log, logs
+}
+
+// outcomes returns how the calls of the audit records ended, and checks who they name.
+func outcomes(t *testing.T, logs *lockedBuffer, member string) []string {
+	t.Helper()
+	var ended []string
+	for line := range strings.Lines(logs.String()) {
+		var record struct{ Msg, Member, Outcome string }
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Msg != "tool call" {
+			continue
+		}
+		if record.Member != member {
+			t.Errorf("the member is %q in %s", record.Member, line)
+		}
+		ended = append(ended, record.Outcome)
+	}
+	if strings.Contains(logs.String(), "planted") {
+		t.Errorf("the log has what the client sent: %s", logs)
+	}
+	return ended
+}
+
+func toolCall(params string) string {
+	return `{"jsonrpc":"2.0","id":7,"method":"tools/call"` + params + `}`
+}
+
+// TestEachCallOverHTTPHasOneRecord sends calls that are refused at every step after the sign-in:
+// by the gate, by the SDK before and after its middleware, and by the tool.
+func TestEachCallOverHTTPHasOneRecord(t *testing.T) {
+	whoami := toolCall(`,"params":{"name":"whoami","arguments":{}}`)
+	for name, tt := range map[string]struct {
+		header http.Header
+		body   string
+		want   []string
+	}{
+		"a missing scope": {versioned(legacy), whoami, []string{"missing_scope"}},
+		"an unknown tool": {
+			versioned(legacy), toolCall(`,"params":{"name":"planted"}`), []string{"unknown_tool"},
+		},
+		"unknown input": {
+			versioned(legacy),
+			toolCall(`,"params":{"name":"whoami","arguments":{"planted":"planted"}}`),
+			[]string{"invalid_input"},
+		},
+		"no params": {versioned(legacy), toolCall(""), []string{"invalid_input"}},
+		"params as a list": {
+			versioned(legacy), toolCall(`,"params":[1]`), []string{"invalid_input"},
+		},
+		"no id": {
+			versioned(legacy), strings.Replace(whoami, `"id":7,`, "", 1), []string{"invalid_input"},
+		},
+		"a version that is not served": {
+			versioned("2025-06-18"), whoami, []string{"invalid_input"},
+		},
+		"a header that names another tool": {
+			versioned(legacy, "Mcp-Name", "planted"), whoami, []string{"invalid_input"},
+		},
+		"another method": {
+			versioned(legacy), `{"jsonrpc":"2.0","id":7,"method":"tools/list"}`, nil,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, log, logs := audited()
+			cfg := config(server.HTTPConfig{Audit: log})
+			h, err := server.NewHTTPServer(s, cfg, server.Auth{Protect: signIn})
+			if err != nil {
+				t.Fatal(err)
+			}
+			listening := httptest.NewServer(h.Handler())
+			defer listening.Close()
+			answer := send(t, listening.URL, request{header: tt.header, body: tt.body})
+			listening.Close() // It waits for the handler, whose last act is the record.
+			if got := outcomes(t, logs, "dana"); !slices.Equal(got, tt.want) {
+				t.Errorf("the outcomes are %q, want %q; the answer is %d %s",
+					got, tt.want, answer.status, answer.body)
+			}
+		})
+	}
+}
+
+// TestAClientThatIsGoneHasOneRecord sends calls whose client disconnects before they begin, or at
+// about that time. The gate writes a record for a call that never began, so none may begin after
+// that. The SDK sees to it: it closes the session of a request before it returns, and that waits
+// for every call that it has taken.
+func TestAClientThatIsGoneHasOneRecord(t *testing.T) {
+	const calls = 300
+	for _, version := range []string{legacy, latest} {
+		t.Run(version, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, log, logs := audited()
+				h, err := server.NewHTTPServer(s, config(server.HTTPConfig{
+					Audit: log, CallerRequests: limits.Limit{PerMinute: calls, Burst: calls},
+				}), server.Auth{Protect: signIn})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for i := range calls {
+					ctx, disconnect := context.WithCancel(t.Context())
+					r := httptest.NewRequestWithContext(ctx, http.MethodPost, publicURL,
+						strings.NewReader(call(version)))
+					r.Header = versioned(version, "Authorization", token,
+						"Content-Type", "application/json",
+						"Accept", "application/json, text/event-stream")
+					if i%2 == 0 {
+						disconnect()
+					} else {
+						go disconnect()
+					}
+					h.Handler().ServeHTTP(httptest.NewRecorder(), r)
+				}
+				synctest.Wait() // Whatever would still begin has begun.
+				if got := outcomes(t, logs, "dana"); len(got) != calls {
+					t.Errorf("%d records of %d calls", len(got), calls)
+				}
+			})
+		})
+	}
+}
+
+// TestEachCallOverStdioHasOneRecord does the same for stdio, where the SDK refuses calls that come
+// before initialize too.
+func TestEachCallOverStdioHasOneRecord(t *testing.T) {
+	unknown := toolCall(`,"params":{"name":"planted"}`)
+	for name, tt := range map[string]struct {
+		lines []string
+		want  []string
+	}{
+		"an unknown tool": {
+			[]string{initialize(legacy), initialized, unknown}, []string{"unknown_tool"},
+		},
+		"no params": {
+			[]string{initialize(legacy), initialized, toolCall("")}, []string{"invalid_input"},
+		},
+		"before initialize": {[]string{unknown}, []string{"invalid_input"}},
+		"no id": {
+			[]string{initialize(legacy), initialized, strings.Replace(unknown, `"id":7,`, "", 1)},
+			[]string{"invalid_input"},
+		},
+		"no call": {[]string{initialize(legacy), initialized}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, log, logs := audited()
+			in := strings.NewReader(strings.Join(tt.lines, "\n") + "\n")
+			if err := server.ServeStdio(t.Context(), s, log, in, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+			if got := outcomes(t, logs, ""); !slices.Equal(got, tt.want) {
+				t.Errorf("the outcomes are %q, want %q: %s", got, tt.want, logs)
+			}
+		})
+	}
+}
+
+// TestAPanicHasARecord has the Permit API client panic, as it is nil, in the middle of a call.
+func TestAPanicHasARecord(t *testing.T) {
+	logs := new(lockedBuffer)
+	logger := slog.New(slog.NewJSONHandler(logs, nil))
+	log := audit.New(logger, nil)
+	s := server.New("v9.9.9", tools.Deps{Audit: log, APIKey: true}, logger)
+	_, err := connect(t, s, "").CallTool(t.Context(), &mcp.CallToolParams{Name: "whoami"})
+	if err == nil || !strings.Contains(err.Error(), "internal error") {
+		t.Errorf("the client sees %v", err)
+	}
+	if got := outcomes(t, logs, ""); !slices.Equal(got, []string{"failed"}) {
+		t.Errorf("the outcomes are %q", got)
+	}
+}
+
+// slowAPI has a Permit API that answers nothing, and calls that take a moment to end once they are
+// canceled. It says when it got a request.
+func slowAPI(t *testing.T, log *audit.Log) (tools.Deps, <-chan struct{}) {
+	t.Helper()
+	asked := make(chan struct{}, 1)
+	key, err := credentials.NewAPIKey(logging.NewSecret("permit_key_FAKE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	api, err := permitapi.New("https://api.permit.test", key, &http.Client{Transport: roundTrip(
+		func(r *http.Request) (*http.Response, error) {
+			asked <- struct{}{}
+			<-r.Context().Done()
+			time.Sleep(50 * time.Millisecond)
+			return nil, r.Context().Err()
+		})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tools.Deps{API: api, APIKey: true, Audit: log}, asked
+}
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestACallThatIsGivenUpHasARecord checks that a server that ends while a call runs waits for the
+// record of the call, which it cancels.
+func TestACallThatIsGivenUpHasARecord(t *testing.T) {
+	t.Run("stdio", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			logs := new(lockedBuffer)
+			logger := slog.New(slog.NewJSONHandler(logs, nil))
+			log := audit.New(logger, nil)
+			deps, _ := slowAPI(t, log)
+			lines := []string{
+				initialize(legacy),
+				initialized,
+				toolCall(`,"params":{"name":"whoami"}`),
+			}
+			err := server.ServeStdio(t.Context(), server.New("v1", deps, logger), log,
+				strings.NewReader(strings.Join(lines, "\n")), io.Discard)
+			if err == nil || !strings.Contains(err.Error(), "still running") {
+				t.Errorf("ServeStdio returned %v", err)
+			}
+			if got := outcomes(t, logs, ""); len(got) != 1 {
+				t.Errorf("the outcomes are %q", got)
+			}
+		})
+	})
+	t.Run("http", func(t *testing.T) {
+		logs := new(lockedBuffer)
+		logger := slog.New(slog.NewJSONHandler(logs, nil))
+		log := audit.New(logger, nil)
+		deps, asked := slowAPI(t, log)
+		running := serve(t, newHTTPServer(t, server.New("v1", deps, logger), server.HTTPConfig{
+			ShutdownDelay: time.Millisecond, DrainTimeout: 20 * time.Millisecond, Audit: log,
+		}))
+		cut := make(chan error, 1)
+		go func() {
+			header := versioned(latest)
+			header.Set("Mcp-Name", "whoami")
+			_, err := do(t.Context(), running.url(), request{
+				header: header, body: strings.Replace(call(latest), "planted", "whoami", 1),
+			})
+			cut <- err
+		}()
+		await(t, asked, "the call to start")
+		running.stop()
+		if err := await(t, running.done, "Serve to return"); err == nil {
+			t.Error("Serve returned no error for a call that it cut off")
+		}
+		if got := outcomes(t, logs, ""); !slices.Equal(got, []string{"canceled"}) {
+			t.Errorf("the outcomes are %q", got)
+		}
+		if err := await(t, cut, "the call to end"); err == nil {
+			t.Error("the call was answered")
+		}
+	})
+}
+
+// failing is an output that takes the answer to initialize and nothing after it.
+type failing struct{ written int }
+
+func (f *failing) Write(p []byte) (int, error) {
+	f.written++
+	if f.written > 1 {
+		return 0, io.ErrClosedPipe
+	}
+	return len(p), nil
+}
+
+// TestALongIDDoesNotFloodTheLog has a client whose request id is as long as a request may be, and
+// who does not take the answer. The SDK logs the id then.
+func TestALongIDDoesNotFloodTheLog(t *testing.T) {
+	s, log, logs := audited()
+	lines := []string{initialize(legacy), initialized, strings.Replace(
+		toolCall(`,"params":{"name":"planted"}`), "7", `"`+strings.Repeat("x", 100_000)+`"`, 1)}
+	err := server.ServeStdio(t.Context(), s, log,
+		strings.NewReader(strings.Join(lines, "\n")), new(failing))
+	if err == nil {
+		t.Error("ServeStdio returned no error for an output that fails")
+	}
+	got := logs.String()
+	if !strings.Contains(got, "failed to write response") || len(got) > 4096 {
+		t.Errorf("the log has %d bytes and starts with %.300s", len(got), got)
+	}
+}
+
+// panicking is a log handler with a bug.
+type panicking struct{ slog.Handler }
+
+func (panicking) Handle(context.Context, slog.Record) error { panic("planted") }
+
+// TestTheGuardCoversTheAuditLog has the middleware of the tools panic, outside of any tool. Where
+// the guard does not cover it, that ends the process.
+func TestTheGuardCoversTheAuditLog(t *testing.T) {
+	broken := audit.New(slog.New(panicking{slog.NewTextHandler(io.Discard, nil)}), nil)
+	s := server.New("v9.9.9", tools.Deps{Audit: broken}, slog.New(slog.DiscardHandler))
+	_, err := connect(t, s, "").CallTool(t.Context(), &mcp.CallToolParams{Name: "whoami"})
+	if err == nil || !strings.Contains(err.Error(), "internal error") {
+		t.Errorf("the client sees %v", err)
+	}
+}
+
+// TestWhatIsSentUpfront checks the size of what a client gives its model before the first call. A
+// client may cut off what is longer.
+func TestWhatIsSentUpfront(t *testing.T) {
+	session := connect(t, newServer(), "")
+	instructions := session.InitializeResult().Instructions
+	listed, err := session.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := len(instructions)
+	for _, tool := range listed.Tools {
+		size += len(tool.Description)
+	}
+	if instructions == "" || len(listed.Tools) == 0 || size >= 4096 {
+		t.Errorf("%d tools and %d characters of instructions and descriptions",
+			len(listed.Tools), size)
+	}
+}

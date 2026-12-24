@@ -1,0 +1,646 @@
+package tools
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"uuid"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+
+	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/limits"
+	"github.com/permitio/permit-mcp/v2/internal/logging"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
+	"github.com/permitio/permit-mcp/v2/internal/permitapi"
+)
+
+const (
+	orgA   = "aaaaaaaa-0000-4000-8000-00000000000a"
+	orgB   = "bbbbbbbb-0000-4000-8000-00000000000b"
+	secret = "planted-secret"
+)
+
+// lockedBuffer is a buffer that the goroutines of a server share with the test.
+type lockedBuffer struct {
+	mu   sync.Mutex
+	text bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.text.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.text.String()
+}
+
+// bench is a server with tools of the test, and a client of it.
+type bench struct {
+	t        *testing.T
+	registry *registry
+	server   *mcp.Server
+	logs     *lockedBuffer
+	// caller is who the next calls come from; nil is nobody.
+	caller *oauth.Caller
+
+	connected *mcp.ClientSession
+}
+
+// newBench returns a bench whose tools reach the Permit API that api stands in for.
+func newBench(t *testing.T, apiKey bool, api http.HandlerFunc) *bench {
+	t.Helper()
+	if api == nil {
+		api = http.NotFound
+	}
+	backend := httptest.NewServer(api)
+	t.Cleanup(backend.Close)
+	client, err := permitapi.New(backend.URL, subjects{}, backend.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &bench{t: t, logs: new(lockedBuffer), caller: member("dana")}
+	logger := slog.New(slog.NewJSONHandler(b.logs, nil))
+	b.server = mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
+	b.registry = newRegistry(b.server, Deps{
+		API: client, APIKey: apiKey, Logger: logger,
+		Audit: audit.New(logger, sdktrace.NewTracerProvider()),
+	})
+	return b
+}
+
+// subjects gives each caller their subject for a credential, and the API key its own.
+type subjects struct{}
+
+func (subjects) Token(_ context.Context, caller *oauth.Caller) (logging.Secret, error) {
+	if caller == nil {
+		return logging.NewSecret("api-key"), nil
+	}
+	return logging.NewSecret(caller.Subject), nil
+}
+
+func member(subject string, scopes ...string) *oauth.Caller {
+	if scopes == nil {
+		scopes = []string{oauth.ScopeRead}
+	}
+	return &oauth.Caller{
+		Issuer: "https://issuer.test", Subject: subject, ClientID: "client-of-" + subject,
+		Scopes: scopes, Token: logging.NewSecret(secret), ExpiresAt: time.Now().Add(time.Hour),
+	}
+}
+
+// tokenInfo is what Protect passes along for a caller.
+func tokenInfo(t *testing.T, caller *oauth.Caller) *auth.TokenInfo {
+	t.Helper()
+	if caller == nil {
+		return nil
+	}
+	return &auth.TokenInfo{Extra: map[string]any{"permit.caller": caller}}
+}
+
+// session connects a client, once.
+func (b *bench) session() *mcp.ClientSession {
+	b.t.Helper()
+	if b.connected != nil {
+		return b.connected
+	}
+	b.server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (_ mcp.Result, err error) {
+			defer func() {
+				if recover() != nil {
+					err = errors.New("panicked")
+				}
+			}()
+			if call, ok := req.(*mcp.CallToolRequest); ok {
+				if call.Extra == nil {
+					call.Extra = &mcp.RequestExtra{}
+				}
+				call.Extra.TokenInfo = tokenInfo(b.t, b.caller)
+			}
+			return next(ctx, method, req)
+		}
+	})
+	forServer, forClient := mcp.NewInMemoryTransports()
+	served, err := b.server.Connect(b.t.Context(), forServer, nil)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "planted-client"}, nil)
+	b.connected, err = client.Connect(b.t.Context(), forClient, nil)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	b.t.Cleanup(func() {
+		_ = b.connected.Close()
+		_ = served.Wait()
+	})
+	return b.connected
+}
+
+// call calls a tool and returns its text, and whether it is that of an error.
+func (b *bench) call(name string, arguments any) (string, bool) {
+	b.t.Helper()
+	result, err := b.session().CallTool(b.t.Context(),
+		&mcp.CallToolParams{Name: name, Arguments: arguments})
+	if err != nil {
+		return err.Error(), true
+	}
+	var text strings.Builder
+	for _, content := range result.Content {
+		if part, ok := content.(*mcp.TextContent); ok {
+			text.WriteString(part.Text)
+		}
+	}
+	return text.String(), result.IsError
+}
+
+// records returns the audit records so far.
+func (b *bench) records() []map[string]any {
+	b.t.Helper()
+	var records []map[string]any
+	for line := range strings.Lines(b.logs.String()) {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			b.t.Fatal(err)
+		}
+		if record["msg"] == "tool call" {
+			records = append(records, record)
+		}
+	}
+	return records
+}
+
+type input struct {
+	Organization string `json:"organization,omitempty"`
+}
+
+type output struct {
+	Text string `json:"text"`
+}
+
+// planted returns the definition of a tool that does what run does.
+func planted(run func(context.Context, *call, input) (output, error)) definition[input, output] {
+	return definition[input, output]{
+		name: "planted", title: "A planted tool", description: "It does what a test wants.",
+		scope: oauth.ScopeRead, operation: "test.read", tier: TierRead, idempotent: true,
+		targets: func(in input) []string { return []string{in.Organization, "no id"} },
+		run:     run,
+	}
+}
+
+func answers(context.Context, *call, input) (output, error) { return output{Text: "done"}, nil }
+
+func opens(ctx context.Context, c *call, in input) (output, error) {
+	session, err := c.open(ctx, in.Organization)
+	if err != nil {
+		return output{}, err
+	}
+	return output{Text: session.Organization().Name}, nil
+}
+
+// api is a stand-in for the Permit API: every member has a grant in the organizations A and B.
+func api(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/v2/members/me":
+		_, _ = fmt.Fprintf(w, `{"id": "11111111-0000-4000-8000-000000000001", "is_superuser": false,
+			"grants": [{"object_type": "org", "access_level": "admin", "organization_id": %q},
+				{"object_type": "org", "access_level": "read", "organization_id": %q}]}`,
+			orgA, orgB)
+	case "/v2/api-key/scope":
+		_, _ = fmt.Fprintf(w, `{"organization_id": %q}`, orgA)
+	case "/v2/orgs/active/org":
+		//nolint:gosec // G705: a test reads it, not a browser.
+		_, _ = fmt.Fprintf(w, `{"id": %q, "key": "k", "name": "n"}`,
+			r.Header.Get("X-Permit-Active-Org-Id"))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// TestEveryToolGoesThroughAdd compares the tools that clients see with those that add registered.
+func TestEveryToolGoesThroughAdd(t *testing.T) {
+	s := mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
+	registered := Register(s, Deps{})
+	b := &bench{t: t, server: s}
+	listed, err := b.session().ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed.Tools) == 0 || len(listed.Tools) != len(registered) {
+		t.Fatalf("%d tools are listed, and %d went through add",
+			len(listed.Tools), len(registered))
+	}
+	for _, tool := range listed.Tools {
+		i := slices.IndexFunc(registered, func(info Info) bool { return info.Name == tool.Name })
+		if i < 0 {
+			t.Fatalf("%s did not go through add", tool.Name)
+		}
+		info := registered[i]
+		if info.Scope == "" || info.Operation == "" || info.Tier == "" {
+			t.Errorf("%s is registered as %+v", tool.Name, info)
+		}
+		if tool.Title == "" || tool.Description == "" || tool.OutputSchema == nil {
+			t.Errorf("%s has no title, description or output schema", tool.Name)
+		}
+		if hints := tool.Annotations; hints == nil || hints.DestructiveHint == nil ||
+			hints.ReadOnlyHint != (info.Tier == TierRead) {
+			t.Errorf("%s of the tier %s has the hints %+v", tool.Name, info.Tier, hints)
+		}
+	}
+}
+
+func TestAddRefuses(t *testing.T) {
+	for name, spoil := range map[string]func(*definition[input, output]){
+		"no name":        func(d *definition[input, output]) { d.name = "" },
+		"a long name":    func(d *definition[input, output]) { d.name = strings.Repeat("n", 65) },
+		"no title":       func(d *definition[input, output]) { d.title = "" },
+		"no description": func(d *definition[input, output]) { d.description = "" },
+		"no operation":   func(d *definition[input, output]) { d.operation = "" },
+		"no targets":     func(d *definition[input, output]) { d.targets = nil },
+		"no scope":       func(d *definition[input, output]) { d.scope = "" },
+		"an unknown one": func(d *definition[input, output]) { d.scope = "openid" },
+		"no tier":        func(d *definition[input, output]) { d.tier = "" },
+		"a tool that writes with the scope to read": func(d *definition[input, output]) {
+			d.tier = TierDataWrite
+		},
+		"a tool that reads and destroys": func(d *definition[input, output]) {
+			d.destructive = true
+		},
+		"a tool that deletes and does not destroy": func(d *definition[input, output]) {
+			d.tier, d.scope = TierDelete, oauth.ScopeDelete
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, false, nil)
+			d := planted(answers)
+			spoil(&d)
+			defer func() {
+				if recover() == nil {
+					t.Error("the tool was registered")
+				}
+			}()
+			add(b.registry, d)
+		})
+	}
+	t.Run("a name twice", func(t *testing.T) {
+		b := newBench(t, false, nil)
+		add(b.registry, planted(answers))
+		defer func() {
+			if recover() == nil {
+				t.Error("the tool was registered")
+			}
+		}()
+		add(b.registry, planted(answers))
+	})
+}
+
+// TestOneRecordPerCall makes calls that end in every way, and checks the one record of each.
+func TestOneRecordPerCall(t *testing.T) {
+	panics := func(context.Context, *call, input) (output, error) { panic(secret) }
+	fails := func(context.Context, *call, input) (output, error) {
+		return output{}, errors.New(secret)
+	}
+	for name, tt := range map[string]struct {
+		run       func(context.Context, *call, input) (output, error)
+		caller    *oauth.Caller
+		tool      string
+		arguments any
+		outcome   string
+		org       string
+		targets   []any
+		text      string
+	}{
+		"served": {
+			run: opens, arguments: input{orgB}, outcome: "ok", org: orgB, targets: []any{orgB},
+			text: `{"text":"n"}`,
+		},
+		"without a scope": {
+			run: opens, caller: member("dana", "permit:admin"), outcome: "missing_scope",
+			text: "permit:read",
+		},
+		"another organization": {
+			run: opens, arguments: input{"cccccccc-0000-4000-8000-00000000000c"},
+			outcome: "refused", targets: []any{"cccccccc-0000-4000-8000-00000000000c"},
+			text: "no access to this organization",
+		},
+		"no organization": {
+			run: opens, outcome: "invalid_input", text: "several organizations",
+		},
+		"invalid input": {
+			arguments: map[string]any{secret: secret}, outcome: "invalid_input", text: "additional",
+		},
+		"input of another type": {
+			arguments: map[string]any{"organization": 5}, outcome: "invalid_input",
+		},
+		"an unknown tool": {tool: secret + "\n{}", outcome: "unknown_tool", text: "unknown tool"},
+		"a panic":         {run: panics, outcome: "failed", text: "panicked"},
+		"a failure":       {run: fails, outcome: "failed", text: "went wrong in this server"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, false, api)
+			if tt.run == nil {
+				tt.run = answers
+			}
+			add(b.registry, planted(tt.run))
+			if tt.caller != nil {
+				b.caller = tt.caller
+			}
+			tool, arguments := "planted", tt.arguments
+			if tt.tool != "" {
+				tool = tt.tool
+			}
+			if arguments == nil {
+				arguments = input{}
+			}
+			text, failed := b.call(tool, arguments)
+			if !strings.Contains(text, tt.text) || failed != (tt.outcome != "ok") {
+				t.Errorf("the answer is %q (failed: %v)", text, failed)
+			}
+			records := b.records()
+			if len(records) != 1 {
+				t.Fatalf("%d records, want 1: %s", len(records), b.logs)
+			}
+			want := map[string]any{
+				"organization": tt.org, "member": "dana", "client": "client-of-dana",
+				"tool": "planted", "operation": "test.read", "tier": "read",
+				"outcome": tt.outcome,
+			}
+			if tt.tool != "" {
+				want["tool"], want["operation"], want["tier"] = "", "", ""
+			}
+			for field, value := range want {
+				if records[0][field] != value {
+					t.Errorf("%s is %v, want %v", field, records[0][field], value)
+				}
+			}
+			if got := records[0]["target_ids"]; fmt.Sprint(got) != fmt.Sprint(tt.targets) {
+				t.Errorf("target_ids is %v, want %v", got, tt.targets)
+			}
+			if id, ok := records[0]["trace_id"].(string); !ok || len(id) != 32 {
+				t.Errorf("trace_id is %v", records[0]["trace_id"])
+			}
+			if logs := b.logs.String(); strings.Contains(logs, secret) ||
+				strings.Contains(logs, "planted-client") {
+				t.Errorf("the log has what a client or an error says: %s", logs)
+			}
+			if tt.outcome == "failed" && strings.Contains(text, secret) {
+				t.Errorf("the client sees the error: %s", text)
+			}
+		})
+	}
+}
+
+// TestAnInvalidResultIsAFailure has a tool whose result does not fit its schema, which the SDK
+// finds out after the tool is done.
+func TestAnInvalidResultIsAFailure(t *testing.T) {
+	b := newBench(t, false, nil)
+	add(b.registry, definition[input, map[string]any]{
+		name: "planted", title: "t", description: "d", scope: oauth.ScopeRead,
+		operation: "test.read", tier: TierRead,
+		targets: func(input) []string { return nil },
+		run: func(context.Context, *call, input) (map[string]any, error) {
+			return map[string]any{secret: func() {}}, nil
+		},
+	})
+	text, failed := b.call("planted", input{})
+	if !failed || !strings.Contains(text, "internal error") || strings.Contains(text, secret) {
+		t.Errorf("the answer is %q", text)
+	}
+	if records := b.records(); len(records) != 1 || records[0]["outcome"] != "failed" {
+		t.Errorf("the records are %v", records)
+	}
+	if strings.Contains(b.logs.String(), secret) {
+		t.Errorf("the log has the result: %s", b.logs)
+	}
+}
+
+// TestACancelledCall has a client that gives up a call that runs.
+func TestACancelledCall(t *testing.T) {
+	b := newBench(t, false, nil)
+	running := make(chan struct{})
+	ended := make(chan struct{})
+	add(b.registry, planted(func(ctx context.Context, _ *call, _ input) (output, error) {
+		defer close(ended)
+		close(running)
+		<-ctx.Done()
+		return output{}, fmt.Errorf("%w: %w", permitapi.ErrUnavailable, ctx.Err())
+	}))
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		<-running
+		cancel()
+	}()
+	_, err := b.session().CallTool(ctx, &mcp.CallToolParams{Name: "planted"})
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("the error is %v", err)
+	}
+	<-ended
+	for begun := time.Now(); len(b.records()) == 0 && time.Since(begun) < 5*time.Second; {
+		time.Sleep(time.Millisecond)
+	}
+	if records := b.records(); len(records) != 1 || records[0]["outcome"] != "canceled" {
+		t.Errorf("the records are %v", records)
+	}
+}
+
+// TestACallHasADeadline has a tool that would wait for as long as it may. Its call is to be
+// answered and recorded before the HTTP server stops writing answers, two minutes after a request
+// came. The body can take 30 seconds of those.
+func TestACallHasADeadline(t *testing.T) {
+	b := newBench(t, false, nil)
+	var left time.Duration
+	add(b.registry, planted(func(ctx context.Context, _ *call, _ input) (output, error) {
+		deadline, _ := ctx.Deadline()
+		left = time.Until(deadline)
+		return output{}, fmt.Errorf("%w: %w", permitapi.ErrUnavailable, context.DeadlineExceeded)
+	}))
+	text, failed := b.call("planted", input{})
+	if left <= time.Minute || left > 90*time.Second {
+		t.Errorf("the call has %s", left)
+	}
+	if !failed || !strings.Contains(text, "Try again") {
+		t.Errorf("the answer is %q", text)
+	}
+	if records := b.records(); len(records) != 1 || records[0]["outcome"] != "unavailable" {
+		t.Errorf("the records are %v", records)
+	}
+}
+
+// TestTheModeIsNotGuessed checks that a call without a caller acts with the API key only where the
+// configuration says so.
+func TestTheModeIsNotGuessed(t *testing.T) {
+	for _, apiKey := range []bool{false, true} {
+		b := newBench(t, apiKey, api)
+		add(b.registry, planted(opens))
+		b.caller = nil
+		text, failed := b.call("planted", input{})
+		if failed == apiKey {
+			t.Errorf("with APIKey %v a call without a caller gave %q", apiKey, text)
+		}
+		want := "refused"
+		if apiKey {
+			want = "ok"
+		}
+		if got := b.records(); len(got) != 1 || got[0]["outcome"] != want ||
+			got[0]["member"] != "" {
+			t.Errorf("with APIKey %v the records are %v", apiKey, got)
+		}
+	}
+}
+
+func TestACallerHasALimit(t *testing.T) {
+	b := newBench(t, false, api)
+	b.registry.callers = limits.New(limits.Limit{PerMinute: 1, Burst: 2})
+	ran := 0
+	add(b.registry, planted(func(context.Context, *call, input) (output, error) {
+		ran++
+		return output{}, nil
+	}))
+	b.call("planted", input{})
+	// What the SDK refuses counts too.
+	b.call("no such tool", input{})
+	for _, tool := range []string{"planted", "no such tool"} {
+		text, failed := b.call(tool, input{})
+		if !failed || !strings.Contains(text, "Try again in 60 seconds") {
+			t.Errorf("%s over the limit gave %q", tool, text)
+		}
+	}
+	b.caller = member("eve")
+	if text, failed := b.call("planted", input{}); failed {
+		t.Errorf("another caller is limited too: %s", text)
+	}
+	// The same subject at another issuer is another member.
+	b.caller = member("dana")
+	b.caller.Issuer = "https://other.test"
+	if text, failed := b.call("planted", input{}); failed {
+		t.Errorf("the member of another issuer is limited too: %s", text)
+	}
+	if ran != 3 {
+		t.Errorf("the tool ran %d times, want 3", ran)
+	}
+	var outcomes []any
+	for _, record := range b.records() {
+		outcomes = append(outcomes, record["outcome"])
+	}
+	if got := fmt.Sprint(outcomes); got != "[ok unknown_tool limited limited ok ok]" {
+		t.Errorf("the outcomes are %s", got)
+	}
+}
+
+// TestAnOrganizationHasALimit checks that an organization has one limit for all its members, that
+// it takes nothing from another one, and that a caller without access cannot use it up.
+func TestAnOrganizationHasALimit(t *testing.T) {
+	b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer stranger" && r.URL.Path == "/v2/members/me" {
+			_, _ = io.WriteString(w, `{"is_superuser": false, "grants": []}`)
+			return
+		}
+		api(w, r)
+	})
+	b.registry.organizations = limits.New(limits.Limit{PerMinute: 1, Burst: 2})
+	add(b.registry, planted(opens))
+
+	b.caller = member("stranger")
+	for range 5 {
+		if text, failed := b.call("planted", input{orgA}); !failed {
+			t.Fatalf("a stranger got %s", text)
+		}
+	}
+	for _, subject := range []string{"dana", "eve"} {
+		b.caller = member(subject)
+		if text, failed := b.call("planted", input{orgA}); failed {
+			t.Errorf("%s got %s", subject, text)
+		}
+	}
+	text, failed := b.call("planted", input{orgA})
+	if !failed || !strings.Contains(text, "organization") ||
+		!strings.Contains(text, "Try again in 60 seconds") {
+		t.Errorf("a call over the limit of the organization gave %q", text)
+	}
+	records := b.records()
+	if last := records[len(records)-1]; last["outcome"] != "limited" ||
+		last["organization"] != orgA {
+		t.Errorf("the record is %v", last)
+	}
+	if text, failed := b.call("planted", input{orgB}); failed {
+		t.Errorf("another organization is limited too: %s", text)
+	}
+}
+
+func TestExplain(t *testing.T) {
+	const host = "internal-host.example"
+	unavailable := fmt.Errorf("%w: dial %s", permitapi.ErrUnavailable, host)
+	for name, tt := range map[string]struct {
+		err     error
+		apiKey  bool
+		outcome audit.Outcome
+		text    string
+	}{
+		"no caller":      {oauth.ErrNoCaller, false, audit.Refused, "Sign in"},
+		"a new member":   {permitapi.ErrSignInFirst, false, audit.Refused, "Permit dashboard"},
+		"a superuser":    {permitapi.ErrSuperuser, false, audit.Refused, "superuser can only read"},
+		"no credential":  {permitapi.ErrCredentialRefused, false, audit.Refused, "Sign in again"},
+		"a refused key":  {permitapi.ErrCredentialRefused, true, audit.Refused, "PERMIT_API_KEY"},
+		"not granted":    {permitapi.ErrOrganizationNotGranted, false, audit.Refused, "whoami"},
+		"not of the key": {permitapi.ErrOrganizationNotGranted, true, audit.Refused, "API key"},
+		"several organizations": {
+			&permitapi.ChooseOrganizationError{Organizations: []uuid.UUID{uuid.MustParse(orgA)}},
+			false, audit.InvalidInput, "organization_id",
+		},
+		"unavailable": {unavailable, false, audit.Unavailable, "Try again"},
+		"429 with a time": {
+			&permitapi.StatusError{Code: 429, RetryAfter: 1500 * time.Millisecond}, false,
+			audit.Limited, "Permit API allows no more requests now. Try again in 2 seconds.",
+		},
+		"429 without one": {
+			&permitapi.StatusError{Code: 429}, false, audit.Limited, "Try again in a minute.",
+		},
+		"403":     {&permitapi.StatusError{Code: 403}, false, audit.Refused, "no access"},
+		"500":     {&permitapi.StatusError{Code: 500}, false, audit.Unavailable, "Try again"},
+		"another": {errors.New(host), false, audit.Failed, "went wrong"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			outcome, text := explain(fmt.Errorf("wrapped %s: %w", host, tt.err), tt.apiKey)
+			if outcome != tt.outcome || !strings.Contains(text, tt.text) {
+				t.Errorf("got %s, %q", outcome, text)
+			}
+			if strings.Contains(text, host) {
+				t.Errorf("the user sees the text of the error: %q", text)
+			}
+		})
+	}
+}
+
+// TestOperatorsSeeWhy checks that the reason of a failure that a user does not see is logged, with
+// the trace of its call.
+func TestOperatorsSeeWhy(t *testing.T) {
+	b := newBench(t, false, nil)
+	add(b.registry, planted(func(context.Context, *call, input) (output, error) {
+		return output{}, fmt.Errorf("%w: dial internal-host.example", permitapi.ErrUnavailable)
+	}))
+	if text, _ := b.call("planted", input{}); strings.Contains(text, "internal-host") {
+		t.Errorf("the user sees %q", text)
+	}
+	logs := b.logs.String()
+	trace, _ := b.records()[0]["trace_id"].(string)
+	if !strings.Contains(logs, "internal-host.example") || strings.Count(logs, trace) != 2 {
+		t.Errorf("the log is %s", logs)
+	}
+}

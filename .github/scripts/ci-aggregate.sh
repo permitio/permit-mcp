@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # ci-aggregate.sh decides the result of the CI job, the one check the ruleset requires, from the
 # results of the jobs it needs. Every job must succeed, except that dependency-review, which runs on
-# pull requests only, may be skipped in a run of main. A manual run of another branch fails, as its
-# result would count for the pull request of that branch without the review. It reads:
+# pull requests only, may be skipped in a run of main, and of a v2 tag on a commit of main, as pull
+# requests reviewed those. A manual run of another branch fails, as its result would count for the
+# pull request of that branch without the review. It reads:
 #   NEEDS          toJSON(needs)
 #   EXPECTED_JOBS  the number of jobs CI needs
 #   REF            github.ref
+# and, for a tag, origin/main in the checkout.
 #
 # Exit codes: 0 when every job succeeded; 1 when a job failed, was cancelled or was skipped; 2 when
 # the results cannot be read or are not those of EXPECTED_JOBS jobs.
@@ -22,10 +24,18 @@ if [[ $count != "$EXPECTED_JOBS" ]]; then
   echo "::error title=CI::$count job results, expected $EXPECTED_JOBS."
   exit 2
 fi
+# reviewed: whether pull requests reviewed the commits of this run.
+reviewed() {
+  [[ $REF != refs/heads/main ]] || return 0
+  [[ $REF == refs/tags/v2.* ]] && git merge-base --is-ancestor HEAD refs/remotes/origin/main
+}
+
 failed=''
 while read -r job result; do
   [[ $result != success ]] || continue
-  [[ $REF != refs/heads/main || "$job $result" != 'dependency-review skipped' ]] || continue
+  if [[ "$job $result" == 'dependency-review skipped' ]] && reviewed; then
+    continue
+  fi
   failed+=", $job $result"
 done <<<"$results"
 if [[ -n $failed ]]; then

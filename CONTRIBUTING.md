@@ -7,11 +7,13 @@ contributing guide. Open an issue before a large change.
 ## Setup
 
 You need Go 1.27 or newer (the `toolchain` line of `go.mod` picks the exact release), `jq`, `curl`
-and a Unix shell. On Linux, the race detector also needs a C compiler. Install the pinned tools
-into `bin/` and the Git hooks:
+and a Unix shell. On Linux, the race detector also needs a C compiler, and the check of the image
+needs Docker. Install the pinned tools into `bin/` and the Git hooks:
 
 ```sh
-for tool in prek golangci-lint gitleaks trivy; do .github/scripts/fetch-tool.sh "$tool"; done
+for tool in prek golangci-lint gitleaks trivy buildx cosign; do
+  .github/scripts/fetch-tool.sh "$tool"
+done
 bin/prek install
 ```
 
@@ -23,9 +25,11 @@ bin/prek install
 | --- | --- |
 | Format and lint | `bin/prek run --all-files` |
 | Tests | `.github/scripts/test.sh` |
+| Tests | `.github/scripts/fuzz.sh` |
 | Slack scripts | see below |
 | Secrets | `.github/scripts/scan-secrets.sh origin/main..HEAD` |
 | Vulnerabilities | `.github/scripts/scan-vulnerabilities.sh` |
+| Image (amd64), Image (arm64) | `.github/scripts/image.sh check` |
 
 CodeQL and GitHub's dependency review of new dependencies run in CI only. The `CI` job fails unless
 every other job succeeded. Start `ci.yml` by hand on `main` only: on another branch no dependency
@@ -42,8 +46,18 @@ About the commands:
 
 - zizmor runs its online audits only with `GH_TOKEN` set, as CI does.
 - The tests must cover 90% of the statements of the root module. No test may skip.
+- `fuzz.sh` runs each fuzz target of the root module for 10 seconds, or for `FUZZ_TIME`. An input
+  that fails stays under `testdata/fuzz/`; commit it with the fix.
 - The scripts exit 0 when they pass, 1 on a finding and 2 when they did not complete.
 - A vulnerability without a fix is a warning. Once a release fixes it, it fails the scan.
+- `image.sh check` builds the image for both platforms with an SBOM and provenance, scans both and
+  signs the image, in a registry and a builder that it removes when it ends. It starts and checks
+  the image of Docker's own platform; `image.sh check linux/amd64` takes the other one, under
+  emulation. Its key is made for the run, and no transparency log records it.
+
+A push to `main`, or of a `v2` tag on a commit of `main`, also signs the image with the identity of
+the workflow, once `CI` passed. The public transparency log of Sigstore keeps that signature, with
+the repository, the ref and the commit. The image is published nowhere yet.
 
 The scripts that post to Slack are TypeScript. Checking them takes the Node version of `.nvmrc`:
 
@@ -72,13 +86,23 @@ real secret is revoked, never accepted.
 
 ## Updating versions
 
-Dependabot updates the Go modules, the actions, the hooks and the npm packages. By hand, to the
-newest release that is at least 7 days old, move:
+Dependabot updates the Go modules, the actions, the hooks, the npm packages and the base of the
+image in `Dockerfile`. Before you merge a new base, verify the signature of its digest:
+
+```sh
+bin/cosign verify --certificate-oidc-issuer https://accounts.google.com \
+  --certificate-identity keyless@distroless.iam.gserviceaccount.com \
+  "gcr.io/distroless/static-debian13@sha256:<digest>"
+```
+
+By hand, to the newest release that is at least 7 days old, move:
 
 - the Go `toolchain` line of both `go.mod` files;
 - `tools/binaries.lock`, with the checksums that the release publishes. pnpm's version is in
   `package.json` too;
-- the Node version, in `.nvmrc` and `package.json`, with `@types/node`.
+- the Node version, in `.nvmrc` and `package.json`, with `@types/node`;
+- the images in `.github/scripts/image.sh`, by version and digest: BuildKit, the scanner that writes
+  the SBOM and the registry of a run.
 
 ## Commits and pull requests
 

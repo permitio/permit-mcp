@@ -1,0 +1,90 @@
+package oauth
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+)
+
+// Config says which access tokens the server accepts. The errors about it name the setting, and
+// never print its value.
+type Config struct {
+	// Resource is the URL of the MCP endpoint, exactly as clients use it. The audience of a token
+	// must contain it, to the letter.
+	Resource string
+	// Issuers are the identity providers that sign the tokens.
+	Issuers []Issuer
+}
+
+// Issuer is an identity provider whose tokens the server accepts.
+type Issuer struct {
+	// URL identifies the issuer, exactly as the iss claim of its tokens has it.
+	URL string
+	// JWKSURL is where the server fetches the signing keys. It is a setting of its own, because the
+	// server may reach the issuer by another host name than clients do.
+	JWKSURL string
+	// Algorithms are the signature algorithms that the issuer signs with, such as RS256. There is
+	// no default.
+	Algorithms []string
+	// PermitAudience is the audience of the Permit API at this issuer. A token for the Permit API
+	// is refused, even when it is for this server too.
+	PermitAudience string
+}
+
+// validate returns an error that names the first bad setting.
+func (c Config) validate() error {
+	if !isPlainURL(c.Resource) {
+		return errors.New("oauth: Resource " + wantPlainURL)
+	}
+	if len(c.Issuers) == 0 {
+		return errors.New("oauth: Issuers is empty")
+	}
+	urls := map[string]bool{}
+	for i, issuer := range c.Issuers {
+		name := fmt.Sprintf("oauth: Issuers[%d].", i)
+		if err := issuer.validate(name, c.Resource); err != nil {
+			return err
+		}
+		if urls[issuer.URL] {
+			return errors.New(name + "URL is the URL of an earlier issuer")
+		}
+		urls[issuer.URL] = true
+	}
+	return nil
+}
+
+// validate returns an error that names the first bad setting, with name in front.
+func (i Issuer) validate(name, resource string) error {
+	if !isPlainURL(i.URL) {
+		return errors.New(name + "URL " + wantPlainURL)
+	}
+	if !isPlainURL(i.JWKSURL) {
+		return errors.New(name + "JWKSURL " + wantPlainURL)
+	}
+	if i.PermitAudience == "" || i.PermitAudience == resource {
+		return errors.New(name + "PermitAudience must be set, and must differ from Resource")
+	}
+	if len(i.Algorithms) == 0 {
+		return errors.New(name + "Algorithms is empty")
+	}
+	for _, algorithm := range i.Algorithms {
+		// The shared secret of an HMAC algorithm could sign tokens too, so only algorithms with a
+		// public key are supported.
+		if _, ok := algorithms[algorithm]; !ok {
+			return errors.New(
+				name + "Algorithms has an entry that is not one of RS256, RS384, RS512," +
+					" PS256, PS384, PS512, ES256, ES384 and ES512",
+			)
+		}
+	}
+	return nil
+}
+
+const wantPlainURL = "must be an http or https URL with a host, and without a user, a query or" +
+	" a fragment"
+
+func isPlainURL(text string) bool {
+	u, err := url.Parse(text)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" &&
+		u.User == nil && u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""
+}
