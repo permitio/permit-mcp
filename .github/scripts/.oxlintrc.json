@@ -1,4 +1,0 @@
-{
-  "plugins": ["typescript", "import", "unicorn", "oxc"],
-  "categories": { "correctness": "error" }
-}

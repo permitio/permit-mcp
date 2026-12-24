@@ -23,7 +23,6 @@ bin/prek install
 | --- | --- |
 | Format and lint | `bin/prek run --all-files` |
 | Tests | `.github/scripts/test.sh` |
-| Slack scripts | see below |
 | Secrets | `.github/scripts/scan-secrets.sh origin/main..HEAD` |
 | Vulnerabilities | `.github/scripts/scan-vulnerabilities.sh` |
 
@@ -45,14 +44,23 @@ About the commands:
 - The scripts exit 0 when they pass, 1 on a finding and 2 when they did not complete.
 - A vulnerability without a fix is a warning. Once a release fixes it, it fails the scan.
 
-The scripts that post to Slack are TypeScript. Checking them takes the Node version of `.nvmrc`:
+## Slack messages
 
-```sh
-.github/scripts/fetch-tool.sh pnpm
-bin/pnpm install --frozen-lockfile
-bin/pnpm run check
-bin/pnpm test
-```
+The workflows post to Slack with the action `permitio/actions/slack-notify`. `message` in a step
+says which kind of message it is, and `config` holds its titles and texts, and which counts it
+shows. [The action's README](https://github.com/permitio/actions/blob/main/slack-notify/README.md)
+describes both.
+
+To change a text, change `config` in the workflow. The counts come from the outputs of the jobs.
+
+To try a message without posting it, work on a branch: add `dry-run: true` to the inputs of the
+step, let the `if` of its job pass there, and start the workflow by hand. The output `payload` of
+the step is the message as JSON. Never print that of a security message, as the logs are public. A
+test fails while `dry-run` is there.
+
+The last step of each of these jobs posts with curl when the action did not start. When GitHub
+cannot download the action, no step runs, and only the failed run shows it. Nothing escapes the text
+of the last step, so put no branch name or other text from outside in it.
 
 ## Changing CI
 
@@ -72,13 +80,11 @@ real secret is revoked, never accepted.
 
 ## Updating versions
 
-Dependabot updates the Go modules, the actions, the hooks and the npm packages. By hand, to the
-newest release that is at least 7 days old, move:
+Dependabot updates the Go modules, the actions and the hooks. By hand, to the newest release that
+is at least 7 days old, move:
 
 - the Go `toolchain` line of both `go.mod` files;
-- `tools/binaries.lock`, with the checksums that the release publishes. pnpm's version is in
-  `package.json` too;
-- the Node version, in `.nvmrc` and `package.json`, with `@types/node`.
+- `tools/binaries.lock`, with the checksums that the release publishes.
 
 ## Commits and pull requests
 

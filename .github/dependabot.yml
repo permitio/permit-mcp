@@ -35,29 +35,13 @@ updates:
         applies-to: security-updates
         patterns: ["*"]
 
-  # The tools that check the TypeScript in .github/scripts. Their manifest is at the root, as GitHub
-  # rejects the pull requests of Dependabot that change npm files under .github.
-  - package-ecosystem: npm
-    directory: /
-    schedule: {interval: weekly, day: monday}
-    cooldown: {default-days: 7, semver-major-days: 14}
-    open-pull-requests-limit: 5
-    ignore:
-      # The types follow the Node version of .nvmrc, which moves by hand. Remove this entry if the
-      # Node version is ever updated by Dependabot.
-      - dependency-name: "@types/node"
-    commit-message: {prefix: deps-dev}
-    groups:
-      tooling:
-        update-types: [minor, patch]
-      security:
-        applies-to: security-updates
-        patterns: ["*"]
-
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: weekly, day: monday}
-    cooldown: {default-days: 7}
+    cooldown:
+      default-days: 7
+      # Our own actions, which need no waiting time.
+      exclude: ["permitio/actions*"]
     open-pull-requests-limit: 5
     commit-message: {prefix: deps-dev}
     groups:
@@ -109,26 +93,14 @@ updates:
       minor-and-patch:
         update-types: [minor, patch]
 
-  - package-ecosystem: npm
-    directory: /
-    target-branch: release/v1
-    schedule: {interval: weekly, day: monday}
-    cooldown: {default-days: 7, semver-major-days: 14}
-    open-pull-requests-limit: 5
-    versioning-strategy: increase
-    commit-message: {prefix: deps, prefix-development: deps-dev}
-    groups:
-      tooling:
-        patterns: [oxfmt, oxlint, typescript, "@types/*"]
-        update-types: [minor, patch]
-      minor-and-patch:
-        update-types: [minor, patch]
-
   - package-ecosystem: github-actions
     directory: /
     target-branch: release/v1
     schedule: {interval: weekly, day: monday}
-    cooldown: {default-days: 7}
+    cooldown:
+      default-days: 7
+      # Our own actions, which need no waiting time.
+      exclude: ["permitio/actions*"]
     open-pull-requests-limit: 5
     commit-message: {prefix: deps-dev}
     groups:

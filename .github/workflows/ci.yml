@@ -69,30 +69,6 @@ jobs:
       - name: Test
         run: .github/scripts/test.sh
 
-  # The types, format, lint and tests of .github/scripts/*.ts, which post to Slack.
-  slack:
-    name: Slack scripts
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - name: Install pnpm
-        run: .github/scripts/fetch-tool.sh pnpm
-      - name: Install the packages
-        run: .github/scripts/guard.sh bin/pnpm install --frozen-lockfile
-      - name: Check the types, format and lint
-        run: .github/scripts/guard.sh bin/pnpm run check
-      - name: Test
-        run: bin/pnpm test
-
   # A pull request: its own commits. Any other run: the history of the commit.
   secrets:
     name: Secrets
@@ -133,7 +109,7 @@ jobs:
       - name: Scan the dependencies
         run: .github/scripts/scan-vulnerabilities.sh
 
-  # Code scanning of the server, the CI scripts and the workflows. The ruleset requires its results,
+  # Code scanning of the Go modules and the workflows. The ruleset requires its results,
   # and GitHub's default setup must stay off, as it rejects the results of a workflow.
   codeql:
     name: CodeQL (${{ matrix.language }})
@@ -148,8 +124,6 @@ jobs:
         include:
           - language: go
             build-mode: autobuild
-          - language: javascript-typescript
-            build-mode: none
           - language: actions
             build-mode: none
     steps:
@@ -187,7 +161,7 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [prek, test, slack, secrets, vulnerabilities, codeql, dependency-review]
+    needs: [prek, test, secrets, vulnerabilities, codeql, dependency-review]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -200,7 +174,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           REF: ${{ github.ref }}
-          EXPECTED_JOBS: 7
+          EXPECTED_JOBS: 6
         run: .github/scripts/ci-aggregate.sh
 
   # Tells Slack when CI does not pass on main. It checks nothing out, so that no failure of the
@@ -214,17 +188,26 @@ jobs:
     permissions: {}
     steps:
       - name: Post the failure
+        id: post
+        uses: permitio/actions/slack-notify@6b18f2be28883bd66ee2efdf44cdf98fa789cc4d  # v1.0.0
+        with:
+          webhook-url: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          if-no-webhook: warn
+          message: checks
+          needs: ${{ toJSON(needs) }}
+          config: '{"title": "CI"}'
+      # Without an outcome the action did not start, such as on a runner without its version of
+      # Node.js. Nothing escapes TEXT, so it holds no branch, tag or other text from outside.
+      - name: Post that the message was not posted
+        if: always() && steps.post.outputs.outcome == ''
         env:
-          SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
-          RESULT: ${{ needs.ci.result }}
+          WEBHOOK: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          TEXT: >-
+            :red_circle: ${{ github.repository }}: CI did not pass on main. It ended with
+            ${{ needs.ci.result }}.
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [[ -z $SLACK_WEBHOOK_URL ]]; then
-            echo "::warning title=Slack::SLACK_WEBHOOK_URL is not set, so nothing was posted."
-            exit 0
-          fi
-          run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
-          jq -n --arg repo "$GITHUB_REPOSITORY" --arg result "$RESULT" --arg run "$run_url" \
-            '{text: ":red_circle: \($repo) CI: \($result) on main. <\($run)|View the run>"}' |
-            curl --fail --silent --show-error --max-time 10 --retry 2 --output /dev/null \
+          jq -n --arg text "$TEXT <$RUN|View the run>" '{text: $text}' |
+            curl --fail --silent --show-error --proto '=https' --max-time 10 --retry 2 \
               --header 'Content-Type: application/json' --data-binary @- \
-              --config <(printf 'url = "%s"\n' "$SLACK_WEBHOOK_URL")
+              --config <(printf 'url = "%s"\n' "$WEBHOOK") >/dev/null
