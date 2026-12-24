@@ -23,9 +23,10 @@ var (
 	ErrSignInFirst = errors.New("the Permit API does not accept this member: a member who has" +
 		" never signed in to the Permit dashboard has to sign in there once first, and members" +
 		" who sign in there with single sign-on (SSO) are not supported")
-	// ErrSuperuser says that the member is a superuser, whom the Permit API lets do everything in
-	// every organization, or that it is not known whether they are one.
-	ErrSuperuser = errors.New("a Permit superuser cannot use this server")
+	// ErrSuperuser says that a request is not one that a superuser may send from here. The Permit
+	// API lets them do everything in every organization, so this package is what limits them.
+	ErrSuperuser = errors.New("a Permit superuser can only read here, and only in the" +
+		" organizations that they have a grant in")
 	// ErrOrganizationNotGranted says that the caller cannot use the organization.
 	ErrOrganizationNotGranted = errors.New("no access to the organization")
 	// ErrNoKeyAccess says that the caller does not get the API key of the environment, which

@@ -54,6 +54,8 @@ type backend struct {
 	status map[string]int
 	// active, when it is set, is the answer of /v2/orgs/active/org.
 	active string
+	// answers, when they are set, are the answers by path.
+	answers map[string]string
 	// retryAfter is the header of that name in every refusal.
 	retryAfter string
 
@@ -100,6 +102,10 @@ func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().
 		Set("Set-Cookie", "permit_active_org="+hex(active)+"; HttpOnly; Path=/; SameSite=lax")
 	switch {
+	case b.answers[r.URL.Path] != "":
+		_, _ = io.WriteString(w, b.answers[r.URL.Path])
+	case r.URL.Path == "/v2/projects":
+		_, _ = io.WriteString(w, "["+projectIn(active)+"]")
 	case r.URL.Path == "/v2/members/me" && who.me != "":
 		_, _ = fmt.Fprint(w, who.me)
 	case r.URL.Path == "/v2/api-key/scope" && who.scope != "":
@@ -114,6 +120,13 @@ func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "["+strings.Join(listed, ",")+"]")
 	case r.URL.Path == "/v2/orgs/active/org", r.URL.Path == "/v2/echo":
 		_, _ = io.WriteString(w, organization(active))
+	case strings.HasPrefix(r.URL.Path, "/v2/orgs/"):
+		id, err := uuid.Parse(strings.Split(r.URL.Path, "/")[3])
+		if err != nil || !slices.Contains(who.orgs, id) {
+			refuse(w, http.StatusNotFound)
+			return
+		}
+		_, _ = io.WriteString(w, organization(id))
 	default:
 		refuse(w, http.StatusForbidden)
 	}
@@ -134,6 +147,11 @@ func organization(id uuid.UUID) string {
 		hex(id), id.String()[0])
 }
 
+func projectIn(org uuid.UUID) string {
+	return fmt.Sprintf(`{"id": %q, "organization_id": %q, "key": "shop", "name": "Shop"}`,
+		hex(uuid.New()), hex(org))
+}
+
 func grant(org uuid.UUID, level string) string {
 	return fmt.Sprintf(`{"organization_id": %q, "project_id": null, "environment_id": null,
 		"object_type": "org", "access_level": %q, "organization_key": null, "project_key": null,
@@ -151,7 +169,10 @@ func me(name, superuser string, grants ...string) string {
 		name, superuser, strings.Join(grants, ","))
 }
 
-const notSuperuser = `"is_superuser": false,`
+const (
+	notSuperuser = `"is_superuser": false,`
+	aSuperuser   = `"is_superuser": true,`
+)
 
 // bySubject is a stand-in for the credentials of signed-in callers: one for each subject.
 type bySubject struct{}
@@ -283,12 +304,11 @@ func TestOpenRefusesAMember(t *testing.T) {
 		name, answer, asked string
 		want                error
 	}{
-		{"a superuser", me("dana", `"is_superuser": true,`, inA), "", ErrSuperuser},
-		{"no superuser field", me("dana", "", inA), "", ErrSuperuser},
-		{"a null superuser field", me("dana", `"is_superuser": null,`, inA), "", ErrSuperuser},
+		{"no superuser field", me("dana", "", inA), "", ErrUnavailable},
+		{"a null superuser field", me("dana", `"is_superuser": null,`, inA), "", ErrUnavailable},
 		{"a superuser field as text", me("dana", `"is_superuser": "no",`, inA), "", ErrUnavailable},
 		{"an answer that is not JSON", "<html>" + answerMarker, "", ErrUnavailable},
-		{"an answer that is JSON null", "null", "", ErrSuperuser},
+		{"an answer that is JSON null", "null", "", ErrUnavailable},
 		{"no organization", me("dana", notSuperuser), "", ErrOrganizationNotGranted},
 		{
 			"no access to its organization", me("dana", notSuperuser, grant(orgA, "no_access")), "",
@@ -314,6 +334,194 @@ func TestOpenRefusesAMember(t *testing.T) {
 			session, err := client.Open(t.Context(), callerNamed("dana"), tt.asked)
 			checkRefused(t, session, err, tt.want)
 		})
+	}
+}
+
+// superuser returns a backend with a superuser who has the grants. As the real one does, it lets
+// them be active in every organization, and lists all of them.
+func superuser(grants ...string) *backend {
+	return member(me("dana", aSuperuser, grants...), orgC, orgB, orgA)
+}
+
+func TestASuperuserReadsWhereTheyHaveAGrant(t *testing.T) {
+	api := superuser(grant(orgA, "read"), grant(orgB, "no_access"))
+	client := serve(t, api, bySubject{})
+	for _, asked := range []string{"", orgA.String()} {
+		session, err := client.Open(t.Context(), callerNamed("dana"), asked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var used Organization
+		err = session.Get(t.Context(), &used, nil, "v2", "orgs", "active", "org")
+		if err != nil || used.ID != orgA || session.Organization().ID != orgA {
+			t.Errorf("a call ran in %s, %v, want %s", used.ID, err, orgA)
+		}
+	}
+	for _, asked := range []uuid.UUID{orgB, orgC} {
+		session, err := client.Open(t.Context(), callerNamed("dana"), asked.String())
+		checkRefused(t, session, err, ErrOrganizationNotGranted)
+	}
+	for _, r := range api.received() {
+		// Who the caller is comes first, and is the same in every organization.
+		if r.path != "/v2/members/me" && r.org != orgA.String() {
+			t.Errorf("a request ran in an organization without a grant: %+v", r)
+		}
+	}
+	session, err := serve(t, superuser(), bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+	checkRefused(t, session, err, ErrOrganizationNotGranted)
+}
+
+// opened returns a session of the member dana in the organization A.
+func opened(t *testing.T, api *backend) *Session {
+	t.Helper()
+	session, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), orgA.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return session
+}
+
+// TestASuperuserChangesNothing sends the requests of a member too, to show that it is not for
+// another reason that those of a superuser are refused.
+func TestASuperuserChangesNothing(t *testing.T) {
+	for _, method := range []string{
+		http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, "get", "",
+	} {
+		send := func(api *backend) (sent int, err error) {
+			session := opened(t, api)
+			before := len(api.received())
+			err = session.send(t.Context(), method, orgA, new(any), nil, "v2", "projects")
+			return len(api.received()) - before, err
+		}
+		if sent, err := send(superuser(grant(orgA, "admin"))); sent != 0 ||
+			!errors.Is(err, ErrSuperuser) {
+			t.Errorf("%q of a superuser: %d requests, %v", method, sent, err)
+		}
+		if sent, err := send(
+			member(me("dana", notSuperuser, grant(orgA, "admin")), orgA),
+		); sent != 1 ||
+			err != nil {
+			t.Errorf("%q of a member: %d requests, %v", method, sent, err)
+		}
+	}
+}
+
+// TestASuperuserSeesNoOtherOrganization asks for what the Permit API answers a superuser about
+// organizations that they have no grant in, whatever the active one is.
+func TestASuperuserSeesNoOtherOrganization(t *testing.T) {
+	api := superuser(grant(orgA, "admin"), grant(orgB, "no_access"))
+	session := opened(t, api)
+	before := len(api.received())
+	for _, segments := range [][]string{
+		{"v2", "orgs"},
+		{"v2", "orgs", orgB.String()},
+		{"v2", "orgs", orgC.String()},
+		{"v2", "orgs", hex(orgC), "stats"},
+		{"v2", "orgs", "key-c"},
+		{"v2", "orgs", "key-c", "invites"},
+		{"v2", "orgs", uuid.Nil().String()},
+		// Only the active organization itself goes by this name.
+		{"v2", "orgs", "active"},
+		{"v2", "orgs", "active", "stats"},
+		// This names no environment.
+		{"v2", "api-key", uuid.New().String()},
+		{"v2", "internal", "things"},
+		{"v1", "projects"},
+		{"v2"},
+		nil,
+	} {
+		err := session.Get(t.Context(), &struct{}{}, nil, segments...)
+		if !errors.Is(err, ErrSuperuser) {
+			t.Errorf("%q gave %v", segments, err)
+		}
+	}
+	if sent := api.received()[before:]; len(sent) != 0 {
+		t.Errorf("the requests were sent: %+v", sent)
+	}
+	for _, segments := range [][]string{
+		{"v2", "orgs", orgA.String()}, {"v2", "orgs", hex(orgA)}, {"v2", "orgs", "active", "org"},
+	} {
+		var got Organization
+		if err := session.Get(t.Context(), &got, nil, segments...); err != nil || got.ID != orgA {
+			t.Errorf("%q gave %s, %v", segments, got.ID, err)
+		}
+	}
+	// The backend has none of these, so its answer shows that the request was sent.
+	for _, group := range []string{
+		"activity", "api-key", "elements", "facts", "history", "members", "pdps", "policy_guards",
+		"projects", "schema",
+	} {
+		err := session.Get(t.Context(), &struct{}{}, nil, "v2", group, "project", "environment")
+		if !hasStatus(err, http.StatusForbidden) {
+			t.Errorf("%s gave %v", group, err)
+		}
+	}
+}
+
+// TestASuperuserGetsNoProjectsOfOthers has a Permit API that shows a project of another
+// organization in the one of the session.
+func TestASuperuserGetsNoProjectsOfOthers(t *testing.T) {
+	const projects = "/v2/projects"
+	mixed := "[" + projectIn(orgA) + "," + projectIn(orgC) + "]"
+	for name, tt := range map[string]struct {
+		superuser, projects string
+		want                error
+	}{
+		"a superuser":                    {aSuperuser, mixed, ErrUnavailable},
+		"a project that says too little": {aSuperuser, `[{"id": null}]`, ErrUnavailable},
+		"no projects":                    {aSuperuser, "[]", nil},
+		"another member":                 {notSuperuser, mixed, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := member(me("dana", tt.superuser, grant(orgA, "read")), orgA)
+			api.answers = map[string]string{projects: tt.projects}
+			session, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+			if tt.want != nil {
+				checkRefused(t, session, err, tt.want)
+			} else if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	api := superuser(grant(orgA, "read"))
+	api.status = map[string]int{projects: http.StatusBadGateway}
+	session, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+	checkRefused(t, session, err, ErrUnavailable)
+}
+
+// TestOrganizationsOfASuperuser has one of their organizations deleted, which leaves the grant.
+func TestOrganizationsOfASuperuser(t *testing.T) {
+	deleted := uuid.MustParse("dddddddd-0000-4000-8000-00000000000d")
+	session := opened(t, superuser(
+		grant(orgA, "admin"), grant(deleted, "admin"), grant(orgB, "read"), grant(orgA, "read")))
+	checkOrganizations(t, &session.Account, orgA, orgB)
+}
+
+func TestOrganizationsOfASuperuserAreBounded(t *testing.T) {
+	grants := []string{grant(orgA, "admin")}
+	for range 3 * maxNamed {
+		grants = append(grants, grant(uuid.New(), "read"))
+	}
+	api := superuser(grants...)
+	session := opened(t, api)
+	before := len(api.received())
+	checkOrganizations(t, &session.Account, orgA)
+	if sent := len(api.received()) - before; sent != maxNamed {
+		t.Errorf("%d requests were sent, want %d", sent, maxNamed)
+	}
+}
+
+func TestOrganizationsOfASuperuserFailAsAWhole(t *testing.T) {
+	path := "/v2/orgs/" + orgB.String()
+	for name, api := range map[string]*backend{
+		"a failure":               {status: map[string]int{path: http.StatusBadGateway}},
+		"an answer about another": {answers: map[string]string{path: organization(orgC)}},
+	} {
+		api.accounts = superuser(grant(orgA, "admin"), grant(orgB, "read")).accounts
+		if listed, err := opened(t, api).Organizations(t.Context()); listed != nil ||
+			!errors.Is(err, ErrUnavailable) {
+			t.Errorf("%s: got %+v, %v", name, listed, err)
+		}
 	}
 }
 

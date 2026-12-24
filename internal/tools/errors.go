@@ -76,8 +76,8 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 	case errors.Is(err, oauth.ErrNoCaller):
 		return audit.Refused, "Sign in to use this server."
 	case errors.Is(err, permitapi.ErrSuperuser):
-		return audit.Refused, "A Permit superuser cannot use this server. Sign in as a member" +
-			" who is not one."
+		return audit.Refused, "A Permit superuser can only read here, and only in the" +
+			" organizations that they have a grant in. Call whoami to see them."
 	case errors.Is(err, permitapi.ErrSignInFirst):
 		return audit.Refused, "Permit does not know this member. Sign in to the Permit dashboard" +
 			" once, and then try again. Members who sign in there with single sign-on (SSO) are" +

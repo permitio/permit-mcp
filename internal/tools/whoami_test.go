@@ -62,6 +62,9 @@ func (a *account) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				inHex(id), letter))
 		}
 		_, _ = io.WriteString(w, "["+strings.Join(listed, ",")+"]")
+	case path == "/v2/orgs/"+orgA:
+		_, _ = fmt.Fprintf(w, `{"id": %q, "key": "key-a", "name": "Org a", "settings": "planted"}`,
+			inHex(orgA))
 	case path == "/v2/projects":
 		var listed []string
 		for i, id := range a.projects[active] {
@@ -177,6 +180,27 @@ func TestWhoamiWithoutAnOrganization(t *testing.T) {
 	})
 	if note, _ := result["note"].(string); !strings.Contains(note, "organization_id") {
 		t.Errorf("the note does not say what to do: %s", text)
+	}
+}
+
+// TestWhoamiForASuperuser has the Permit API list an organization without a grant too, as it does
+// for a superuser.
+func TestWhoamiForASuperuser(t *testing.T) {
+	a := &account{
+		me: strings.Replace(meWith(grantOf("org", "read", orgA, "", "")),
+			`"is_superuser": false`, `"is_superuser": true`, 1),
+		organizations: "ab",
+		projects:      map[string][]string{orgA: {projectA}},
+	}
+	result, text := ask(t, a, false, struct{}{})
+	expect(t, result, map[string]string{
+		"acting_as": `"member"`, "member": danaAsMember, "organization_id": `"` + orgA + `"`,
+		"organizations": `[{"id": "` + orgA + `", "key": "key-a", "name": "Org a",
+			"grants": [{"level": "organization", "access": "read"}]}]`,
+	})
+	if projects, _ := result["projects"].([]any); len(projects) != 1 ||
+		strings.Contains(text, orgB) {
+		t.Errorf("got %s", text)
 	}
 }
 
@@ -315,9 +339,9 @@ func TestWhoamiRefuses(t *testing.T) {
 	for name, tt := range map[string]struct {
 		me, organization, want string
 	}{
-		"a superuser": {
+		"a superuser in an organization of others": {
 			strings.Replace(meWith(granted), `"is_superuser": false`, `"is_superuser": true`, 1),
-			"", "superuser",
+			orgB, "no access",
 		},
 		"a member without a grant": {meWith(), "", "no access"},
 		"a member with a grant that gives no access": {
