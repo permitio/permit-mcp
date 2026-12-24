@@ -52,6 +52,9 @@ const policyGuard = "POLICY_GUARD_PROTECTED"
 // explain returns how a call that failed with err ended, and what to tell the user: what to do
 // next, in a text that has nothing of what the error says about the server or the account.
 func explain(err error, apiKey bool) (audit.Outcome, string) {
+	if outcome, text, ok := explainDecision(err); ok {
+		return outcome, text
+	}
 	limit, limited := errors.AsType[*limitError](err)
 	input, invalid := errors.AsType[inputError](err)
 	status, answered := errors.AsType[*permitapi.StatusError](err)

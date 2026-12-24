@@ -49,7 +49,7 @@ func FuzzNewRequest(f *testing.F) {
 			return s == "." || s == ".." || strings.Contains(s, "/")
 		})
 		for base, client := range clients {
-			req, err := client.newRequest(t.Context(), http.MethodGet, segments, query)
+			req, err := client.newRequest(t.Context(), http.MethodGet, segments, query, nil)
 			if refused {
 				if !errors.Is(err, ErrSegment) {
 					t.Errorf("the segments %q gave %v", segments, err)

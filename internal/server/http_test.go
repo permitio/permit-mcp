@@ -16,6 +16,7 @@ import (
 
 	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/server"
+	"github.com/permitio/permit-mcp/v2/internal/tools"
 )
 
 const (
@@ -481,6 +482,8 @@ func (bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 // TestReplicas puts two replicas behind a proxy that takes turns, so that the requests of one
 // client reach both.
 func TestReplicas(t *testing.T) {
+	ofServer := len(tools.Register(
+		mcp.NewServer(&mcp.Implementation{Name: "test"}, nil), tools.Deps{}))
 	front := httptest.NewUnstartedServer(nil)
 	public := "http://" + front.Listener.Addr().String() + "/mcp"
 	var targets []*url.URL
@@ -523,7 +526,7 @@ func TestReplicas(t *testing.T) {
 				t.Fatal(err)
 			}
 			// Those are the ones of the server and the one of this test.
-			if len(tools.Tools) < 2 || tools.CacheScope != "private" {
+			if len(tools.Tools) != ofServer+1 || tools.CacheScope != "private" {
 				t.Errorf("%d tools with the cache scope %q", len(tools.Tools), tools.CacheScope)
 			}
 			answered := map[string]int{}

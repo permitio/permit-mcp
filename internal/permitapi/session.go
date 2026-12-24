@@ -244,7 +244,7 @@ func (a *Account) get(
 	}
 	ctx, cancel := context.WithTimeout(ctx, a.client.timeout)
 	defer cancel()
-	req, err := a.client.newRequest(ctx, http.MethodGet, segments, query)
+	req, err := a.client.newRequest(ctx, http.MethodGet, segments, query, nil)
 	if err != nil {
 		return err
 	}

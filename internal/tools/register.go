@@ -41,6 +41,8 @@ type Deps struct {
 	API *permitapi.Client
 	// Catalog has the operations of the Permit API. When it is nil there are none.
 	Catalog *catalog.Catalog
+	// PDP answers the questions of the decision tools.
+	PDP *permitapi.PDP
 	// APIKey says that the server acts with an API key for one local client, so that nobody signs
 	// in. Without it, a call that has no signed-in caller is refused.
 	APIKey bool
@@ -68,6 +70,10 @@ func Register(s *mcp.Server, deps Deps) []Info {
 	add(r, searchOperations())
 	add(r, describeOperation())
 	add(r, read())
+	add(r, checkTool())
+	add(r, checkBulkTool())
+	add(r, whoCanTool())
+	add(r, whatCanTool())
 	return r.infos
 }
 

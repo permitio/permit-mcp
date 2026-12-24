@@ -56,7 +56,7 @@ func TestStopsReadingALongAnswer(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	status, body, err := call(ctx, t, server.Client(), server.URL)
-	if err == nil || errors.Is(err, context.DeadlineExceeded) {
+	if !errors.Is(err, ErrTooLong) || status != 0 || body != "" {
 		t.Errorf("got %d, %q, %v", status, body, err)
 	}
 }

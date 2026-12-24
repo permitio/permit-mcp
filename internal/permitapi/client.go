@@ -3,9 +3,11 @@
 package permitapi
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -28,7 +30,8 @@ var errBaseURL = errors.New("permitapi: the base URL must be an http or https UR
 // Client sends requests to one server.
 type Client struct {
 	// root is the base URL without a slash at its end.
-	root        string
+	root string
+	// credentials is nil in the client of a PDP, which gets a key with each question.
 	credentials credentials.Source
 	http        *http.Client
 	timeout     time.Duration
@@ -38,8 +41,21 @@ type Client struct {
 // sent with a copy of httpClient that follows no redirect to another host or scheme and keeps no
 // cookies: the Permit API sets some that would take the session of one member into the next.
 func New(baseURL string, source credentials.Source, httpClient *http.Client) (*Client, error) {
-	if source == nil || httpClient == nil {
-		return nil, errors.New("permitapi: a source of credentials and an HTTP client are needed")
+	if source == nil {
+		return nil, errors.New("permitapi: a source of credentials is needed")
+	}
+	client, err := newBareClient(baseURL, httpClient)
+	if err != nil {
+		return nil, err
+	}
+	client.credentials = source
+	return client, nil
+}
+
+// newBareClient returns a Client without credentials.
+func newBareClient(baseURL string, httpClient *http.Client) (*Client, error) {
+	if httpClient == nil {
+		return nil, errors.New("permitapi: an HTTP client is needed")
 	}
 	base, err := url.Parse(baseURL)
 	// The URL may hold a secret, so no error says what it is.
@@ -51,10 +67,9 @@ func New(baseURL string, source credentials.Source, httpClient *http.Client) (*C
 	own.CheckRedirect = sameHost(base, httpClient.CheckRedirect)
 	own.Jar = nil
 	return &Client{
-		root:        strings.TrimRight(base.String(), "/"),
-		credentials: source,
-		http:        &own,
-		timeout:     callTimeout,
+		root:    strings.TrimRight(base.String(), "/"),
+		http:    &own,
+		timeout: callTimeout,
 	}, nil
 }
 
@@ -84,11 +99,13 @@ func sameHost(
 // though it would be escaped: servers may unescape the path before they split it, and would then
 // see one more level. Only the last of several may be empty, for a path that ends in a slash, so a
 // caller who puts a value there has to refuse an empty one.
+// The request has no body when body is nil.
 func (c *Client) newRequest(
 	ctx context.Context,
 	method string,
 	segments []string,
 	query url.Values,
+	body []byte,
 ) (*http.Request, error) {
 	var target strings.Builder
 	target.WriteString(c.root)
@@ -103,5 +120,9 @@ func (c *Client) newRequest(
 	if encoded := query.Encode(); encoded != "" {
 		target.WriteString("?" + encoded)
 	}
-	return http.NewRequestWithContext(ctx, method, target.String(), nil)
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
+	return http.NewRequestWithContext(ctx, method, target.String(), reader)
 }

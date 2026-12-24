@@ -22,7 +22,11 @@ import (
 // allowedIdentityInputs lists, by tool, the inputs that may name a user because the user is the
 // subject of a question and not who asks it. An input is written as its path in the input schema
 // of the tool, such as /properties/checks/items/properties/user, and only that input is allowed.
-var allowedIdentityInputs = map[string][]string{}
+var allowedIdentityInputs = map[string][]string{
+	"check":      {"/properties/user"},
+	"check_bulk": {"/properties/questions/items/properties/user"},
+	"what_can":   {"/properties/user"},
+}
 
 // allowedOpenInputs lists, in the same way, the objects in the inputs that take names which their
 // schema does not list. A name of an acting identity could pass there without being seen.

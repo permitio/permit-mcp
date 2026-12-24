@@ -21,6 +21,9 @@ import (
 // ErrRedirect is what a rule for redirects returns for one that leaves the host. Do passes it on.
 var ErrRedirect = errors.New("refusing a redirect to another host")
 
+// ErrTooLong says that an answer is longer than the limit that Do was given.
+var ErrTooLong = errors.New("the answer is too long")
+
 var errClosed = errors.New("the server closed the connection before the end of the answer")
 
 // Answer is the answer to a request.
@@ -71,7 +74,7 @@ func do(client *http.Client, req *http.Request, limit int64) (Answer, error) {
 		return Answer{}, reason(err)
 	}
 	if int64(len(body)) > limit {
-		return Answer{}, fmt.Errorf("the answer is longer than %d bytes", limit)
+		return Answer{}, fmt.Errorf("%w: it has more than %d bytes", ErrTooLong, limit)
 	}
 	return Answer{
 		Status: resp.StatusCode, Body: body, RetryAfter: retryAfter(resp.Header),

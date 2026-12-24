@@ -28,6 +28,14 @@ var (
 	ErrSuperuser = errors.New("a Permit superuser cannot use this server")
 	// ErrOrganizationNotGranted says that the caller cannot use the organization.
 	ErrOrganizationNotGranted = errors.New("no access to the organization")
+	// ErrNoKeyAccess says that the caller does not get the API key of the environment, which
+	// decisions are made with. The Permit API gives it only to a member with write access to the
+	// environment, and in some older environments only to one with admin access.
+	ErrNoKeyAccess = errors.New("no access to the API key of the environment, which decisions are" +
+		" made with: this needs write access to the environment, and in some older environments" +
+		" admin access")
+	// ErrEnvironmentNotFound says that the organization has no such project or environment.
+	ErrEnvironmentNotFound = errors.New("the organization has no such project or environment")
 	// ErrCredentialRefused says that the identity provider or the Permit API refused the
 	// credential of the caller.
 	ErrCredentialRefused = credentials.ErrRefused
@@ -98,4 +106,31 @@ func (e *StatusError) Unwrap() error {
 		return ErrUnavailable
 	}
 	return nil
+}
+
+// PDPError says that the PDP gave no decision, which is neither an allow nor a denial. Its text is
+// for the log: it holds no key, nothing of the question and nothing that the PDP answered but the
+// status. It can name a host in the network of the server.
+type PDPError struct {
+	// Status is the HTTP status of an answer that is not 200. It is zero when no answer came, or
+	// none that can be read.
+	Status int
+	// RetryAfter is how long the PDP asks to wait, or zero when it does not say.
+	RetryAfter time.Duration
+	// reason says why there is no decision when Status does not.
+	reason error
+}
+
+// Error implements error.
+func (e *PDPError) Error() string {
+	if e.reason == nil {
+		return fmt.Sprintf("the PDP gave no decision: it answered with the status %d", e.Status)
+	}
+	return "the PDP gave no decision: " + e.reason.Error()
+}
+
+// Unwrap returns the reason, such as context.DeadlineExceeded or httpcall.ErrTooLong. It is nil
+// when Status says it.
+func (e *PDPError) Unwrap() error {
+	return e.reason
 }

@@ -18,6 +18,7 @@ import (
 // The environment variables of the server.
 const (
 	APIURL         = "PERMIT_API_URL"
+	PDPURL         = "PERMIT_PDP_URL"
 	APIKey         = "PERMIT_API_KEY" //nolint:gosec // the name of a variable, not a key
 	APIAudience    = "PERMIT_API_AUDIENCE"
 	MCPURL         = "PERMIT_MCP_URL"
@@ -34,6 +35,7 @@ const (
 
 const (
 	defaultAPIURL = "https://api.permit.io"
+	defaultPDPURL = "https://cloud-pdp.api.permit.io"
 	defaultListen = "127.0.0.1:8080"
 )
 
@@ -41,6 +43,8 @@ const (
 type StdioSettings struct {
 	// APIURL is the base URL of the Permit API.
 	APIURL string
+	// PDPURL is the base URL of the policy decision point (PDP).
+	PDPURL string
 	// APIKey is the Permit API key that the server acts with.
 	APIKey logging.Secret
 }
@@ -49,6 +53,8 @@ type StdioSettings struct {
 type HTTPSettings struct {
 	// APIURL is the base URL of the Permit API.
 	APIURL string
+	// PDPURL is the base URL of the policy decision point (PDP).
+	PDPURL string
 	// MCPURL is the URL of the MCP endpoint, as clients use it.
 	MCPURL string
 	// Listen is the address that the server listens on.
@@ -66,6 +72,7 @@ func Stdio(getenv func(string) string) (StdioSettings, error) {
 	e := newEnv(getenv)
 	settings := StdioSettings{
 		APIURL: e.url(APIURL, defaultAPIURL),
+		PDPURL: e.url(PDPURL, defaultPDPURL),
 		APIKey: logging.NewSecret(e.required(APIKey)),
 	}
 	return settings, errors.Join(e.problems...)
@@ -83,6 +90,7 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 	audience := e.required(APIAudience)
 	settings := HTTPSettings{
 		APIURL:       e.url(APIURL, defaultAPIURL),
+		PDPURL:       e.url(PDPURL, defaultPDPURL),
 		MCPURL:       mcpURL,
 		Listen:       e.optional(Listen, defaultListen),
 		AllowedHosts: list(getenv(AllowedHosts)),
