@@ -595,7 +595,7 @@ func TestExplain(t *testing.T) {
 	}{
 		"no caller":      {oauth.ErrNoCaller, false, audit.Refused, "Sign in"},
 		"a new member":   {permitapi.ErrSignInFirst, false, audit.Refused, "Permit dashboard"},
-		"a superuser":    {permitapi.ErrSuperuser, false, audit.Refused, "superuser"},
+		"a superuser":    {permitapi.ErrSuperuser, false, audit.Refused, "superuser can only read"},
 		"no credential":  {permitapi.ErrCredentialRefused, false, audit.Refused, "Sign in again"},
 		"a refused key":  {permitapi.ErrCredentialRefused, true, audit.Refused, "PERMIT_API_KEY"},
 		"not granted":    {permitapi.ErrOrganizationNotGranted, false, audit.Refused, "whoami"},
