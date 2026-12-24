@@ -69,30 +69,6 @@ jobs:
       - name: Test
         run: .github/scripts/test.sh
 
-  # The types, format, lint and tests of .github/scripts/*.ts, which post to Slack.
-  slack:
-    name: Slack scripts
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - name: Install pnpm
-        run: .github/scripts/fetch-tool.sh pnpm
-      - name: Install the packages
-        run: .github/scripts/guard.sh bin/pnpm install --frozen-lockfile
-      - name: Check the types, format and lint
-        run: .github/scripts/guard.sh bin/pnpm run check
-      - name: Test
-        run: bin/pnpm test
-
   # A pull request: its own commits. Any other run: the history of the commit.
   secrets:
     name: Secrets
@@ -133,7 +109,7 @@ jobs:
       - name: Scan the dependencies
         run: .github/scripts/scan-vulnerabilities.sh
 
-  # Code scanning of the server, the CI scripts and the workflows. The ruleset requires its results,
+  # Code scanning of the Go modules and the workflows. The ruleset requires its results,
   # and GitHub's default setup must stay off, as it rejects the results of a workflow.
   codeql:
     name: CodeQL (${{ matrix.language }})
@@ -148,8 +124,6 @@ jobs:
         include:
           - language: go
             build-mode: autobuild
-          - language: javascript-typescript
-            build-mode: none
           - language: actions
             build-mode: none
     steps:
@@ -187,7 +161,7 @@ jobs:
   ci:
     name: CI
     if: always()
-    needs: [prek, test, slack, secrets, vulnerabilities, codeql, dependency-review]
+    needs: [prek, test, secrets, vulnerabilities, codeql, dependency-review]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -200,7 +174,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           REF: ${{ github.ref }}
-          EXPECTED_JOBS: 7
+          EXPECTED_JOBS: 6
         run: .github/scripts/ci-aggregate.sh
 
   # Tells Slack when CI does not pass on main. It checks nothing out, so that no failure of the

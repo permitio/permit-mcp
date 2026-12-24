@@ -98,15 +98,3 @@ sha256.darwin/arm64 = baf7600403c029adcaabbc7efd262c5e26b7c654fb88d7334eb56682aa
 sha256.darwin/amd64 = 928cb350c72861077e1e05cca1570513418c54ad22a4fd61141f9fc97634c62f
 sha256.linux/amd64 = b2460688116f29ce33f1afe16d14fef3fa3db928e74ba55a6c9fed392c60ad69
 sha256.linux/arm64 = 017b4f2124199c164579caff85c07839be1c79f6e5908b0f1dd3bccc775c6452
-
-# The packageManager of package.json names the same version.
-[pnpm]
-version = 12.29.0
-url = https://github.com/pnpm/pnpm/releases/download/v{version}/pnpm-{os}-{arch}.tar.gz
-archive = tar.gz
-binary = pnpm
-arch.amd64 = x64
-sha256.darwin/arm64 = 4718bb2908ac21ceab16abc4d9d075d9ef4c4998982e95b334846f9386381a52
-sha256.darwin/amd64 = 432c7ca3b4b4789a176dd5760d881d45dc87fad1464eed3c838be2654c95dcb9
-sha256.linux/amd64 = a53b536f534d100d1b1d7e7409495910bd52b2014a73156ae1dd463db8b61eaf
-sha256.linux/arm64 = 62da1af9a1f23233c9871b5501cfc5ba380d985f9e584018871314d7359780e2

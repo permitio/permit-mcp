@@ -212,11 +212,6 @@ func TestDependabot(t *testing.T) {
 				t.Errorf("%s waits for no release of %s, which is not ours", u.Ecosystem, name)
 			}
 		}
-		// GitHub rejects a pull request of Dependabot that changes npm files under .github.
-		if u.Ecosystem == "npm" &&
-			strings.HasPrefix(strings.TrimPrefix(u.Directory, "/"), ".github") {
-			t.Errorf("npm updates %s, where GitHub accepts no change of Dependabot", u.Directory)
-		}
 		for _, i := range u.Ignore {
 			// Dependabot reads the current version from rev, and a commit has no major version.
 			if u.Ecosystem == "pre-commit" && len(i.Types) > 0 {
@@ -226,28 +221,12 @@ func TestDependabot(t *testing.T) {
 		}
 	}
 	want := []string{
-		"github-actions /", "gomod /", "gomod /tools", "npm /", "pre-commit /",
-		"release/v1 github-actions /", "release/v1 npm /",
+		"github-actions /", "gomod /", "gomod /tools", "pre-commit /",
+		"release/v1 github-actions /",
 		"release/v1 pre-commit /", "release/v1 uv /",
 	}
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("Dependabot updates %q, want %q", got, want)
-	}
-}
-
-// TestPnpmVersion keeps the pnpm that CI installs and the one that package.json asks for the same.
-func TestPnpmVersion(t *testing.T) {
-	lock, err := os.ReadFile(filepath.Join(repoRoot(t), "tools", "binaries.lock"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	manifest, err := os.ReadFile(filepath.Join(repoRoot(t), "package.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	match := regexp.MustCompile(`\[pnpm\]\nversion = (\S+)`).FindSubmatch(lock)
-	if match == nil || !strings.Contains(string(manifest), `"pnpm@`+string(match[1])+`"`) {
-		t.Errorf("tools/binaries.lock has pnpm %s, which package.json does not name", match)
 	}
 }

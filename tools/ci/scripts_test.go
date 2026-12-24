@@ -181,51 +181,6 @@ func TestCIAggregate(t *testing.T) {
 		want(t, 2, "Could not read")
 }
 
-// TestSlackTests runs test-slack.sh with a stand-in for node, which writes a report in the form of
-// Node's.
-func TestSlackTests(t *testing.T) {
-	manifest := read(t, filepath.Join(repoRoot(t), "package.json"))
-	if !strings.Contains(manifest, `"test": ".github/scripts/test-slack.sh"`) {
-		t.Error("the test script of package.json is not .github/scripts/test-slack.sh")
-	}
-	tests := []struct {
-		name, report, exit string
-		wantCode           int
-		wantOutput         string
-	}{
-		{"passed", "# Subtest: a \\# SKIP\nok 1 - a \\# SKIP\n# tests 1\n", "0", 0, ""},
-		{"failed", "# Subtest: a\nnot ok 1 - a\n# tests 1\n", "1", 1, "exited 1"},
-		{"no test file", "1..0\n# tests 0\n", "0", 2, "No test ran"},
-		{
-			"a file without tests",
-			"# Subtest: a\nok 1 - a\n# Subtest: b.test.ts\nok 2 - b.test.ts\n# tests 2\n",
-			"0", 2, "a file holds none",
-		},
-		{"an empty suite", "# Subtest: a\nok 1 - a\n# tests 0\n", "0", 2, "No test ran"},
-		{
-			"a skipped test",
-			"# Subtest: a\n    ok 1 - b # SKIP slow\n    ok 2 - c\nok 1 - a\n# tests 2\n",
-			"0", 1, "1 tests are marked skip or todo",
-		},
-		{"a skipped suite", "ok 1 - a # SKIP\nok 2 - b\n# tests 1\n", "0", 1, "marked skip"},
-		{"a failed todo", "not ok 1 - a # TODO\n# tests 1\n", "0", 1, "marked skip or todo"},
-		{"no report", "", "0", 2, "No test ran"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			r := newRepository(t)
-			stubs := t.TempDir()
-			write(t, filepath.Join(stubs, "node"), `#!/usr/bin/env bash
-for arg; do [[ $arg != *=*report.tap ]] || printf '%s' "$REPORT" >"${arg#*=}"; done
-exit "$EXIT"
-`, 0o700)
-			r.script([]string{
-				"PATH=" + stubs + ":" + os.Getenv("PATH"), "REPORT=" + tt.report, "EXIT=" + tt.exit,
-			}, "test-slack.sh").want(t, tt.wantCode, tt.wantOutput)
-		})
-	}
-}
-
 func TestFetchTool(t *testing.T) {
 	r := newRepository(t)
 	payload := t.TempDir()

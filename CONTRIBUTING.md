@@ -23,7 +23,6 @@ bin/prek install
 | --- | --- |
 | Format and lint | `bin/prek run --all-files` |
 | Tests | `.github/scripts/test.sh` |
-| Slack scripts | see below |
 | Secrets | `.github/scripts/scan-secrets.sh origin/main..HEAD` |
 | Vulnerabilities | `.github/scripts/scan-vulnerabilities.sh` |
 
@@ -44,15 +43,6 @@ About the commands:
 - The tests must cover 90% of the statements of the root module. No test may skip.
 - The scripts exit 0 when they pass, 1 on a finding and 2 when they did not complete.
 - A vulnerability without a fix is a warning. Once a release fixes it, it fails the scan.
-
-The scripts that post to Slack are TypeScript. Checking them takes the Node version of `.nvmrc`:
-
-```sh
-.github/scripts/fetch-tool.sh pnpm
-bin/pnpm install --frozen-lockfile
-bin/pnpm run check
-bin/pnpm test
-```
 
 ## Changing CI
 
@@ -90,13 +80,11 @@ of the last step, so put no branch name or other text from outside in it.
 
 ## Updating versions
 
-Dependabot updates the Go modules, the actions, the hooks and the npm packages. By hand, to the
-newest release that is at least 7 days old, move:
+Dependabot updates the Go modules, the actions and the hooks. By hand, to the newest release that
+is at least 7 days old, move:
 
 - the Go `toolchain` line of both `go.mod` files;
-- `tools/binaries.lock`, with the checksums that the release publishes. pnpm's version is in
-  `package.json` too;
-- the Node version, in `.nvmrc` and `package.json`, with `@types/node`.
+- `tools/binaries.lock`, with the checksums that the release publishes.
 
 ## Commits and pull requests
 
