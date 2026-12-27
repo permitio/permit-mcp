@@ -142,5 +142,8 @@ func newHTTPClient() *http.Client {
 		IdleConnTimeout:     90 * time.Second,
 		// All requests go to two hosts, so the default of 2 would close most connections.
 		MaxIdleConnsPerHost: 32,
+		// HTTP/2 sends all requests to a host over one connection. When a load balancer or a NAT
+		// gateway forgets that one, each of them would fail until TCP gives up after minutes.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 10 * time.Second, PingTimeout: 5 * time.Second},
 	}}
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -15,7 +16,9 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -503,4 +506,80 @@ func TestServeRefusesItsSettings(t *testing.T) {
 			}
 		})
 	}
+}
+
+// lossy is a connection that can lose, without an error, all that is written to it. It then acts as
+// one that a load balancer has forgotten.
+type lossy struct {
+	net.Conn
+	lost atomic.Bool
+}
+
+func (c *lossy) Write(p []byte) (int, error) {
+	if c.lost.Load() {
+		return len(p), nil
+	}
+	return c.Conn.Write(p)
+}
+
+// as returns v as a T, which the test knows it to be.
+func as[T any](t *testing.T, v any) T {
+	t.Helper()
+	typed, ok := v.(T)
+	if !ok {
+		t.Fatalf("got a %T", v)
+	}
+	return typed
+}
+
+// TestHTTPClientLeavesALostConnection: HTTP/2 sends every request over one connection, so when that
+// one is lost, all of them fail until the client gives it up.
+func TestHTTPClientLeavesALostConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		upstream := httptest.NewTestServer(t, http.HandlerFunc(
+			func(http.ResponseWriter, *http.Request) {}))
+		upstream.EnableHTTP2 = true
+		network := as[*http.Transport](t, upstream.Client().Transport)
+
+		client := newHTTPClient()
+		transport := as[*http.Transport](t, client.Transport)
+		defer transport.CloseIdleConnections()
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // a test
+		var last *lossy
+		transport.DialContext = func(ctx context.Context, kind, address string) (net.Conn, error) {
+			conn, err := network.DialTLSContext(ctx, kind, address)
+			if err != nil {
+				return nil, err
+			}
+			last = &lossy{Conn: as[*tls.Conn](t, conn).NetConn()}
+			return last, nil
+		}
+		// get returns the version of HTTP that the answer came with.
+		get := func() (int, error) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, upstream.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.URL.Scheme = "https"
+			resp, err := client.Do(req)
+			if err != nil {
+				return 0, err
+			}
+			return resp.ProtoMajor, resp.Body.Close()
+		}
+
+		if version, err := get(); err != nil || version != 2 {
+			t.Fatalf("the first request used HTTP/%d (%v)", version, err)
+		}
+		last.lost.Store(true)
+		lost := time.Now()
+		for time.Since(lost) < 30*time.Second {
+			if _, err := get(); err == nil {
+				return
+			}
+		}
+		t.Errorf("requests still fail %s after the connection was lost", time.Since(lost))
+	})
 }

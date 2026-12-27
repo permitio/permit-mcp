@@ -1,5 +1,5 @@
-// Package permitapi is the only package that sends requests to the Permit API and the PDP. Its
-// Client is for one of the two, and builds each request from the segments of its path.
+// Package permitapi is the only package that sends requests to Permit. Its Client is for one
+// server, and builds each request from the segments of its path.
 package permitapi
 
 import (
