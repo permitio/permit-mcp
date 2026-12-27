@@ -44,6 +44,7 @@ whether the service is back. A 500 does not count, as it can be about that one r
 answers `/livez` and `/readyz` for probes, and expects a proxy in front of it that ends TLS. After
 SIGTERM it finishes the calls in flight and sends the last traces, which can take 131 seconds: let
 a container run that long.
+For Permit on-prem, [set up Keycloak](deploy/keycloak/README.md) first.
 
 The settings are environment variables. Each is required, unless it has a default or is optional.
 
@@ -303,6 +304,7 @@ go run ./cmd/permit-mcp version
 | `internal/oauth` | Verifies the access token of a request, gives the tools the signed-in caller and its scopes, and writes the challenge for a missing scope |
 | `internal/logging` | The loggers of the commands, which redact credentials, and `Secret`, the type that keeps one out of logs |
 | `internal/tracing` | Starts the OpenTelemetry traces and sends them to a collector when there is one |
+| `deploy/keycloak` | A Keycloak realm for Permit on-prem or local, and [how to set it up](deploy/keycloak/README.md) |
 | `tools` | A Go module of its own for the checks: the commands in `cmd`, the tests of the CI scripts in `ci`, and the pinned versions of tools |
 | `tools/conformance` | The pinned MCP conformance suite and the checks of it that may fail |
 | `.github/scripts` | What the workflows run |
