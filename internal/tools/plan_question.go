@@ -20,8 +20,12 @@ import (
 // The bounds of what a person is asked.
 const (
 	// maxQuestion is how many bytes the objects of a write on many may take in the question, and
-	// what changes again as many. The rest of the question is short.
+	// what goes along again as many. The rest of the question is short.
 	maxQuestion = 10_000
+	// maxChanges is how many bytes what is removed may take, and what is added, what is changed and
+	// the free data of customers in all three. So nothing that is long, such as many attributes,
+	// takes the place of something else, such as a role.
+	maxChanges = 5000
 	// maxText is how many characters of a text are there, and maxValue how many bytes of a value
 	// that is made of many.
 	maxText  = 300
@@ -48,33 +52,36 @@ type planQuestion struct {
 
 // text returns the question. What is taken away comes first, and then what is given.
 func (q planQuestion) text() string {
-	w := questionWriter{room: maxQuestion}
+	var w questionWriter
 	w.about(q)
 	if items := q.planned.items; items != nil {
-		w.section("Objects", w.objects(items), len(items), false)
-		// Long names do not take the place of what changes.
-		w.room = maxQuestion
+		room := maxQuestion
+		w.section("Objects", fitting(w.objects(items), &room), len(items), false)
 	}
-	removed, added, changed := w.changes(q.planned)
-	for _, part := range []struct {
-		heading string
-		entries []string
-	}{{"Removed", removed}, {"Added", added}, {"Changed", changed}} {
-		if len(part.entries) > 0 {
-			w.section(part.heading, part.entries, len(part.entries), false)
+	changes, free := w.changes(q.planned, false), w.changes(q.planned, true)
+	roomOfFree := maxChanges
+	for i, heading := range []string{"Removed", "Added", "Changed"} {
+		if total := len(changes[i]) + len(free[i]); total > 0 {
+			room := maxChanges
+			shown := fitting(changes[i], &room)
+			shown = append(shown, fitting(free[i], &roomOfFree)...)
+			w.section(heading, shown, total, false)
 		}
 	}
 	if unseen := q.planned.unseen; len(unseen) > 0 {
+		room := maxChanges
 		w.section("Replaced, and Permit does not show what is there now",
-			entries(&w, unseen), len(unseen), false)
+			fitting(entries(&w, unseen), &room), len(unseen), false)
 	}
+	room := maxQuestion
 	for _, list := range q.planned.along {
 		total := len(list.items)
 		if list.total != nil {
 			total = max(total, *list.total)
 		}
 		asked := entries(&w, list.items[:min(maxAsked, len(list.items))])
-		w.section("Goes along, "+list.what, asked, total, list.more && list.total == nil)
+		w.section("Goes along, "+list.what, fitting(asked, &room), total,
+			list.more && list.total == nil)
 	}
 	if q.planned.items != nil && q.operation.Change.Kind == catalog.KindDelete {
 		w.body.WriteString("\n" + textNotLookedUp + "\n")
@@ -87,14 +94,15 @@ func (q planQuestion) text() string {
 	if w.short {
 		start += textNotAll + "\n"
 	}
-	if q.hasIDs() {
+	if q.hasIDs(w.short) {
 		start += textIDs + "\n"
 	}
 	return start + strings.TrimSuffix(w.body.String(), "\n")
 }
 
 // hasIDs reports whether the arguments name something by an id, and nothing here says what it is.
-func (q planQuestion) hasIDs() bool {
+// short says that not all of the question fits, and then nobody knows what of it is there.
+func (q planQuestion) hasIDs(short bool) bool {
 	// The question has the key of these: of the object itself, and of what goes along alone.
 	shown := []any{q.planned.before}
 	for _, list := range q.planned.along {
@@ -105,7 +113,8 @@ func (q planQuestion) hasIDs() bool {
 	explained := map[string]bool{}
 	for _, value := range shown {
 		object, _ := value.(map[string]any)
-		if id, is := idIn(text(object["id"])); is && text(object["key"]) != "" {
+		id, is := idIn(text(object["id"]))
+		if key := text(object["key"]); is && key != "" && !isID(key) && !short {
 			explained[strings.ToLower(id)] = true
 		}
 	}
@@ -118,6 +127,11 @@ func holdsID(value any, explained map[string]bool) bool {
 	switch value := value.(type) {
 	case string:
 		id, is := idIn(value)
+		if !is {
+			// An instance is "document:report", and Permit takes the id of the type there too.
+			kind, _, _ := strings.Cut(value, ":")
+			id, is = idIn(kind)
+		}
 		return is && !explained[strings.ToLower(id)]
 	case []any:
 		return slices.ContainsFunc(value, within)
@@ -130,8 +144,6 @@ func holdsID(value any, explained map[string]bool) bool {
 // questionWriter writes a question and keeps it short.
 type questionWriter struct {
 	body strings.Builder
-	// room is how many bytes the entries of the next sections may take.
-	room int
 	// short says that something did not fit.
 	short bool
 }
@@ -188,9 +200,11 @@ func (w *questionWriter) objects(items []item) []string {
 	return found
 }
 
-// changes returns an entry for each value that is taken away, given or replaced. The ones that name
-// an object of a write on many are left out, as objects has them.
-func (w *questionWriter) changes(planned prepared) (removed, added, changed []string) {
+// changes returns an entry for each value that is taken away, given or replaced, in this order.
+// free says whether it is about the free data of customers or about everything else. The ones that
+// name an object of a write on many are left out, as objects has them.
+func (w *questionWriter) changes(planned prepared, free bool) [3][]string {
+	var removed, added, changed []string
 	names := map[string]any{}
 	for i, one := range planned.items {
 		for name, value := range one.names {
@@ -200,7 +214,7 @@ func (w *questionWriter) changes(planned prepared) (removed, added, changed []st
 		}
 	}
 	for _, difference := range planned.changes {
-		if isNamed(difference, names) {
+		if difference.Free != free || isNamed(difference, names) {
 			continue
 		}
 		// With words between the two, no language that is written from right to left makes a path
@@ -230,7 +244,7 @@ func (w *questionWriter) changes(planned prepared) (removed, added, changed []st
 			added = append(added, path+" gets "+w.quoted(value))
 		}
 	}
-	return removed, added, changed
+	return [3][]string{removed, added, changed}
 }
 
 // isLongList reports whether a value is a list that nobody reads as one value.
@@ -289,14 +303,20 @@ func entries[T any](w *questionWriter, values []T) []string {
 	return found
 }
 
-// section writes a heading that says how many entries there are, and the first ones that fit. more
-// says that there can be others than total, and nobody knows how many.
-func (w *questionWriter) section(heading string, entries []string, total int, more bool) {
+// fitting returns the first entries that fit into so many bytes of room, and takes these from it.
+func fitting(entries []string, room *int) []string {
 	shown := 0
-	for shown < len(entries) && len(entries[shown]) <= w.room {
-		w.room -= len(entries[shown])
+	for shown < len(entries) && len(entries[shown]) <= *room {
+		*room -= len(entries[shown])
 		shown++
 	}
+	return entries[:shown:shown]
+}
+
+// section writes a heading that says how many entries there are in all, and those that are shown.
+// more says that there can be others than total, and nobody knows how many.
+func (w *questionWriter) section(heading string, entries []string, total int, more bool) {
+	shown := len(entries)
 	count := strconv.Itoa(total)
 	switch {
 	case more:
@@ -307,7 +327,7 @@ func (w *questionWriter) section(heading string, entries []string, total int, mo
 	w.short = w.short || more || shown < total
 	w.body.WriteString("\n" + heading + " (" + count + ")")
 	if shown > 0 {
-		w.body.WriteString(":\n- " + strings.Join(entries[:shown], "\n- "))
+		w.body.WriteString(":\n- " + strings.Join(entries, "\n- "))
 	}
 	w.body.WriteString("\n")
 }

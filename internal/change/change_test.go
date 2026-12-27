@@ -2,6 +2,7 @@ package change_test
 
 import (
 	"encoding/json"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -311,6 +312,29 @@ func TestDifferenceJSON(t *testing.T) {
 		`{"path":"e","after":[]}]`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// TestDiffSaysWhatIsData has data that is there, that is new and that goes, and names like those of
+// data outside of it.
+func TestDiffSaysWhatIsData(t *testing.T) {
+	t.Parallel()
+	got := change.Diff(
+		object(t, `{"attributes": {"a": 1, "c": {"d": 1}}, "role": "x", "x": {"attributes": 1}}`),
+		object(t, `{"attributes": {"a": 2}, "role": "y", "x": {"attributes": 2},
+			"users": {"u": {"attributes": {"b": [1]}, "name": "U"}}}`),
+		[]string{"attributes", "users.*.attributes"},
+	)
+	free := map[string]bool{}
+	for _, difference := range got {
+		free[difference.Path] = difference.Free
+	}
+	want := map[string]bool{
+		"attributes.a": true, "attributes.c.d": true, "users.u.attributes.b": true,
+		"role": false, "x.attributes": false, "users.u.name": false,
+	}
+	if !maps.Equal(free, want) {
+		t.Errorf("the differences are %v, want %v", free, want)
 	}
 }
 

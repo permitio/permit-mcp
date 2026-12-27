@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/permitio/permit-mcp/v2/internal/audit"
 )
 
@@ -348,5 +350,34 @@ func TestPlanOfAnApprovalIsForItsState(t *testing.T) {
 			wantRefusal(t, b, p, made, out.ApplyWith, applyIn(out, anApproval),
 				refusal{string(errPlanOutdated), audit.InvalidInput}, true)
 		})
+	}
+}
+
+// TestTheQuestionOfAnApprovalSaysWhoGetsWhat sends so many attributes that they do not all fit.
+func TestTheQuestionOfAnApprovalSaysWhoGetsWhat(t *testing.T) {
+	t.Parallel()
+	attributes := map[string]string{}
+	for i := range 60 {
+		attributes[fmt.Sprintf("a%d", i)] = strings.Repeat("x", 250)
+	}
+	arguments := strings.Replace(anApproval, `{"team": "red"}`, encoded(t, attributes), 1)
+	b, _ := applyBench(t, &permit{now: ofApprovals("pending", "404")})
+	questions := b.asked(func(*mcp.ElicitParams) (*mcp.ElicitResult, error) {
+		return &mcp.ElicitResult{Action: "decline"}, nil
+	})
+	out := b.plan("approve_user_invite", arguments)
+	b.call(out.ApplyWith, applyIn(out, arguments))
+	if len(*questions) != 1 {
+		t.Fatalf("the person was asked %d times", len(*questions))
+	}
+	got := (*questions)[0].Message
+	for _, want := range []string{
+		textNotAll, `"key" gets "lee"`, `"email" gets "Lee@acme.test"`,
+		`"resource_instance":"document:report","role":"editor","tenant":"acme"`,
+		`"name":"Editor"`, `"name":"Acme"`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the question does not have %q:\n%s", want, got)
+		}
 	}
 }

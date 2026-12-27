@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -333,6 +334,49 @@ func TestQuestionNamesEveryPart(t *testing.T) {
 	}
 }
 
+// TestQuestionHasRoomForWhatMatters has as much data in one place as anybody can send. It takes the
+// place of nothing else.
+func TestQuestionHasRoomForWhatMatters(t *testing.T) {
+	t.Parallel()
+	var data, permissions []change.Difference
+	var many []any
+	for i := range 200 {
+		text := fmt.Sprintf("%d%s", i, strings.Repeat("x", 250))
+		many = append(many, text)
+		data = append(data, change.Difference{
+			Path: fmt.Sprintf("attributes.a%d", i), Before: text, Free: true,
+		}, change.Difference{Path: fmt.Sprintf("attributes.b%d", i), After: text, Free: true})
+	}
+	permissions = append(permissions, change.Difference{Path: "permissions", Removed: many})
+	access := []change.Difference{{Path: "role_assignments", After: []any{"owner of acme"}}}
+	along := []alongList{
+		{what: "the role", items: []any{map[string]any{"name": "Owner of all"}}},
+	}
+	for name, changes := range map[string][]change.Difference{
+		"free data":          slices.Concat(data, access),
+		"what is taken away": slices.Concat(permissions, access),
+		"both":               slices.Concat(data, permissions, access),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := asks(t, "create_user", `{}`, prepared{
+				outcome: outcomeChanged, changes: changes, along: along,
+			})
+			for _, want := range []string{
+				`- "role_assignments" gets ["owner of acme"]`, `- {"name":"Owner of all"}`,
+				"\n" + textNotAll + "\n", " of them are not shown here",
+			} {
+				if !strings.Contains(got, want) {
+					t.Errorf("the question does not have %q:\n%s", want, got)
+				}
+			}
+			if len(got) > 4*maxQuestion {
+				t.Errorf("the question has %d bytes", len(got))
+			}
+		})
+	}
+}
+
 // TestQuestionAboutIDs has arguments that name something by an id, in which nobody reads what it
 // is, unless the question has the key of the very object with that id.
 func TestQuestionAboutIDs(t *testing.T) {
@@ -364,6 +408,22 @@ func TestQuestionAboutIDs(t *testing.T) {
 		},
 		"an object without an id": {
 			`{"role_id": "` + roleID + `"}`, map[string]any{"key": "editor"}, nil, true,
+		},
+		"an object whose key is an id": {
+			`{"role_id": "` + roleID + `"}`,
+			map[string]any{"id": roleID, "key": otherID},
+			nil, true,
+		},
+		"an object that does not fit": {
+			`{"role_id": "` + roleID + `"}`,
+			map[string]any{"id": roleID, "key": strings.Repeat("a", 301)},
+			nil, true,
+		},
+		"a type before the key of an instance": {
+			`{"body": {"resource_instance": "` + otherID + `:report"}}`, nil, nil, true,
+		},
+		"an instance whose key is an id": {
+			`{"body": {"resource_instance": "document:` + otherID + `"}}`, nil, nil, false,
 		},
 		"one that is not": {`{"role_id": "` + roleID + `"}`, nil, nil, true},
 		"a user":          {`{"body": {"user": "` + roleID + `"}}`, nil, nil, true},

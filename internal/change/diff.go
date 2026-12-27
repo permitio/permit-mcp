@@ -18,6 +18,8 @@ type Difference struct {
 	After   any    `json:"after,omitempty"`
 	Added   []any  `json:"added,omitempty"`
 	Removed []any  `json:"removed,omitempty"`
+	// Free says that it is in the free data of customers.
+	Free bool `json:"-"`
 }
 
 // Diff returns the differences between two states, in the order of their paths. data are the paths
@@ -83,7 +85,9 @@ func (d *differ) values(path []string, before, after any, free bool) {
 		}
 		// All its fields are null, so it is like an empty object, which is a change of its own.
 	}
-	difference := Difference{Path: strings.Join(path, "."), Before: before, After: after}
+	difference := Difference{
+		Path: strings.Join(path, "."), Before: before, After: after, Free: free,
+	}
 	oldTexts, wereTexts := texts(before)
 	newTexts, areTexts := texts(after)
 	_, wasList := before.([]any)
