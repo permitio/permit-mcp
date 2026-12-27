@@ -120,6 +120,11 @@ type Entry struct {
 	// a map, as in "actions.*.name". A path ends at a value that is no object. One that ends in
 	// ".*" takes everything below it, which is for data of the customer that has no schema.
 	Fields []string
+	// Refused are the arguments of the operation that this server never sends: the name of a
+	// parameter, or the path of a field of the body, such as "body.settings.key", where an array on
+	// the way stands for each of its items. An Operation does not have them, so that a call with
+	// one is refused as if Permit did not know it.
+	Refused []string
 	// Effects says what else changes, such as what is deleted along with it. It is empty when
 	// nothing does.
 	Effects string
@@ -127,7 +132,8 @@ type Entry struct {
 	Change *Change
 }
 
-// Operation is an operation with the decisions about it.
+// Operation is an operation with the decisions about it. Its Definition does not have the
+// arguments that are Refused.
 type Operation struct {
 	Definition
 	Entry
@@ -154,8 +160,10 @@ func New(file File, entries map[string]Entry) (*Catalog, error) {
 			continue
 		}
 		delete(left, definition.ID)
-		problems = append(problems, check(definition, entry, file.Schemas)...)
-		c.operations = append(c.operations, Operation{Definition: definition, Entry: entry})
+		taken, refused := withoutRefused(definition, entry, file.Schemas)
+		problems = append(problems, refused...)
+		problems = append(problems, check(taken, entry, file.Schemas)...)
+		c.operations = append(c.operations, Operation{Definition: taken, Entry: entry})
 	}
 	for _, id := range slices.Sorted(maps.Keys(left)) {
 		problems = append(problems, fmt.Errorf("catalog: there is no operation %q", id))

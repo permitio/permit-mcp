@@ -70,6 +70,12 @@ func (p *permit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !found {
 		answer, found = p.now[r.URL.EscapedPath()]
 	}
+	// Permit takes an id with dashes and without them.
+	for at, other := range p.now {
+		if !found && asPermit(at) == asPermit(r.URL.EscapedPath()) {
+			answer, found = other, true
+		}
+	}
 	session := r.URL.Path == "/v2/members/me" || r.URL.Path == "/v2/api-key/scope" ||
 		r.URL.Path == "/v2/orgs/active/org"
 	if !session {
@@ -161,6 +167,7 @@ func applyBench(t *testing.T, p *permit) (*bench, *claims) {
 	add(b.registry, apply(catalog.TierDataWrite))
 	add(b.registry, apply(catalog.TierPolicyWrite))
 	add(b.registry, apply(catalog.TierDelete))
+	add(b.registry, apply(catalog.TierAdmin))
 	return b, made
 }
 
@@ -334,7 +341,10 @@ func TestApplyRunsItsOwnTier(t *testing.T) {
 			"Call the tool apply_data_change",
 		},
 		{"apply_data_change", "get_role", `{"role_id": "editor"}`, "Call the tool read for it."},
-		{"apply_delete", "delete_project", `{}`, noteCannotRun},
+		{
+			"apply_admin_change", "delete_role", `{"role_id": "editor"}`,
+			"Call the tool apply_delete",
+		},
 		{"apply_delete", "planted", `{}`, "There is no operation with this id."},
 		{
 			"apply_policy_change", "update_role", `{"body": {"planted": 1}}`,
@@ -357,7 +367,7 @@ func TestApplyNeedsTheScopeOfItsTier(t *testing.T) {
 	t.Parallel()
 	for tool, scope := range map[string]string{
 		"apply_data_change": oauth.ScopeDataWrite, "apply_policy_change": oauth.ScopePolicyWrite,
-		"apply_delete": oauth.ScopeDelete,
+		"apply_delete": oauth.ScopeDelete, "apply_admin_change": oauth.ScopeAdmin,
 	} {
 		p := &permit{}
 		b, made := applyBench(t, p)

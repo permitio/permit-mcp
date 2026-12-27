@@ -58,7 +58,10 @@ type reader struct {
 
 // object returns the object that the write is about as Permit has it, or nil when there is none.
 func (r reader) object(ctx context.Context) (map[string]any, error) {
-	lookup := r.write.Change.Before
+	lookup, err := r.lookup()
+	if err != nil {
+		return nil, err
+	}
 	if lookup.Match != nil {
 		return r.match(ctx, lookup)
 	}
@@ -312,6 +315,10 @@ func (r reader) values(lookup catalog.Lookup, things objects) (
 			if value, err = r.at(from, things); err != nil {
 				return read, nil, err
 			}
+			// There is no path to ask without it, and only the caller can give it.
+			if value == nil && parameter.In == "path" {
+				return read, nil, inputError("The arguments need " + string(from) + ".")
+			}
 		case !given:
 			value = r.arguments[parameter.Name]
 		}
@@ -321,6 +328,9 @@ func (r reader) values(lookup catalog.Lookup, things objects) (
 		if parameter.Name == "group_instance_key" && read.List != catalog.ListNone &&
 			isID(text(value)) {
 			return read, nil, errGroupID
+		}
+		if value == "me" && parameter.Name == "member_id" {
+			return read, nil, errMe
 		}
 		if value != nil {
 			values[parameter.Name] = value

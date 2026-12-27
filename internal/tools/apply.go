@@ -57,6 +57,15 @@ const (
 	textUnknown  = "Nobody knows whether Permit made the change: it was sent, and no clear answer" +
 		" came back. Do not repeat this call. Look with read at what is there now, as the change" +
 		" may be there, and call plan_change again only if it is not."
+	// textTaskFailed is for what Permit does after it took the change, of which a part can stay.
+	textTaskFailed = "Permit took the change and could not finish it, so a part of it may be" +
+		" there. Do not repeat this call. Look with read at what is there now."
+)
+
+// Why a change did not happen or did not end, for the log. The answer of Permit does not go there.
+var (
+	errTaskFailed = errors.New("the task of a change failed")
+	errNoTask     = errors.New("the answer to a change has no status that is known")
 )
 
 // Claims makes a plan usable once.
@@ -82,6 +91,7 @@ type applyOutput struct {
 	NotCompared       []string            `json:"not_compared,omitempty"        jsonschema:"The fields that were sent and that Permit does not show, so that nobody can tell from here what they have now"`
 	Items             []applyItem         `json:"items,omitempty"               jsonschema:"What Permit shows now of each object of an operation on many. Their changes are here, and not in changes"`
 	ItemsNotConfirmed []int               `json:"items_not_confirmed,omitempty" jsonschema:"The index of each item that Permit does not show as it was planned, or that could not be read"`
+	TaskID            string              `json:"task_id,omitempty"             jsonschema:"The task that Permit makes the change in, for an operation whose result can be asked for later"`
 	Note              string              `json:"note"                          jsonschema:"What to know about the result"`
 }
 
@@ -91,13 +101,16 @@ func apply(tier catalog.Tier) definition[applyInput, applyOutput] {
 		catalog.TierDataWrite:   "Change data at Permit",
 		catalog.TierPolicyWrite: "Change the policy at Permit",
 		catalog.TierDelete:      "Delete or remove at Permit",
+		catalog.TierAdmin:       "Administer Permit",
 	}[tier]
+	// It is short, as the clients send the description of each tool with every request.
+	description := "Applies once a plan whose apply_with names this tool. Send the plan_change" +
+		" input and plan_id."
+	if tier != catalog.TierAdmin { // Its plans are always shown to the person by the server.
+		description += " Show the person the plan first. After an error, do as it says."
+	}
 	return definition[applyInput, applyOutput]{
-		name:  applyTool(tier),
-		title: title,
-		// It is short, as the clients send the description of each tool with every request.
-		description: "Applies once a plan whose apply_with names this tool. Send the plan_change" +
-			" input and plan_id. Show the person the plan first. After an error, do as it says.",
+		name: applyTool(tier), title: title, description: description,
 		scope: tier.Scope(), operation: "catalog.apply", tier: tier,
 		// A write that only adds something is rare: an update replaces what is there.
 		destructive: true,
@@ -187,13 +200,48 @@ func runApply(
 	// This is what is recorded when nothing after it says more. It also tells refuse that the call
 	// cannot be canceled any more.
 	c.record.Outcome = audit.Unknown
-	if err = session.Write(ctx, operation.Method, body, query, segments...); err != nil {
+	answer, err := session.Write(ctx, operation.Method, body, query, segments...)
+	if err != nil {
 		return applyOutput{}, writeError(err, c.registry.deps.APIKey)
 	}
+	var task task
+	if operation.Change.Task {
+		if task, err = taskOf(answer); err != nil {
+			return applyOutput{}, err
+		}
+	}
 	r := reader{c.registry.deps.Catalog, session, operation, in.Arguments}
-	out := r.readBack(ctx, planned)
+	out := r.readBack(ctx, planned, task.goesOn())
+	if slices.Contains(operation.Fields, "task_id") {
+		out.TaskID = task.ID
+	}
 	out.Operation, out.OrganizationID = operation.ID, session.Organization().ID.String()
 	return out, nil
+}
+
+// task is the answer to a write that Permit can go on with after it.
+type task struct {
+	ID     string `json:"task_id"`
+	Status string `json:"status"`
+}
+
+// goesOn reports whether Permit is not done yet.
+func (t task) goesOn() bool { return t.Status == "processing" }
+
+// taskOf returns the task of an answer, or how an apply ended whose task did not end well. Permit
+// answers with a success also when the task failed.
+func taskOf(answer json.RawMessage) (task, error) {
+	var found task
+	if json.Unmarshal(answer, &found) != nil {
+		return task{}, &applyError{audit.Unknown, textUnknown, errNoTask}
+	}
+	switch found.Status {
+	case "processing", "success":
+		return found, nil
+	case "failure", "cancelled":
+		return task{}, &applyError{audit.Unknown, textTaskFailed, errTaskFailed}
+	}
+	return task{}, &applyError{audit.Unknown, textUnknown, errNoTask}
 }
 
 // verify returns what the plan id of an apply holds, if it is for this call and that purpose.

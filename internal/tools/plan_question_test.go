@@ -383,6 +383,7 @@ func TestQuestionAboutIDs(t *testing.T) {
 	t.Parallel()
 	const otherID = "0e000000-0000-4000-8000-00000000000e"
 	object := map[string]any{"id": strings.ReplaceAll(roleID, "-", ""), "key": "editor"}
+	another := map[string]any{"id": otherID, "key": "viewer"}
 	along := func(objects ...any) []alongList {
 		return []alongList{{what: "what it is", items: objects}}
 	}
@@ -411,7 +412,7 @@ func TestQuestionAboutIDs(t *testing.T) {
 		},
 		"an object whose key is an id": {
 			`{"role_id": "` + roleID + `"}`,
-			map[string]any{"id": roleID, "key": otherID},
+			map[string]any{"id": roleID, "key": otherID, "name": "Editor"},
 			nil, true,
 		},
 		"an object that does not fit": {
@@ -431,8 +432,26 @@ func TestQuestionAboutIDs(t *testing.T) {
 		"one that goes along": {
 			`{"body": {"role_id": "` + roleID + `"}}`, nil, along(object), false,
 		},
-		"two that go along": {
-			`{"body": {"role_id": "` + roleID + `"}}`, nil, along(object, object), true,
+		"one of two that go along": {
+			`{"body": {"role_id": "` + roleID + `"}}`, nil, along(another, object), false,
+		},
+		"one that goes along without a key": {
+			`{"body": {"role_id": "` + roleID + `"}}`, nil,
+			along(map[string]any{"id": roleID}), true,
+		},
+		"one that the question has no room for": {
+			`{"body": {"role_id": "` + roleID + `"}}`, nil,
+			along(append(slices.Repeat([]any{another}, maxAsked), object)...), true,
+		},
+		"a member with a name": {
+			`{"member_id": "` + roleID + `"}`,
+			map[string]any{"id": roleID, "name": "Lee"},
+			nil, false,
+		},
+		"a member with an address": {
+			`{"member_id": "` + roleID + `"}`,
+			map[string]any{"id": roleID, "email": "lee@example.com"},
+			nil, false,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -440,7 +459,9 @@ func TestQuestionAboutIDs(t *testing.T) {
 			got := asks(t, "update_role", tt.arguments, prepared{
 				outcome: outcomeChanged, before: tt.before, along: tt.along,
 			})
-			if strings.Contains(got, "\n"+textIDs+"\n") != tt.want {
+			address := text(tt.before["email"])
+			if strings.Contains(got, "\n"+textIDs+"\n") != tt.want ||
+				!strings.Contains(got, address) {
 				t.Errorf("the question is\n%s", got)
 			}
 		})
@@ -453,7 +474,9 @@ func TestQuestionIsBounded(t *testing.T) {
 	long := strings.Repeat("é", 5000)
 	var objects []item
 	var changes []change.Difference
+	places := alongList{what: "places", whole: true}
 	for i := range maxItems {
+		places.items = append(places.items, map[string]any{"name": long})
 		objects = append(objects, item{
 			outcome: outcomeChanged,
 			names:   map[string]any{"key": fmt.Sprintf("%d%s", i, long)},
@@ -463,14 +486,15 @@ func TestQuestionIsBounded(t *testing.T) {
 			change.Difference{Path: fmt.Sprintf("%d.permissions", i), Removed: []any{long, "x"}})
 	}
 	got := asks(t, "bulk_create_or_replace_roles", `{"proj_id": "`+long+`"}`, prepared{
-		outcome: outcomeChanged, changes: changes, items: objects,
+		outcome: outcomeChanged, changes: changes, items: objects, along: []alongList{places},
 	})
-	if len(got) > 3*maxQuestion {
+	if len(got) > 4*maxQuestion {
 		t.Errorf("the question has %d bytes", len(got))
 	}
 	for _, want := range []string{
 		"\n" + textNotAll + "\n", // It is before everything else.
 		"\nObjects (50, and ", "\nRemoved (100, and ", "\nChanged (50, and ",
+		"\nGoes along, places (50, and ",
 		" of them are not shown here):\n", `é"... (4700 more characters)`,
 	} {
 		if !strings.Contains(got, want) {
@@ -479,6 +503,67 @@ func TestQuestionIsBounded(t *testing.T) {
 	}
 	if strings.Index(got, textNotAll) > strings.Index(got, "Organization") {
 		t.Errorf("it is not said at the start that something is missing:\n%s", got)
+	}
+}
+
+// TestQuestionNamesEveryPlace gives access to one environment in each of many projects. A person
+// finds the name of each under the id that the access has, however much else goes along.
+func TestQuestionNamesEveryPlace(t *testing.T) {
+	t.Parallel()
+	const count = 20
+	now := planned{leeAt: leeWith()}
+	var access, want []string
+	for i := range count {
+		project := fmt.Sprintf("10200000-0000-4000-8000-0000000001%02d", i)
+		environment := fmt.Sprintf("10300000-0000-4000-8000-0000000001%02d", i)
+		at := "/v2/projects/" + project
+		now[at] = asPermit(fmt.Sprintf(`{"id": "%s", "key": "p%d", "name": "P"}`, project, i))
+		now[at+"/envs/"+environment] = asPermit(
+			fmt.Sprintf(`{"id": "%s", "key": "e%d", "name": "E"}`, environment, i))
+		access = append(access, aGrant("env", "admin", project, environment))
+		want = append(want, `- "grants.env:`+environment+`" gets "admin"`+"\n",
+			fmt.Sprintf(`- {"id":"%s","key":"e%d","name":"E","project":"p%d"}`+"\n",
+				environment, i, i))
+	}
+	b, _ := applyBench(t, &permit{now: now})
+	questions := b.asked(answersWith("decline", nil))
+	in := inOrg(giveAccess, toLee(access...))
+	in["plan_id"] = b.planInOrg(giveAccess, toLee(access...)).PlanID
+	b.call("apply_admin_change", in)
+	if len(*questions) != 1 {
+		t.Fatalf("the person got %d questions", len(*questions))
+	}
+	got := (*questions)[0].Message
+	want = append(want, `"email":"lee@example.com"`)
+	for _, one := range want {
+		if !strings.Contains(got, one) {
+			t.Errorf("the question does not have %q:\n%s", one, got)
+		}
+	}
+	if strings.Contains(got, textNotAll) || strings.Contains(got, textIDs) {
+		t.Errorf("the question says that something is missing:\n%s", got)
+	}
+}
+
+// TestQuestionSaysWhatIsCleared has values that no change shows, as nothing comes in their place.
+func TestQuestionSaysWhatIsCleared(t *testing.T) {
+	t.Parallel()
+	const settings = "\n- \"settings\""
+	for value, want := range map[string]string{
+		`null`: settings + " is cleared\n", `{}`: settings + " is cleared\n",
+		`{"region": "eu"}`: settings + "\n",
+	} {
+		arguments := `{"proj_id": "shop", "body": {"settings": ` + value + `}}`
+		var sent map[string]any
+		if err := json.Unmarshal([]byte(arguments), &sent); err != nil {
+			t.Fatal(err)
+		}
+		got := asks(t, "update_project", arguments, prepared{
+			outcome: outcomeChanged, unseen: []string{"settings"}, body: sent["body"],
+		})
+		if !strings.Contains(got, want) {
+			t.Errorf("with %s, the question is\n%s", value, got)
+		}
 	}
 }
 
@@ -503,7 +588,7 @@ func TestQuestionHasRoomForManyObjects(t *testing.T) {
 }
 
 // TestEffectsFitInAQuestion checks what the catalog says of the operations that a person confirms,
-// which is always there whole.
+// which is always there whole, with the warnings.
 func TestEffectsFitInAQuestion(t *testing.T) {
 	t.Parallel()
 	operations, err := defaultCatalog()
@@ -511,8 +596,15 @@ func TestEffectsFitInAQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, operation := range operations.Operations() {
-		if operation.Change != nil && operation.Exposed && len(operation.Effects) > 1000 {
-			t.Errorf("%s has %d bytes of effects", operation.ID, len(operation.Effects))
+		if operation.Change == nil || !operation.Exposed {
+			continue
+		}
+		all := len(operation.Effects)
+		for _, warning := range operation.Change.Warnings {
+			all += len(warning.Text)
+		}
+		if all > 1000 {
+			t.Errorf("%s has %d bytes of effects and warnings", operation.ID, all)
 		}
 	}
 }

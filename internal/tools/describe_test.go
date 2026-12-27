@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
+	"github.com/permitio/permit-mcp/v2/internal/valkey"
 )
 
 // described returns a bench with a read, a delete and a hidden operation.
@@ -93,6 +94,24 @@ func TestDescribeAWriteThatCannotRun(t *testing.T) {
 	if !ok || len(fields) != 0 || got["effects"] != "Their roles are deleted too." ||
 		got["tier"] != "delete" || got["scope"] != "permit:delete" {
 		t.Errorf("the answer is %v", got)
+	}
+}
+
+// TestAWriteWithoutAPlan calls the tools that plan and apply for a write that none of them runs.
+func TestAWriteWithoutAPlan(t *testing.T) {
+	b := described(t)
+	b.caller = member("dana", allScopes...)
+	b.registry.deps.Changes = &Changes{Plans: planSigner(), Claims: valkey.NewMemory()}
+	add(b.registry, planChange(b.registry.deps.Catalog))
+	add(b.registry, apply(catalog.TierDelete))
+	for _, tool := range []string{toolPlan, "apply_delete"} {
+		in := inOrg("delete_user", `{"user_id": "dana"}`)
+		if tool != toolPlan {
+			in["plan_id"] = "planted"
+		}
+		if text, failed := b.call(tool, in); !failed || text != noteCannotRun {
+			t.Errorf("%s answers %q (an error: %t)", tool, text, failed)
+		}
 	}
 }
 

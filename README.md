@@ -23,8 +23,9 @@ MCP over HTTP and over stdio, with these tools:
 | `apply_data_change` | Applies a plan that changes data, such as one that creates a user or assigns a role |
 | `apply_policy_change` | Applies a plan that changes the policy, such as one that creates a role |
 | `apply_delete` | Applies a plan that deletes or takes away, such as a user's role |
+| `apply_admin_change` | Applies a plan that administers Permit, such as one that gives a member access to a project |
 
-The last four are there when the server can [change something](#changing-something): over stdio
+The last five are there when the server can [change something](#changing-something): over stdio
 always, over HTTP only with `PERMIT_MCP_PLAN_KEYS`. Without it, no tool changes anything.
 
 `read` lists 30 items at a time unless it is asked for more, and up to 100, or 1000 where the Permit
@@ -84,6 +85,7 @@ apply it, the token also needs the scope of the operation:
 | `permit:data:write` | change data | `apply_data_change` |
 | `permit:policy:write` | change the policy | `apply_policy_change` |
 | `permit:delete` | delete or take away | `apply_delete` |
+| `permit:admin` | administer projects, environments, members and policy guards | `apply_admin_change` |
 
 `tools/list` shows a caller only the tools whose scope the token grants, so each apply tool appears
 once the token has its scope. `plan_change` is listed with `permit:read`, and a call of it asks for
@@ -138,22 +140,24 @@ A change takes two calls: a plan, which shows what would change, and an apply, w
 1. `plan_change` takes an operation, an organization and the arguments, and sends nothing but reads.
    It shows the differences, what goes along with them, such as the assignments of a role that is
    deleted, what else the operation changes, and which fields are replaced without Permit showing
-   what they have now. Its result has a `plan_id`, and `apply_with` names the tool that applies it.
-   There is no plan id when nothing would change, or when not every change could be shown, unless
-   the operation deletes.
+   what they have now. For a change of projects, environments, members or policy guards, `warnings`
+   says what a person has to know before they confirm it. The result has a `plan_id`, and
+   `apply_with` names the tool that applies it. There is no plan id when nothing would change, or
+   when not every change could be shown, unless the operation deletes.
 2. That tool takes the `plan_id` with the same `operation`, `organization_id` and `arguments`. The
    server keeps no plan: the id is signed, and is valid once, for five minutes, for this caller,
    these arguments and the state that was read. The tool reads the state again and refuses when it
    is no longer that of the plan. Then it sends the write once, never again, and shows what a read
    says afterwards.
 
-Before a change of the policy, a delete, or a change of data that gives or takes access, the server
-asks the person at the client to confirm, through MCP elicitation. It writes the question itself,
-from the plan: the operation, where it applies, the differences and what goes along with them, what
-is lost first. Without a yes nothing is written, and the plan is not used up. The person has as long
-as the plan is valid. `confirmation` in the result of `plan_change` says beforehand what will happen:
+Before a change of the policy, a delete, a change of projects, environments, members or policy
+guards, or a change of data that gives or takes access, the server asks the person at the client to
+confirm, through MCP elicitation. It writes the question itself, from the plan: what to know first,
+the operation, where it applies, the differences and what goes along with them, what is lost first.
+Without a yes nothing is written, and the plan is not used up. The person has as long as the plan is
+valid. `confirmation` in the result of `plan_change` says beforehand what will happen:
 
-| The client | Policy, and data that gives or takes access | Deletes |
+| The client | Policy, and data that gives or takes access | Deletes, and what `apply_admin_change` does |
 | --- | --- | --- |
 | can show a form of the server | after the person confirmed | after the person confirmed |
 | cannot | without a question of the server: the model is told to show the plan and get a yes | refused, and the plan has no id |
@@ -166,8 +170,11 @@ After any other error of an apply tool, plan again: the new plan starts from wha
 not repeat the call. When the error says that nobody knows whether Permit carried the write out,
 look at what is there before you do anything else.
 
-Changes of projects, environments, organization members and policy guards cannot be planned yet:
-`describe_operation` names `plan_change` in `run_with` for every operation that can. A Permit
+`plan_change` refuses arguments that would decide whose tokens sign users in to Elements (`jwks`),
+name the person who invites a member, or copy into an environment that is there. It takes the address
+of a new member only as in `name@example.com`, and a member who is there by id.
+
+`describe_operation` names `plan_change` in `run_with` for every operation that writes. A Permit
 superuser can neither plan nor apply a change.
 
 - A decision can use the old policy or data for a while, because a change reaches the PDP later.

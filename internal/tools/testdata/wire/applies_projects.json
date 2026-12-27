@@ -1,0 +1,255 @@
+[
+  {
+    "operation": "create_project",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/projects",
+        "body": {
+          "key": "billing",
+          "name": "Billing",
+          "description": "Invoices",
+          "initial_environments": [{"key": "staging", "name": "Staging"}]
+        },
+        "answer": {
+          "key": "billing",
+          "id": "10100000000040008000000000000002",
+          "organization_id": "99999999000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "name": "planted-name"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/projects/billing",
+        "answer": {
+          "key": "billing",
+          "id": "10100000000040008000000000000002",
+          "organization_id": "99999999000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "name": "Billing",
+          "description": "Invoices",
+          "settings": {"note": "planted-setting"}
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+        {"path": "description", "after": "Invoices"},
+        {"path": "id", "after": "10100000000040008000000000000002"},
+        {"path": "key", "after": "billing"},
+        {"path": "name", "after": "Billing"},
+        {"path": "updated_at", "after": "2026-01-02T03:04:05Z"}
+      ],
+      "not_compared": ["initial_environments"],
+      "note": "Permit made the change. Decisions can still come from the old data for a short time, because the PDP gets a change a little later. Permit does not show the fields in not_compared, so nobody can tell from here what they have now."
+    }
+  },
+  {
+    "operation": "update_project",
+    "requests": [
+      {
+        "method": "PATCH",
+        "path": "/v2/projects/shop",
+        "body": {
+          "name": "Shop EU",
+          "settings": {"region": "eu"}
+        },
+        "answer": {
+          "key": "shop",
+          "id": "10100000000040008000000000000001",
+          "organization_id": "99999999000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "name": "planted-name"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop",
+        "answer": {
+          "key": "shop",
+          "id": "10100000000040008000000000000001",
+          "organization_id": "99999999000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "name": "Shop EU",
+          "settings": {"note": "planted-setting"},
+          "active_policy_repo_id": null
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "name", "before": "Shop", "after": "Shop EU"}
+      ],
+      "not_compared": ["settings"],
+      "note": "Permit made the change. Decisions can still come from the old data for a short time, because the PDP gets a change a little later. Permit does not show the fields in not_compared, so nobody can tell from here what they have now."
+    }
+  },
+  {
+    "operation": "delete_project",
+    "requests": [
+      {"method": "DELETE", "path": "/v2/projects/shop", "status": 204},
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {"path": "id", "before": "10100000000040008000000000000001"},
+        {"path": "key", "before": "shop"},
+        {"path": "name", "before": "Shop"},
+        {"path": "updated_at", "before": "2026-02-03T04:05:06Z"}
+      ]
+    }
+  },
+  {
+    "operation": "create_environment",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/projects/shop/envs",
+        "body": {"key": "staging", "name": "Staging", "custom_branch_name": "staging-policy"},
+        "answer": {
+          "key": "staging",
+          "id": "10300000000040008000000000000003",
+          "organization_id": "99999999000040008000000000000001",
+          "project_id": "10100000000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "name": "planted-name"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/envs/staging",
+        "answer": {
+          "key": "staging",
+          "id": "10300000000040008000000000000003",
+          "organization_id": "99999999000040008000000000000001",
+          "project_id": "10100000000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "name": "Staging",
+          "custom_branch_name": "staging-policy",
+          "settings": {"note": "planted-setting"},
+          "email_configuration": null
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+        {"path": "custom_branch_name", "after": "staging-policy"},
+        {"path": "id", "after": "10300000000040008000000000000003"},
+        {"path": "key", "after": "staging"},
+        {"path": "name", "after": "Staging"},
+        {"path": "updated_at", "after": "2026-01-02T03:04:05Z"}
+      ]
+    }
+  },
+  {
+    "operation": "update_environment",
+    "requests": [
+      {
+        "method": "PATCH",
+        "path": "/v2/projects/shop/envs/staging",
+        "body": {
+          "name": "Pre-production",
+          "custom_branch_name": "release",
+          "settings": {"beta": true}
+        },
+        "answer": {
+          "key": "staging",
+          "id": "10300000000040008000000000000003",
+          "organization_id": "99999999000040008000000000000001",
+          "project_id": "10100000000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "name": "planted-name"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/envs/staging",
+        "answer": {
+          "key": "staging",
+          "id": "10300000000040008000000000000003",
+          "organization_id": "99999999000040008000000000000001",
+          "project_id": "10100000000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "name": "Pre-production",
+          "custom_branch_name": "release",
+          "settings": {"note": "planted-setting"},
+          "email_configuration": null
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "custom_branch_name", "before": "staging-policy", "after": "release"},
+        {"path": "name", "before": "Staging", "after": "Pre-production"}
+      ],
+      "not_compared": ["settings"],
+      "note": "Permit made the change. Decisions can still come from the old data for a short time, because the PDP gets a change a little later. Permit does not show the fields in not_compared, so nobody can tell from here what they have now."
+    }
+  },
+  {
+    "operation": "delete_environment",
+    "requests": [
+      {"method": "DELETE", "path": "/v2/projects/shop/envs/staging", "status": 204},
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/envs/staging",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {"path": "id", "before": "10300000000040008000000000000003"},
+        {"path": "key", "before": "staging"},
+        {"path": "name", "before": "Staging"},
+        {"path": "updated_at", "before": "2026-02-03T04:05:06Z"}
+      ]
+    }
+  },
+  {
+    "operation": "copy_environment_async",
+    "name": "that goes on",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/projects/shop/envs/prod/copy/async",
+        "body": {
+          "target_env": {"new": {"key": "staging", "name": "Staging"}},
+          "scope": {"resources": {"exclude": ["draft*"]}, "roles": {"include": ["viewer"]}}
+        },
+        "status": 202,
+        "answer": {"task_id": "10700000000040008000000000000001", "status": "processing"}
+      },
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/envs/staging",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "changes": [],
+      "not_compared": ["scope", "target_env"],
+      "task_id": "10700000000040008000000000000001",
+      "note": "Permit took the change and is still working on it, so it is not done. What is in not_confirmed is not there yet. Look with read later whether it is, as Permit can still fail, and do not repeat this call. Permit does not show the fields in not_compared, so nobody can tell from here what they have now."
+    }
+  }
+]

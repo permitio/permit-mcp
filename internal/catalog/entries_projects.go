@@ -28,20 +28,6 @@ var projectsRepoFields = []string{
 	"delete_env_branch_on_env_delete", "credentials.auth_type",
 }
 
-// projectsCopyEffects is what else a copy of an environment changes, in the background or not.
-const projectsCopyEffects = "Into a new environment: creates it as create_environment does. Into " +
-	"an existing one, it can change what the users there may do. A role that both environments " +
-	"have gets the name, the description and the missing permissions of the source. With the " +
-	"conflict_strategy fail, the default, nothing is written when the target already has a " +
-	"resource, relation, user set or resource set that is copied. With overwrite, each of them " +
-	"becomes as it is in the source: copied resources lose the actions, attributes, permissions, " +
-	"rules, relations (with their relationship tuples) and role derivations that only the target " +
-	"has. delete_target_only_condition_sets also deletes the user sets and resource sets that " +
-	"only the target has, with their rules. In a project with a policy repository, the custom " +
-	"policy files are copied too, but into an existing environment only with overwrite. Users, " +
-	"tenants, role assignments, resource instances, relationship tuples and settings are not " +
-	"copied."
-
 // projectsEntries are the decisions about the operations below /v2/projects.
 var projectsEntries = map[string]Entry{
 	"list_projects": {
@@ -54,11 +40,17 @@ var projectsEntries = map[string]Entry{
 		Exposed: true, Tier: TierAdmin,
 		Description: "Creates a project in the active organization, with its first environments. " +
 			"create_environment adds an environment to a project that exists.",
-		Fields: projectsProjectFields,
+		Fields:  projectsProjectFields,
+		Refused: []string{"body.active_policy_repo_id", "body.initial_environments.jwks"},
 		Effects: "Also creates the environments Development and Production, unless " +
 			"initial_environments names others or is empty. Each gets a tenant with the key " +
 			"default and a PDP configuration with a new API key, and the default roles when the " +
 			"organization has them switched on.",
+		Change: &Change{
+			Kind: KindCreate, Before: Lookup{
+				Read: "get_project", With: map[string]any{"proj_id": From("body.key")},
+			},
+		},
 	},
 	"get_project": {
 		Exposed: true, Tier: TierRead,
@@ -68,12 +60,13 @@ var projectsEntries = map[string]Entry{
 	},
 	"update_project": {
 		Exposed: true, Tier: TierAdmin,
-		Description: "Changes the name, the description, the settings or the active policy " +
-			"repository of a project. The key cannot be changed.",
+		Description: "Changes the name, the description or the settings of a project. The key " +
+			"cannot be changed, and no tool changes which policy repository the project uses.",
 		Fields: projectsProjectFields,
-		Effects: "settings replaces all settings of the project. active_policy_repo_id changes " +
-			"where the policy of all environments of the project comes from: another policy " +
-			"repository or, with null, Permit itself.",
+		// The routes that change which policy repository it uses are closed too.
+		Refused: []string{"body.active_policy_repo_id"},
+		Effects: "settings replaces all settings of the project.",
+		Change:  &Change{Kind: KindUpdate, Before: Lookup{Read: "get_project"}},
 	},
 	"delete_project": {
 		Exposed: true, Tier: TierAdmin,
@@ -86,6 +79,17 @@ var projectsEntries = map[string]Entry{
 			"those of PDPs too. Members lose the access that they were given to the project or " +
 			"its environments. Its connections to policy repositories are removed. It cannot be " +
 			"undone.",
+		Change: &Change{
+			Kind: KindDelete, Before: Lookup{Read: "get_project"},
+			Along: []Along{{
+				What: "environments of the project",
+				Read: "list_environments", Show: []string{"id", "key", "name"},
+			}},
+			Warnings: []Warning{{
+				Text: "This deletes the project with all its environments and everything in " +
+					"them, and their API keys stop working. It cannot be undone.",
+			}},
+		},
 	},
 	"list_environments": {
 		Exposed: true, Tier: TierRead,
@@ -95,14 +99,19 @@ var projectsEntries = map[string]Entry{
 	},
 	"create_environment": {
 		Exposed: true, Tier: TierAdmin,
-		Description: "Creates an empty environment in a project. copy_environment creates one " +
-			"with the policy of another.",
-		Fields: projectsEnvironmentFields,
+		Description: "Creates an empty environment in a project. copy_environment_async " +
+			"creates one with the policy of another.",
+		Fields:  projectsEnvironmentFields,
+		Refused: []string{"body.jwks"},
 		Effects: "Also creates a tenant with the key default and a PDP configuration with a new " +
 			"API key, and the default roles when the organization or the settings switch them " +
-			"on. jwks decides whose tokens sign users in to Elements there. In a project that a " +
-			"policy guard protects, the environment is protected too and gets the rules of the " +
-			"guard.",
+			"on. In a project that a policy guard protects, the environment is protected too and " +
+			"gets the rules of the guard.",
+		Change: &Change{
+			Kind: KindCreate, Before: Lookup{
+				Read: "get_environment", With: map[string]any{"env_id": From("body.key")},
+			},
+		},
 	},
 	"get_environment": {
 		Exposed: true, Tier: TierRead,
@@ -112,15 +121,20 @@ var projectsEntries = map[string]Entry{
 		Fields: projectsEnvironmentFields,
 	},
 	"update_environment": {
-		Reason: "Its jwks decides whose tokens sign users in to Elements. Expose it once the " +
-			"tool that runs it refuses that field.",
-		Tier: TierAdmin,
-		Description: "Changes the name, the description, the settings, the branch name or the " +
-			"sign-in of Elements users (jwks) of an environment. The key cannot be changed.",
-		Effects: "settings replaces all settings of the environment. jwks replaces the whole " +
-			"configuration, but keeps an issuer, audience or user_key_claim that is left out. It " +
-			"decides whose tokens sign users in to Elements; null removes it, and nobody can " +
-			"sign in with such a token any more.",
+		Exposed: true, Tier: TierAdmin,
+		Description: "Changes the name, the description, the settings or the branch name of an " +
+			"environment. The key cannot be changed.",
+		Fields:  projectsEnvironmentFields,
+		Refused: []string{"body.jwks"},
+		Effects: "settings replaces all settings of the environment.",
+		Change: &Change{
+			Kind: KindUpdate, Before: Lookup{Read: "get_environment"},
+			Warnings: []Warning{{
+				When: "body.custom_branch_name",
+				Text: "custom_branch_name changes which branch of a policy repository has the " +
+					"policy of this environment.",
+			}},
+		},
 	},
 	"delete_environment": {
 		Exposed: true, Tier: TierAdmin,
@@ -132,23 +146,57 @@ var projectsEntries = map[string]Entry{
 			"those of PDPs too. Members lose the access that they were given to this environment " +
 			"alone. Its branch in the policy repository is deleted when the repository has " +
 			"delete_env_branch_on_env_delete. It cannot be undone.",
+		Change: &Change{
+			Kind: KindDelete, Before: Lookup{Read: "get_environment"},
+			Along: []Along{{
+				What: "counts of what is in the environment",
+				Read: "stats_environments",
+				Show: []string{
+					"stats.users", "stats.tenants", "stats.roles", "stats.resources",
+					"stats.policies",
+				},
+			}},
+			Warnings: []Warning{{
+				Text: "This deletes the environment with everything in it, and its API keys " +
+					"stop working. It cannot be undone.",
+			}},
+		},
 	},
 	"copy_environment": {
-		Exposed: true, Tier: TierAdmin,
-		Description: "Copies the policy of an environment (resources, roles, relations, user " +
-			"sets, resource sets, rules and role derivations) into a new or an existing " +
-			"environment of the same project, and waits for the result. copy_environment_async " +
-			"does it in the background.",
-		Fields:  projectsEnvironmentFields,
-		Effects: projectsCopyEffects,
+		Reason: "It answers when the copy is done, which can take longer than a request may " +
+			"here. copy_environment_async does the same copy.",
+		Tier: TierAdmin,
 	},
 	"copy_environment_async": {
 		Exposed: true, Tier: TierAdmin,
-		Description: "Starts the same copy as copy_environment in the background and answers " +
-			"with a task_id, for a large environment. get_copy_environment_async_result has the " +
-			"result.",
-		Fields:  projectsCopyFields,
-		Effects: projectsCopyEffects,
+		Description: "Creates a new environment with the policy of another one of the same " +
+			"project (resources, roles, relations, user sets, resource sets, rules and role " +
+			"derivations). It works in the background and answers with a task_id, and " +
+			"get_copy_environment_async_result has the result. It does not copy into an " +
+			"environment that is there.",
+		Fields: projectsCopyFields,
+		Refused: []string{
+			"body.target_env.existing", "body.target_env.new.jwks", "body.conflict_strategy",
+			"body.delete_target_only_condition_sets",
+		},
+		Effects: "Creates the new environment as create_environment does, then copies into it " +
+			"what scope selects of the source, and in a project with a policy repository its " +
+			"custom policy files. Users, tenants, role assignments, resource instances, " +
+			"relationship tuples and settings are not copied.",
+		Change: &Change{
+			Kind: KindCreate, Task: true,
+			Before: Lookup{
+				Read: "get_environment",
+				With: map[string]any{"env_id": From("body.target_env.new.key")},
+			},
+			Warnings: []Warning{{
+				Text: "This does not list what is copied: the resources, roles, user sets, " +
+					"resource sets and custom policies of the source that scope selects, with " +
+					"what links them and what else Permit keeps with a resource, which can " +
+					"switch on what the source has switched on. Without scope, all of " +
+					"them are copied.",
+			}},
+		},
 	},
 	"get_copy_environment_async_result": {
 		Exposed: true, Tier: TierRead,

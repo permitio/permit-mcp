@@ -1,0 +1,452 @@
+[
+  {
+    "operation": "create_organization_members",
+    "name": "more access",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/members",
+        "body": {
+          "id": "10a00000-0000-4000-8000-000000000001",
+          "permissions": [
+            {
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "admin"
+            },
+            {
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "10200000-0000-4000-8000-000000000001",
+              "environment_id": "10300000-0000-4000-8000-000000000001",
+              "object_type": "env",
+              "access_level": "write"
+            }
+          ]
+        },
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "lee@example.com",
+          "email_verified": true,
+          "name": "Lee",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": null,
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "admin",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "write",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000001",
+              "environment_id": "10300000000040008000000000000001",
+              "object_type": "env",
+              "access_level": "write",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/members/10a00000-0000-4000-8000-000000000001",
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "lee@example.com",
+          "email_verified": true,
+          "name": "Lee",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": null,
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "admin",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "write",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000001",
+              "environment_id": "10300000000040008000000000000001",
+              "object_type": "env",
+              "access_level": "write",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "grants.env:10300000-0000-4000-8000-000000000001", "after": "write"},
+        {
+          "path": "grants.org:aaaaaaaa-0000-4000-8000-00000000000a",
+          "before": "read",
+          "after": "admin"
+        }
+      ]
+    }
+  },
+  {
+    "operation": "create_organization_members",
+    "name": "less access",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/members",
+        "body": {
+          "id": "10a00000-0000-4000-8000-000000000001",
+          "permissions": [
+            {
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "10200000-0000-4000-8000-000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "read"
+            }
+          ]
+        },
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "lee@example.com",
+          "email_verified": true,
+          "name": "Lee",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": null,
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/members/10a00000-0000-4000-8000-000000000001",
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "lee@example.com",
+          "email_verified": true,
+          "name": "Lee",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": null,
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {
+          "path": "grants.project:10200000-0000-4000-8000-000000000002",
+          "before": "write",
+          "after": "read"
+        }
+      ]
+    }
+  },
+  {
+    "operation": "create_organization_members",
+    "name": "an address of no member",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/members",
+        "body": {
+          "email": "noa@example.com",
+          "permissions": [
+            {
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "10200000-0000-4000-8000-000000000001",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "read"
+            }
+          ]
+        },
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "noa@example.com",
+          "email_verified": true,
+          "name": "Noa",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": {
+            "member_id": "10a00000000040008000000000000001",
+            "email": "planted@example.com",
+            "role": "read",
+            "id": "99999999000040008000000000000001",
+            "organization_id": "aaaaaaaa00004000800000000000000a",
+            "invite_code": "99999999000040008000000000000002",
+            "created_at": "2026-01-02T03:04:05Z",
+            "status": "pending"
+          },
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000001",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/members/noa@example.com",
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "noa@example.com",
+          "email_verified": true,
+          "name": "Noa",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": {
+            "member_id": "10a00000000040008000000000000001",
+            "email": "planted@example.com",
+            "role": "read",
+            "id": "99999999000040008000000000000001",
+            "organization_id": "aaaaaaaa00004000800000000000000a",
+            "invite_code": "99999999000040008000000000000002",
+            "created_at": "2026-01-02T03:04:05Z",
+            "status": "pending"
+          },
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000001",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "grants.project:10200000-0000-4000-8000-000000000001", "after": "read"}
+      ]
+    }
+  },
+  {
+    "operation": "delete_organization_permissions",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/members",
+        "body": {
+          "id": "10a00000-0000-4000-8000-000000000001",
+          "permissions": [
+            {
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "10200000-0000-4000-8000-000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "read"
+            }
+          ]
+        },
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/members/10a00000-0000-4000-8000-000000000001",
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "lee@example.com",
+          "email_verified": true,
+          "name": "Lee",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": null,
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "grants.project:10200000-0000-4000-8000-000000000002", "before": "write"}
+      ]
+    }
+  },
+  {
+    "operation": "delete_organization_member",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/members/10a00000-0000-4000-8000-000000000001",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/members/10a00000-0000-4000-8000-000000000001",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "email", "before": "lee@example.com"},
+        {
+          "path": "grants",
+          "before": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "read"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "write"
+            }
+          ]
+        },
+        {"path": "id", "before": "10a00000000040008000000000000001"},
+        {"path": "name", "before": "Lee"}
+      ]
+    }
+  }
+]

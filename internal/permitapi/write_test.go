@@ -105,8 +105,9 @@ func recording(t *testing.T, answer http.HandlerFunc) (*recorder, *Session) {
 }
 
 func write(ctx context.Context, session *Session) error {
-	return session.Write(ctx, http.MethodPost, json.RawMessage(`{"key":"editor"}`), nil,
+	_, err := session.Write(ctx, http.MethodPost, json.RawMessage(`{"key":"editor"}`), nil,
 		"v2", "schema", "roles")
+	return err
 }
 
 // The four ways in which a write ends.
@@ -174,9 +175,13 @@ func TestWriteSendsWhatItIsGiven(t *testing.T) {
 		"POST without one": {http.MethodPost, nil, nil, []string{"v2", "sync"}, "/v2/sync"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			api, session := recording(t, replying(200, `{}`))
-			err := session.Write(t.Context(), tt.method, tt.body, tt.query, tt.segments...)
+			api, session := recording(t, replying(200, `{"id": 9007199254740993}`))
+			answer, err := session.Write(
+				t.Context(), tt.method, tt.body, tt.query, tt.segments...)
 			checkEnd(t, err, done)
+			if string(answer) != `{"id": 9007199254740993}` {
+				t.Errorf("the answer is %s", answer)
+			}
 			arrived := api.arrived()
 			if len(arrived) != 1 {
 				t.Fatalf("%d requests arrived, want 1", len(arrived))
@@ -277,7 +282,7 @@ func TestWriteByAnswer(t *testing.T) {
 func TestDeleteThatFindsNothing(t *testing.T) {
 	for status, want := range map[int]string{404: unknown, 403: refused} {
 		_, session := recording(t, replying(status, `{}`))
-		err := session.Write(t.Context(), http.MethodDelete, nil, nil, "v2", "users", "dana")
+		_, err := session.Write(t.Context(), http.MethodDelete, nil, nil, "v2", "users", "dana")
 		checkEnd(t, err, want)
 	}
 }
@@ -442,7 +447,7 @@ func TestWriteThatIsNotSent(t *testing.T) {
 	})
 	t.Run("a segment that is refused", func(t *testing.T) {
 		api, session := recording(t, replying(200, `{}`))
-		err := session.Write(t.Context(), http.MethodDelete, nil, nil, "v2", "users", "a/b")
+		_, err := session.Write(t.Context(), http.MethodDelete, nil, nil, "v2", "users", "a/b")
 		checkEnd(t, err, notSent)
 		if !errors.Is(err, ErrSegment) {
 			t.Errorf("the error is %v", err)
@@ -523,7 +528,8 @@ func TestWriteDoesNotUseHTTP2(t *testing.T) {
 			if err := get(t.Context(), session); err != nil {
 				t.Fatal(err)
 			}
-			checkEnd(t, session.Write(t.Context(), http.MethodDelete, nil, nil, "v2", "u"), done)
+			_, err := session.Write(t.Context(), http.MethodDelete, nil, nil, "v2", "u")
+			checkEnd(t, err, done)
 			if err := get(t.Context(), session); err != nil {
 				t.Fatal(err)
 			}

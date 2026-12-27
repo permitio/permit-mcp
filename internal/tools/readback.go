@@ -16,6 +16,10 @@ import (
 const (
 	noteLater = "Permit made the change. Decisions can still come from the old data for a short" +
 		" time, because the PDP gets a change a little later."
+	// noteProcessing takes the place of noteLater and of noteNotConfirmed.
+	noteProcessing = "Permit took the change and is still working on it, so it is not done. What" +
+		" is in not_confirmed is not there yet. Look with read later whether it is, as Permit can" +
+		" still fail, and do not repeat this call."
 	noteNotConfirmed = "What Permit shows now at the paths in not_confirmed is not what was" +
 		" planned. Somebody may have changed it since. Look at it with read."
 	noteNotCompared = "Permit does not show the fields in not_compared, so nobody can tell from" +
@@ -37,46 +41,60 @@ type applyItem struct {
 }
 
 // readBack returns what an apply shows of what was planned, by what Permit has now that it made the
-// change. The change is there, so nothing that goes wrong here is an error of the call.
-func (r reader) readBack(ctx context.Context, planned prepared) applyOutput {
+// change, or has taken it and goes on with it. The change is there, so nothing that goes wrong here
+// is an error of the call.
+func (r reader) readBack(ctx context.Context, planned prepared, goesOn bool) applyOutput {
+	first := noteLater
+	if goesOn {
+		first = noteProcessing
+	}
 	read := r.readOne
 	if planned.items != nil {
 		read = r.readEach
 	}
-	out, err := read(ctx, planned)
+	out, err := read(ctx, planned, first)
 	if err == nil {
 		// The SDK refuses a result with a number that no float64 holds.
 		_, err = withFloats(map[string]any{"result": out})
 	}
 	if err != nil {
-		return applyOutput{Changes: []change.Difference{}, Note: noteLater + " " + noteNotReadBack}
+		return applyOutput{Changes: []change.Difference{}, Note: first + " " + noteNotReadBack}
 	}
 	return out
 }
 
-// readOne reads back a write on one object.
-func (r reader) readOne(ctx context.Context, planned prepared) (applyOutput, error) {
+// readOne reads back a write on one object. first is what the note starts with.
+func (r reader) readOne(
+	ctx context.Context, planned prepared, first string,
+) (applyOutput, error) {
 	r = r.forItem(planned.body)
 	now, err := r.object(ctx)
 	if err != nil {
 		return applyOutput{}, err
 	}
-	found := r.compare(planned.changes, now)
+	found, err := r.compare(planned.changes, now)
+	if err != nil {
+		return applyOutput{}, err
+	}
 	short, _, err := prepared{changes: found.changes}.show()
 	if err != nil {
 		return applyOutput{}, err
 	}
 	out := applyOutput{NotCompared: found.unseen}
 	out.Changes, out.NotConfirmed = found.split(short.Changes)
-	out.Note = notes(short.Note, map[string]bool{
-		noteNotConfirmed: len(found.missing) > 0, noteNotCompared: len(found.unseen) > 0,
+	out.Note = notes(first, short.Note, map[string]bool{
+		// noteProcessing says it in another way.
+		noteNotConfirmed: len(found.missing) > 0 && first == noteLater,
+		noteNotCompared:  len(found.unseen) > 0,
 	})
 	return out, nil
 }
 
 // readEach reads back a write on many objects, each as a write on one. What it left as it was is
 // not read again. An object that cannot be read does not keep the others from being shown.
-func (r reader) readEach(ctx context.Context, planned prepared) (applyOutput, error) {
+func (r reader) readEach(
+	ctx context.Context, planned prepared, first string,
+) (applyOutput, error) {
 	bodies := itemsOf(r.write, r.arguments)
 	found := make([]compared, len(bodies))
 	shown := prepared{items: make([]item, len(bodies))}
@@ -85,10 +103,13 @@ func (r reader) readEach(ctx context.Context, planned prepared) (applyOutput, er
 		after := item{outcome: one.outcome, unseen: one.unseen, names: one.names}
 		if len(one.changes) > 0 {
 			of := r.forItem(bodies[i])
-			if now, err := of.object(ctx); err != nil {
+			now, err := of.object(ctx)
+			if err == nil {
+				found[i], err = of.compare(one.changes, now)
+			}
+			if err != nil {
 				after.note = noteItemNotRead
 			} else {
-				found[i] = of.compare(one.changes, now)
 				after.changes, after.unseen = found[i].changes, found[i].unseen
 			}
 		}
@@ -116,16 +137,16 @@ func (r reader) readEach(ctx context.Context, planned prepared) (applyOutput, er
 		next.Changes, next.NotConfirmed = found[i].split(one.Changes)
 		out.Items[i] = next
 	}
-	out.Note = notes(short.Note, map[string]bool{
+	out.Note = notes(first, short.Note, map[string]bool{
 		noteItemsNotConfirmed: len(out.ItemsNotConfirmed) > 0, noteNotCompared: unseen,
 	})
 	return out, nil
 }
 
-// notes returns the note of an apply that made its change: noteLater, those of the others that
-// hold, and rest.
-func notes(rest string, hold map[string]bool) string {
-	all := []string{noteLater}
+// notes returns the note of an apply that made its change: first, those of the others that hold,
+// and rest.
+func notes(first, rest string, hold map[string]bool) string {
+	all := []string{first}
 	for _, note := range []string{noteNotConfirmed, noteItemsNotConfirmed, noteNotCompared} {
 		if hold[note] {
 			all = append(all, note)
@@ -164,15 +185,21 @@ func (c compared) split(changes []change.Difference) (made []change.Difference, 
 // compare says of each planned change whether now, which is the object after the write or nil when
 // there is none, has it. It does not compare the whole object with one that was planned: Permit
 // adds an id, times and defaults of its own.
-func (r reader) compare(planned []change.Difference, now map[string]any) compared {
+func (r reader) compare(planned []change.Difference, now map[string]any) (compared, error) {
 	write := r.write.Change
 	paths := r.shown(write.Before)
 	visible := newFields(paths)
 	picked, _ := visible.pick(now)
 	state, _ := picked.(map[string]any)
+	state, err := r.inState(state)
+	if err != nil {
+		return compared{}, err
+	}
 	out := compared{missing: map[string]bool{}}
+	// Of an add or a remove with Objects, a read shows all that counts.
 	if body, isObject := r.arguments[bodyInput].(map[string]any); isObject &&
-		write.Kind != catalog.KindDelete {
+		write.Kind != catalog.KindDelete &&
+		(write.Objects == nil || write.Kind == catalog.KindCreate) {
 		// What the object was found by is there, also when it has another name in the object.
 		out.unseen = slices.DeleteFunc(visible.hidden(nil, nested(write, body)),
 			func(path string) bool { return isMatched(write.Before, path) })
@@ -197,7 +224,7 @@ func (r reader) compare(planned []change.Difference, now map[string]any) compare
 			func(difference change.Difference) bool { return out.missing[difference.Path] })
 	}
 	out.changes = append(out.changes, made...)
-	return out
+	return out, nil
 }
 
 // has reports whether now has a planned change, at whose path it shows value.

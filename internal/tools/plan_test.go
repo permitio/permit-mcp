@@ -56,6 +56,7 @@ func ticketFor(
 // allScopes are those that the operations of the tests need.
 var allScopes = []string{
 	oauth.ScopeRead, oauth.ScopeDataWrite, oauth.ScopePolicyWrite, oauth.ScopeDelete,
+	oauth.ScopeAdmin,
 }
 
 // planned is a stand-in for the Permit API with one answer for each path with its query, or else
@@ -223,8 +224,35 @@ func TestPlanRefuses(t *testing.T) {
 			operation: "get_role", arguments: `{"role_id": "editor"}`,
 			want: "This operation only reads. Call the tool read for it.",
 		},
-		"a write that has no plan": {
-			operation: "delete_project", arguments: `{}`, want: noteCannotRun,
+		"a copy into an environment that is there": {
+			operation: "copy_environment_async",
+			arguments: `{"proj_id": "shop", "env_id": "prod",
+				"body": {"target_env": {"existing": "planted"}}}`,
+			want: "The arguments do not fit the operation. The value does not fit: body.",
+		},
+		"a copy that overwrites": {
+			operation: "copy_environment_async",
+			arguments: `{"proj_id": "shop", "env_id": "prod", "body": {"conflict_strategy":
+				"overwrite", "target_env": {"new": {"key": "a", "name": "A"}}}}`,
+			want: "The arguments do not fit the operation. The value does not fit: body.",
+		},
+		"a copy that deletes condition sets": {
+			operation: "copy_environment_async",
+			arguments: `{"proj_id": "shop", "env_id": "prod", "body": {
+				"delete_target_only_condition_sets": true,
+				"target_env": {"new": {"key": "a", "name": "A"}}}}`,
+			want: "The arguments do not fit the operation. The value does not fit: body.",
+		},
+		"a copy that does not say into which new environment": {
+			operation: "copy_environment_async",
+			arguments: `{"proj_id": "shop", "env_id": "prod", "body": {"target_env": {}}}`,
+			want:      "The arguments need body.target_env.new.key.",
+		},
+		"a copy into null": {
+			operation: "copy_environment_async",
+			arguments: `{"proj_id": "shop", "env_id": "prod",
+				"body": {"target_env": {"new": null}}}`,
+			want: "The arguments need body.target_env.new.key.",
 		},
 		"arguments that do not fit": {
 			operation: "update_role", arguments: `{"body": {"planted": 1}}`,
@@ -917,14 +945,14 @@ func TestToolsForAnOperation(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
 		changes *Changes
-		// tools are the ones to call for a read, for a write with a plan and for one without.
-		tools   [3]any
+		// tools are the ones to call for a read and for a write.
+		tools   [2]any
 		refusal string
 	}{
-		"a server that reads": {nil, [3]any{"read", nil, nil}, noteCannotRun},
+		"a server that reads": {nil, [2]any{"read", nil}, noteCannotRun},
 		"a server that writes": {
 			&Changes{Plans: planSigner()},
-			[3]any{"read", "plan_change", nil},
+			[2]any{"read", "plan_change"},
 			"This operation changes something. Call the tool plan_change for it.",
 		},
 	} {
@@ -932,7 +960,7 @@ func TestToolsForAnOperation(t *testing.T) {
 			t.Parallel()
 			b, _ := planBench(t, false, nil)
 			b.registry.deps.Changes = tt.changes
-			for i, operation := range []string{"get_role", "delete_role", "delete_project"} {
+			for i, operation := range []string{"get_role", "delete_role"} {
 				got := describeText(t, b, operation)
 				if _, noted := got["note"]; got["run_with"] != tt.tools[i] ||
 					noted != (tt.tools[i] == nil) {
@@ -964,7 +992,9 @@ func TestToolsThatChangeAreThereToWriteOnly(t *testing.T) {
 	slices.Sort(writes)
 	only := slices.DeleteFunc(slices.Clone(writes),
 		func(name string) bool { return slices.Contains(reads, name) })
-	want := []string{"apply_data_change", "apply_delete", "apply_policy_change", toolPlan}
+	want := []string{
+		"apply_admin_change", "apply_data_change", "apply_delete", "apply_policy_change", toolPlan,
+	}
 	if !slices.Equal(only, want) || len(writes) != len(reads)+len(want) {
 		t.Errorf("a server that reads has %q, and one that writes %q", reads, writes)
 	}

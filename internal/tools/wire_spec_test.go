@@ -602,14 +602,9 @@ func TestWireRefusalsNameOperationsOfTheSpecification(t *testing.T) {
 	if err := loadWireFile("refused.json", &refused); err != nil {
 		t.Fatal(err)
 	}
-	for _, list := range [][]string{refused.NotExposed, refused.CannotRun} {
-		if !slices.IsSorted(list) {
-			t.Error("a list of refused.json is not sorted")
-		}
-	}
-	all := slices.Sorted(slices.Values(slices.Concat(refused.NotExposed, refused.CannotRun)))
-	if len(slices.Compact(slices.Clone(all))) != len(all) {
-		t.Error("refused.json names an operation twice")
+	all := refused.NotExposed
+	if !slices.IsSorted(all) || len(slices.Compact(slices.Clone(all))) != len(all) {
+		t.Error("refused.json is not sorted, or names an operation twice")
 	}
 	for _, operation := range all {
 		if _, ok := api.endpoints[operation]; !ok {

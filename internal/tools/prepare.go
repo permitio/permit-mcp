@@ -111,6 +111,8 @@ type alongList struct {
 	// be, others than items.
 	total *int
 	more  bool
+	// whole says that a person has to see all items, and not only the first ones.
+	whole bool
 }
 
 // prepare finds out what a write would do, and sends nothing but reads. The operation has a Change,
@@ -168,6 +170,10 @@ func (r reader) part(ctx context.Context) (part, error) {
 	body, _ = r.arguments[bodyInput].(map[string]any)
 	updates := write.Kind == catalog.KindUpdate || write.Kind == catalog.KindReplace
 	creates := write.Kind == catalog.KindCreate || write.Kind == catalog.KindReplace
+	isNew, err := r.namesNew()
+	if err != nil {
+		return part{}, err
+	}
 	before, err := r.object(ctx)
 	switch {
 	case creates && errors.Is(err, permitapi.ErrSegment):
@@ -180,7 +186,9 @@ func (r reader) part(ctx context.Context) (part, error) {
 		return part{}, errTenantType
 	case write.Before.Read == "list_group_roles" && body["role"] == groupMemberRole:
 		return part{}, errGroupMember
-	case !creates && before == nil:
+	case isNew && before != nil:
+		return part{}, errNotNew
+	case !creates && before == nil && !isNew:
 		return part{}, errGone
 	case write.Kind == catalog.KindCreate && before != nil && !write.Idempotent:
 		return part{}, errExists
@@ -188,10 +196,18 @@ func (r reader) part(ctx context.Context) (part, error) {
 	if body, err = r.taken(ctx, before, body); err != nil {
 		return part{}, err
 	}
+	body, places, err := r.inBody(ctx, body)
+	if err != nil {
+		return part{}, err
+	}
+	named = append(named, places...)
 	paths := r.shown(write.Before)
 	shown, data := newFields(paths), dataPaths(paths)
 	picked, _ := shown.pick(before)
 	known, _ := picked.(map[string]any)
+	if known, err = r.inState(known); err != nil {
+		return part{}, err
+	}
 	if write, body, err = placed(write, known, body); err != nil {
 		return part{}, err
 	}
@@ -291,6 +307,9 @@ func (r reader) resolved(ctx context.Context) (reader, []alongList, error) {
 		return r.forItem(body), gives.named(), nil
 	case "approve_user_invite":
 		return r.approval(ctx, body)
+	case "create_policy_guard_rule", "delete_policy_guard_rule", "delete_policy_guard_scope":
+		projects, err := r.guarded(ctx)
+		return r, projects, err
 	case "assign_set_permissions", "unassign_set_permissions":
 		sets, err := r.sets(ctx, body)
 		if err != nil {
@@ -386,6 +405,10 @@ func (r reader) taken(ctx context.Context, before, body map[string]any) (map[str
 			}
 			// Permit answers with an id without dashes, whatever form it got.
 			body[field] = strings.ReplaceAll(id.String(), "-", "")
+		}
+	case "create_organization_members":
+		if len(asList(body["permissions"])) == 0 {
+			return nil, errNoAccess
 		}
 	}
 	return body, nil
@@ -496,6 +519,10 @@ func idIn(text string) (string, bool) {
 // after returns the state that a write leaves behind. before is empty when the object is not there,
 // and has no part that goes.
 func after(write *catalog.Change, before, body map[string]any) map[string]any {
+	if values, hasValues := body[write.List].(map[string]any); hasValues &&
+		write.Objects != nil {
+		return afterValues(write, before, values)
+	}
 	items, _ := body[write.List].([]any)
 	switch write.Kind {
 	case catalog.KindCreate:

@@ -10,6 +10,21 @@ var (
 		"status", "result.id", "result.key", "result.policy_guard_scope_details.project_id",
 		"error.error_code", "error.title", "error.message",
 	}
+
+	// policyGuardsProject is how a plan compares the project that a scope gets or loses.
+	policyGuardsProject = Objects{In: "body", IDs: map[string]string{"": "project_id"}}
+
+	// policyGuardsRule finds the rule that Permit takes a body for. It compares condition sets by
+	// their keys, and a set that the body leaves out matches every rule, but a role does not.
+	policyGuardsRule = Lookup{
+		Read: "list_policy_guard_rules",
+		Match: map[string]From{
+			"resource_key": "body.resource_key", "action_key": "body.action_key",
+			"role_key": "body.role_key", "user_set.key": "body.user_set.key",
+			"resource_set.key": "body.resource_set.key",
+		},
+		Exact: []string{"role_key"},
+	}
 )
 
 // policyGuardsEntries are the decisions about the operations below /v2/policy_guards.
@@ -33,6 +48,15 @@ var policyGuardsEntries = map[string]Entry{
 			"later. Nobody can change or delete a guarded environment, delete its project, or " +
 			"change its proxy configurations, its OPAL scope or the policy repository that its " +
 			"project uses.",
+		Change: &Change{
+			Kind: KindCreate, List: "policy_guard_scope_details",
+			Objects: &Objects{
+				In: "body.policy_guard_scope_details", IDs: map[string]string{"": "project_id"},
+			},
+			// An organization has one at most, whatever its key is. The list is empty also for a
+			// caller who may not see it, and Permit does not let them create one.
+			Before: Lookup{Read: "list_policy_guard_scopes"},
+		},
 	},
 	"get_policy_guard_scope": {
 		Exposed: true,
@@ -52,6 +76,14 @@ var policyGuardsEntries = map[string]Entry{
 			"deletes the rules of the scope and its associations with projects. The roles, " +
 			"resources, actions, condition sets and permissions that the rules created stay, and " +
 			"can be changed and deleted again.",
+		Change: &Change{
+			Kind: KindDelete, Before: Lookup{Read: "get_policy_guard_scope"},
+			Along: []Along{{
+				What: "rules of the scope", Read: "list_policy_guard_rules",
+			}},
+			Warnings: []Warning{{Text: "This lifts the policy guard from every project of the " +
+				"organization, so that what it protects can be changed and deleted."}},
+		},
 	},
 	"associate_policy_guard_scope": {
 		Exposed: true,
@@ -68,6 +100,14 @@ var policyGuardsEntries = map[string]Entry{
 			"that the rules name and that are missing, grants the permissions that rules allow, " +
 			"and takes from a role each permission that a rule without resource_set denies it. " +
 			"Nobody can change what the rules name any more.",
+		Change: &Change{
+			Kind: KindAdd, List: "policy_guard_scope_details", Objects: &policyGuardsProject,
+			Task: true, Before: Lookup{Read: "get_policy_guard_scope"},
+			Along: []Along{{
+				What: "rules that are applied in the environments of the project",
+				Read: "list_policy_guard_rules",
+			}},
+		},
 	},
 	"disassociate_policy_guard_scope": {
 		Exposed: true,
@@ -77,6 +117,16 @@ var policyGuardsEntries = map[string]Entry{
 		Effects: "Lifts the protection of all environments of the project: they, and everything " +
 			"in them that the rules protected, can be changed and deleted again. What the rules " +
 			"created, granted or took away there stays as it is.",
+		Change: &Change{
+			Kind: KindRemove, List: "policy_guard_scope_details", Objects: &policyGuardsProject,
+			Before: Lookup{Read: "get_policy_guard_scope"},
+			Along: []Along{{
+				What: "rules that no longer protect anything in the project",
+				Read: "list_policy_guard_rules",
+			}},
+			Warnings: []Warning{{Text: "This lifts the policy guard from the project, so that " +
+				"what it protects there can be changed and deleted."}},
+		},
 	},
 	"list_policy_guard_rules": {
 		Exposed: true,
@@ -105,6 +155,7 @@ var policyGuardsEntries = map[string]Entry{
 			"permission that a rule without resource_set denies it. Nobody can change the role, " +
 			"resource, action and condition sets that the rule names in these environments any " +
 			"more, nor roles and actions with the same key on other resources.",
+		Change: &Change{Kind: KindCreate, Before: policyGuardsRule, Task: true},
 	},
 	"delete_policy_guard_rule": {
 		Exposed: true,
@@ -115,5 +166,10 @@ var policyGuardsEntries = map[string]Entry{
 			"rule, unless another rule names them, in all environments of the projects in the " +
 			"scope. Permissions that the rule granted or took away stay as they are. A body " +
 			"without user_set or resource_set also matches a rule that has one.",
+		Change: &Change{
+			Kind: KindDelete, Before: policyGuardsRule,
+			Warnings: []Warning{{Text: "This lifts the policy guard from what the rule names, " +
+				"unless another rule names it too, so that it can be changed and deleted."}},
+		},
 	},
 }

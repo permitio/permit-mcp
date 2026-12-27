@@ -118,6 +118,46 @@ func TestOverwritesAreDeletes(t *testing.T) {
 	}
 }
 
+// neverSent are the arguments that no write of an administrator has: who may sign users in to
+// Elements, and in whose name an invite is sent.
+var neverSent = []string{"jwks", "inviter_name", "inviter_email"}
+
+// TestNeverSent looks for them in all that such a write takes, however deep.
+func TestNeverSent(t *testing.T) {
+	t.Parallel()
+	c, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, operation := range c.Operations() {
+		if !operation.Exposed || operation.Tier != TierAdmin {
+			continue
+		}
+		checked++
+		for _, parameter := range operation.Parameters {
+			if slices.Contains(neverSent, parameter.Name) {
+				t.Errorf("%q takes %q", operation.ID, parameter.Name)
+			}
+		}
+		if operation.Body == nil {
+			continue
+		}
+		schema, err := c.Bundle(operation.Body.Schema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range neverSent {
+			if bytes.Contains(schema, []byte(`"`+name+`":`)) {
+				t.Errorf("the body of %q has %q", operation.ID, name)
+			}
+		}
+	}
+	if checked == 0 {
+		t.Error("there is no write of an administrator, so this test checks nothing")
+	}
+}
+
 // TestTextsNameExposedOperations checks that no text sends a model to an operation it cannot use.
 func TestTextsNameExposedOperations(t *testing.T) {
 	t.Parallel()

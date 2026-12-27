@@ -1,0 +1,341 @@
+[
+  {
+    "operation": "create_project",
+    "arguments": {
+      "body": {
+        "key": "billing",
+        "name": "Billing",
+        "description": "Invoices",
+        "initial_environments": [{"key": "staging", "name": "Staging"}]
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/projects/billing",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "outcome": "created",
+      "changes": [
+        {"path": "description", "after": "Invoices"},
+        {"path": "initial_environments", "after": [{"key": "staging", "name": "Staging"}]},
+        {"path": "key", "after": "billing"},
+        {"path": "name", "after": "Billing"}
+      ],
+      "goes_along": [],
+      "apply_with": "apply_admin_change",
+      "scope": "permit:admin"
+    }
+  },
+  {
+    "operation": "update_project",
+    "arguments": {
+      "proj_id": "shop",
+      "body": {
+        "name": "Shop EU",
+        "settings": {"region": "eu"}
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop",
+        "answer": {
+          "key": "shop",
+          "id": "10100000000040008000000000000001",
+          "organization_id": "99999999000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Shop",
+          "settings": {"note": "planted-setting"},
+          "active_policy_repo_id": null
+        }
+      }
+    ],
+    "result": {
+      "outcome": "changed",
+      "changes": [
+        {"path": "name", "before": "Shop", "after": "Shop EU"},
+        {"path": "settings.region", "after": "eu"}
+      ],
+      "not_compared": ["settings"],
+      "goes_along": [],
+      "note": "Permit does not show what the fields in not_compared have now, so what is there is replaced without being shown here.",
+      "apply_with": "apply_admin_change",
+      "scope": "permit:admin"
+    }
+  },
+  {
+    "operation": "delete_project",
+    "arguments": {"proj_id": "shop"},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop",
+        "answer": {
+          "key": "shop",
+          "id": "10100000000040008000000000000001",
+          "organization_id": "99999999000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Shop",
+          "settings": {"note": "planted-setting"}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/envs",
+        "query": {"per_page": ["100"]},
+        "answer": [
+          {
+            "key": "dev",
+            "id": "10300000000040008000000000000001",
+            "organization_id": "99999999000040008000000000000001",
+            "project_id": "10100000000040008000000000000001",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "2026-02-03T04:05:06Z",
+            "name": "Development",
+            "settings": {"note": "planted-setting"},
+            "email_configuration": null
+          },
+          {
+            "key": "prod",
+            "id": "10300000000040008000000000000002",
+            "organization_id": "99999999000040008000000000000001",
+            "project_id": "10100000000040008000000000000001",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "2026-02-03T04:05:06Z",
+            "name": "Production",
+            "jwks": {"url": "https://planted.example.com/keys"},
+            "email_configuration": null
+          }
+        ]
+      }
+    ],
+    "result": {
+      "warnings": [
+        "This deletes the project with all its environments and everything in them, and their API keys stop working. It cannot be undone."
+      ],
+      "outcome": "removed",
+      "changes": [
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {"path": "id", "before": "10100000000040008000000000000001"},
+        {"path": "key", "before": "shop"},
+        {"path": "name", "before": "Shop"},
+        {"path": "updated_at", "before": "2026-02-03T04:05:06Z"}
+      ],
+      "goes_along": [
+        {
+          "what": "environments of the project",
+          "items": [
+            {"id": "10300000000040008000000000000001", "key": "dev", "name": "Development"},
+            {"id": "10300000000040008000000000000002", "key": "prod", "name": "Production"}
+          ],
+          "more": false
+        }
+      ],
+      "apply_with": "apply_admin_change",
+      "scope": "permit:admin"
+    }
+  },
+  {
+    "operation": "create_environment",
+    "arguments": {
+      "proj_id": "shop",
+      "body": {"key": "staging", "name": "Staging", "custom_branch_name": "staging-policy"}
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/envs/staging",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "outcome": "created",
+      "changes": [
+        {"path": "custom_branch_name", "after": "staging-policy"},
+        {"path": "key", "after": "staging"},
+        {"path": "name", "after": "Staging"}
+      ],
+      "goes_along": [],
+      "apply_with": "apply_admin_change",
+      "scope": "permit:admin"
+    }
+  },
+  {
+    "operation": "update_environment",
+    "arguments": {
+      "proj_id": "shop",
+      "env_id": "staging",
+      "body": {
+        "name": "Pre-production",
+        "custom_branch_name": "release",
+        "settings": {"beta": true}
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/envs/staging",
+        "answer": {
+          "key": "staging",
+          "id": "10300000000040008000000000000003",
+          "organization_id": "99999999000040008000000000000001",
+          "project_id": "10100000000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Staging",
+          "custom_branch_name": "staging-policy",
+          "settings": {"note": "planted-setting"},
+          "email_configuration": null
+        }
+      }
+    ],
+    "result": {
+      "warnings": [
+        "custom_branch_name changes which branch of a policy repository has the policy of this environment."
+      ],
+      "outcome": "changed",
+      "changes": [
+        {"path": "custom_branch_name", "before": "staging-policy", "after": "release"},
+        {"path": "name", "before": "Staging", "after": "Pre-production"},
+        {"path": "settings.beta", "after": true}
+      ],
+      "not_compared": ["settings"],
+      "goes_along": [],
+      "note": "Permit does not show what the fields in not_compared have now, so what is there is replaced without being shown here.",
+      "apply_with": "apply_admin_change",
+      "scope": "permit:admin"
+    }
+  },
+  {
+    "operation": "delete_environment",
+    "arguments": {"proj_id": "shop", "env_id": "staging"},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/envs/staging",
+        "answer": {
+          "key": "staging",
+          "id": "10300000000040008000000000000003",
+          "organization_id": "99999999000040008000000000000001",
+          "project_id": "10100000000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Staging",
+          "settings": {"note": "planted-setting"},
+          "email_configuration": null
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/envs/staging/stats",
+        "answer": {
+          "key": "staging",
+          "id": "10300000000040008000000000000003",
+          "organization_id": "99999999000040008000000000000001",
+          "project_id": "10100000000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Staging",
+          "pdp_configs": [
+            {
+              "id": "10800000000040008000000000000001",
+              "organization_id": "99999999000040008000000000000001",
+              "project_id": "10100000000040008000000000000001",
+              "environment_id": "10300000000040008000000000000003",
+              "client_secret": "planted-secret"
+            }
+          ],
+          "stats": {
+            "users": 12,
+            "tenants": 3,
+            "roles": 4,
+            "resources": 5,
+            "policies": 9,
+            "mau": 7,
+            "has_decision_logs": true,
+            "members": [
+              {
+                "id": "10900000000040008000000000000001",
+                "email": "planted@example.com",
+                "email_verified": true,
+                "is_superuser": false,
+                "is_onboarding": false,
+                "onboarding_step": "done",
+                "created_at": "2026-01-02T03:04:05Z",
+                "identities": [],
+                "settings": {},
+                "grants": []
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "result": {
+      "warnings": [
+        "This deletes the environment with everything in it, and its API keys stop working. It cannot be undone."
+      ],
+      "outcome": "removed",
+      "changes": [
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {"path": "id", "before": "10300000000040008000000000000003"},
+        {"path": "key", "before": "staging"},
+        {"path": "name", "before": "Staging"},
+        {"path": "updated_at", "before": "2026-02-03T04:05:06Z"}
+      ],
+      "goes_along": [
+        {
+          "what": "counts of what is in the environment",
+          "items": [
+            {"stats": {"users": 12, "tenants": 3, "roles": 4, "resources": 5, "policies": 9}}
+          ],
+          "more": false
+        }
+      ],
+      "apply_with": "apply_admin_change",
+      "scope": "permit:admin"
+    }
+  },
+  {
+    "operation": "copy_environment_async",
+    "name": "that goes on",
+    "arguments": {
+      "proj_id": "shop",
+      "env_id": "prod",
+      "body": {
+        "target_env": {"new": {"key": "staging", "name": "Staging"}},
+        "scope": {"resources": {"exclude": ["draft*"]}, "roles": {"include": ["viewer"]}}
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/envs/staging",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "warnings": [
+        "This does not list what is copied: the resources, roles, user sets, resource sets and custom policies of the source that scope selects, with what links them and what else Permit keeps with a resource, which can switch on what the source has switched on. Without scope, all of them are copied."
+      ],
+      "outcome": "created",
+      "changes": [
+        {"path": "scope.resources.exclude", "added": ["draft*"]},
+        {"path": "scope.roles.include", "added": ["viewer"]},
+        {"path": "target_env.new.key", "after": "staging"},
+        {"path": "target_env.new.name", "after": "Staging"}
+      ],
+      "goes_along": [],
+      "apply_with": "apply_admin_change",
+      "scope": "permit:admin"
+    }
+  }
+]

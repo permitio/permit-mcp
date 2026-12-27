@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -19,8 +20,9 @@ import (
 
 // The bounds of what a person is asked.
 const (
-	// maxQuestion is how many bytes the objects of a write on many may take in the question, and
-	// what goes along again as many. The rest of the question is short.
+	// maxQuestion is how many bytes the objects of a write on many may take in the question, what
+	// goes along again as many, and a list of it that a person has to see whole as many of its own.
+	// The rest of the question is short.
 	maxQuestion = 10_000
 	// maxChanges is how many bytes what is removed may take, and what is added, what is changed and
 	// the free data of customers in all three. So nothing that is long, such as many attributes,
@@ -30,7 +32,7 @@ const (
 	// that is made of many.
 	maxText  = 300
 	maxValue = 4000
-	// maxAsked is how many items are there of each list of what goes along.
+	// maxAsked is how many items are there of each other list of what goes along.
 	maxAsked = 10
 )
 
@@ -69,9 +71,17 @@ func (q planQuestion) text() string {
 		}
 	}
 	if unseen := q.planned.unseen; len(unseen) > 0 {
-		room := maxChanges
+		room, shown := maxChanges, entries(&w, unseen)
+		body, _ := q.planned.body.(map[string]any)
+		for i, field := range unseen {
+			value, isSent := body[field]
+			object, _ := value.(map[string]any)
+			if isSent && (value == nil || object != nil && len(object) == 0) {
+				shown[i] += " is cleared" // No change says so, as nothing comes in its place.
+			}
+		}
 		w.section("Replaced, and Permit does not show what is there now",
-			fitting(entries(&w, unseen), &room), len(unseen), false)
+			fitting(shown, &room), len(unseen), false)
 	}
 	room := maxQuestion
 	for _, list := range q.planned.along {
@@ -79,8 +89,11 @@ func (q planQuestion) text() string {
 		if list.total != nil {
 			total = max(total, *list.total)
 		}
-		asked := entries(&w, list.items[:min(maxAsked, len(list.items))])
-		w.section("Goes along, "+list.what, fitting(asked, &room), total,
+		asked, left := list.items[:min(maxAsked, len(list.items))], &room
+		if list.whole {
+			asked, left = list.items, new(maxQuestion)
+		}
+		w.section("Goes along, "+list.what, fitting(entries(&w, asked), left), total,
 			list.more && list.total == nil)
 	}
 	if q.planned.items != nil && q.operation.Change.Kind == catalog.KindDelete {
@@ -89,32 +102,37 @@ func (q planQuestion) text() string {
 	if q.operation.Effects != "" {
 		w.body.WriteString("\nWhat else it does: " + q.operation.Effects)
 	}
-	start := fmt.Sprintf("Make this change at Permit? %s (%s)\n", q.operation.Summary,
+	var start strings.Builder
+	fmt.Fprintf(&start, "Make this change at Permit? %s (%s)\n", q.operation.Summary,
 		q.operation.ID)
+	for _, warning := range warnings(q.operation.Change, q.arguments) {
+		start.WriteString("Warning: " + warning + "\n")
+	}
 	if w.short {
-		start += textNotAll + "\n"
+		start.WriteString(textNotAll + "\n")
 	}
 	if q.hasIDs(w.short) {
-		start += textIDs + "\n"
+		start.WriteString(textIDs + "\n")
 	}
-	return start + strings.TrimSuffix(w.body.String(), "\n")
+	return start.String() + strings.TrimSuffix(w.body.String(), "\n")
 }
 
 // hasIDs reports whether the arguments name something by an id, and nothing here says what it is.
 // short says that not all of the question fits, and then nobody knows what of it is there.
 func (q planQuestion) hasIDs(short bool) bool {
-	// The question has the key of these: of the object itself, and of what goes along alone.
+	organization, _ := idIn(q.organization.ID.String())
+	explained := map[string]bool{organization: true}
+	// The question has more than the id of these: of the object itself, and of what goes along.
 	shown := []any{q.planned.before}
 	for _, list := range q.planned.along {
-		if len(list.items) == 1 {
-			shown = append(shown, list.items[0])
-		}
+		shown = append(shown, list.items...)
 	}
-	explained := map[string]bool{}
 	for _, value := range shown {
 		object, _ := value.(map[string]any)
 		id, is := idIn(text(object["id"]))
-		if key := text(object["key"]); is && key != "" && !isID(key) && !short {
+		// A name says less than a key, as two objects can have the same one.
+		said := cmp.Or(text(object["key"]), text(object["name"]), text(object["email"]))
+		if is && said != "" && !isID(said) && !short {
 			explained[strings.ToLower(id)] = true
 		}
 	}
@@ -167,12 +185,15 @@ func (w *questionWriter) about(q planQuestion) {
 			w.line(parameter.Name, w.quoted(value))
 		}
 	}
+	if name, value := newName(q.operation.Change, q.arguments); value != nil {
+		w.line(name, w.quoted(value))
+	}
 	w.line("What happens", string(q.planned.outcome))
 	if q.planned.outcome != outcomeChanged {
 		return // The changes have all of the object.
 	}
 	// The arguments can name it by an id, in which nobody reads what it is.
-	for _, field := range []string{"key", "name"} {
+	for _, field := range []string{"key", "name", "email"} {
 		if value, _ := q.planned.before[field].(string); value != "" {
 			w.line("Its "+field+" now", w.quoted(value))
 		}

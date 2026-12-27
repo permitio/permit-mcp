@@ -99,6 +99,7 @@ func Register(s *mcp.Server, deps Deps) []Info {
 		add(r, apply(catalog.TierDataWrite))
 		add(r, apply(catalog.TierPolicyWrite))
 		add(r, apply(catalog.TierDelete))
+		add(r, apply(catalog.TierAdmin))
 	}
 	add(r, checkTool())
 	add(r, checkBulkTool())
