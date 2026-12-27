@@ -465,7 +465,7 @@ func TestWriteThatIsNotSent(t *testing.T) {
 // TestWritesAndReadsShareABreaker has a Permit API that is down for one and then for the other.
 func TestWritesAndReadsShareABreaker(t *testing.T) {
 	t.Run("reads stop writes", func(t *testing.T) {
-		api, session := recording(t, replying(500, ""))
+		api, session := recording(t, replying(502, ""))
 		for range failures {
 			_ = get(t.Context(), session)
 		}
@@ -477,7 +477,7 @@ func TestWritesAndReadsShareABreaker(t *testing.T) {
 		api.checkArrived(t, failures)
 	})
 	t.Run("writes stop reads", func(t *testing.T) {
-		api, session := recording(t, replying(500, ""))
+		api, session := recording(t, replying(502, ""))
 		for range failures {
 			checkEnd(t, write(t.Context(), session), unknown)
 		}

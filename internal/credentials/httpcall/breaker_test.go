@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -55,7 +56,7 @@ func try(ctx context.Context, t *testing.T, b *Breaker, s service) (sent bool, e
 // send is try with a deadline, which every caller of a Breaker sets.
 func send(t *testing.T, b *Breaker, s service) (bool, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	ctx, cancel := WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	return try(ctx, t, b, s)
 }
@@ -138,7 +139,7 @@ func TestBreakerOpensAfterFailuresInARow(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
 		},
 		"no answer within the deadline": silent,
-		"500":                           replies(500),
+		"502":                           replies(502),
 		"503":                           replies(503),
 		"599":                           replies(599),
 	} {
@@ -149,6 +150,27 @@ func TestBreakerOpensAfterFailuresInARow(t *testing.T) {
 					sends(t, &b, fails)
 				}
 				refuses(t, &b)
+			})
+		})
+	}
+}
+
+// TestRefusedAnswersStartTheCountAgain has answers that Do refuses. The service is there.
+func TestRefusedAnswersStartTheCountAgain(t *testing.T) {
+	for name, other := range map[string]service{
+		"too long": func(*http.Request) (*http.Response, error) {
+			body := io.NopCloser(strings.NewReader("more than ten bytes"))
+			return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
+		},
+		"a redirect to another host": breaksWith(ErrRedirect),
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var b Breaker
+				fail(t, &b, 9)
+				sends(t, &b, other)
+				fail(t, &b, 9)
+				sends(t, &b, replies(200))
 			})
 		})
 	}
@@ -180,17 +202,66 @@ func TestOtherAnswersStartTheCountAgain(t *testing.T) {
 	}
 }
 
-// TestCanceledRequestsCountAsNothing has callers who give up, which says nothing of the service.
-func TestCanceledRequestsCountAsNothing(t *testing.T) {
+// TestWhatOneCallerCanCauseCountsAsNothing has failures that say nothing of the service: a caller
+// who gives up or has no time left, and an answer that can be about the one request. Else one
+// caller could stop the requests of all others.
+func TestWhatOneCallerCanCauseCountsAsNothing(t *testing.T) {
+	outOfTime := func(t *testing.T, b *Breaker) {
+		t.Helper()
+		// The deadline of the call comes before the one of the request.
+		call, stop := context.WithTimeout(t.Context(), time.Second)
+		defer stop()
+		ctx, cancel := WithTimeout(call, 10*time.Second)
+		defer cancel()
+		if sent, err := try(ctx, t, b, silent); !sent || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("a late request was sent: %t, the error is %v", sent, err)
+		}
+	}
+	for name, cause := range map[string]func(*testing.T, *Breaker){
+		"a canceled request": giveUp,
+		"no time left":       outOfTime,
+		// Such as a stream of HTTP/2 that the server resets.
+		"no valid answer": func(t *testing.T, b *Breaker) {
+			sends(t, b, breaksWith(errors.New("fake")))
+		},
+		"500": func(t *testing.T, b *Breaker) { sends(t, b, replies(500)) },
+		"501": func(t *testing.T, b *Breaker) { sends(t, b, replies(501)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var b Breaker
+				for range 30 {
+					cause(t, &b)
+				}
+				fail(t, &b, 9)
+				cause(t, &b)
+				// This is the tenth failure in a row.
+				fail(t, &b, 1)
+				refuses(t, &b)
+			})
+		})
+	}
+}
+
+// TestSlowRequestsOfOneCallerStopNobody has requests that take too long, all at the same time,
+// while others are answered.
+func TestSlowRequestsOfOneCallerStopNobody(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var b Breaker
+		var slow sync.WaitGroup
 		for range 30 {
-			giveUp(t, &b)
+			slow.Go(func() { _, _ = send(t, &b, silent) })
 		}
-		fail(t, &b, 9)
-		giveUp(t, &b)
-		// This is the tenth failure in a row.
-		fail(t, &b, 1)
+		synctest.Wait()
+		time.Sleep(5 * time.Second)
+		sends(t, &b, replies(200))
+		slow.Wait()
+		sends(t, &b, replies(200))
+		// Without any answer in between, they say that the service is down.
+		for range 10 {
+			slow.Go(func() { _, _ = send(t, &b, silent) })
+		}
+		slow.Wait()
 		refuses(t, &b)
 	})
 }

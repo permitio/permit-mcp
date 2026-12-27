@@ -37,20 +37,51 @@ func check(ctx context.Context, decider *Decider) (bool, error) {
 	)
 }
 
+// downs are the ways in which a service is down.
+func downs() map[string]answer {
+	return map[string]answer{
+		"no connection": noConnection(),
+		"no answer": func(r *http.Request) (*http.Response, error) {
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		},
+	}
+}
+
 func TestAPermitAPIThatIsDownIsNotAsked(t *testing.T) {
+	for name, down := range downs() {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				api := &script{answers: []answer{down}}
+				session := sessionOver(t, api, bySubject{})
+				for range failures {
+					_ = get(t.Context(), session)
+				}
+				err := get(t.Context(), session)
+				if !errors.Is(err, ErrUnavailable) || !errors.Is(err, httpcall.ErrOpen) {
+					t.Errorf("the error is %v", err)
+				}
+				checkText(t, err)
+				if len(api.at) != failures {
+					t.Errorf("%d requests were sent, want %d", len(api.at), failures)
+				}
+			})
+		})
+	}
+}
+
+// TestOneCallerDoesNotStopThePermitAPI has a name that always gets a 500, and a caller who reads it
+// over and over.
+func TestOneCallerDoesNotStopThePermitAPI(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		api := &script{answers: []answer{noConnection()}}
+		api := &script{answers: []answer{refusal(500, "")}}
 		session := sessionOver(t, api, bySubject{})
 		for range failures {
-			_ = get(t.Context(), session)
+			_ = session.Read(t.Context(), &struct{}{}, nil, "v2", "users")
 		}
-		err := get(t.Context(), session)
-		if !errors.Is(err, ErrUnavailable) || !errors.Is(err, httpcall.ErrOpen) {
-			t.Errorf("the error is %v", err)
-		}
-		checkText(t, err)
-		if len(api.at) != failures {
-			t.Errorf("%d requests were sent, want %d", len(api.at), failures)
+		api.answers = []answer{body(200, nil, strings.NewReader(`{}`))}
+		if err := get(t.Context(), session); err != nil {
+			t.Errorf("the next request gave %v", err)
 		}
 	})
 }
@@ -74,21 +105,25 @@ func TestReadDoesNotWaitForAPermitAPIThatIsDown(t *testing.T) {
 }
 
 func TestAPDPThatIsDownIsNotAsked(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		pdp := &script{answers: []answer{noConnection()}}
-		decider := deciderOver(t, pdp)
-		for range failures {
-			_, _ = check(t.Context(), decider)
-		}
-		got, err := check(t.Context(), decider)
-		failed := checkUndecided(t, got, err)
-		if failed.Status != 0 || !errors.Is(err, httpcall.ErrOpen) {
-			t.Errorf("the error is %v with the status %d", err, failed.Status)
-		}
-		if len(pdp.at) != failures {
-			t.Errorf("%d questions were sent, want %d", len(pdp.at), failures)
-		}
-	})
+	for name, down := range downs() {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				pdp := &script{answers: []answer{down}}
+				decider := deciderOver(t, pdp)
+				for range failures {
+					_, _ = check(t.Context(), decider)
+				}
+				got, err := check(t.Context(), decider)
+				failed := checkUndecided(t, got, err)
+				if failed.Status != 0 || !errors.Is(err, httpcall.ErrOpen) {
+					t.Errorf("the error is %v with the status %d", err, failed.Status)
+				}
+				if len(pdp.at) != failures {
+					t.Errorf("%d questions were sent, want %d", len(pdp.at), failures)
+				}
+			})
+		})
+	}
 }
 
 // TestAPDPThatIsDownDoesNotStopThePermitAPI has one transport for both, as the server does.

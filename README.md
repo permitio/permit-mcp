@@ -33,8 +33,9 @@ how to get the rest. When the Permit API cannot be reached, or answers with 429 
 `read` tries up to three times.
 
 When 10 requests in a row to the Permit API, the PDP or the token endpoint fail, because there is no
-connection, no answer in time or a server error, the server sends that service nothing for 5 seconds.
-Calls that need it fail at once. Then one request goes through, to see whether the service is back.
+connection, no answer in time or one with a status from 502 up, the server sends that service
+nothing for 5 seconds. Calls that need it fail at once. Then one request goes through, to see
+whether the service is back. A 500 does not count, as it can be about that one request.
 
 ## Running the server
 

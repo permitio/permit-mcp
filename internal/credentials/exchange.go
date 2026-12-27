@@ -181,7 +181,7 @@ func (e *Exchange) lookup(ctx context.Context, issuer Issuer, caller oauth.Calle
 	added := &entry{done: make(chan struct{}), expires: caller.ExpiresAt}
 	e.cache[k] = added
 	// The exchange is for every call that waits for it, so it does not end when this call does.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.timeout)
+	ctx, cancel := httpcall.WithTimeout(context.WithoutCancel(ctx), e.timeout)
 	go func() {
 		defer cancel()
 		token, expires, err := e.exchange(ctx, issuer, caller)

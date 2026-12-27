@@ -352,7 +352,7 @@ func (a *Account) send(
 	if err != nil {
 		return false, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, a.client.timeout)
+	ctx, cancel := httpcall.WithTimeout(ctx, a.client.timeout)
 	defer cancel()
 	// Only now, as getting the credential can take a connection of its own.
 	var asked, connected atomic.Bool

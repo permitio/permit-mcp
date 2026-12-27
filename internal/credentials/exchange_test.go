@@ -1024,6 +1024,32 @@ func TestExchangeKeepsMembersApart(t *testing.T) {
 	calls.Wait()
 }
 
+// roundTrip is a transport without a network.
+type roundTrip func(*http.Request) (*http.Response, error)
+
+// RoundTrip implements http.RoundTripper.
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestExchangeStopsAskingAProviderThatNeverAnswers has a provider that takes every request.
+func TestExchangeStopsAskingAProviderThatNeverAnswers(t *testing.T) {
+	silent := newProvider(t, "a")
+	e := newExchange(t, silent)
+	e.timeout = time.Millisecond
+	asked := 0
+	e.http = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+		asked++
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})}
+	caller := silent.caller("user-1", time.Hour)
+	for range 10 {
+		fails(t, e, caller, ErrUnavailable, silent)
+	}
+	if _, err := e.Token(t.Context(), caller); !errors.Is(err, httpcall.ErrOpen) || asked != 10 {
+		t.Errorf("after %d requests the error is %v", asked, err)
+	}
+}
+
 // TestExchangeStopsAskingAProviderThatIsDown has one provider that keeps failing, and another that
 // is well.
 func TestExchangeStopsAskingAProviderThatIsDown(t *testing.T) {
