@@ -34,7 +34,7 @@ and with these client scopes:
 | --- | --- | --- |
 | `permit-mcp-audience` | default | Makes a token one for the MCP server |
 | `permit:read` | default | Allows reading and decisions |
-| `permit:data:write`, `permit:policy:write`, `permit:delete` | optional | Allow changes, as the [README of the server](../../README.md#scopes) says |
+| `permit:data:write`, `permit:policy:write`, `permit:delete` | optional | Allow changes, as the [scopes of the server](../../docs/operating.md#scopes) say |
 | `permit:admin` | optional | Is for administering Permit. Never make it a default |
 | `basic`, `profile`, `email` | `basic` is default | Keycloak's own, cut down. A realm file with client scopes has to bring them |
 
@@ -230,8 +230,8 @@ PERMIT_MCP_CLIENT_SECRET=replace-me
     jq -r .issuer
   ```
 
-- The server only reads until you also set `PERMIT_MCP_PLAN_KEYS`, as its
-  [README](../../README.md#running-the-server) says.
+- The server only reads until you also set `PERMIT_MCP_PLAN_KEYS`, which
+  [turns on changes](../../docs/operating.md#turning-on-changes).
 
 Inside the cluster, the server can reach Keycloak directly. The issuer stays the public one:
 

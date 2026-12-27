@@ -40,15 +40,23 @@ const (
 	toolPlan = "plan_change"
 )
 
-// toolFor returns the tool to call for an operation, or "" when this server has none.
-func (r *registry) toolFor(operation catalog.Operation) string {
+// ForOperation returns the tool to call for an exposed operation, and for a write the tool that
+// applies its plan. changes says that the server can change something. Both are empty when no tool
+// runs the operation.
+func ForOperation(operation catalog.Operation, changes bool) (run, apply string) {
 	switch {
 	case readable(operation):
-		return toolRead
-	case operation.Change != nil && r.deps.Changes != nil:
-		return toolPlan
+		return toolRead, ""
+	case operation.Change != nil && changes:
+		return toolPlan, applyTool(operation.Tier)
 	}
-	return ""
+	return "", ""
+}
+
+// toolFor returns the tool to call for an operation, or "" when this server has none.
+func (r *registry) toolFor(operation catalog.Operation) string {
+	run, _ := ForOperation(operation, r.deps.Changes != nil)
+	return run
 }
 
 // runsWith returns nil when tool is the one to call for the operation, and otherwise an inputError

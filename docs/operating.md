@@ -1,0 +1,323 @@
+# Running the server
+
+This page is for whoever runs `permit-mcp http`, the server that several people sign in to. For the
+server that one MCP client starts on one computer, the [README](../README.md#connect-a-client) is
+enough; the parts of this page that are about `stdio` too say so.
+
+- [What it needs](#what-it-needs)
+- [Settings](#settings)
+- [Scopes](#scopes)
+- [MCP clients](#mcp-clients)
+- [Through the Permit MCP Gateway](#through-the-permit-mcp-gateway)
+- [Decisions](#decisions)
+- [Turning on changes](#turning-on-changes)
+- [Limits](#limits)
+- [Logs and traces](#logs-and-traces)
+- [Container image](#container-image)
+
+## What it needs
+
+`permit-mcp http` keeps no session, so any replica can answer any request. It expects a proxy in
+front of it that ends TLS, and an identity provider where the members of your Permit workspace sign
+in. For Permit on-prem that is Keycloak, and
+[there is a realm for it with a page on how to set it up](../deploy/keycloak/README.md). Whatever the
+provider is, it has to do this:
+
+- It signs access tokens as JWTs, with one of `RS256`, `RS384`, `RS512`, `PS256`, `PS384`, `PS512`,
+  `ES256`, `ES384` and `ES512`, and publishes its keys as a JWK set. An RSA key has 2048 to 8192
+  bits. The header of a token names its key in `kid`, and has the `typ` `JWT` or `at+jwt`. If there
+  is a claim `typ`, it is `Bearer`.
+- A token for the server has the URL of the server in `aud`, and not the audience of the Permit API.
+  It has `iss`, `sub` and `exp`, the client in `azp` or `client_id`, and the [scopes](#scopes) in
+  `scope`, separated by spaces. A token that is bound to a key of the client (`cnf`) is refused.
+- It exchanges such a token for one for the Permit API (RFC 8693), when the server asks with its
+  client id and secret. The new token is a JWT too, with the same `iss` and `sub`, the audience of
+  the Permit API and not the URL of the server, and the client id of the server in `azp` or
+  `client_id`.
+- The Permit API trusts it, and takes its tokens. Permit has to know the member already: they signed
+  in to the Permit dashboard once. Members who sign in there with single sign-on (SSO) are not
+  supported.
+
+How to arrange all of this is described for Permit on-prem only. With Permit's cloud, use
+`permit-mcp stdio`, unless Permit told you which issuer and audience to use.
+
+`/livez` and `/readyz` answer probes. After SIGTERM the server finishes the calls in flight and sends
+the last traces, which can take 131 seconds: let a container run that long.
+
+## Settings
+
+The settings are environment variables. Each is required, unless it has a default or is optional.
+
+| Variable | Command | Meaning |
+| --- | --- | --- |
+| `PERMIT_API_URL` | both | The Permit API. The default is `https://api.permit.io` |
+| `PERMIT_PDP_URL` | both | The policy decision point (PDP) that answers [decisions](#decisions). The questions go there with the API key of the environment that they are about. The default is the cloud PDP of Permit, `https://cloud-pdp.api.permit.io`, which evaluates no ABAC rules and no custom Rego. Set it when `PERMIT_API_URL` is not Permit's cloud: otherwise the questions and that API key go there |
+| `PERMIT_API_KEY` | `stdio` | The Permit API key. `http` refuses to start when it is set |
+| `PERMIT_API_AUDIENCE` | `http` | The audience of access tokens for the Permit API |
+| `PERMIT_MCP_URL` | `http` | The URL that clients use, such as `https://mcp.example.com/mcp`. It is also the audience of the access tokens that the server accepts |
+| `PERMIT_MCP_LISTEN` | `http` | The address to listen on. The default is `127.0.0.1:8080` |
+| `PERMIT_MCP_ALLOWED_HOSTS` | `http` | Optional: further values of the `Host` header to accept, separated by commas |
+| `PERMIT_MCP_ISSUER` | `http` | The issuer of the access tokens, exactly as in their `iss` claim |
+| `PERMIT_MCP_JWKS_URL` | `http` | Where the issuer publishes its signing keys |
+| `PERMIT_MCP_ALGORITHMS` | `http` | The signing algorithms to accept, such as `RS256`, separated by commas |
+| `PERMIT_MCP_TOKEN_URL` | `http` | The token endpoint of the issuer, where the server exchanges a caller's token for one for the Permit API |
+| `PERMIT_MCP_CLIENT_ID` | `http` | The client that the server is at the issuer |
+| `PERMIT_MCP_CLIENT_SECRET` | `http` | The secret of that client |
+| `PERMIT_MCP_VALKEY_URL` | `http` | Optional: the [Valkey](https://valkey.io) that the replicas share, such as `valkeys://valkey.example.com:6379`. It holds the counts of their [limits](#limits) and, with `PERMIT_MCP_PLAN_KEYS`, which needs it, the [ids of used plans](#valkey-and-plans). The URL can hold a user and a password, and the number of a database as its path. `valkey` is the scheme without TLS, and `rediss` and `redis` mean the same as the two. It has to be one server, not a cluster |
+| `PERMIT_MCP_GATEWAY_JWKS_URL` | `http` | Optional: where a [Permit MCP Gateway](#through-the-permit-mcp-gateway) publishes its signing keys, such as `https://example.agent.security/.well-known/gateway-jwks.json`. With it, the [record](#logs-and-traces) of a call says which gateway it came through. Without it, the token of a gateway is dropped and nothing is recorded of it |
+| `PERMIT_MCP_PLAN_KEYS` | `http` | Optional: [turns on changes](#turning-on-changes). One or two keys that plans are signed with, of at least 32 characters each, separated by a comma, the current one first. Every replica needs the same ones. They are secrets: make them at random, such as with `openssl rand -base64 32`. `stdio` needs no setting for changes: it can always make them, as far as its API key may |
+| `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. Without a collector no trace leaves the server |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | both | Optional: the proxy for the requests that the server sends to `https` and to `http` URLs, and the hosts that it reaches without one |
+
+With `PERMIT_MCP_VALKEY_URL`, a server that you run outside the [container image](#container-image)
+also needs `VALKEY_NO_PROTOCOL_BUG_PANIC=true` in its environment, as the image sets it: without it,
+a reply from Valkey that nobody asked for ends the whole process.
+
+This is what a server that only reads needs. Put it into a file, `permit-mcp.env`, and replace every
+value that is not that of your provider. The file holds a secret: let nobody else read it. Git
+ignores it in a checkout of this repository.
+
+```sh
+PERMIT_API_AUDIENCE=permit-api
+PERMIT_MCP_URL=https://mcp.example.com/mcp
+PERMIT_MCP_ISSUER=https://auth.example.com
+PERMIT_MCP_JWKS_URL=https://auth.example.com/jwks
+PERMIT_MCP_ALGORITHMS=RS256
+PERMIT_MCP_TOKEN_URL=https://auth.example.com/token
+PERMIT_MCP_CLIENT_ID=permit-mcp
+PERMIT_MCP_CLIENT_SECRET=replace-me
+```
+
+[Build the command](../README.md#build-the-command), and start it with the settings of the file:
+
+```sh
+(set -a && . ./permit-mcp.env && exec bin/permit-mcp http)
+```
+
+It starts without asking the issuer or Permit for anything. In another shell, the first of these
+shows `200`, and the second where clients are told to sign in:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/readyz
+curl -s http://127.0.0.1:8080/.well-known/oauth-protected-resource/mcp
+```
+
+## Scopes
+
+Over HTTP, an access token grants scopes. The server accepts no token without `permit:read`, which
+is all that reading and [decisions](#decisions) need. To plan a change and to apply it, the token
+also needs the scope of the operation:
+
+| Scope | Operations that | Applied with |
+| --- | --- | --- |
+| `permit:data:write` | change data | `apply_data_change` |
+| `permit:policy:write` | change the policy | `apply_policy_change` |
+| `permit:delete` | delete an object, take away an assignment or replace something as a whole | `apply_delete` |
+| `permit:admin` | administer projects, environments, members and policy guards | `apply_admin_change` |
+
+The [tool reference](tools.md) has the scope of every tool and operation. `tools/list` shows a caller
+only the tools whose scope the token grants, so each apply tool appears once the token has its scope.
+`plan_change` is listed with `permit:read`, and a call of it asks for the scope of its operation.
+
+What a client is told depends on what is wrong with its token:
+
+| Answer | When | What a client does |
+| --- | --- | --- |
+| `401 Unauthorized` | There is no token, or it is not valid | Has its user sign in |
+| `403 Forbidden` with a challenge | The token lacks a scope that the request needs | Asks its user to allow the scopes, and sends the request again with the new token. If the client cannot, the user signs in again and allows them |
+| `503 Service Unavailable` | The keys of the issuer cannot be fetched, so nobody can check the token | Tries again later |
+
+Every `401` has a challenge too. A challenge says where to find out how to sign in, and which scopes to
+ask for: `permit:read`, and for a call that needs more, also that scope and the ones for changes that
+the token grants already. This is the one for a token without `permit:read`:
+
+```http
+WWW-Authenticate: Bearer error="insufficient_scope", resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", scope="permit:read"
+```
+
+A `403 Forbidden` without a challenge has nothing to do with the token: the `Host` header is not that
+of `PERMIT_MCP_URL` or one of `PERMIT_MCP_ALLOWED_HOSTS`, or the request came from a web page.
+
+## MCP clients
+
+An MCP client signs its user in at your identity provider. Unless it can register itself there, give
+your users the client id of a public client that you made for them, and allow the addresses that the
+MCP clients have people sent back to. On 2026-12-27 their documentation named these:
+
+| Client | Redirect URI |
+| --- | --- |
+| [Claude Code](https://code.claude.com/docs/en/mcp) | `http://localhost:PORT/callback`, with the port that the user sets |
+| [Claude Desktop](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) | `https://claude.ai/api/mcp/auth_callback` |
+| [Cursor](https://cursor.com/docs/context/mcp) | `http://localhost:8787/callback` for the desktop app, `https://www.cursor.com/agents/mcp/oauth/callback` on the web |
+| [VS Code](https://code.visualstudio.com/api/extension-guides/ai/mcp) | `http://127.0.0.1:33418/` and `https://vscode.dev/redirect` |
+
+Claude Desktop connects from Anthropic's cloud, not from the computer of its user. The server has to
+be reachable from there, on port 443. The README has
+[what your users do](../README.md#a-server-that-someone-runs-for-you).
+
+## Through the Permit MCP Gateway
+
+The [Permit MCP Gateway](https://docs.permit.io/permit-mcp-gateway/overview) can stand between the
+clients and a server that runs `permit-mcp http`. It signs each person in at the issuer of the
+server and sends their access token along, so a call through it can do what that person can, and no
+more.
+
+- Reading and [decisions](#decisions) work. Changes need their [scopes](#scopes), and the gateway has
+  to ask for those when a person signs in. It asks for `permit:read`, unless its admin has set other
+  scopes for this server.
+- The gateway also sends a token of its own, in `X-Gateway-Auth`. With `PERMIT_MCP_GATEWAY_JWKS_URL`
+  the server checks it and records what it says. It never lets a request in, and a call goes on
+  without it, with one that is not valid, and while the keys of the gateway cannot be fetched.
+
+## Decisions
+
+This holds for `stdio` too. `check`, `check_bulk`, `who_can` and `what_can` ask the PDP with the API
+key of the environment, which the server gets from the Permit API as the caller. Permit gives that
+key only to a member with write access to the environment, and in some older environments only to one
+with admin access. Reading is not enough. A server whose own API key is one of that very environment
+uses it, and gets none.
+
+A key that the server got is kept in memory for 5 minutes, so a member who loses the access can go
+on asking for up to that long.
+
+The cloud PDP [limits the requests](https://docs.permit.io/concepts/pdp/cloud-pdp-capabilities/) from
+one IP address in a minute. All callers of one server share those limits.
+
+## Turning on changes
+
+Without `PERMIT_MCP_PLAN_KEYS`, a server over HTTP only reads: it does not have `plan_change` and the
+apply tools. With it, callers can plan changes and apply them, as far as their [scopes](#scopes) and
+their permissions at Permit go. The keys need a Valkey, for one replica too:
+
+```sh
+PERMIT_MCP_VALKEY_URL=valkeys://valkey.example.com:6379
+PERMIT_MCP_PLAN_KEYS=replace-me-with-the-output-of-openssl-rand
+```
+
+Read [what a plan guarantees, and what not](security-model.md#what-a-plan-guarantees) first, and
+[which clients can delete and administer](security-model.md#who-is-asked-to-confirm).
+
+### Valkey and plans
+
+The Valkey keeps the id of each plan that was used, so that no replica applies it again.
+
+- Set its `maxmemory-policy` to `noeviction`, so that it forgets no id to free memory.
+- It can still lose ids when it restarts or fails over. A plan can then be applied a second time,
+  but only within its five minutes, and only while the state is still that of the plan.
+- While it cannot be reached, nothing is changed. Reading goes on.
+
+Over stdio no Valkey is needed. Each process signs plans with a key of its own and keeps the ids in
+memory, so after a restart, plan again.
+
+### Rotating a plan key
+
+A replica signs plans with the first key of `PERMIT_MCP_PLAN_KEYS`, and accepts plans that either
+key signed. To replace the key `old` with `new` without refusing a plan, restart all replicas three
+times, each time with the next of these values:
+
+1. `old,new`
+2. `new,old`
+3. `new`, once five minutes have passed since the last replica restarted with `new,old`
+
+## Limits
+
+These hold for `stdio` too, but for the last paragraph. Each caller can make 120 calls of tools in a
+minute, 30 of them at once, and all members of an organization together 600, 100 of them at once. A
+call may take 80 seconds, and one that waits over stdio for a person to confirm a change up to as long
+as the plan is valid.
+
+`read` lists 30 items at a time unless it is asked for more, and up to 100, or 1000 where the Permit
+API allows it. A result has at most 64 KiB of data. The result says when something is left out, and
+how to get the rest. When the Permit API cannot be reached, or answers with 429 or a server error,
+`read` tries up to three times.
+
+When 10 requests in a row to the Permit API, the PDP or the token endpoint fail, because there is no
+connection, no answer in time or one with a status from 502 up, the server sends that service
+nothing for 5 seconds. Calls that need it fail at once. Then one request goes through, to see
+whether the service is back. A 500 does not count, as it can be about that one request.
+
+Every replica counts the calls of tools for itself, unless `PERMIT_MCP_VALKEY_URL` is set. Then all
+replicas count them together: 30 calls of a caller in each 15 seconds, and 100 of an organization in
+each 10. When the Valkey cannot be reached, a replica logs a warning, counts for itself for 10
+seconds and then asks the Valkey again, so the server starts and reads without it. The Valkey gets
+the counts under hashes of the caller and the organization, and nothing else of them.
+
+Over HTTP there is a limit on all requests of a caller too, whatever they ask for: 600 in a minute,
+in bursts of up to 200, and no more than 20 that are being served. The server answers
+`429 Too Many Requests` to the others before it reads them. A request body can have 64 KiB. Every
+replica counts these for itself.
+
+## Logs and traces
+
+The server logs to stderr: `http` in JSON, and `stdio` as text. Each call of a tool has one record,
+`tool call`, with the time, organization, member, client, tool, operation, target ids, tier, outcome,
+confirmation and trace id, and nothing of its input or result. The outcome is `ok`, `unknown_tool`,
+`invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled`, `failed` or
+`unknown`, for a write of which nobody knows whether Permit carried it out. The operation in the
+record of `read`, `describe_operation`, `plan_change` and the apply tools is the one that the call
+names, once it is known to exist.
+
+Three more outcomes are about [the question to a person](security-model.md#who-is-asked-to-confirm):
+`asked` for a call that ended with the question, `declined` when they said no, and `dismissed` when
+they closed it or gave no answer that counts. The answer comes with a call and a record of its own.
+Over stdio with the version 2025-11-25 of the protocol, the question, the answer and the write are
+one call. The confirmation is `person` when they confirmed the change, `asked` when the server asked
+and no yes came that counts, `cannot_ask` when they should have confirmed it and the client cannot
+ask them, and empty for all other calls.
+
+- The member is the `sub` of the access token. Over stdio there is no member and no client.
+- The target ids are the organization, and what the call named in the path of the operation, such as a
+  project or an environment, by its id (a UUID). What it named by a key is not there, and neither is
+  anything in the body of a write, such as the user and the role of an assignment.
+
+With `PERMIT_MCP_GATEWAY_JWKS_URL`, the record of a call that came with a gateway's token also has
+the field `gateway`. It is `valid`, `invalid`, or `unchecked` when the server did not have the keys
+of the gateway, because they could not be fetched or were still on their way. Only for a valid token
+are there `gateway_host`, `gateway_person` and `gateway_token_id`: the host of the gateway, the
+person who signed in there, and the id of the token.
+
+A request that is refused before it is read has no record. The log has a line for two kinds of them:
+
+- `refused an access token`, with the reason, when the token is not valid or cannot be checked;
+- `too many requests`, with the member and the client, at most once a minute for each caller.
+
+It has none for a missing token, a token without `permit:read`, and a `Host` or `Origin` that is not
+allowed.
+
+`a tool call failed` has the reason of a failure that the caller is told less about. API keys, tokens
+and the secrets of the settings, if they have at least 8 characters, are taken out of everything that
+the server writes there.
+
+Each call has a trace, whose id is in its record. The traces leave the server only when
+`OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` names a collector.
+
+## Container image
+
+The image holds the `permit-mcp` command on a
+[distroless](https://github.com/GoogleContainerTools/distroless) base: no shell, no package manager,
+and a user that is not root. It runs `permit-mcp http` unless you name another command, listens on
+port 8080 on all interfaces, and needs no write access to its filesystem and no Linux capability.
+It is not published anywhere yet, so you build it from a checkout. This builds it for the processor
+of your machine, with Go and Docker:
+
+```sh
+CGO_ENABLED=0 GOOS=linux go build -trimpath \
+  -o "bin/image/linux/$(go env GOARCH)/permit-mcp" ./cmd/permit-mcp
+docker build --file Dockerfile --tag permit-mcp bin/image
+```
+
+`permit-mcp version` in the image names the commit of the checkout. Run the server with the
+[settings](#settings) in a file, `permit-mcp.env`, of `NAME=value` lines:
+
+```sh
+docker run --rm permit-mcp version
+docker run --rm --read-only --cap-drop=ALL --stop-timeout 135 \
+  --publish 127.0.0.1:8080:8080 --env-file permit-mcp.env permit-mcp
+```
+
+For one local client over stdio, with the API key of your environment:
+
+```sh
+docker run --rm -i --env PERMIT_API_KEY permit-mcp stdio
+```

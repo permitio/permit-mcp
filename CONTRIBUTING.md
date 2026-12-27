@@ -75,6 +75,20 @@ On a pull request, CI compares it with the one of the base branch and writes eac
 and the job summary, as BREAKING or non-breaking. A label fails nothing. `surface-changes.sh` prints
 the same for any base.
 
+### The documentation
+
+`docs/tools.md` is written from the tools and the catalog. A test fails when it is out of date.
+Update it, read the diff and commit it with the change:
+
+```sh
+go test ./internal/server -run '^TestToolReference$' -update
+```
+
+The tests in `docs` check every Markdown page: that each relative link and anchor leads somewhere,
+that each JSON example parses and gives the server only variables that it reads, and that the server
+accepts each block of settings. They do not know what an MCP client takes, and open no link to
+another site, so look at both yourself. Write links as `[text](target)`: the tests see no others.
+
 ### MCP conformance
 
 `conformance.sh` runs the [MCP conformance suite](https://github.com/modelcontextprotocol/conformance)

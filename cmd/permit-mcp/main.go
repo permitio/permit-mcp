@@ -21,7 +21,7 @@ commands:
   stdio    serve MCP over stdin and stdout to one client, with a Permit API key
   version  print the version of the build
 
-The settings are environment variables; README.md lists them.
+The settings are environment variables; docs/operating.md lists them.
 `
 
 const (
