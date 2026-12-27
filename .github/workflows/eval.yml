@@ -59,10 +59,11 @@ jobs:
           EFFORT: ${{ inputs.effort }}
           RUNS: ${{ inputs.runs }}
           MAX_USD: ${{ inputs.max_usd }}
-        run: >-
-          .github/scripts/guard.sh bash -c 'go run ./internal/eval/run -model "$MODEL"
-          -effort "$EFFORT" -runs "$RUNS" -max-usd "$MAX_USD" -report eval-report.json
-          >> "$GITHUB_STEP_SUMMARY"'
+        run: |
+          # shellcheck disable=SC2016 # the inner bash expands the variables
+          .github/scripts/guard.sh bash -c 'go run ./internal/eval/run -model "$MODEL" \
+            -effort "$EFFORT" -runs "$RUNS" -max-usd "$MAX_USD" -report eval-report.json \
+            >> "$GITHUB_STEP_SUMMARY"'
       # Also after a run that stopped at its bound, which fails the step above.
       - name: Keep the whole report
         if: ${{ !cancelled() }}
