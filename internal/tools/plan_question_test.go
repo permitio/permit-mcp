@@ -63,7 +63,9 @@ func TestQuestionAboutOneObject(t *testing.T) {
 			`{"proj_id": "shop", "env_id": "prod", "role_id": "` + roleID + `", "body": {}}`,
 			part{
 				outcome: outcomeChanged,
-				before:  map[string]any{"key": "editor", "name": "Editor", "id": "planted"},
+				before: map[string]any{
+					"key": "editor", "name": "Editor", "id": strings.ReplaceAll(roleID, "-", ""),
+				},
 				changes: []change.Difference{
 					{Path: "description", After: "Writes"},
 					{Path: "name", Before: "Editor", After: "Writer"},
@@ -332,29 +334,51 @@ func TestQuestionNamesEveryPart(t *testing.T) {
 }
 
 // TestQuestionAboutIDs has arguments that name something by an id, in which nobody reads what it
-// is. The key of an object that Permit has is there.
+// is, unless the question has the key of the very object with that id.
 func TestQuestionAboutIDs(t *testing.T) {
 	t.Parallel()
-	object := map[string]any{"key": "editor"}
+	const otherID = "0e000000-0000-4000-8000-00000000000e"
+	object := map[string]any{"id": strings.ReplaceAll(roleID, "-", ""), "key": "editor"}
+	along := func(objects ...any) []alongList {
+		return []alongList{{what: "what it is", items: objects}}
+	}
 	for name, tt := range map[string]struct {
 		arguments string
 		before    map[string]any
+		along     []alongList
 		want      bool
 	}{
-		"keys":                    {`{"proj_id": "shop", "body": {"user": "dana"}}`, nil, false},
-		"a project":               {`{"proj_id": "` + roleID + `"}`, object, true},
-		"an object that is there": {`{"role_id": "` + roleID + `"}`, object, false},
-		"what it is part of": {
-			`{"resource_id": "` + roleID + `", "role_id": "` + roleID + `"}`, object, true,
+		"keys":      {`{"proj_id": "shop", "body": {"user": "dana"}}`, nil, nil, false},
+		"a project": {`{"proj_id": "` + otherID + `"}`, object, nil, true},
+		"an object that is there": {
+			`{"role_id": "` + strings.ToUpper(roleID) + `"}`, object, nil, false,
 		},
-		"one that is not": {`{"role_id": "` + roleID + `"}`, nil, true},
-		"a user":          {`{"body": {"user": "` + roleID + `"}}`, nil, true},
-		"one of many":     {`{"body": [{}, {"user": "` + roleID + `"}]}`, nil, true},
+		"what it is part of": {
+			`{"resource_id": "` + otherID + `", "role_id": "viewer"}`, object, nil, true,
+		},
+		"both": {
+			`{"resource_id": "` + otherID + `", "role_id": "` + roleID + `"}`, object, nil, true,
+		},
+		"an object without a key": {
+			`{"role_id": "` + roleID + `"}`, map[string]any{"id": roleID}, nil, true,
+		},
+		"an object without an id": {
+			`{"role_id": "` + roleID + `"}`, map[string]any{"key": "editor"}, nil, true,
+		},
+		"one that is not": {`{"role_id": "` + roleID + `"}`, nil, nil, true},
+		"a user":          {`{"body": {"user": "` + roleID + `"}}`, nil, nil, true},
+		"one of many":     {`{"body": [{}, {"user": "` + roleID + `"}]}`, nil, nil, true},
+		"one that goes along": {
+			`{"body": {"role_id": "` + roleID + `"}}`, nil, along(object), false,
+		},
+		"two that go along": {
+			`{"body": {"role_id": "` + roleID + `"}}`, nil, along(object, object), true,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			got := asks(t, "update_role", tt.arguments, prepared{
-				outcome: outcomeChanged, before: tt.before,
+				outcome: outcomeChanged, before: tt.before, along: tt.along,
 			})
 			if strings.Contains(got, "\n"+textIDs+"\n") != tt.want {
 				t.Errorf("the question is\n%s", got)

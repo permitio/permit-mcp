@@ -95,29 +95,34 @@ func (q planQuestion) text() string {
 
 // hasIDs reports whether the arguments name something by an id, and nothing here says what it is.
 func (q planQuestion) hasIDs() bool {
-	hasKey := q.planned.before["key"] != nil
-	for name, value := range q.arguments {
-		inPath := name != "body" && name != "proj_id" && name != "env_id"
-		switch {
-		case !holdsID(value):
-		case inPath && hasKey:
-			hasKey = false // One of them is the object itself, whose key is there.
-		default:
-			return true
+	// The question has the key of these: of the object itself, and of what goes along alone.
+	shown := []any{q.planned.before}
+	for _, list := range q.planned.along {
+		if len(list.items) == 1 {
+			shown = append(shown, list.items[0])
 		}
 	}
-	return false
+	explained := map[string]bool{}
+	for _, value := range shown {
+		object, _ := value.(map[string]any)
+		if id, is := idIn(text(object["id"])); is && text(object["key"]) != "" {
+			explained[strings.ToLower(id)] = true
+		}
+	}
+	return holdsID(q.arguments, explained)
 }
 
-// holdsID reports whether a value is an id, or has one in it.
-func holdsID(value any) bool {
+// holdsID reports whether a value is an id that is not explained, or has one in it.
+func holdsID(value any, explained map[string]bool) bool {
+	within := func(value any) bool { return holdsID(value, explained) }
 	switch value := value.(type) {
 	case string:
-		return isID(value)
+		id, is := idIn(value)
+		return is && !explained[strings.ToLower(id)]
 	case []any:
-		return slices.ContainsFunc(value, holdsID)
+		return slices.ContainsFunc(value, within)
 	case map[string]any:
-		return slices.ContainsFunc(slices.Collect(maps.Values(value)), holdsID)
+		return slices.ContainsFunc(slices.Collect(maps.Values(value)), within)
 	}
 	return false
 }

@@ -56,6 +56,7 @@ func (r reader) readBack(ctx context.Context, planned prepared) applyOutput {
 
 // readOne reads back a write on one object.
 func (r reader) readOne(ctx context.Context, planned prepared) (applyOutput, error) {
+	r = r.forItem(planned.body)
 	now, err := r.object(ctx)
 	if err != nil {
 		return applyOutput{}, err
@@ -172,7 +173,9 @@ func (r reader) compare(planned []change.Difference, now map[string]any) compare
 	out := compared{missing: map[string]bool{}}
 	if body, isObject := r.arguments[bodyInput].(map[string]any); isObject &&
 		write.Kind != catalog.KindDelete {
-		out.unseen = visible.hidden(nil, nested(write, body))
+		// What the object was found by is there, also when it has another name in the object.
+		out.unseen = slices.DeleteFunc(visible.hidden(nil, nested(write, body)),
+			func(path string) bool { return isMatched(write.Before, path) })
 	}
 	var made []change.Difference
 	for _, difference := range planned {
@@ -222,8 +225,21 @@ func (r reader) has(
 			return now != nil
 		}
 	}
+	if isMatched(r.write.Change.Before, planned.Path) {
+		return now != nil
+	}
 	id, isText := planned.After.(string)
 	return isText && now[planned.Path+"_id"] == any(id)
+}
+
+// isMatched reports whether Match has the value at a path of the body.
+func isMatched(lookup catalog.Lookup, path string) bool {
+	for _, by := range lookup.Match {
+		if by == catalog.From(catalog.FromBody+"."+path) {
+			return true
+		}
+	}
+	return false
 }
 
 // at returns what is at the path of a Difference, or nil when nothing is there.

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+	"uuid"
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/change"
@@ -26,11 +27,21 @@ const (
 		" instead of keys.")
 	errEmptyValue = inputError("A text in the arguments that says what this is about cannot be" +
 		" empty.")
-	errPolicyID = inputError("The arguments name a part of the policy, such as a role, a relation" +
-		" or a permission, by its id. Name it by its key, so that the plan can say what changes.")
+	errSetID = inputError("Send parent_id and resource_id of a condition set as ids and not as" +
+		" keys, because Permit shows only the ids. A user set takes no resource_id.")
+	errGroupMember = inputError("Permit does not show whether a group has a role with the key" +
+		" member, so this cannot be planned. To put a group into another one, use" +
+		" assign_group_to_group and remove_group_from_group.")
+	errPolicyID = inputError("The arguments name a part of the policy, such as a resource type," +
+		" a role or a permission, by its id. Name it by its key, so that the plan can say what" +
+		" changes.")
 	errMembership = inputError("This is about the role tenant-association, which every member" +
 		" of a tenant has. Permit does not list who has it, so a plan cannot say what" +
 		" changes. A new list of the roles of __tenant has to keep it.")
+	errTenantType = inputError("The roles of the type __tenant are the environment roles. Use" +
+		" create_role, update_role, delete_role, assign_permissions_to_role or" +
+		" remove_permissions_from_role, which show and take their permissions as type:action." +
+		" update_role also changes their derived role rules, in granted_to.")
 	errNewKey = inputError(`A key that is "." or ".." cannot be looked up, so this cannot be` +
 		" planned.")
 )
@@ -38,6 +49,10 @@ const (
 // membershipRole is the key of the role that Permit gives to every member of a tenant. It leaves
 // the role out of the lists of roles and of role assignments, where it would look like nobody's.
 const membershipRole = "tenant-association"
+
+// groupMemberRole is the key of the role of the members of a group. Permit leaves it out of the
+// roles that a group has on other instances.
+const groupMemberRole = "member"
 
 // outcome says in a word what a write does to an object.
 type outcome string
@@ -83,6 +98,8 @@ type part struct {
 	along  []alongList
 	// states are what was read, in a form for the digest and in a fixed order.
 	states []any
+	// body is the body of the write with the names that Permit shows. See resolved.
+	body any
 }
 
 // alongList is a list of what changes along with an object.
@@ -140,6 +157,15 @@ func (r reader) part(ctx context.Context) (part, error) {
 			return part{}, errPolicyID
 		}
 	}
+	if namesPartByID(r.write, r.arguments) {
+		return part{}, errPolicyID
+	}
+	r, named, err := r.resolved(ctx)
+	if err != nil {
+		return part{}, err
+	}
+	write = r.write.Change
+	body, _ = r.arguments[bodyInput].(map[string]any)
 	updates := write.Kind == catalog.KindUpdate || write.Kind == catalog.KindReplace
 	creates := write.Kind == catalog.KindCreate || write.Kind == catalog.KindReplace
 	before, err := r.object(ctx)
@@ -150,6 +176,10 @@ func (r reader) part(ctx context.Context) (part, error) {
 		return part{}, err
 	case aboutMembers(write, before, body):
 		return part{}, errMembership
+	case aboutTenants(write, before, r.arguments):
+		return part{}, errTenantType
+	case write.Before.Read == "list_group_roles" && body["role"] == groupMemberRole:
+		return part{}, errGroupMember
 	case !creates && before == nil:
 		return part{}, errGone
 	case write.Kind == catalog.KindCreate && before != nil && !write.Idempotent:
@@ -162,17 +192,32 @@ func (r reader) part(ctx context.Context) (part, error) {
 	shown, data := newFields(paths), dataPaths(paths)
 	picked, _ := shown.pick(before)
 	known, _ := picked.(map[string]any)
+	if write, body, err = placed(write, known, body); err != nil {
+		return part{}, err
+	}
 	gone := deletes(write, before, body)
+	if write.Part != nil {
+		if err = gone.one(write.Part, before, r.arguments); err != nil {
+			return part{}, err
+		}
+	}
 	left := after(write, gone.inside(known), nested(write, body))
-	out := part{before: before, changes: change.Diff(known, left, data)}
+	out := part{
+		before: before, changes: change.Diff(known, left, data), body: r.arguments[bodyInput],
+	}
 	// There is nothing to compare with when the write creates the object.
 	if before != nil && updates {
 		out.unseen = shown.hidden(nil, replaced(write, before, body))
 	}
 	out.outcome = outcomeOf(write.Kind, before != nil, len(out.changes)+len(out.unseen) > 0)
 	// The state is all of the object, with what nobody decided to show, unless parts of it do not
-	// matter. The urn is there because it can be one that Permit makes.
-	out.states = []any{nil, body["urn"]}
+	// matter. The body is there because it can have names that come from reads: a urn that Permit
+	// makes, the sets of a rule, and the id of a new member of a group.
+	out.states = []any{nil, body}
+	out.along = named
+	for _, list := range named {
+		out.states = append(out.states, list.total, change.State(list.items, nil))
+	}
 	if before == nil {
 		return out, nil
 	}
@@ -195,19 +240,126 @@ func (r reader) part(ctx context.Context) (part, error) {
 	return out, nil
 }
 
+// namesPartByID reports whether a write about a part of a resource type names the type or the part
+// by an id. Nothing that a plan shows of a part says which type it is of.
+func namesPartByID(write catalog.Operation, arguments map[string]any) bool {
+	_, inType := arguments["resource_id"]
+	if !inType || write.Change.Before.Read == "get_resource" && write.Change.Part == nil {
+		return false
+	}
+	return slices.ContainsFunc(write.Parameters, func(p catalog.Parameter) bool {
+		return p.In == "path" && p.Name != "proj_id" && p.Name != "env_id" &&
+			isID(text(arguments[p.Name]))
+	})
+}
+
 // aboutMembers reports whether a write is about membershipRole: an assignment of it, the role
 // itself, or roles of the type of tenants that leave it out and so delete it.
 func aboutMembers(write *catalog.Change, before, body map[string]any) bool {
 	roles, isSent := body["roles"].(map[string]any)
 	_, stays := roles[membershipRole]
-	return body["role"] == membershipRole ||
+	// A rule can start from the role, and the role that has the rule shows it.
+	return write.At == "" && body["role"] == membershipRole ||
 		write.Before.Read == "get_role" && before["key"] == membershipRole ||
 		isSent && !stays && before["key"] == tenantType
 }
 
-// taken returns a body as Permit takes it, for the replacements that have a rule of their own.
+// aboutTenants reports whether a write takes an environment role for one of a resource type. Permit
+// lets it, as the type of tenants has these roles. But it shows only the keys of the actions in
+// their permissions there, and it deletes more or less along with one than with a role of another
+// type.
+func aboutTenants(write *catalog.Change, before, arguments map[string]any) bool {
+	if write.Part != nil {
+		return write.Part.Of == "roles" && before["key"] == tenantType
+	}
+	return write.Before.Read == "get_resource_role" &&
+		(before["resource"] == tenantType || arguments["resource_id"] == tenantType)
+}
+
+// resolved returns the reader with the names in the body as Permit shows them, for the writes that
+// take others too. Without that, a plan would not find what is there, or call a change what is
+// none. For the writes that name something by its id alone, it also returns what that is.
+func (r reader) resolved(ctx context.Context) (reader, []alongList, error) {
+	body, _ := r.arguments[bodyInput].(map[string]any)
+	switch r.write.ID {
+	case "create_user_invite", "update_user_invite":
+		body = asShown(body)
+		gives, err := r.access(ctx, body)
+		if err != nil {
+			return r, nil, err
+		}
+		return r.forItem(body), gives.named(), nil
+	case "approve_user_invite":
+		return r.approval(ctx, body)
+	case "assign_set_permissions", "unassign_set_permissions":
+		sets, err := r.sets(ctx, body)
+		if err != nil {
+			return r, nil, err
+		}
+		return r.forItem(sets), nil, nil
+	}
+	return r, nil, nil
+}
+
+// asShown returns the body of an invite as Permit shows it: with ids without dashes, whatever form
+// it got, and with the domain of the address in small letters.
+func asShown(body map[string]any) map[string]any {
+	body = maps.Clone(body)
+	for _, field := range []string{"role_id", "tenant_id", "resource_instance_id"} {
+		if id, err := uuid.Parse(text(body[field])); err == nil {
+			body[field] = strings.ReplaceAll(id.String(), "-", "")
+		}
+	}
+	address := text(body["email"])
+	domain := strings.LastIndex(address, "@") + 1
+	body["email"] = address[:domain] + strings.ToLower(address[domain:])
+	return body
+}
+
+// generatedSet is how the key of a condition set begins that Permit makes for each role of tenants
+// and each resource type. The rest is the key of that one.
+const generatedSet = "__autogen_"
+
+// sets returns the body of a rule with the keys of its two condition sets. Permit takes a role or a
+// resource type in their place when there is no set with the key, or when is_role or is_resource
+// say so.
+func (r reader) sets(ctx context.Context, body map[string]any) (map[string]any, error) {
+	body = maps.Clone(body)
+	for _, name := range [][2]string{{"user_set", "is_role"}, {"resource_set", "is_resource"}} {
+		sent := text(body[name[0]])
+		keys := []string{sent, generatedSet + strings.TrimPrefix(sent, generatedSet)}
+		if body[name[1]] == true {
+			keys = keys[1:]
+		}
+		var set map[string]any
+		for _, key := range keys {
+			var err error
+			set, err = r.called(ctx, "get_condition_set", map[string]any{"condition_set_id": key})
+			if err != nil {
+				return nil, err
+			}
+			if set != nil {
+				break
+			}
+		}
+		if set == nil {
+			return nil, errGone
+		}
+		if text(set["key"]) == "" {
+			return nil, badAnswer(r.write)
+		}
+		body[name[0]] = set["key"]
+	}
+	return body, nil
+}
+
+// taken returns a body as Permit takes it, for the writes that have a rule of their own.
 func (r reader) taken(ctx context.Context, before, body map[string]any) (map[string]any, error) {
 	switch r.write.ID {
+	case "assign_user_to_group":
+		if before == nil {
+			return r.newMember(ctx)
+		}
 	case "replace_resource":
 		return r.named(ctx, before, body)
 	case "replace_user":
@@ -218,6 +370,22 @@ func (r reader) taken(ctx context.Context, before, body map[string]any) (map[str
 		}
 		if body["key"] != key {
 			return nil, errOtherKey
+		}
+	case "approve_user_invite":
+		return approved(before, body)
+	case "create_condition_set", "update_condition_set":
+		body = maps.Clone(body)
+		for _, field := range []string{"parent_id", "resource_id"} {
+			if body[field] == nil {
+				continue
+			}
+			id, err := uuid.Parse(text(body[field]))
+			// Permit takes the type of users for every user set, whatever the body names.
+			if err != nil || field == "resource_id" && body["type"] != "resourceset" {
+				return nil, errSetID
+			}
+			// Permit answers with an id without dashes, whatever form it got.
+			body[field] = strings.ReplaceAll(id.String(), "-", "")
 		}
 	}
 	return body, nil
@@ -244,7 +412,8 @@ func replaced(write *catalog.Change, before, body map[string]any) map[string]any
 	return left
 }
 
-// nested returns a body with its texts where the object has them. See Change.Nested.
+// nested returns a body with what it has where the object has that. See Change.At and
+// Change.Nested.
 func nested(write *catalog.Change, body map[string]any) map[string]any {
 	var nest func(value any, path []string) any
 	nest = func(value any, path []string) any {
@@ -262,6 +431,9 @@ func nested(write *catalog.Change, body map[string]any) map[string]any {
 			}
 		}
 		return object
+	}
+	if write.At != "" {
+		body = within(write.At, body)
 	}
 	for _, path := range write.Nested {
 		body, _ = nest(body, strings.Split(path, ".")).(map[string]any)
@@ -302,19 +474,27 @@ func hasID(value any, path []string) bool {
 	return false
 }
 
-// isID reports whether Permit takes a text for an id. It reads every one that Python's UUID does:
-// that drops "urn:" and "uuid:", the braces around it and all dashes, and reads the 32 characters
-// left as a number.
+// isID reports whether Permit takes a text for an id.
 func isID(text string) bool {
-	text = strings.ReplaceAll(strings.ReplaceAll(text, "urn:", ""), "uuid:", "")
-	text = strings.ReplaceAll(strings.Trim(text, "{}"), "-", "")
-	return utf8.RuneCountInString(text) == 32 && !strings.ContainsFunc(text, func(r rune) bool {
-		return !unicode.IsDigit(r) && !unicode.IsSpace(r) && !unicode.IsControl(r) &&
-			!strings.ContainsRune("abcdefABCDEFxX_+", r)
-	})
+	_, is := idIn(text)
+	return is
 }
 
-// after returns the state that a write leaves behind. before is empty when the object is not there.
+// idIn returns the characters of the id in a text, and whether Permit takes the text for one. It
+// reads every one that Python's UUID does: that drops "urn:" and "uuid:", the braces around it and
+// all dashes, and reads the 32 characters left as a number.
+func idIn(text string) (string, bool) {
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "urn:", ""), "uuid:", "")
+	text = strings.ReplaceAll(strings.Trim(text, "{}"), "-", "")
+	return text, utf8.RuneCountInString(text) == 32 &&
+		!strings.ContainsFunc(text, func(r rune) bool {
+			return !unicode.IsDigit(r) && !unicode.IsSpace(r) && !unicode.IsControl(r) &&
+				!strings.ContainsRune("abcdefABCDEFxX_+", r)
+		})
+}
+
+// after returns the state that a write leaves behind. before is empty when the object is not there,
+// and has no part that goes.
 func after(write *catalog.Change, before, body map[string]any) map[string]any {
 	items, _ := body[write.List].([]any)
 	switch write.Kind {
@@ -331,6 +511,9 @@ func after(write *catalog.Change, before, body map[string]any) map[string]any {
 	case catalog.KindRemove:
 		return change.Remove(before, write.List, items)
 	case catalog.KindDelete:
+		if write.Part != nil {
+			return before
+		}
 	}
 	return nil
 }

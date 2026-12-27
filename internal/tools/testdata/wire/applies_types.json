@@ -1,0 +1,1641 @@
+[
+  {
+    "operation": "create_resource",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/schema/shop/prod/resources",
+        "body": {
+          "key": "invoice",
+          "name": "Invoice",
+          "actions": {"read": {"name": "Read"}, "pay": {}},
+          "attributes": {"total": {"type": "number"}},
+          "relations": {"parent": "folder"},
+          "roles": {"viewer": {"name": "Viewer", "permissions": ["read"]}}
+        },
+        "answer": {
+          "key": "invoice",
+          "id": "10500000000040008000000000000005",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-03-04T05:06:07Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "name": "planted",
+          "description": null,
+          "actions": {
+            "read": {"name": "Read", "id": "10800000000040008000000000000001", "key": "read"},
+            "pay": {"name": "pay", "id": "10800000000040008000000000000002", "key": "pay"}
+          },
+          "attributes": {
+            "total": {"type": "number", "id": "10c00000000040008000000000000001", "key": "total"}
+          },
+          "roles": {
+            "viewer": {
+              "name": "Viewer",
+              "description": null,
+              "permissions": ["read"],
+              "attributes": null,
+              "extends": [],
+              "granted_to": null,
+              "key": "viewer",
+              "id": "10600000000040008000000000000001",
+              "resource_id": "10500000000040008000000000000005",
+              "resource": "invoice",
+              "organization_id": "99900000000040008000000000000005",
+              "project_id": "99900000000040008000000000000006",
+              "environment_id": "99900000000040008000000000000007",
+              "created_at": "2026-03-04T05:06:07Z",
+              "updated_at": "2026-03-04T05:06:07Z"
+            }
+          },
+          "relations": {
+            "parent": {
+              "description": "planted",
+              "resource_id": "10500000000040008000000000000002",
+              "resource": "folder"
+            }
+          },
+          "action_groups": {},
+          "urn": "prn:standin:shop:invoice",
+          "type_attributes": {}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/invoice",
+        "answer": {
+          "key": "invoice",
+          "id": "10500000000040008000000000000005",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-03-04T05:06:07Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "name": "Invoice",
+          "description": null,
+          "actions": {
+            "read": {"name": "Read", "id": "10800000000040008000000000000001", "key": "read"},
+            "pay": {"name": "pay", "id": "10800000000040008000000000000002", "key": "pay"}
+          },
+          "attributes": {
+            "total": {"type": "number", "id": "10c00000000040008000000000000001", "key": "total"}
+          },
+          "roles": {
+            "viewer": {
+              "name": "Viewer",
+              "description": null,
+              "permissions": ["read"],
+              "attributes": null,
+              "extends": [],
+              "granted_to": null,
+              "key": "viewer",
+              "id": "10600000000040008000000000000001",
+              "resource_id": "10500000000040008000000000000005",
+              "resource": "invoice",
+              "organization_id": "99900000000040008000000000000005",
+              "project_id": "99900000000040008000000000000006",
+              "environment_id": "99900000000040008000000000000007",
+              "created_at": "2026-03-04T05:06:07Z",
+              "updated_at": "2026-03-04T05:06:07Z"
+            }
+          },
+          "relations": {
+            "parent": {
+              "description": "planted",
+              "resource_id": "10500000000040008000000000000002",
+              "resource": "folder"
+            }
+          },
+          "action_groups": {},
+          "urn": "prn:standin:shop:invoice",
+          "type_attributes": {}
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "action_groups", "after": {}},
+        {"path": "actions.pay.id", "after": "10800000000040008000000000000002"},
+        {"path": "actions.pay.key", "after": "pay"},
+        {"path": "actions.pay.name", "after": "pay"},
+        {"path": "actions.read.id", "after": "10800000000040008000000000000001"},
+        {"path": "actions.read.key", "after": "read"},
+        {"path": "actions.read.name", "after": "Read"},
+        {"path": "attributes.total.id", "after": "10c00000000040008000000000000001"},
+        {"path": "attributes.total.key", "after": "total"},
+        {"path": "attributes.total.type", "after": "number"},
+        {"path": "created_at", "after": "2026-03-04T05:06:07Z"},
+        {"path": "id", "after": "10500000000040008000000000000005"},
+        {"path": "key", "after": "invoice"},
+        {"path": "name", "after": "Invoice"},
+        {"path": "relations.parent.resource", "after": "folder"},
+        {"path": "roles.viewer.id", "after": "10600000000040008000000000000001"},
+        {"path": "roles.viewer.key", "after": "viewer"},
+        {"path": "roles.viewer.name", "after": "Viewer"},
+        {"path": "roles.viewer.permissions", "added": ["read"]},
+        {"path": "type_attributes", "after": {}},
+        {"path": "updated_at", "after": "2026-03-04T05:06:07Z"},
+        {"path": "urn", "after": "prn:standin:shop:invoice"}
+      ]
+    }
+  },
+  {
+    "operation": "delete_resource",
+    "requests": [
+      {"method": "DELETE", "path": "/v2/schema/shop/prod/resources/document", "status": 204},
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "action_groups.output", "before": ["print"]},
+        {"path": "actions.print.description", "before": "Puts it on paper"},
+        {"path": "actions.print.id", "before": "10800000000040008000000000000002"},
+        {"path": "actions.print.key", "before": "print"},
+        {"path": "actions.print.name", "before": "Print"},
+        {"path": "actions.read.id", "before": "10800000000040008000000000000001"},
+        {"path": "actions.read.key", "before": "read"},
+        {"path": "actions.read.name", "before": "Read"},
+        {"path": "attributes", "before": {}},
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {"path": "id", "before": "10500000000040008000000000000001"},
+        {"path": "key", "before": "document"},
+        {"path": "name", "before": "Document"},
+        {"path": "relations.parent.resource", "before": "folder"},
+        {"path": "roles.viewer.id", "before": "10600000000040008000000000000001"},
+        {"path": "roles.viewer.key", "before": "viewer"},
+        {"path": "roles.viewer.name", "before": "Viewer"},
+        {"path": "roles.viewer.permissions", "removed": ["output", "read"]},
+        {"path": "type_attributes", "before": {}},
+        {"path": "updated_at", "before": "2026-02-03T04:05:06Z"},
+        {"path": "urn", "before": "prn:standin:shop:document"}
+      ]
+    }
+  },
+  {
+    "operation": "create_resource_action",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/schema/shop/prod/resources/document/actions",
+        "body": {"key": "share", "name": "Share", "attributes": {"risk": "high"}},
+        "answer": {
+          "name": "planted",
+          "description": null,
+          "attributes": {"risk": "high"},
+          "v1compat_path": "planted",
+          "key": "share",
+          "id": "10800000000040008000000000000003",
+          "permission_name": "document:share",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "resource_id": "10500000000040008000000000000001",
+          "created_at": "2026-03-04T05:06:07Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document/actions/share",
+        "answer": {
+          "name": "Share",
+          "description": null,
+          "attributes": {"risk": "high"},
+          "v1compat_path": "planted",
+          "key": "share",
+          "id": "10800000000040008000000000000003",
+          "permission_name": "document:share",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "resource_id": "10500000000040008000000000000001",
+          "created_at": "2026-03-04T05:06:07Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "attributes.risk", "after": "high"},
+        {"path": "created_at", "after": "2026-03-04T05:06:07Z"},
+        {"path": "id", "after": "10800000000040008000000000000003"},
+        {"path": "key", "after": "share"},
+        {"path": "name", "after": "Share"},
+        {"path": "permission_name", "after": "document:share"},
+        {"path": "resource_id", "after": "10500000000040008000000000000001"},
+        {"path": "updated_at", "after": "2026-03-04T05:06:07Z"}
+      ]
+    }
+  },
+  {
+    "operation": "update_resource_action",
+    "requests": [
+      {
+        "method": "PATCH",
+        "path": "/v2/schema/shop/prod/resources/document/actions/share",
+        "body": {"name": "Send", "description": null, "attributes": {"risk": "low"}},
+        "answer": {
+          "name": "planted",
+          "description": null,
+          "attributes": {"risk": "low"},
+          "v1compat_path": "planted",
+          "key": "share",
+          "id": "10800000000040008000000000000003",
+          "permission_name": "document:share",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "resource_id": "10500000000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document/actions/share",
+        "answer": {
+          "name": "Send",
+          "description": null,
+          "attributes": {"risk": "low"},
+          "v1compat_path": "planted",
+          "key": "share",
+          "id": "10800000000040008000000000000003",
+          "permission_name": "document:share",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "resource_id": "10500000000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "attributes.level", "before": 2},
+        {"path": "attributes.risk", "before": "high", "after": "low"},
+        {"path": "description", "before": "Sends it"},
+        {"path": "name", "before": "Share", "after": "Send"}
+      ]
+    }
+  },
+  {
+    "operation": "delete_resource_action",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/schema/shop/prod/resources/document/actions/print",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document",
+        "answer": {
+          "key": "document",
+          "id": "10500000000040008000000000000001",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Document",
+          "urn": "prn:standin:shop:document",
+          "description": null,
+          "actions": {
+            "read": {"name": "Read", "id": "10800000000040008000000000000001", "key": "read"}
+          },
+          "type_attributes": {"color": "blue"},
+          "attributes": {
+            "owner": {
+              "type": "string",
+              "description": "Whose it is",
+              "id": "10c00000000040008000000000000001",
+              "key": "owner"
+            },
+            "secret": {"type": "bool", "id": "10c00000000040008000000000000002", "key": "secret"}
+          },
+          "roles": {
+            "editor": {
+              "name": "Editor",
+              "description": null,
+              "permissions": [],
+              "attributes": null,
+              "extends": [],
+              "granted_to": null,
+              "key": "editor",
+              "id": "10600000000040008000000000000002",
+              "resource_id": "10500000000040008000000000000001",
+              "resource": "document",
+              "organization_id": "99900000000040008000000000000005",
+              "project_id": "99900000000040008000000000000006",
+              "environment_id": "99900000000040008000000000000007",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z"
+            },
+            "viewer": {
+              "name": "Viewer",
+              "description": null,
+              "permissions": ["read", "output"],
+              "attributes": null,
+              "extends": ["editor"],
+              "granted_to": {
+                "when": {"no_direct_roles_on_object": false},
+                "id": "99900000000040008000000000000008",
+                "users_with_role": [
+                  {
+                    "role_id": "99900000000040008000000000000010",
+                    "resource_id": "99900000000040008000000000000011",
+                    "relation_id": "99900000000040008000000000000012",
+                    "role": "editor",
+                    "on_resource": "folder",
+                    "linked_by_relation": "parent",
+                    "when": {"no_direct_roles_on_object": false}
+                  },
+                  {
+                    "role_id": "99900000000040008000000000000013",
+                    "resource_id": "99900000000040008000000000000014",
+                    "relation_id": "99900000000040008000000000000015",
+                    "role": "editor",
+                    "on_resource": "document",
+                    "linked_by_relation": "source",
+                    "when": {"no_direct_roles_on_object": false}
+                  }
+                ]
+              },
+              "key": "viewer",
+              "id": "10600000000040008000000000000001",
+              "resource_id": "10500000000040008000000000000001",
+              "resource": "document",
+              "organization_id": "99900000000040008000000000000005",
+              "project_id": "99900000000040008000000000000006",
+              "environment_id": "99900000000040008000000000000007",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z"
+            }
+          },
+          "relations": {
+            "parent": {"resource_id": "10500000000040008000000000000002", "resource": "folder"},
+            "source": {"resource_id": "10500000000040008000000000000001", "resource": "document"}
+          },
+          "action_groups": {"output": ["read"]}
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "action_groups.output", "before": ["print", "read"], "after": ["read"]},
+        {"path": "actions.print.description", "before": "Puts it on paper"},
+        {"path": "actions.print.id", "before": "10800000000040008000000000000002"},
+        {"path": "actions.print.key", "before": "print"},
+        {"path": "actions.print.name", "before": "Print"},
+        {"path": "roles.editor.permissions", "removed": ["print"]},
+        {"path": "roles.viewer.permissions", "removed": ["print"]}
+      ]
+    }
+  },
+  {
+    "operation": "delete_resource_action",
+    "name": "a role keeps an action group with the same key",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/schema/shop/prod/resources/document/actions/print",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document",
+        "answer": {
+          "key": "document",
+          "id": "10500000000040008000000000000001",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Document",
+          "urn": "prn:standin:shop:document",
+          "description": null,
+          "actions": {
+            "read": {"name": "Read", "id": "10800000000040008000000000000001", "key": "read"}
+          },
+          "type_attributes": {"color": "blue"},
+          "attributes": {},
+          "roles": {
+            "editor": {
+              "name": "Editor",
+              "description": null,
+              "permissions": ["print"],
+              "attributes": null,
+              "extends": [],
+              "granted_to": null,
+              "key": "editor",
+              "id": "10600000000040008000000000000002",
+              "resource_id": "10500000000040008000000000000001",
+              "resource": "document",
+              "organization_id": "99900000000040008000000000000005",
+              "project_id": "99900000000040008000000000000006",
+              "environment_id": "99900000000040008000000000000007",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z"
+            }
+          },
+          "relations": {},
+          "action_groups": {"print": ["read"]}
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "actions.print.description", "before": "Puts it on paper"},
+        {"path": "actions.print.id", "before": "10800000000040008000000000000002"},
+        {"path": "actions.print.key", "before": "print"},
+        {"path": "actions.print.name", "before": "Print"}
+      ],
+      "not_confirmed": ["roles.editor.permissions"],
+      "note": "Permit made the change. Decisions can still come from the old data for a short time, because the PDP gets a change a little later. What Permit shows now at the paths in not_confirmed is not what was planned. Somebody may have changed it since. Look at it with read."
+    }
+  },
+  {
+    "operation": "create_resource_action_group",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/schema/shop/prod/resources/document/action_groups",
+        "body": {"key": "output", "name": "Output", "actions": ["read", "print"]},
+        "answer": {
+          "name": "planted",
+          "description": null,
+          "attributes": null,
+          "actions": ["print", "read"],
+          "key": "output",
+          "id": "10d00000000040008000000000000001",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "resource_id": "10500000000040008000000000000001",
+          "created_at": "2026-03-04T05:06:07Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document/action_groups/output",
+        "answer": {
+          "name": "Output",
+          "description": null,
+          "attributes": null,
+          "actions": ["print", "read"],
+          "key": "output",
+          "id": "10d00000000040008000000000000001",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "resource_id": "10500000000040008000000000000001",
+          "created_at": "2026-03-04T05:06:07Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "actions", "added": ["print", "read"]},
+        {"path": "created_at", "after": "2026-03-04T05:06:07Z"},
+        {"path": "id", "after": "10d00000000040008000000000000001"},
+        {"path": "key", "after": "output"},
+        {"path": "name", "after": "Output"},
+        {"path": "resource_id", "after": "10500000000040008000000000000001"},
+        {"path": "updated_at", "after": "2026-03-04T05:06:07Z"}
+      ]
+    }
+  },
+  {
+    "operation": "update_resource_action_group",
+    "requests": [
+      {
+        "method": "PATCH",
+        "path": "/v2/schema/shop/prod/resources/document/action_groups/output",
+        "body": {"actions": ["share", "read"], "attributes": null},
+        "answer": {
+          "name": "planted",
+          "description": "On paper",
+          "attributes": null,
+          "actions": ["read", "share"],
+          "key": "output",
+          "id": "10d00000000040008000000000000001",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "resource_id": "10500000000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document/action_groups/output",
+        "answer": {
+          "name": "Output",
+          "description": "On paper",
+          "attributes": null,
+          "actions": ["read", "share"],
+          "key": "output",
+          "id": "10d00000000040008000000000000001",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "resource_id": "10500000000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "actions", "added": ["share"], "removed": ["print"]},
+        {"path": "attributes.risk", "before": "high"}
+      ]
+    }
+  },
+  {
+    "operation": "delete_resource_action_group",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/schema/shop/prod/resources/document/action_groups/output",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document",
+        "answer": {
+          "key": "document",
+          "id": "10500000000040008000000000000001",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Document",
+          "urn": "prn:standin:shop:document",
+          "description": null,
+          "actions": {
+            "print": {
+              "name": "Print",
+              "description": "Puts it on paper",
+              "attributes": {"note": "planted"},
+              "id": "10800000000040008000000000000002",
+              "key": "print"
+            },
+            "read": {"name": "Read", "id": "10800000000040008000000000000001", "key": "read"}
+          },
+          "type_attributes": {"color": "blue"},
+          "attributes": {
+            "owner": {
+              "type": "string",
+              "description": "Whose it is",
+              "id": "10c00000000040008000000000000001",
+              "key": "owner"
+            },
+            "secret": {"type": "bool", "id": "10c00000000040008000000000000002", "key": "secret"}
+          },
+          "roles": {
+            "editor": {
+              "name": "Editor",
+              "description": null,
+              "permissions": ["print"],
+              "attributes": null,
+              "extends": [],
+              "granted_to": null,
+              "key": "editor",
+              "id": "10600000000040008000000000000002",
+              "resource_id": "10500000000040008000000000000001",
+              "resource": "document",
+              "organization_id": "99900000000040008000000000000005",
+              "project_id": "99900000000040008000000000000006",
+              "environment_id": "99900000000040008000000000000007",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z"
+            },
+            "viewer": {
+              "name": "Viewer",
+              "description": null,
+              "permissions": ["read", "print"],
+              "attributes": null,
+              "extends": ["editor"],
+              "granted_to": {
+                "when": {"no_direct_roles_on_object": false},
+                "id": "99900000000040008000000000000008",
+                "users_with_role": [
+                  {
+                    "role_id": "99900000000040008000000000000010",
+                    "resource_id": "99900000000040008000000000000011",
+                    "relation_id": "99900000000040008000000000000012",
+                    "role": "editor",
+                    "on_resource": "folder",
+                    "linked_by_relation": "parent",
+                    "when": {"no_direct_roles_on_object": false}
+                  },
+                  {
+                    "role_id": "99900000000040008000000000000013",
+                    "resource_id": "99900000000040008000000000000014",
+                    "relation_id": "99900000000040008000000000000015",
+                    "role": "editor",
+                    "on_resource": "document",
+                    "linked_by_relation": "source",
+                    "when": {"no_direct_roles_on_object": false}
+                  }
+                ]
+              },
+              "key": "viewer",
+              "id": "10600000000040008000000000000001",
+              "resource_id": "10500000000040008000000000000001",
+              "resource": "document",
+              "organization_id": "99900000000040008000000000000005",
+              "project_id": "99900000000040008000000000000006",
+              "environment_id": "99900000000040008000000000000007",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z"
+            }
+          },
+          "relations": {
+            "parent": {"resource_id": "10500000000040008000000000000002", "resource": "folder"},
+            "source": {"resource_id": "10500000000040008000000000000001", "resource": "document"}
+          },
+          "action_groups": {}
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "action_groups.output", "before": ["print", "read"]},
+        {"path": "roles.viewer.permissions", "removed": ["output"]}
+      ]
+    }
+  },
+  {
+    "operation": "create_resource_attribute",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/schema/shop/prod/resources/document/attributes",
+        "body": {"key": "secret", "type": "bool", "description": "Not for everyone"},
+        "answer": {
+          "type": "bool",
+          "description": "planted",
+          "key": "secret",
+          "id": "10c00000000040008000000000000002",
+          "resource_id": "10500000000040008000000000000001",
+          "resource_key": "document",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-03-04T05:06:07Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "built_in": false
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document/attributes/secret",
+        "answer": {
+          "type": "bool",
+          "description": "Not for everyone",
+          "key": "secret",
+          "id": "10c00000000040008000000000000002",
+          "resource_id": "10500000000040008000000000000001",
+          "resource_key": "document",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-03-04T05:06:07Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "built_in": false
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "built_in", "after": false},
+        {"path": "created_at", "after": "2026-03-04T05:06:07Z"},
+        {"path": "description", "after": "Not for everyone"},
+        {"path": "id", "after": "10c00000000040008000000000000002"},
+        {"path": "key", "after": "secret"},
+        {"path": "resource_id", "after": "10500000000040008000000000000001"},
+        {"path": "resource_key", "after": "document"},
+        {"path": "type", "after": "bool"},
+        {"path": "updated_at", "after": "2026-03-04T05:06:07Z"}
+      ]
+    }
+  },
+  {
+    "operation": "update_resource_attribute",
+    "requests": [
+      {
+        "method": "PATCH",
+        "path": "/v2/schema/shop/prod/resources/document/attributes/secret",
+        "body": {"type": "string", "description": null},
+        "answer": {
+          "type": "string",
+          "description": "planted",
+          "key": "secret",
+          "id": "10c00000000040008000000000000002",
+          "resource_id": "10500000000040008000000000000001",
+          "resource_key": "document",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "built_in": false
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document/attributes/secret",
+        "answer": {
+          "type": "string",
+          "description": null,
+          "key": "secret",
+          "id": "10c00000000040008000000000000002",
+          "resource_id": "10500000000040008000000000000001",
+          "resource_key": "document",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "built_in": false
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "description", "before": "Not for everyone"},
+        {"path": "type", "before": "bool", "after": "string"}
+      ]
+    }
+  },
+  {
+    "operation": "delete_resource_attribute",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/schema/shop/prod/resources/document/attributes/secret",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document",
+        "answer": {
+          "key": "document",
+          "id": "10500000000040008000000000000001",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Document",
+          "urn": "prn:standin:shop:document",
+          "description": null,
+          "actions": {
+            "print": {
+              "name": "Print",
+              "description": "Puts it on paper",
+              "attributes": {"note": "planted"},
+              "id": "10800000000040008000000000000002",
+              "key": "print"
+            },
+            "read": {"name": "Read", "id": "10800000000040008000000000000001", "key": "read"}
+          },
+          "type_attributes": {"color": "blue"},
+          "attributes": {
+            "owner": {
+              "type": "string",
+              "description": "Whose it is",
+              "id": "10c00000000040008000000000000001",
+              "key": "owner"
+            }
+          },
+          "roles": {
+            "editor": {
+              "name": "Editor",
+              "description": null,
+              "permissions": ["print"],
+              "attributes": null,
+              "extends": [],
+              "granted_to": null,
+              "key": "editor",
+              "id": "10600000000040008000000000000002",
+              "resource_id": "10500000000040008000000000000001",
+              "resource": "document",
+              "organization_id": "99900000000040008000000000000005",
+              "project_id": "99900000000040008000000000000006",
+              "environment_id": "99900000000040008000000000000007",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z"
+            },
+            "viewer": {
+              "name": "Viewer",
+              "description": null,
+              "permissions": ["read", "print", "output"],
+              "attributes": null,
+              "extends": ["editor"],
+              "granted_to": {
+                "when": {"no_direct_roles_on_object": false},
+                "id": "99900000000040008000000000000008",
+                "users_with_role": [
+                  {
+                    "role_id": "99900000000040008000000000000010",
+                    "resource_id": "99900000000040008000000000000011",
+                    "relation_id": "99900000000040008000000000000012",
+                    "role": "editor",
+                    "on_resource": "folder",
+                    "linked_by_relation": "parent",
+                    "when": {"no_direct_roles_on_object": false}
+                  },
+                  {
+                    "role_id": "99900000000040008000000000000013",
+                    "resource_id": "99900000000040008000000000000014",
+                    "relation_id": "99900000000040008000000000000015",
+                    "role": "editor",
+                    "on_resource": "document",
+                    "linked_by_relation": "source",
+                    "when": {"no_direct_roles_on_object": false}
+                  }
+                ]
+              },
+              "key": "viewer",
+              "id": "10600000000040008000000000000001",
+              "resource_id": "10500000000040008000000000000001",
+              "resource": "document",
+              "organization_id": "99900000000040008000000000000005",
+              "project_id": "99900000000040008000000000000006",
+              "environment_id": "99900000000040008000000000000007",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z"
+            }
+          },
+          "relations": {
+            "parent": {"resource_id": "10500000000040008000000000000002", "resource": "folder"},
+            "source": {"resource_id": "10500000000040008000000000000001", "resource": "document"}
+          },
+          "action_groups": {"output": ["print", "read"]}
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "attributes.secret.id", "before": "10c00000000040008000000000000002"},
+        {"path": "attributes.secret.key", "before": "secret"},
+        {"path": "attributes.secret.type", "before": "bool"}
+      ]
+    }
+  },
+  {
+    "operation": "create_resource_relation",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/schema/shop/prod/resources/document/relations",
+        "body": {"key": "parent", "name": "Parent", "subject_resource": "folder"},
+        "answer": {
+          "description": "planted",
+          "subject_resource": "folder",
+          "key": "parent",
+          "name": "Parent",
+          "id": "10e00000000040008000000000000001",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-03-04T05:06:07Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "object_resource_id": "10500000000040008000000000000001",
+          "object_resource": "document",
+          "subject_resource_id": "10500000000040008000000000000002"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document/relations/parent",
+        "answer": {
+          "description": "A document has a folder as its parent",
+          "subject_resource": "folder",
+          "key": "parent",
+          "name": "Parent",
+          "id": "10e00000000040008000000000000001",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-03-04T05:06:07Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "object_resource_id": "10500000000040008000000000000001",
+          "object_resource": "document",
+          "subject_resource_id": "10500000000040008000000000000002"
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "after": "2026-03-04T05:06:07Z"},
+        {"path": "description", "after": "A document has a folder as its parent"},
+        {"path": "id", "after": "10e00000000040008000000000000001"},
+        {"path": "key", "after": "parent"},
+        {"path": "name", "after": "Parent"},
+        {"path": "object_resource", "after": "document"},
+        {"path": "object_resource_id", "after": "10500000000040008000000000000001"},
+        {"path": "subject_resource", "after": "folder"},
+        {"path": "subject_resource_id", "after": "10500000000040008000000000000002"},
+        {"path": "updated_at", "after": "2026-03-04T05:06:07Z"}
+      ]
+    }
+  },
+  {
+    "operation": "delete_resource_relation",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/schema/shop/prod/resources/document/relations/source",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document",
+        "answer": {
+          "key": "document",
+          "id": "10500000000040008000000000000001",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Document",
+          "urn": "prn:standin:shop:document",
+          "description": null,
+          "actions": {
+            "print": {
+              "name": "Print",
+              "description": "Puts it on paper",
+              "attributes": {"note": "planted"},
+              "id": "10800000000040008000000000000002",
+              "key": "print"
+            },
+            "read": {"name": "Read", "id": "10800000000040008000000000000001", "key": "read"}
+          },
+          "type_attributes": {"color": "blue"},
+          "attributes": {
+            "owner": {
+              "type": "string",
+              "description": "Whose it is",
+              "id": "10c00000000040008000000000000001",
+              "key": "owner"
+            },
+            "secret": {"type": "bool", "id": "10c00000000040008000000000000002", "key": "secret"}
+          },
+          "roles": {
+            "editor": {
+              "name": "Editor",
+              "description": null,
+              "permissions": ["print"],
+              "attributes": null,
+              "extends": [],
+              "granted_to": null,
+              "key": "editor",
+              "id": "10600000000040008000000000000002",
+              "resource_id": "10500000000040008000000000000001",
+              "resource": "document",
+              "organization_id": "99900000000040008000000000000005",
+              "project_id": "99900000000040008000000000000006",
+              "environment_id": "99900000000040008000000000000007",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z"
+            },
+            "viewer": {
+              "name": "Viewer",
+              "description": null,
+              "permissions": ["read", "print", "output"],
+              "attributes": null,
+              "extends": ["editor"],
+              "granted_to": {
+                "when": {"no_direct_roles_on_object": false},
+                "id": "99900000000040008000000000000008",
+                "users_with_role": [
+                  {
+                    "role_id": "99900000000040008000000000000010",
+                    "resource_id": "99900000000040008000000000000011",
+                    "relation_id": "99900000000040008000000000000012",
+                    "role": "editor",
+                    "on_resource": "folder",
+                    "linked_by_relation": "parent",
+                    "when": {"no_direct_roles_on_object": false}
+                  }
+                ]
+              },
+              "key": "viewer",
+              "id": "10600000000040008000000000000001",
+              "resource_id": "10500000000040008000000000000001",
+              "resource": "document",
+              "organization_id": "99900000000040008000000000000005",
+              "project_id": "99900000000040008000000000000006",
+              "environment_id": "99900000000040008000000000000007",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z"
+            }
+          },
+          "relations": {
+            "parent": {"resource_id": "10500000000040008000000000000002", "resource": "folder"}
+          },
+          "action_groups": {"output": ["print", "read"]}
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "relations.source.resource", "before": "document"},
+        {
+          "path": "roles.viewer.granted_to.users_with_role",
+          "before": [
+            {
+              "role": "editor",
+              "on_resource": "folder",
+              "linked_by_relation": "parent",
+              "when": {"no_direct_roles_on_object": false}
+            },
+            {
+              "role": "editor",
+              "on_resource": "document",
+              "linked_by_relation": "source",
+              "when": {"no_direct_roles_on_object": false}
+            }
+          ],
+          "after": [
+            {
+              "role": "editor",
+              "on_resource": "folder",
+              "linked_by_relation": "parent",
+              "when": {"no_direct_roles_on_object": false}
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "operation": "create_resource_role",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/schema/shop/prod/resources/document/roles",
+        "body": {
+          "key": "auditor",
+          "name": "Auditor",
+          "permissions": ["read"],
+          "extends": ["viewer"],
+          "granted_to": {
+            "users_with_role": [
+              {"role": "editor", "on_resource": "folder", "linked_by_relation": "parent"}
+            ]
+          }
+        },
+        "answer": {
+          "name": "planted",
+          "description": null,
+          "permissions": ["read"],
+          "attributes": null,
+          "extends": ["viewer"],
+          "granted_to": {
+            "when": {"no_direct_roles_on_object": false},
+            "id": "99900000000040008000000000000008",
+            "users_with_role": [
+              {
+                "role_id": "99900000000040008000000000000010",
+                "resource_id": "99900000000040008000000000000011",
+                "relation_id": "99900000000040008000000000000012",
+                "role": "editor",
+                "on_resource": "folder",
+                "linked_by_relation": "parent",
+                "when": {"no_direct_roles_on_object": false}
+              }
+            ]
+          },
+          "key": "auditor",
+          "id": "10600000000040008000000000000006",
+          "resource_id": "10500000000040008000000000000001",
+          "resource": "document",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-03-04T05:06:07Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document/roles/auditor",
+        "answer": {
+          "name": "Auditor",
+          "description": null,
+          "permissions": ["read"],
+          "attributes": null,
+          "extends": ["viewer"],
+          "granted_to": {
+            "when": {"no_direct_roles_on_object": false},
+            "id": "99900000000040008000000000000008",
+            "users_with_role": [
+              {
+                "role_id": "99900000000040008000000000000010",
+                "resource_id": "99900000000040008000000000000011",
+                "relation_id": "99900000000040008000000000000012",
+                "role": "editor",
+                "on_resource": "folder",
+                "linked_by_relation": "parent",
+                "when": {"no_direct_roles_on_object": false}
+              }
+            ]
+          },
+          "key": "auditor",
+          "id": "10600000000040008000000000000006",
+          "resource_id": "10500000000040008000000000000001",
+          "resource": "document",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-03-04T05:06:07Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "after": "2026-03-04T05:06:07Z"},
+        {"path": "extends", "added": ["viewer"]},
+        {
+          "path": "granted_to.users_with_role",
+          "after": [
+            {
+              "role": "editor",
+              "on_resource": "folder",
+              "linked_by_relation": "parent",
+              "when": {"no_direct_roles_on_object": false}
+            }
+          ]
+        },
+        {"path": "granted_to.when.no_direct_roles_on_object", "after": false},
+        {"path": "id", "after": "10600000000040008000000000000006"},
+        {"path": "key", "after": "auditor"},
+        {"path": "name", "after": "Auditor"},
+        {"path": "permissions", "added": ["read"]},
+        {"path": "resource", "after": "document"},
+        {"path": "resource_id", "after": "10500000000040008000000000000001"},
+        {"path": "updated_at", "after": "2026-03-04T05:06:07Z"}
+      ]
+    }
+  },
+  {
+    "operation": "update_resource_role",
+    "requests": [
+      {
+        "method": "PATCH",
+        "path": "/v2/schema/shop/prod/resources/document/roles/viewer",
+        "body": {
+          "name": "Reader",
+          "permissions": ["share", "read"],
+          "extends": null,
+          "granted_to": {"when": {"no_direct_roles_on_object": false}}
+        },
+        "answer": {
+          "name": "planted",
+          "description": null,
+          "permissions": ["read", "share"],
+          "attributes": {"department": "sales"},
+          "extends": ["editor"],
+          "granted_to": {
+            "when": {"no_direct_roles_on_object": false},
+            "id": "99900000000040008000000000000008",
+            "users_with_role": [
+              {
+                "role_id": "99900000000040008000000000000010",
+                "resource_id": "99900000000040008000000000000011",
+                "relation_id": "99900000000040008000000000000012",
+                "role": "editor",
+                "on_resource": "folder",
+                "linked_by_relation": "parent",
+                "when": {"no_direct_roles_on_object": false}
+              }
+            ]
+          },
+          "key": "viewer",
+          "id": "10600000000040008000000000000001",
+          "resource_id": "10500000000040008000000000000001",
+          "resource": "document",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document/roles/viewer",
+        "answer": {
+          "name": "Reader",
+          "description": null,
+          "permissions": ["read", "share"],
+          "attributes": {"department": "sales"},
+          "extends": ["editor"],
+          "granted_to": {
+            "when": {"no_direct_roles_on_object": false},
+            "id": "99900000000040008000000000000008",
+            "users_with_role": [
+              {
+                "role_id": "99900000000040008000000000000010",
+                "resource_id": "99900000000040008000000000000011",
+                "relation_id": "99900000000040008000000000000012",
+                "role": "editor",
+                "on_resource": "folder",
+                "linked_by_relation": "parent",
+                "when": {"no_direct_roles_on_object": false}
+              }
+            ]
+          },
+          "key": "viewer",
+          "id": "10600000000040008000000000000001",
+          "resource_id": "10500000000040008000000000000001",
+          "resource": "document",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "granted_to.when.no_direct_roles_on_object", "before": true, "after": false},
+        {"path": "name", "before": "Viewer", "after": "Reader"},
+        {"path": "permissions", "added": ["share"], "removed": ["output"]}
+      ]
+    }
+  },
+  {
+    "operation": "delete_resource_role",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/schema/shop/prod/resources/document/roles/editor",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document",
+        "answer": {
+          "key": "document",
+          "id": "10500000000040008000000000000001",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Document",
+          "urn": "prn:standin:shop:document",
+          "description": null,
+          "actions": {
+            "print": {
+              "name": "Print",
+              "description": "Puts it on paper",
+              "attributes": {"note": "planted"},
+              "id": "10800000000040008000000000000002",
+              "key": "print"
+            },
+            "read": {"name": "Read", "id": "10800000000040008000000000000001", "key": "read"}
+          },
+          "type_attributes": {"color": "blue"},
+          "attributes": {
+            "owner": {
+              "type": "string",
+              "description": "Whose it is",
+              "id": "10c00000000040008000000000000001",
+              "key": "owner"
+            },
+            "secret": {"type": "bool", "id": "10c00000000040008000000000000002", "key": "secret"}
+          },
+          "roles": {
+            "viewer": {
+              "name": "Viewer",
+              "description": null,
+              "permissions": ["read", "print", "output"],
+              "attributes": null,
+              "extends": [],
+              "granted_to": {
+                "when": {"no_direct_roles_on_object": false},
+                "id": "99900000000040008000000000000008",
+                "users_with_role": [
+                  {
+                    "role_id": "99900000000040008000000000000010",
+                    "resource_id": "99900000000040008000000000000011",
+                    "relation_id": "99900000000040008000000000000012",
+                    "role": "editor",
+                    "on_resource": "folder",
+                    "linked_by_relation": "parent",
+                    "when": {"no_direct_roles_on_object": false}
+                  }
+                ]
+              },
+              "key": "viewer",
+              "id": "10600000000040008000000000000001",
+              "resource_id": "10500000000040008000000000000001",
+              "resource": "document",
+              "organization_id": "99900000000040008000000000000005",
+              "project_id": "99900000000040008000000000000006",
+              "environment_id": "99900000000040008000000000000007",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z"
+            }
+          },
+          "relations": {
+            "parent": {"resource_id": "10500000000040008000000000000002", "resource": "folder"},
+            "source": {"resource_id": "10500000000040008000000000000001", "resource": "document"}
+          },
+          "action_groups": {"output": ["print", "read"]}
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "roles.editor.id", "before": "10600000000040008000000000000002"},
+        {"path": "roles.editor.key", "before": "editor"},
+        {"path": "roles.editor.name", "before": "Editor"},
+        {"path": "roles.editor.permissions", "removed": ["print"]},
+        {"path": "roles.viewer.extends", "removed": ["editor"]},
+        {
+          "path": "roles.viewer.granted_to.users_with_role",
+          "before": [
+            {
+              "role": "editor",
+              "on_resource": "folder",
+              "linked_by_relation": "parent",
+              "when": {"no_direct_roles_on_object": false}
+            },
+            {
+              "role": "editor",
+              "on_resource": "document",
+              "linked_by_relation": "source",
+              "when": {"no_direct_roles_on_object": false}
+            }
+          ],
+          "after": [
+            {
+              "role": "editor",
+              "on_resource": "folder",
+              "linked_by_relation": "parent",
+              "when": {"no_direct_roles_on_object": false}
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "operation": "assign_permissions_to_resource_role",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/schema/shop/prod/resources/document/roles/viewer/permissions",
+        "body": {"permissions": ["read", "output"]},
+        "answer": {
+          "name": "planted",
+          "description": null,
+          "permissions": ["read", "output"],
+          "attributes": null,
+          "extends": [],
+          "granted_to": null,
+          "key": "viewer",
+          "id": "10600000000040008000000000000001",
+          "resource_id": "10500000000040008000000000000001",
+          "resource": "document",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document/roles/viewer",
+        "answer": {
+          "name": "Viewer",
+          "description": null,
+          "permissions": ["read", "output"],
+          "attributes": null,
+          "extends": [],
+          "granted_to": null,
+          "key": "viewer",
+          "id": "10600000000040008000000000000001",
+          "resource_id": "10500000000040008000000000000001",
+          "resource": "document",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      }
+    ],
+    "result": {"changes": [{"path": "permissions", "added": ["output"]}]}
+  },
+  {
+    "operation": "remove_permissions_from_resource_role",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/schema/shop/prod/resources/document/roles/viewer/permissions",
+        "body": {"permissions": ["output", "share"]},
+        "answer": {
+          "name": "planted",
+          "description": null,
+          "permissions": ["read"],
+          "attributes": null,
+          "extends": [],
+          "granted_to": null,
+          "key": "viewer",
+          "id": "10600000000040008000000000000001",
+          "resource_id": "10500000000040008000000000000001",
+          "resource": "document",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/document/roles/viewer",
+        "answer": {
+          "name": "Viewer",
+          "description": null,
+          "permissions": ["read"],
+          "attributes": null,
+          "extends": [],
+          "granted_to": null,
+          "key": "viewer",
+          "id": "10600000000040008000000000000001",
+          "resource_id": "10500000000040008000000000000001",
+          "resource": "document",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z"
+        }
+      }
+    ],
+    "result": {"changes": [{"path": "permissions", "removed": ["output"]}]}
+  },
+  {
+    "operation": "create_user_attribute",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/schema/shop/prod/users/attributes",
+        "body": {"key": "age", "type": "number"},
+        "answer": {
+          "type": "number",
+          "description": "planted",
+          "key": "age",
+          "id": "10c00000000040008000000000000003",
+          "resource_id": "10500000000040008000000000000004",
+          "resource_key": "__user",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-03-04T05:06:07Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "built_in": false
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/users/attributes/age",
+        "answer": {
+          "type": "number",
+          "description": null,
+          "key": "age",
+          "id": "10c00000000040008000000000000003",
+          "resource_id": "10500000000040008000000000000004",
+          "resource_key": "__user",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-03-04T05:06:07Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "built_in": false
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "built_in", "after": false},
+        {"path": "created_at", "after": "2026-03-04T05:06:07Z"},
+        {"path": "id", "after": "10c00000000040008000000000000003"},
+        {"path": "key", "after": "age"},
+        {"path": "resource_id", "after": "10500000000040008000000000000004"},
+        {"path": "resource_key", "after": "__user"},
+        {"path": "type", "after": "number"},
+        {"path": "updated_at", "after": "2026-03-04T05:06:07Z"}
+      ]
+    }
+  },
+  {
+    "operation": "update_user_attribute",
+    "requests": [
+      {
+        "method": "PATCH",
+        "path": "/v2/schema/shop/prod/users/attributes/age",
+        "body": {"description": "In years"},
+        "answer": {
+          "type": "number",
+          "description": "planted",
+          "key": "age",
+          "id": "10c00000000040008000000000000003",
+          "resource_id": "10500000000040008000000000000004",
+          "resource_key": "__user",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "built_in": false
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/users/attributes/age",
+        "answer": {
+          "type": "number",
+          "description": "In years",
+          "key": "age",
+          "id": "10c00000000040008000000000000003",
+          "resource_id": "10500000000040008000000000000004",
+          "resource_key": "__user",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "built_in": false
+        }
+      }
+    ],
+    "result": {"changes": [{"path": "description", "after": "In years"}]}
+  },
+  {
+    "operation": "delete_user_attribute",
+    "requests": [
+      {"method": "DELETE", "path": "/v2/schema/shop/prod/users/attributes/age", "status": 204},
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources/__user",
+        "answer": {
+          "key": "__user",
+          "id": "10500000000040008000000000000004",
+          "organization_id": "99900000000040008000000000000005",
+          "project_id": "99900000000040008000000000000006",
+          "environment_id": "99900000000040008000000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "__user",
+          "description": "planted",
+          "actions": {},
+          "attributes": {
+            "email": {
+              "type": "string",
+              "description": "planted",
+              "id": "10c00000000040008000000000000004",
+              "key": "email"
+            }
+          },
+          "roles": {},
+          "relations": {},
+          "action_groups": {}
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "attributes.age.id", "before": "10c00000000040008000000000000003"},
+        {"path": "attributes.age.key", "before": "age"},
+        {"path": "attributes.age.type", "before": "number"}
+      ]
+    }
+  }
+]

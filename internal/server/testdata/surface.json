@@ -1047,7 +1047,7 @@
             "type": "string"
           },
           "goes_along": {
-            "description": "What is removed or changed along with it, or decides whether more is. The text in what says which. It is null when the plan did not look for that, as for an operation on many objects",
+            "description": "What is removed or changed along with it, or decides whether more is, or what the arguments name by an id. The text in what says which. It is null when the plan did not look for that, as for an operation on many objects",
             "items": {
               "additionalProperties": false,
               "properties": {

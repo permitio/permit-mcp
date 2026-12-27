@@ -68,6 +68,10 @@ func TestPlansTakeNoPageForAll(t *testing.T) {
 			if size := request.Query.Get(pageSizeParameter); size != strconv.Itoa(maxPageSize) {
 				t.Errorf("%s: %s asks for %q items", one.title(), request, size)
 			}
+			if one.Operation == "delete_tenant_user" && request.Query.Has("search") {
+				// The user is found by their id, whoever else is in the list.
+				continue
+			}
 			answers := planned{}
 			for j, other := range one.Requests {
 				answer := string(other.Answer)

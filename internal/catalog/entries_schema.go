@@ -11,10 +11,43 @@ var (
 		"render_issue.since", "created_at", "updated_at",
 	}
 
+	// schemaConditionSetState are the fields of a condition set that matter to a plan. The others
+	// change by themselves: times, what is wrong with its policy, and what its type has.
+	schemaConditionSetState = []string{
+		"id", "key", "name", "description", "type", "conditions.*", "parent_id", "resource_id",
+		"resource.key", "resource.name",
+	}
+
+	// schemaConditionSetNames say which condition set one is.
+	schemaConditionSetNames = []string{"id", "key", "name", "type"}
+
 	// schemaGroupLinkFields are shown of a group in the lists of its links to other groups. The id
 	// there is that of the link and not of the group.
 	schemaGroupLinkFields = []string{
 		"group_instance_key", "group_resource_type_key", "group_tenant",
+	}
+
+	// schemaGroupLink finds the group in the body among those that the group in the path is a
+	// member of. What looks like an id in the body is always one to Permit, never the key of a
+	// group, so schemaGroupLinkKeys keeps no group out.
+	schemaGroupLink = Lookup{
+		Read:  "list_group_children",
+		Match: map[string]From{"group_instance_key": "body.group_instance_key"},
+	}
+	schemaGroupLinkKeys = []string{"group_instance_key"}
+
+	// schemaGroupRole finds the role in the body among those that a group has.
+	schemaGroupRole = Lookup{
+		Read: "list_group_roles",
+		Match: map[string]From{
+			"key": "body.role", "resource.key": "body.resource",
+			"resource_instance.key": "body.resource_instance",
+		},
+	}
+
+	// schemaGroupUser gets the user in the path from the users of the group there.
+	schemaGroupUser = Lookup{
+		Read: "list_group_users", Match: map[string]From{"key": "path.user_id"},
 	}
 
 	// schemaGroupFields are shown of a group.
@@ -103,6 +136,15 @@ func schemaRoleList(role []string) []string {
 	return shown
 }
 
+// schemaRuleChange returns what a write does to one of the derived role rules of a role. Two of
+// them are the same when they start from the same role over the same relation.
+func schemaRuleChange(kind Kind) *Change {
+	return &Change{
+		Kind: kind, At: "granted_to.users_with_role", Before: Lookup{Read: "get_resource_role"},
+		Keys: []string{"role", "on_resource", "linked_by_relation"},
+	}
+}
+
 // schemaResourceChange returns what an update of a resource type does, or its replacement. They
 // differ in the urn that the type gets without one in the body, and a plan of a replacement puts
 // that into the body.
@@ -161,6 +203,34 @@ func schemaResourceChange(kind Kind) *Change {
 	}
 }
 
+// schemaPartCreate returns what a create of one part of a resource type does. read gets such a
+// part, and by is the parameter that names it there. keys are where the body names parts of the
+// policy.
+func schemaPartCreate(read, by string, keys ...string) *Change {
+	return &Change{
+		Kind: KindCreate, Keys: keys,
+		Before: Lookup{Read: read, With: map[string]any{by: From("body.key")}},
+	}
+}
+
+// schemaPartDelete returns what a delete of one part of a resource type does. It does the same as
+// an update of the type that leaves the part out, so the same goes along with it.
+func schemaPartDelete(of, by string) *Change {
+	return &Change{
+		Kind: KindDelete, Before: Lookup{Read: "get_resource"}, Part: &Part{Of: of, By: by},
+		Along: slices.DeleteFunc(schemaResourceChange(KindUpdate).Along,
+			func(along Along) bool { return along.Of != of }),
+	}
+}
+
+// schemaUserAttributeDelete returns what a delete of an attribute of users does: they are a type
+// that Permit makes itself, and that no argument names.
+func schemaUserAttributeDelete() *Change {
+	change := schemaPartDelete("attributes", "attribute_id")
+	change.Before.With = map[string]any{"resource_id": "__user"}
+	return change
+}
+
 // schemaEntries are the decisions about the operations below /v2/schema.
 var schemaEntries = map[string]Entry{
 	"bulk_create_or_replace_roles": {
@@ -203,8 +273,17 @@ var schemaEntries = map[string]Entry{
 		Tier:    TierPolicyWrite,
 		Description: "Creates a user set or a resource set from conditions on attributes. It " +
 			"gives no access by itself: assign_set_permissions allows a user set an action on a " +
-			"resource set.",
+			"resource set. Take the ids for parent_id and resource_id from list_condition_sets " +
+			"and list_resources: a plan takes no keys there.",
 		Fields: schemaConditionSetFields,
+		Change: &Change{
+			Kind: KindCreate,
+			Before: Lookup{
+				Read: "get_condition_set",
+				With: map[string]any{"condition_set_id": From("body.key")},
+				Show: schemaConditionSetState,
+			},
+		},
 	},
 	"get_condition_set": {
 		Exposed: true,
@@ -218,13 +297,22 @@ var schemaEntries = map[string]Entry{
 		Exposed: true,
 		Tier:    TierPolicyWrite,
 		Description: "Changes the name, description, conditions or parent of a condition set. " +
-			"Its key, type and resource cannot change. assign_set_permissions and " +
-			"unassign_set_permissions change the rules that name it.",
+			"Its key, type and resource cannot change. parent_id takes an id: a plan takes no " +
+			"key there. assign_set_permissions and unassign_set_permissions change the rules " +
+			"that name it.",
 		Fields: schemaConditionSetFields,
 		Effects: "conditions replaces all conditions of the set. That changes which users or " +
 			"resource instances it matches, and so who has access through every rule that names " +
 			"it or a set below it. parent_id moves the set below another one, whose conditions " +
 			"then apply too, and null takes it out from under its parent.",
+		Change: &Change{
+			Kind:   KindUpdate,
+			Before: Lookup{Read: "get_condition_set", Show: schemaConditionSetState},
+			Along: []Along{{
+				What: "condition sets below it, to which its conditions apply as well",
+				Read: "get_condition_set_descendants", Show: schemaConditionSetNames,
+			}},
+		},
 	},
 	"delete_condition_set": {
 		Exposed: true,
@@ -233,6 +321,15 @@ var schemaEntries = map[string]Entry{
 			"single rule and keeps the set.",
 		Effects: "Also deletes all sets below it, at every depth, and every condition set rule " +
 			"that names one of the deleted sets, which revokes the access that these rules give.",
+		Change: &Change{
+			Kind:   KindDelete,
+			Before: Lookup{Read: "get_condition_set", Show: schemaConditionSetState},
+			// A plan adds the rules of all these sets.
+			Along: []Along{{
+				What: "condition sets below it",
+				Read: "get_condition_set_descendants", Show: schemaConditionSetNames,
+			}},
+		},
 	},
 	"get_condition_set_ancestors": {
 		Exposed: true,
@@ -259,12 +356,26 @@ var schemaEntries = map[string]Entry{
 		Tier:    TierPolicyWrite,
 		Description: "Creates an empty group in a tenant. A group is a resource instance of a " +
 			"type that has a member role; its members get the roles that the group has. " +
-			"assign_user_to_group adds users, assign_role_to_group roles.",
+			"assign_user_to_group adds users, assign_role_to_group roles. Name the type, which " +
+			"is group when it is left out, and the tenant by their keys.",
 		Fields: schemaGroupWriteFields,
 		Effects: "Creates the resource instance of the group. Creates the resource type as well, " +
 			"with the actions read, write, delete and update, when there is none with that key. " +
 			"Adds the member role to the type when it has none, which makes a group of every " +
-			"other instance of that type.",
+			"other instance of that type. Permit refuses a key that another instance of the " +
+			"type has, also when that is no group.",
+		Change: &Change{
+			Kind: KindCreate, Keys: []string{"group_resource_type_key"},
+			// Without a type this finds a group of any type with that key.
+			Before: Lookup{
+				Read: "list_direct_group",
+				With: map[string]any{"search": From("body.group_instance_key")},
+				Match: map[string]From{
+					"group_instance_key":      "body.group_instance_key",
+					"group_resource_type_key": "body.group_resource_type_key",
+				},
+			},
+		},
 	},
 	"list_direct_group": {
 		Exposed: true,
@@ -295,24 +406,61 @@ var schemaEntries = map[string]Entry{
 			"with its relationships, the role assignments on it and the invites to it. Its " +
 			"members lose the roles that they have only through it; the users stay. When no " +
 			"other instance of its type is left, also deletes the member role of the type.",
+		Change: &Change{
+			Kind: KindDelete, Before: Lookup{Read: "get_direct_group"},
+			Along: []Along{
+				{
+					What: "relationships that have it as the subject, such as the roles that it " +
+						"has",
+					Read: "list_relationship_tuples", With: map[string]any{
+						"subject": From("before.id"), "include_total_count": true,
+					},
+				},
+				{
+					What: "relationships that have it as the object",
+					Read: "list_relationship_tuples", With: map[string]any{
+						"object": From("before.id"), "include_total_count": true,
+					},
+				},
+				{
+					What: "role assignments on it, such as those of its members",
+					Read: "list_role_assignments_detailed",
+					With: map[string]any{"resource_instance": From("before.id")},
+					Show: factsAssignmentKeys,
+				},
+				{
+					What: "instances of its type, with this one: when it is the only one, the " +
+						"member role of the type is deleted too",
+					Read: "list_resource_instances", With: map[string]any{
+						"resource":            From("before.group_resource_type_key"),
+						"include_total_count": true,
+					},
+					Show: []string{"key"},
+				},
+			},
+		},
 	},
 	"assign_group_to_group": {
 		Exposed: true,
 		Tier:    TierPolicyWrite,
 		Description: "Makes a group a member of another group of the same type: the members of " +
-			"the group in the path get the roles of the group in the body. assign_user_to_group " +
+			"the group in the path get the roles of the group in the body. Name the group in the " +
+			"path as type:key and the one in the body by its key alone. assign_user_to_group " +
 			"adds a single user.",
 		Fields: schemaGroupWriteFields,
 		Effects: "The first time for a resource type, also creates a relation of the type to " +
 			"itself and a derived role rule that gives its member role over that relation.",
+		Change: &Change{Kind: KindCreate, Before: schemaGroupLink, Keys: schemaGroupLinkKeys},
 	},
 	"remove_group_from_group": {
 		Exposed: true,
 		Tier:    TierDelete,
 		Description: "Ends the membership of the group in the path in the group in the body, " +
-			"which assign_group_to_group made. Both groups stay.",
+			"which assign_group_to_group made. Both groups stay. Name the group in the path as " +
+			"type:key and the one in the body by its key alone.",
 		Effects: "The members of the group in the path lose the roles that they have only " +
 			"through the group in the body.",
+		Change: &Change{Kind: KindDelete, Before: schemaGroupLink, Keys: schemaGroupLinkKeys},
 	},
 	"list_group_children": {
 		Exposed: true,
@@ -344,22 +492,33 @@ var schemaEntries = map[string]Entry{
 	"assign_role_to_group": {
 		Exposed: true,
 		Tier:    TierPolicyWrite,
-		Description: "Gives all members of a group a role on one resource instance. assign_role " +
-			"gives a role to one user.",
+		Description: "Gives all members of a group a role on one resource instance. Name the " +
+			"group as type:key and the instance by its key. assign_role gives a role to one user.",
 		Fields: schemaGroupWriteFields,
-		Effects: "Creates the resource instance in the tenant of the group when there is none. " +
-			"The first time for this role and type of group, also creates a relation between the " +
-			"two resource types and a derived role rule that gives the role to the members over " +
-			"it.",
+		Effects: "Creates the resource instance in the tenant of the group when there is none " +
+			"with that key; Permit takes an id there for a key too. tenant in the body has no " +
+			"effect. The first time for this role and type of group, also creates a relation " +
+			"between the two resource types and a derived role rule that gives the role to the " +
+			"members over it.",
+		Change: &Change{
+			Kind: KindCreate, Idempotent: true, Before: schemaGroupRole,
+			Keys: []string{"role", "resource"},
+		},
 	},
 	"remove_role_from_group": {
 		Exposed: true,
 		Tier:    TierDelete,
-		Description: "Takes a role on one resource instance away from a group. unassign_role " +
-			"takes a role away from one user.",
+		Description: "Takes a role on one resource instance away from a group. Name the group as " +
+			"type:key and the instance by its key. unassign_role takes a role away from one user.",
 		Effects: "The members of the group lose the role on that instance, unless they also have " +
 			"it in another way. When no group of the type has a role with this key on any " +
-			"instance anymore, also deletes the derived role rule that gave it.",
+			"instance anymore, also deletes the derived role rule that gave it. tenant in the " +
+			"body has no effect.",
+		Change: &Change{
+			Kind: KindDelete, Before: schemaGroupRole,
+			// What looks like an id is always the id of an instance here, never its key.
+			Keys: []string{"role", "resource", "resource_instance"},
+		},
 	},
 	"list_group_users": {
 		Exposed: true,
@@ -373,18 +532,39 @@ var schemaEntries = map[string]Entry{
 		Exposed: true,
 		Tier:    TierDataWrite,
 		Description: "Makes a user a member of a group, which gives them the roles of the group. " +
-			"assign_group_to_group adds all members of another group.",
-		Fields:  schemaGroupWriteFields,
-		Effects: "Also makes the user a member of the tenant of the group.",
+			"Name the group as type:key. assign_group_to_group adds all members of another group.",
+		Fields: schemaGroupWriteFields,
+		Effects: "The user also gets the roles of the groups that this one is a member of, and " +
+			"becomes a member of its tenant. tenant in the body has no effect.",
+		Change: &Change{
+			Kind: KindCreate, Idempotent: true, Access: true, Before: schemaGroupUser,
+		},
 	},
 	"remove_user_from_group": {
 		Exposed: true,
 		Tier:    TierDelete,
-		Description: "Ends the membership of a user in a group. remove_group_from_group does it " +
-			"for all members of another group.",
-		Effects: "The user loses the roles that they have only through the group. When " +
-			"membership of the group was their last role in its tenant and on the resource " +
-			"instances there, also ends their membership of the tenant.",
+		Description: "Ends the membership of a user in a group. Name the group as type:key. " +
+			"remove_group_from_group does it for all members of another group.",
+		Effects: "The user loses the roles that they have only through the group, or through " +
+			"the groups that it is a member of. When membership of the group was their last role " +
+			"in its tenant and on the resource instances there, also ends their membership of " +
+			"the tenant. tenant in the body has no effect.",
+		Change: &Change{
+			Kind: KindDelete, Before: schemaGroupUser,
+			Along: []Along{
+				{
+					What: "roles that the group has itself, which the user loses unless they " +
+						"have them in another way",
+					Read: "list_group_roles",
+				},
+				{
+					What: "roles of the user, with this membership as the role member: when no " +
+						"other one is in the same tenant, the membership of the tenant ends too",
+					Read: "list_role_assignments_detailed",
+					With: map[string]any{"user": From("before.id")}, Show: factsAssignmentKeys,
+				},
+			},
+		},
 	},
 	"list_resources": {
 		Exposed: true,
@@ -406,6 +586,13 @@ var schemaEntries = map[string]Entry{
 			"environment has default roles turned on and a signed-in member makes the call, also " +
 			"grants these roles their default actions on the new type, and creates the ones that " +
 			"are missing, so users who have them get access to it.",
+		Change: &Change{
+			Kind: KindCreate, Nested: []string{"relations.*.resource"},
+			Before: Lookup{
+				Read: "get_resource", With: map[string]any{"resource_id": From("body.key")},
+			},
+			Keys: schemaResourceChange(KindUpdate).Keys,
+		},
 	},
 	"get_resource": {
 		Exposed: true,
@@ -456,8 +643,65 @@ var schemaEntries = map[string]Entry{
 		Effects: "Also deletes its actions, action groups, attributes and roles, its relations " +
 			"and those of other types to it, all its instances with their relationships and role " +
 			"assignments, the resource sets on it with their rules, the derived role rules that " +
-			"use it, and the invites to its instances and with its roles. All access that comes " +
-			"from these ends.",
+			"use it, the invites to its instances and with its roles, and the permission levels " +
+			"of its roles in Elements. All access that comes from these ends.",
+		Change: &Change{
+			Kind: KindDelete, Before: Lookup{Read: "get_resource"},
+			// By ids where there is a filter, as in schemaResourceChange.
+			Along: []Along{
+				{
+					What: "instances of the type", Read: "list_resource_instances",
+					With: map[string]any{
+						"resource": From("before.id"), "include_total_count": true,
+					},
+					Show: []string{"id", "key", "tenant"},
+				},
+				{
+					What: "role assignments on these instances",
+					Read: "list_role_assignments_detailed",
+					With: map[string]any{"resource": From("before.id")}, Show: factsAssignmentKeys,
+				},
+				{
+					What: "invites with a role of the type", Of: "roles",
+					Read: "list_user_invites", With: map[string]any{"role": From("part.id")},
+				},
+				{
+					What: "relationships that have one of these instances as the object",
+					Read: "list_relationship_tuples", With: map[string]any{
+						"object_type": From("before.id"), "include_total_count": true,
+					},
+				},
+				{
+					What: "relationships that have one of these instances as the subject",
+					Read: "list_relationship_tuples", With: map[string]any{
+						"subject_type": From("before.id"), "include_total_count": true,
+					},
+				},
+				// The sets on the type have rules for its actions alone, so these are all rules.
+				{
+					What: "condition set rules that allow an action of the type", Of: "actions",
+					Read: "list_set_permissions",
+					With: map[string]any{"permission": From("part.id")},
+				},
+				{
+					What: "resource sets on the type. Permit does not list the one that it makes " +
+						"itself, whose key starts with __autogen_",
+					Read: "list_condition_sets", Scan: true,
+					Show: []string{"id", "key", "name", "type"},
+				},
+				{
+					What: "environment roles, with the permissions and derived role rules that " +
+						"they lose",
+					Read: "list_roles", Scan: true,
+				},
+				{
+					What: "other resource types, with the relations and derived role rules that " +
+						"they lose. __tenant has the environment roles",
+					Read: "list_resources", Scan: true,
+					With: map[string]any{"include_built_in": true},
+				},
+			},
+		},
 	},
 	"list_resource_action_groups": {
 		Exposed: true,
@@ -474,6 +718,9 @@ var schemaEntries = map[string]Entry{
 			"role has it yet: assign_permissions_to_role and assign_permissions_to_resource_role " +
 			"grant it.",
 		Fields: schemaActionGroupFields,
+		Change: schemaPartCreate(
+			"get_resource_action_group", "action_group_id", "actions",
+		),
 	},
 	"get_resource_action_group": {
 		Exposed:     true,
@@ -489,6 +736,10 @@ var schemaEntries = map[string]Entry{
 		Effects: "actions replaces the whole list. Everyone who has a role with the group gains " +
 			"the actions that are added and loses the ones that are left out. attributes " +
 			"replaces the whole map.",
+		Change: &Change{
+			Kind: KindUpdate, Before: Lookup{Read: "get_resource_action_group"},
+			Keys: []string{"actions"},
+		},
 	},
 	"delete_resource_action_group": {
 		Exposed: true,
@@ -498,6 +749,14 @@ var schemaEntries = map[string]Entry{
 		Effects: "Also takes the group out of the permissions of every role, so users lose the " +
 			"actions that they have only through it. The actions stay, and so do the permissions " +
 			"that a role has on them directly.",
+		Change: &Change{
+			Kind: KindDelete, Before: Lookup{Read: "get_resource"},
+			Part: &Part{Of: "action_groups", By: "action_group_id"},
+			Along: []Along{{
+				What: "environment roles, with the permissions that they lose",
+				Of:   "action_groups", Read: "list_roles", Scan: true,
+			}},
+		},
 	},
 	"list_resource_actions": {
 		Exposed: true,
@@ -512,6 +771,7 @@ var schemaEntries = map[string]Entry{
 		Description: "Adds an action to a resource type. No role has it yet: " +
 			"assign_permissions_to_role and assign_permissions_to_resource_role grant it.",
 		Fields: schemaActionFields,
+		Change: schemaPartCreate("get_resource_action", "action_id"),
 	},
 	"get_resource_action": {
 		Exposed:     true,
@@ -526,6 +786,7 @@ var schemaEntries = map[string]Entry{
 			"change.",
 		Fields:  schemaActionFields,
 		Effects: "attributes replaces the whole map.",
+		Change:  &Change{Kind: KindUpdate, Before: Lookup{Read: "get_resource_action"}},
 	},
 	"delete_resource_action": {
 		Exposed: true,
@@ -534,6 +795,7 @@ var schemaEntries = map[string]Entry{
 			"remove_permissions_from_resource_role take it from a single role and keep it.",
 		Effects: "Also takes the action out of the permissions of every role and out of all " +
 			"action groups, and deletes the condition set rules that allow it.",
+		Change: schemaPartDelete("actions", "action_id"),
 	},
 	"list_resource_attributes": {
 		Exposed: true,
@@ -549,6 +811,7 @@ var schemaEntries = map[string]Entry{
 		Description: "Declares an attribute that instances of a resource type can have, for the " +
 			"conditions of resource sets. update_resource_instance sets its value on an instance.",
 		Fields: schemaAttributeFields,
+		Change: schemaPartCreate("get_resource_attribute", "attribute_id"),
 	},
 	"get_resource_attribute": {
 		Exposed:     true,
@@ -562,6 +825,9 @@ var schemaEntries = map[string]Entry{
 		Description: "Changes the data type or the description of an attribute of a resource " +
 			"type. Its key cannot change, and neither can a built-in attribute.",
 		Fields: schemaAttributeFields,
+		Change: &Change{
+			Kind: KindUpdate, Before: Lookup{Read: "get_resource_attribute"},
+		},
 	},
 	"delete_resource_attribute": {
 		Exposed: true,
@@ -571,6 +837,7 @@ var schemaEntries = map[string]Entry{
 		Effects: "Also deletes the resource sets of that type whose conditions use the " +
 			"attribute, unless only inside a not, all sets below them and the condition set " +
 			"rules that name any of these, which revokes the access that the rules give.",
+		Change: schemaPartDelete("attributes", "attribute_id"),
 	},
 	"list_resource_relations": {
 		Exposed: true,
@@ -587,6 +854,9 @@ var schemaEntries = map[string]Entry{
 			"type in the body, the subject. create_relationship_tuple then relates two " +
 			"instances, and create_implicit_grant derives a role over the relation.",
 		Fields: schemaRelationFields,
+		Change: schemaPartCreate(
+			"get_resource_relation", "relation_id", "subject_resource",
+		),
 	},
 	"get_resource_relation": {
 		Exposed:     true,
@@ -601,6 +871,7 @@ var schemaEntries = map[string]Entry{
 			"deletes the relationship of two instances and keeps the relation.",
 		Effects: "Also deletes all relationships between instances in this relation and the " +
 			"derived role rules that use it, so users lose the roles that they have only over it.",
+		Change: schemaPartDelete("relations", "relation_id"),
 	},
 	"list_resource_roles": {
 		Exposed: true,
@@ -618,6 +889,9 @@ var schemaEntries = map[string]Entry{
 		Fields: schemaResourceRoleFields,
 		Effects: "With granted_to, everyone who fits its derived role rules has the role without " +
 			"an assignment.",
+		Change: schemaPartCreate(
+			"get_resource_role", "role_id", schemaRoleKeys...,
+		),
 	},
 	"get_resource_role": {
 		Exposed: true,
@@ -639,6 +913,13 @@ var schemaEntries = map[string]Entry{
 			"leaves out. extends replaces all roles that it extends. users_with_role in " +
 			"granted_to replaces all its derived role rules, but a rule that is there already " +
 			"keeps its when. A null granted_to deletes them. attributes replaces the whole map.",
+		Change: &Change{
+			Kind:      KindUpdate,
+			Before:    Lookup{Read: "get_resource_role"},
+			Merge:     []string{"granted_to"},
+			NullKeeps: []string{"permissions", "extends"},
+			Keys:      schemaRoleKeys,
+		},
 	},
 	"delete_resource_role": {
 		Exposed: true,
@@ -649,6 +930,7 @@ var schemaEntries = map[string]Entry{
 			"rules that give it or that start from it, its permission levels in Elements, and " +
 			"the invites with it. Roles that extend it lose the permissions that they have from " +
 			"it.",
+		Change: schemaPartDelete("roles", "role_id"),
 	},
 	"get_resource_role_ancestors": {
 		Exposed: true,
@@ -676,6 +958,7 @@ var schemaEntries = map[string]Entry{
 		Effects: "Everyone who fits the rule has the role without an assignment. when in the " +
 			"body has no effect: update_implicit_grants_conditions sets that condition for all " +
 			"rules of the role.",
+		Change: schemaRuleChange(KindAdd),
 	},
 	"delete_implicit_grant": {
 		Exposed: true,
@@ -684,6 +967,7 @@ var schemaEntries = map[string]Entry{
 			"role, resource and relation. update_resource_role replaces all rules at once.",
 		Effects: "Users who have the role only through this rule lose it. Direct assignments of " +
 			"the role stay.",
+		Change: schemaRuleChange(KindRemove),
 	},
 	"update_implicit_grants_conditions": {
 		Exposed: true,
@@ -695,6 +979,10 @@ var schemaEntries = map[string]Entry{
 		Effects: "Applies to all derived role rules of the role at once, so users can gain or " +
 			"lose the role on many instances. When the body leaves the setting out, it becomes " +
 			"false.",
+		Change: &Change{
+			Kind: KindUpdate, At: "granted_to.when", Before: Lookup{Read: "get_resource_role"},
+			Resets: map[string]any{"no_direct_roles_on_object": false},
+		},
 	},
 	"assign_permissions_to_resource_role": {
 		Exposed: true,
@@ -704,6 +992,10 @@ var schemaEntries = map[string]Entry{
 			"that belongs to no resource type.",
 		Fields:  schemaResourceRoleFields,
 		Effects: "Everyone who has the role, or a role that extends it, gains these permissions.",
+		Change: &Change{
+			Kind: KindAdd, List: "permissions", Keys: []string{"permissions"},
+			Before: Lookup{Read: "get_resource_role"},
+		},
 	},
 	"remove_permissions_from_resource_role": {
 		Exposed: true,
@@ -714,6 +1006,10 @@ var schemaEntries = map[string]Entry{
 		Fields: schemaResourceRoleFields,
 		Effects: "Everyone who has the role, or a role that extends it, loses these permissions, " +
 			"unless they also have them in another way.",
+		Change: &Change{
+			Kind: KindRemove, List: "permissions", Keys: []string{"permissions"},
+			Before: Lookup{Read: "get_resource_role"},
+		},
 	},
 	"list_roles": {
 		Exposed: true,
@@ -849,6 +1145,7 @@ var schemaEntries = map[string]Entry{
 		Description: "Declares an attribute that users can have, for the conditions of user " +
 			"sets. update_user sets its value on a user.",
 		Fields: schemaAttributeFields,
+		Change: schemaPartCreate("get_user_attribute", "attribute_id"),
 	},
 	"get_user_attribute": {
 		Exposed: true,
@@ -863,6 +1160,7 @@ var schemaEntries = map[string]Entry{
 		Description: "Changes the data type or the description of an attribute that users can " +
 			"have. Its key cannot change, and neither can a built-in attribute.",
 		Fields: schemaAttributeFields,
+		Change: &Change{Kind: KindUpdate, Before: Lookup{Read: "get_user_attribute"}},
 	},
 	"delete_user_attribute": {
 		Exposed: true,
@@ -872,5 +1170,6 @@ var schemaEntries = map[string]Entry{
 		Effects: "Also deletes the user sets whose conditions use the attribute, unless only " +
 			"inside a not, all sets below them and the condition set rules that name any of " +
 			"these, which revokes the access that the rules give.",
+		Change: schemaUserAttributeDelete(),
 	},
 }

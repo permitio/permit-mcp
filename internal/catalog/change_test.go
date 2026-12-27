@@ -17,11 +17,13 @@ func changeFile() (File, map[string]Entry) {
 	}
 	object := json.RawMessage(`{"$ref":"#/$defs/Object"}`)
 	read := Entry{Exposed: true, Tier: TierRead, Description: "Reads.", Fields: []string{"key"}}
+	links := read
+	links.Fields = []string{"id", "key"}
 	return File{
 		Operations: []Definition{
 			{
 				ID: "op", Method: "PATCH", Path: "/v2/{env_id}/{thing_id}",
-				Parameters: []Parameter{path("env_id"), path("thing_id")},
+				Parameters: []Parameter{path("env_id"), path("thing_id"), query("force")},
 				Body:       &Body{Schema: object},
 			},
 			{
@@ -30,8 +32,10 @@ func changeFile() (File, map[string]Entry) {
 			},
 			{
 				ID: "list_links", Method: "GET", Path: "/v2/{env_id}/links",
-				Parameters: []Parameter{path("env_id"), query("key"), query("counted")},
-				List:       ListArray,
+				Parameters: []Parameter{
+					path("env_id"), query("key"), query("counted"), query("page"),
+				},
+				List: ListArray,
 				Response: json.RawMessage(
 					`{"type":"array","items":{"$ref":"#/$defs/Object"}}`),
 			},
@@ -41,12 +45,15 @@ func changeFile() (File, map[string]Entry) {
 				Response: json.RawMessage(`{"type":"object","properties":{
 					"key":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},
 					"links":{"type":"object","additionalProperties":{"type":"object",
-						"properties":{"to":{"type":"string"}}}}}}`),
+						"properties":{"to":{"type":"string"}}}},
+					"held":{"type":"object","properties":{"thing":{"$ref":"#/$defs/Object"},
+						"things":{"type":"array","items":{"$ref":"#/$defs/Object"}},
+						"part":{"$ref":"#/$defs/Part"}}}}}`),
 			},
 		},
 		Schemas: map[string]json.RawMessage{
 			"Object": json.RawMessage(`{"type":"object","properties":{
-					"key":{"type":"string"},
+					"id":{"type":"string"},"key":{"type":"string"},
 					"tags":{"type":"array","items":{"type":"string"}},
 					"rule":{"type":"object","properties":{"when":{"type":"string"}}},
 					"actions":{"type":"object","additionalProperties":{"type":"object",
@@ -59,7 +66,7 @@ func changeFile() (File, map[string]Entry) {
 					"tags":{"type":"array","items":{"type":"string"}}}}`),
 		},
 	}, map[string]Entry{
-		"get_thing": read, "list_links": read, "get_nested": read,
+		"get_thing": read, "list_links": links, "get_nested": read,
 		"get_hidden": {Tier: TierRead, Reason: "a test"},
 		"op": {Exposed: true, Tier: TierDataWrite, Description: "Writes.", Change: &Change{
 			Kind: KindUpdate, Before: Lookup{Read: "get_thing"}, Access: true,
@@ -82,12 +89,43 @@ func bulkChange() *Change {
 	}
 }
 
+// matchChange is a delete of what has the key and the time of the body.
+func matchChange() *Change {
+	return &Change{Kind: KindDelete, Before: Lookup{
+		Read: "list_links", Match: map[string]From{"key": "body.rule.when"}, Exact: []string{"key"},
+	}}
+}
+
+// heldChange is a change of what get_nested has further down, at the path.
+func heldChange(kind Kind, at string) *Change {
+	return &Change{Kind: kind, At: at, Keys: []string{"key"}, Before: Lookup{Read: "get_nested"}}
+}
+
 func TestNewAcceptsAChange(t *testing.T) {
 	t.Parallel()
 	for name, change := range map[string]func(*Entry){
 		"an update": func(*Entry) {},
 		"an addition to a list": func(e *Entry) {
 			e.Change = &Change{Kind: KindAdd, List: "tags", Before: Lookup{Read: "get_thing"}}
+		},
+		"an object that is matched in a list": func(e *Entry) { e.Change = matchChange() },
+		"an object that the path names": func(e *Entry) {
+			e.Change.Before.With = map[string]any{"thing_id": From("path.thing_id")}
+			e.Change.Along[0].With["key"] = From("path.env_id")
+		},
+		"an object in a list that the path names": func(e *Entry) {
+			e.Change = matchChange()
+			e.Change.Before.Match["key"] = "path.thing_id"
+		},
+		"an update of what is further down": func(e *Entry) {
+			e.Change = heldChange(KindUpdate, "held.thing")
+			e.Change.Resets = map[string]any{"tags": nil}
+		},
+		"an addition to a list of objects": func(e *Entry) {
+			e.Change = heldChange(KindAdd, "held.things")
+		},
+		"a removal from a list of objects": func(e *Entry) {
+			e.Change = heldChange(KindRemove, "held.things")
 		},
 		"a create that is looked up in a list": func(e *Entry) {
 			e.Change = &Change{Kind: KindCreate, Idempotent: true, Before: Lookup{
@@ -108,6 +146,37 @@ func TestNewAcceptsAChange(t *testing.T) {
 				{What: "links that use an action", Of: "actions", Scan: true, Read: "list_links"},
 			}
 		},
+		"a delete with all parts": func(e *Entry) {
+			*e.Change = Change{Kind: KindDelete, Before: e.Change.Before, Along: []Along{
+				{
+					What: "links of an action", Of: "actions", Read: "list_links",
+					With: map[string]any{"key": From("part.id")},
+				},
+				{What: "links that use any part", Scan: true, Read: "list_links"},
+			}}
+		},
+		"a delete of one part": func(e *Entry) {
+			*e.Change = Change{
+				Kind: KindDelete, Before: e.Change.Before,
+				Part: &Part{Of: "actions", By: "thing_id"},
+				Along: []Along{
+					{
+						What: "links of the action", Of: "actions", Read: "list_links",
+						With: map[string]any{"key": From("part.key")},
+					},
+					{What: "links that use it", Of: "actions", Scan: true, Read: "list_links"},
+				},
+			}
+		},
+		"a part that is a text": func(e *Entry) {
+			*e.Change = Change{
+				Kind: KindDelete, Before: e.Change.Before, Part: &Part{Of: "links", By: "thing_id"},
+				Along: []Along{{What: "all", Of: "links", Scan: true, Read: "list_links"}},
+			}
+		},
+		"a type that Permit makes itself": func(e *Entry) {
+			e.Change.Before.With = map[string]any{"thing_id": "__user"}
+		},
 		"a text that the object has further down": func(e *Entry) {
 			e.Change.Before.Read, e.Change.Along = "get_nested", nil
 			e.Change.Nested = []string{"links.*.to"}
@@ -121,6 +190,10 @@ func TestNewAcceptsAChange(t *testing.T) {
 			e.Change.Before = Lookup{
 				Read: "get_thing", With: map[string]any{"thing_id": From("body")},
 			}
+		},
+		// Its one object is the only item, without a total.
+		"one object along": func(e *Entry) {
+			e.Change.Along = []Along{{What: "it", Read: "get_thing"}}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -177,10 +250,6 @@ func TestNewRefusesAChange(t *testing.T) {
 			func(e *Entry) { e.Change.Merge = []string{"rule.then"} },
 			`the body has no "rule.then"`,
 		},
-		"no list along": {
-			func(e *Entry) { e.Change.Along = []Along{{What: "it", Read: "get_thing"}} },
-			"Along: get_thing does not answer with a list",
-		},
 		"a key of nothing": {
 			func(e *Entry) { e.Change.Keys = []string{"rule.then"} },
 			`Keys: the body has no text at "rule.then"`,
@@ -217,6 +286,16 @@ func TestNewRefusesAChange(t *testing.T) {
 				e.Change.Before.With = map[string]any{"thing_id": From("before.key")}
 			}, `there is no value at "before.key"`,
 		},
+		"a value that the path does not have": {
+			func(e *Entry) {
+				e.Change.Before.With = map[string]any{"thing_id": From("path.key")}
+			}, `there is no value at "path.key"`,
+		},
+		"a value of the query": {
+			func(e *Entry) {
+				e.Change.Before.With = map[string]any{"thing_id": From("path.force")}
+			}, `there is no value at "path.force"`,
+		},
 		"a value from nowhere": {
 			func(e *Entry) { e.Change.Before.With = map[string]any{"thing_id": From("key")} },
 			`there is no value at "key"`,
@@ -249,14 +328,150 @@ func TestNewRefusesAChange(t *testing.T) {
 			func(e *Entry) { *e.Change = Change{Kind: KindAdd, Before: e.Change.Before} },
 			`do not both have the list ""`,
 		},
-		"parts of a delete": {
+		"a match in what is no list": {
+			func(e *Entry) { e.Change = matchChange(); e.Change.Before.Read = "get_nested" },
+			"get_nested has no pages to look through",
+		},
+		"a match by a field that the read does not show": {
 			func(e *Entry) {
-				*e.Change = Change{Kind: KindDelete, Before: e.Change.Before, Access: true}
+				e.Change = matchChange()
+				e.Change.Before.Match = map[string]From{"rule.when": "body.key"}
+				e.Change.Before.Exact = nil
+			}, `list_links shows no "rule.when"`,
+		},
+		"a match with nothing": {
+			func(e *Entry) {
+				e.Change = matchChange()
+				e.Change.Before.Match["key"] = "body.name"
+			}, `there is no value at "body.name"`,
+		},
+		"a match from elsewhere": {
+			func(e *Entry) {
+				e.Change = matchChange()
+				e.Change.Before.Match["key"] = "before.key"
+			}, `there is no value at "before.key"`,
+		},
+		"a match with what is not in the path": {
+			func(e *Entry) {
+				e.Change = matchChange()
+				e.Change.Before.Match["key"] = "path.key"
+			}, `there is no value at "path.key"`,
+		},
+		"a match with a part of an argument": {
+			func(e *Entry) {
+				e.Change = matchChange()
+				e.Change.Before.Match["key"] = "path.thing_id.key"
+			}, `there is no value at "path.thing_id.key"`,
+		},
+		"a create of what is further down": {
+			func(e *Entry) { e.Change = heldChange(KindCreate, "held.thing") },
+			"has At, which is for an update, add or remove of one object",
+		},
+		"many of what is further down": {
+			func(e *Entry) {
+				e.Change = bulkChange()
+				e.Change.At = "held.thing"
+			}, "has At, which is for an update, add or remove of one object",
+		},
+		"another list of what is further down": {
+			func(e *Entry) {
+				e.Change = heldChange(KindAdd, "held.things")
+				e.Change.List = "tags"
+			}, "has At, which goes with none of List, Merge, NullKeeps, Adds and Nested",
+		},
+		"a rule for what is further down": {
+			func(e *Entry) {
+				e.Change = heldChange(KindUpdate, "held.thing")
+				e.Change.NullKeeps = []string{"tags"}
+			}, "has At, which goes with none of List, Merge, NullKeeps, Adds and Nested",
+		},
+		"an update of nothing further down": {
+			func(e *Entry) { e.Change = heldChange(KindUpdate, "held.rule") },
+			`At: the object has no "actions" of the body at "held.rule"`,
+		},
+		"an update of something else further down": {
+			func(e *Entry) { e.Change = heldChange(KindUpdate, "held.part") },
+			`At: the object has no "actions" of the body at "held.part"`,
+		},
+		"an addition of what has no keys": {
+			func(e *Entry) {
+				e.Change = heldChange(KindAdd, "held.things")
+				e.Change.Keys = nil
+			}, "At: no Keys tell one of the list from another",
+		},
+		"an update of many of what is further down": {
+			func(e *Entry) {
+				e.Change = heldChange(KindUpdate, "held.thing")
+				e.Change.Items, e.Change.Before = "body.parts", bulkChange().Before
+			}, "has At, which is for an update, add or remove of one object",
+		},
+		"an addition to a list of something else": {
+			func(e *Entry) {
+				e.Change = heldChange(KindAdd, "held.part")
+				e.Change.Keys = []string{"rule.when"}
+			}, `At: the object has no "rule.when" of the body at "held.part"`,
+		},
+		"a reset of an addition": {
+			func(e *Entry) {
+				e.Change = heldChange(KindAdd, "held.things")
+				e.Change.Resets = map[string]any{"tags": nil}
+			}, "Same or Resets, which are for Items of the kind replace",
+		},
+		"a reset of nothing further down": {
+			func(e *Entry) {
+				e.Change = heldChange(KindUpdate, "held.thing")
+				e.Change.Resets = map[string]any{"name": nil}
+			}, `the body has no "name"`,
+		},
+		"a match of what goes along": {
+			func(e *Entry) {
+				e.Change.Along[0].Match = map[string]From{"key": "body.key"}
+			}, "Match, which is for Before",
+		},
+		"parts of an addition": {
+			func(e *Entry) {
+				*e.Change = Change{Kind: KindAdd, List: "tags", Before: e.Change.Before}
 				e.Change.Along = []Along{{What: "a", Of: "actions", Scan: true, Read: "list_links"}}
-			}, `no update of parts at "actions"`,
+			}, `no parts go at "actions"`,
 		},
 		"parts that are none": {
-			func(e *Entry) { e.Change.Along[0].Of = "tags" }, `no update of parts at "tags"`,
+			func(e *Entry) { e.Change.Along[0].Of = "tags" }, `no parts go at "tags"`,
+		},
+		"parts that are none, of a delete": {
+			func(e *Entry) {
+				*e.Change = Change{Kind: KindDelete, Before: e.Change.Before}
+				e.Change.Along = []Along{{What: "a", Of: "tags", Scan: true, Read: "list_links"}}
+			}, `no parts go at "tags"`,
+		},
+		"one part of an update": {
+			func(e *Entry) { e.Change.Part = &Part{Of: "actions", By: "thing_id"} },
+			"has a Part, which is for a delete of one object",
+		},
+		"one part of what has none": {
+			func(e *Entry) {
+				*e.Change = Change{Kind: KindDelete, Before: e.Change.Before}
+				e.Change.Part = &Part{Of: "tags", By: "thing_id"}
+			}, `Part: the object has no parts at "tags"`,
+		},
+		"one part that no argument names": {
+			func(e *Entry) {
+				*e.Change = Change{Kind: KindDelete, Before: e.Change.Before}
+				e.Change.Part = &Part{Of: "actions", By: "action_id"}
+			}, `Part: the operation takes no "action_id"`,
+		},
+		"other parts than the one that goes": {
+			func(e *Entry) {
+				*e.Change = Change{Kind: KindDelete, Before: e.Change.Before}
+				e.Change.Part = &Part{Of: "actions", By: "thing_id"}
+				e.Change.Along = []Along{{What: "a", Of: "links", Scan: true, Read: "list_links"}}
+			}, `no parts go at "links"`,
+		},
+		"a scan for all parts when one goes": {
+			func(e *Entry) {
+				*e.Change = Change{Kind: KindDelete, Before: e.Change.Before}
+				e.Change.Part = &Part{Of: "actions", By: "thing_id"}
+				e.Change.Along = []Along{{What: "a", Scan: true, Read: "list_links"}}
+			}, "list_links has Scan without Of",
 		},
 		"a part that is not named": {
 			func(e *Entry) { e.Change.Along[0].Of = "actions" },
@@ -374,6 +589,14 @@ func TestNewRefusesAChangeOfAnotherShape(t *testing.T) {
 	file, entries = changeFile()
 	file.Operations[0].Parameters = file.Operations[0].Parameters[:1]
 	refusesChange(t, file, entries, `get_thing needs "thing_id"`)
+
+	// Permit takes an id in the path, and nobody could find it in the list.
+	file, entries = changeFile()
+	entry := entries["op"]
+	entry.Change = matchChange()
+	entry.Change.Before.Match["key"] = "path.thing_id"
+	entries["op"], entries["list_links"] = entry, entries["get_thing"]
+	refusesChange(t, file, entries, "list_links does not show the id that the path can have")
 }
 
 func TestNewTakesABodyThatIsTheItems(t *testing.T) {

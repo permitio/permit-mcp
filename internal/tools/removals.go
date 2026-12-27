@@ -10,7 +10,7 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
 )
 
-// maxLookups is how many requests a plan sends for the single parts that an update deletes, and for
+// maxLookups is how many requests a plan sends for the single parts that a write deletes, and for
 // the condition sets that go with them. The lists that it looks through come on top of that: one
 // for each kind of part at most, and maxPages bounds each.
 const maxLookups = 50
@@ -22,21 +22,38 @@ const (
 	errManyRemoved = inputError("This deletes so much at once that a plan cannot look up all that" +
 		" goes along with it. Delete less at a time.")
 
-	// rulesOfSets are what goes along with condition sets that go along themselves.
+	// rulesOfSets are what goes along with condition sets that go along themselves, and rulesOfSet
+	// what goes along with a set that is deleted.
 	rulesOfSets = "condition set rules with one of these condition sets"
+	rulesOfSet  = "condition set rules with this set or one below it"
 )
 
-// deleted are the parts of a resource type that an update deletes because it leaves them out.
+// deleted are the parts of a resource type that a write deletes.
 type deleted struct {
 	// typeID and typeKey are those of the type.
 	typeID, typeKey string
+	// whole says that the type itself goes, with all its parts.
+	whole bool
 	// parts has the parts by the field that they are in, such as roles, and by their keys.
 	parts map[string]map[string]any
 }
 
-// deletes returns the parts that a write deletes of the object before. Null deletes none.
+// deletes returns the parts that a write deletes of the object before: those that an update leaves
+// out, where null leaves out none, or all parts of an object that goes itself. For a delete of one
+// part there are none yet, and one adds it.
 func deletes(write *catalog.Change, before, body map[string]any) deleted {
-	gone := deleted{text(before["id"]), text(before["key"]), map[string]map[string]any{}}
+	gone := deleted{
+		typeID: text(before["id"]), typeKey: text(before["key"]),
+		whole: write.Kind == catalog.KindDelete && write.Part == nil,
+		parts: map[string]map[string]any{},
+	}
+	if gone.whole {
+		for field, value := range before {
+			// What is no map of parts is none that anybody asks for.
+			gone.parts[field], _ = value.(map[string]any)
+		}
+		return gone
+	}
 	for _, along := range write.Along {
 		parts, _ := before[along.Of].(map[string]any)
 		if sent, isSent := body[along.Of].(map[string]any); isSent {
@@ -48,6 +65,22 @@ func deletes(write *catalog.Change, before, body map[string]any) deleted {
 		}
 	}
 	return gone
+}
+
+// one adds the part of the object before that the arguments of a delete name. It takes no id, not
+// even one that is the key of a part: Permit could delete the part that has it as its id.
+func (d deleted) one(name *catalog.Part, before, arguments map[string]any) error {
+	parts, _ := before[name.Of].(map[string]any)
+	key := text(arguments[name.By])
+	part, there := parts[key]
+	switch {
+	case isID(key):
+		return errPolicyID
+	case !there:
+		return errGone
+	}
+	d.parts[name.Of] = map[string]any{key: part}
+	return nil
 }
 
 // text returns a value that is a text, and "" for any other.
@@ -62,8 +95,8 @@ func (d deleted) has(field string, key any) bool {
 	return goes
 }
 
-// inside returns the type without what goes along inside it: the actions in its action groups, and
-// what splitRole takes out of its roles.
+// inside returns the type without the parts that go, and without what goes along inside it: the
+// actions in its action groups, and what splitRole takes out of its roles.
 func (d deleted) inside(known map[string]any) map[string]any {
 	left := maps.Clone(known)
 	for field, change := range map[string]func(any) any{
@@ -86,13 +119,20 @@ func (d deleted) inside(known map[string]any) map[string]any {
 			left[field] = changed
 		}
 	}
+	for field := range d.parts {
+		if parts, there := left[field].(map[string]any); there {
+			parts = maps.Clone(parts)
+			maps.DeleteFunc(parts, func(key string, _ any) bool { return d.has(field, key) })
+			left[field] = parts
+		}
+	}
 	return left
 }
 
 // splitRole returns a role without the texts and rules in it that name a part that goes, and these
 // alone, or nil when there are none. own says that it is a role of the type. Only such a role can
 // extend roles of the type and have rules that use a relation of it. Its permissions are the keys
-// of actions, and those of every other role have the key of a type before them.
+// of actions and action groups, and those of every other role have the key of a type before them.
 func (d deleted) splitRole(role map[string]any, own bool) (stays, goes map[string]any) {
 	stays, goes = maps.Clone(role), map[string]any{}
 	take := func(from, stays, goes map[string]any, field string, uses func(any) bool) {
@@ -108,7 +148,7 @@ func (d deleted) splitRole(role map[string]any, own bool) (stays, goes map[strin
 		if !own {
 			action, ofType = strings.CutPrefix(action, d.typeKey+":")
 		}
-		return ofType && d.has("actions", action)
+		return ofType && (d.has("actions", action) || d.has("action_groups", action))
 	})
 	take(role, stays, goes, "extends", func(item any) bool { return own && d.has("roles", item) })
 	granted, _ := role["granted_to"].(map[string]any)
@@ -149,22 +189,39 @@ func (d deleted) roles(items []any) []any {
 	})
 }
 
-// types returns those of the other resource types whose roles lose something, with what it is.
+// types returns those of the other resource types that lose something, with what it is: rules of
+// their roles, and the relations to a type that goes.
 func (d deleted) types(items []any) []any {
 	return losers(items, func(other map[string]any) map[string]any {
-		lost := map[string]any{}
+		fromRoles, relations := map[string]any{}, map[string]any{}
 		roles, _ := other["roles"].(map[string]any)
 		for key, role := range roles {
 			role, _ := role.(map[string]any)
 			if _, goes := d.splitRole(role, false); goes != nil {
-				lost[key] = goes
+				fromRoles[key] = goes
 			}
 		}
+		if d.whole {
+			relations, _ = other["relations"].(map[string]any)
+			relations = maps.Clone(relations)
+			maps.DeleteFunc(relations, func(_ string, value any) bool {
+				relation, _ := value.(map[string]any)
+				return relation["resource"] != d.typeKey
+			})
+		}
 		// What its own roles lose is among the changes.
-		if len(lost) == 0 || other["id"] == d.typeID {
+		if len(fromRoles)+len(relations) == 0 || other["id"] == d.typeID {
 			return nil
 		}
-		return map[string]any{"roles": lost}
+		lost := map[string]any{}
+		for field, parts := range map[string]map[string]any{
+			"roles": fromRoles, "relations": relations,
+		} {
+			if len(parts) > 0 {
+				lost[field] = parts
+			}
+		}
+		return lost
 	})
 }
 
@@ -187,8 +244,8 @@ func losers(items []any, loses func(map[string]any) map[string]any) []any {
 	return found
 }
 
-// sets returns those of the condition sets that use an attribute that goes, and all sets below
-// them.
+// sets returns those of the condition sets that use an attribute that goes, or that are on a type
+// that does, and all sets below them.
 func (d deleted) sets(items []any) []any {
 	gone := map[string]bool{}
 	for count := -1; count < len(gone); {
@@ -196,7 +253,8 @@ func (d deleted) sets(items []any) []any {
 		for _, item := range items {
 			set, _ := item.(map[string]any)
 			parent := text(set["parent_id"])
-			if gone[parent] || set["resource_id"] == d.typeID && d.inCondition(set["conditions"]) {
+			if gone[parent] || set["resource_id"] == d.typeID &&
+				(d.whole || d.inCondition(set["conditions"])) {
 				gone[text(set["id"])] = true
 			}
 		}
@@ -245,7 +303,7 @@ func (d deleted) isReference(name string) bool {
 		object == "subject" && d.typeKey == "__user")
 }
 
-// removals finds out what goes along with the parts that an update deletes, outside of the object
+// removals finds out what goes along with the parts that a write deletes, outside of the object
 // that they are in.
 type removals struct {
 	reader
@@ -269,7 +327,12 @@ func (r *removals) along(ctx context.Context, along catalog.Along) ([]alongList,
 	things := objects{catalog.FromBefore: r.before}
 	if along.Of == "" {
 		list, err := r.reader.along(ctx, along, things)
-		return []alongList{list}, err
+		if err != nil || r.write.ID != "delete_condition_set" {
+			return []alongList{list}, err
+		}
+		// A list that does not have all sets below it is too long for maxLookups.
+		rules, err := r.rulesOf(ctx, rulesOfSet, append([]any{r.before}, list.items...))
+		return []alongList{list, rules}, err
 	}
 	all := noneOf(along.What)
 	for _, key := range slices.Sorted(maps.Keys(parts)) {
@@ -313,7 +376,8 @@ func noneOf(what string) alongList {
 }
 
 // scanFor looks through a list for the items that use a part that goes. When these are condition
-// sets, their rules go as well.
+// sets, their rules go as well. With the whole type those have a list already, by the actions that
+// they allow.
 func (r *removals) scanFor(ctx context.Context, along catalog.Along) ([]alongList, error) {
 	read, values, err := r.values(along.Lookup, objects{catalog.FromBefore: r.before})
 	if err != nil {
@@ -330,8 +394,11 @@ func (r *removals) scanFor(ctx context.Context, along catalog.Along) ([]alongLis
 	if err != nil {
 		return nil, err
 	}
-	// The parts of one kind only, because each kind has a list of its own.
-	only := deleted{r.typeID, r.typeKey, map[string]map[string]any{along.Of: r.parts[along.Of]}}
+	only := r.deleted
+	if along.Of != "" {
+		// The parts of one kind only, because each kind has a list of its own.
+		only.parts = map[string]map[string]any{along.Of: r.parts[along.Of]}
+	}
 	items = uses(only, items)
 	picked, _ := newFields(r.shown(along.Lookup)).pick(items)
 	list := alongList{what: along.What, more: !complete}
@@ -339,19 +406,19 @@ func (r *removals) scanFor(ctx context.Context, along catalog.Along) ([]alongLis
 	if complete {
 		list.total = new(len(items))
 	}
-	if read.ID != "list_condition_sets" {
+	if read.ID != "list_condition_sets" || r.whole {
 		return []alongList{list}, nil
 	}
-	rules, err := r.rulesOf(ctx, items)
+	rules, err := r.rulesOf(ctx, rulesOfSets, items)
 	if list.more {
 		rules.more, rules.total = true, nil
 	}
 	return []alongList{list, rules}, err
 }
 
-// rulesOf returns the rules of condition sets.
-func (r *removals) rulesOf(ctx context.Context, sets []any) (alongList, error) {
-	all := noneOf(rulesOfSets)
+// rulesOf returns the rules of condition sets, as a list of what.
+func (r *removals) rulesOf(ctx context.Context, what string, sets []any) (alongList, error) {
+	all := noneOf(what)
 	for _, item := range sets {
 		set, _ := item.(map[string]any)
 		filter := "resource_set"

@@ -23,8 +23,15 @@ const errNoInstance = inputError(
 		" the whole call.",
 )
 
+const errGroupID = inputError("Name the group in group_instance_key as type:key. Permit lists" +
+	" nothing for the id of a group, so a plan would not see what is there.")
+
 const errManyTenants = inputError("The key of this tenant is a part of the keys and names of so" +
 	" many others that it cannot be found among them, so this cannot be planned.")
+
+const errManyMembers = inputError("The key of this user is a part of the keys, names and" +
+	" addresses of so many members of the tenant that they cannot be found among them, so this" +
+	" cannot be planned.")
 
 // dataPaths returns the paths of the free data of customers among the Fields of an entry, which are
 // those that end in "*".
@@ -52,6 +59,9 @@ type reader struct {
 // object returns the object that the write is about as Permit has it, or nil when there is none.
 func (r reader) object(ctx context.Context) (map[string]any, error) {
 	lookup := r.write.Change.Before
+	if lookup.Match != nil {
+		return r.match(ctx, lookup)
+	}
 	read, values, err := r.values(lookup, nil)
 	if err != nil {
 		return nil, err
@@ -64,7 +74,11 @@ func (r reader) object(ctx context.Context) (map[string]any, error) {
 	case err != nil:
 		return nil, err
 	case read.ID == "get_tenant":
-		items, err = r.tenants(ctx, value, values["tenant_id"])
+		// It can answer from a cache that is a week old, and a list does not.
+		items, err = r.among(ctx, "list_tenants", value, values["tenant_id"], errManyTenants)
+	case r.write.ID == "delete_tenant_user":
+		// The answer has all tenants of the user, and an item of the list the one that they leave.
+		items, err = r.among(ctx, "list_tenant_users", value, values["user_id"], errManyMembers)
 	case read.ID == "list_relationship_tuples" && len(items) == 0 &&
 		r.write.Change.Kind == catalog.KindDelete:
 		items, counts, err = r.relationship(ctx, read, values)
@@ -102,15 +116,11 @@ func (r reader) object(ctx context.Context) (map[string]any, error) {
 func (r reader) relationship(
 	ctx context.Context, read catalog.Operation, values map[string]any,
 ) (items []any, counts map[string]any, err error) {
-	write := *r.write.Change
-	write.Before = catalog.Lookup{
-		Read: "get_resource_instance",
-		With: map[string]any{"instance_id": catalog.From(catalog.FromBody)},
-	}
-	r.write.Change = &write
 	for _, name := range []string{"subject", "object"} {
 		var instance map[string]any
-		if instance, err = r.forItem(values[name]).object(ctx); err != nil {
+		instance, err = r.called(ctx, "get_resource_instance",
+			map[string]any{"instance_id": values[name]})
+		if err != nil {
 			return nil, nil, err
 		}
 		if instance == nil {
@@ -126,15 +136,31 @@ func (r reader) relationship(
 	return items, counts, err
 }
 
-// tenants returns the tenant that get_tenant answered with, as Permit has it now, or nothing when
-// it is gone. get_tenant can answer from a cache that is a week old, and a list does not. name is
-// what the write calls the tenant: its id, or its key, which another one can have by now.
-func (r reader) tenants(ctx context.Context, cached, name any) (found []any, err error) {
-	tenant, _ := cached.(map[string]any)
-	id, _ := tenant["id"].(string)
+// called returns the object that a read finds by names, which are the values of its parameters, or
+// nil when there is none. The other parameters are among the arguments.
+func (r reader) called(
+	ctx context.Context, read string, names map[string]any,
+) (map[string]any, error) {
+	write := *r.write.Change
+	write.Before = catalog.Lookup{Read: read, With: map[string]any{}}
+	for parameter := range names {
+		write.Before.With[parameter] = catalog.From(catalog.FromBody + "." + parameter)
+	}
+	r.write.Change = &write
+	return r.forItem(names).object(ctx)
+}
+
+// among returns the tenant or user that a read answered with, as the list of the read with the id
+// list has them, or nothing when they are not in it. name is what the write calls them: their id,
+// or their key, which another one can have by now. tooMany says that there are too many like them.
+func (r reader) among(
+	ctx context.Context, list string, value, name any, tooMany error,
+) (found []any, err error) {
+	known, _ := value.(map[string]any)
+	id, _ := known["id"].(string)
 	read, values, err := r.values(catalog.Lookup{
-		Read: "list_tenants", With: map[string]any{"search": catalog.From("before.key")},
-	}, objects{catalog.FromBefore: tenant})
+		Read: list, With: map[string]any{"search": catalog.From("before.key")},
+	}, objects{catalog.FromBefore: known})
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +175,7 @@ func (r reader) tenants(ctx context.Context, cached, name any) (found []any, err
 		}
 	}
 	if len(found) == 0 && !all {
-		return nil, errManyTenants
+		return nil, tooMany
 	}
 	return found, nil
 }
@@ -204,7 +230,7 @@ func (r reader) scan(ctx context.Context, read catalog.Operation, values map[str
 	all = true
 	for number := range maxPages {
 		values[pageParameter] = json.Number(strconv.Itoa(number + 1))
-		_, page, _, err := r.ask(ctx, read, values)
+		_, page, counts, err := r.ask(ctx, read, values)
 		if err != nil {
 			return nil, false, err
 		}
@@ -220,7 +246,9 @@ func (r reader) scan(ctx context.Context, read catalog.Operation, values map[str
 			items = append(items, item)
 		}
 		if len(page) < maxPageSize {
-			return items, all, nil
+			// Permit can count more than it has on its pages.
+			total, _ := count(counts, "total_count")
+			return items, all && total <= len(items), nil
 		}
 	}
 	return items, false, nil
@@ -234,9 +262,13 @@ func (r reader) along(
 	if err != nil {
 		return alongList{}, err
 	}
-	_, items, counts, err := r.ask(ctx, read, values)
+	value, items, counts, err := r.ask(ctx, read, values)
 	if err != nil {
 		return alongList{}, err
+	}
+	// The one object of such a read is all there is, so there is no total to say.
+	if read.List == catalog.ListNone {
+		items = []any{value}
 	}
 	total, more := counted(items, counts)
 	picked, _ := newFields(r.shown(along.Lookup)).pick(items)
@@ -286,6 +318,10 @@ func (r reader) values(lookup catalog.Lookup, things objects) (
 		if value == "" {
 			return read, nil, errEmptyValue
 		}
+		if parameter.Name == "group_instance_key" && read.List != catalog.ListNone &&
+			isID(text(value)) {
+			return read, nil, errGroupID
+		}
 		if value != nil {
 			values[parameter.Name] = value
 		}
@@ -302,15 +338,21 @@ func (r reader) values(lookup catalog.Lookup, things objects) (
 // has one.
 func (r reader) at(from catalog.From, things objects) (any, error) {
 	source, path := from.Split()
-	value := r.arguments[bodyInput]
-	if source != catalog.FromBody {
-		value = things[source]
+	var value any
+	sent := true
+	switch source {
+	case catalog.FromBody:
+		value = r.arguments[bodyInput]
+	case catalog.FromPath:
+		value = r.arguments
+	default:
+		value, sent = things[source], false
 	}
 	for _, name := range path {
 		object, _ := value.(map[string]any)
 		value = object[name]
 	}
-	if source != catalog.FromBody && (value == nil || value == "") {
+	if !sent && (value == nil || value == "") {
 		return nil, badAnswer(r.write)
 	}
 	return value, nil

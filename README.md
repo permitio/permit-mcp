@@ -150,8 +150,9 @@ After any other error of an apply tool, plan again: the new plan starts from wha
 not repeat the call. When the error says that nobody knows whether Permit carried the write out,
 look at what is there before you do anything else.
 
-Not every operation that writes can be planned yet: `describe_operation` names `plan_change` in
-`run_with` for those that can. A Permit superuser can neither plan nor apply a change.
+Changes of projects, environments, organization members and policy guards cannot be planned yet:
+`describe_operation` names `plan_change` in `run_with` for every operation that can. A Permit
+superuser can neither plan nor apply a change.
 
 - A decision can use the old policy or data for a while, because a change reaches the PDP later.
 - The Permit API has no conditional writes. So a change that someone else makes between the second
