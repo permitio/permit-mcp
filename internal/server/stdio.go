@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
 
 // stdioDrain is how long the calls in flight have to end once a connection comes to its end.
@@ -45,7 +46,7 @@ func ServeStdio(
 	lines := bufio.NewScanner(in)
 	lines.Buffer(nil, mcp.DefaultMaxLineLength)
 	// The connection outlives ctx, until the calls in flight are answered.
-	connection, pending := log.Follow(context.WithoutCancel(ctx), nil)
+	connection, pending := log.Follow(context.WithoutCancel(ctx), nil, oauth.Gateway{})
 	defer pending.Close(connection)
 	open := &calls{
 		open: map[jsonrpc.ID]bool{}, changed: make(chan struct{}, 1), pending: pending,

@@ -63,6 +63,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_CLIENT_ID` | `http` | The client that the server is at the issuer |
 | `PERMIT_MCP_CLIENT_SECRET` | `http` | The secret of that client |
 | `PERMIT_MCP_VALKEY_URL` | `http` | Optional: the [Valkey](https://valkey.io) that the replicas share, such as `valkeys://valkey.example.com:6379`. It holds the counts of their [limits](#logs-and-limits) and, with `PERMIT_MCP_PLAN_KEYS`, which needs it, the [ids of used plans](#valkey-and-plans). The URL can hold a user and a password, and the number of a database as its path. `valkey` is the scheme without TLS, and `rediss` and `redis` mean the same as the two. It has to be one server, not a cluster |
+| `PERMIT_MCP_GATEWAY_JWKS_URL` | `http` | Optional: where a [Permit MCP Gateway](#through-the-permit-mcp-gateway) publishes its signing keys, such as `https://example.agent.security/.well-known/gateway-jwks.json`. With it, the [record](#logs-and-limits) of a call says which gateway it came through. Without it, the token of a gateway is dropped and nothing is recorded of it |
 | `PERMIT_MCP_PLAN_KEYS` | `http` | Optional: turns on [changes](#changing-something). One or two keys that plans are signed with, of at least 32 characters each, separated by a comma, the current one first. Every replica needs the same ones. They are secrets: make them at random, such as with `openssl rand -base64 32`. `stdio` needs no setting for changes: it can always make them, as far as its API key may |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. Without a collector no trace leaves the server |
@@ -101,6 +102,19 @@ new token. With one that does not, the user has to sign in again and allow them.
 Scopes only narrow what a caller can do: the permissions of the member at Permit still apply. An API
 key has no scopes, so `permit-mcp stdio` lists every tool, and the Permit API decides what the key
 may do.
+
+## Through the Permit MCP Gateway
+
+The [Permit MCP Gateway](https://docs.permit.io/permit-mcp-gateway/overview) can stand between the
+clients and a server that runs `permit-mcp http`. It signs each person in at the issuer of the
+server and sends their access token along, so a call through it can do what that person can, and no
+more.
+
+- Reading and [decisions](#decisions) work. Changes need their [scopes](#scopes), and the gateway has
+  to ask for those when a person signs in. Today it asks for `permit:read` only.
+- The gateway also sends a token of its own, in `X-Gateway-Auth`. With `PERMIT_MCP_GATEWAY_JWKS_URL`
+  the server checks it and records what it says. It never lets a request in, and a call goes on
+  without it, with one that is not valid, and while the keys of the gateway cannot be fetched.
 
 ## Decisions
 
@@ -202,6 +216,12 @@ counts. The answer comes with a call and a record of its own, but over stdio wit
 `person` when they confirmed the change, `asked` when the server asked and no yes came that counts,
 `cannot_ask` when they should have confirmed it and the client cannot ask them, and empty for all
 other calls.
+
+With `PERMIT_MCP_GATEWAY_JWKS_URL`, the record of a call that came with a gateway's token also has
+the field `gateway`. It is `valid`, `invalid`, or `unchecked` when the server did not have the keys
+of the gateway, because they could not be fetched or were still on their way. Only for a valid token
+are there `gateway_host`, `gateway_person` and `gateway_token_id`: the host of the gateway, the
+person who signed in there, and the id of the token.
 
 Each caller can make 120 calls of tools in a minute, 30 of them at once, and all members of an
 organization together 600, 100 of them at once. A call may take 80 seconds, and one that waits for

@@ -173,6 +173,86 @@ func TestTheTraceIsTheServersOwn(t *testing.T) {
 	}
 }
 
+// recordsOfGateway makes two calls that came through gateway, one that begins and one that never
+// does, and returns the records and the spans.
+func recordsOfGateway(
+	t *testing.T, gateway oauth.Gateway,
+) ([]map[string]any, tracetest.SpanStubs) {
+	t.Helper()
+	log, records, spans := newLog(t)
+	ctx, pending := log.Follow(t.Context(), caller, gateway)
+	served, refused := id(t, "1"), id(t, "2")
+	pending.Read(ctx, request(t, served, "tools/call", `{}`))
+	running, call := log.Begin(ctx, served, caller, tool)
+	call.End(running)
+	pending.Read(ctx, request(t, refused, "tools/call", `{}`))
+	pending.Answered(ctx, refused)
+	got := records()
+	if len(got) != 2 {
+		t.Fatalf("%d records, want 2", len(got))
+	}
+	return got, spans()
+}
+
+// gatewayFields returns what a record says of the gateway.
+func gatewayFields(record map[string]any) map[string]any {
+	fields := map[string]any{}
+	for name, value := range record {
+		if strings.HasPrefix(name, "gateway") {
+			fields[name] = value
+		}
+	}
+	return fields
+}
+
+func TestRecordOfAGateway(t *testing.T) {
+	said := func(state oauth.GatewayState) oauth.Gateway {
+		return oauth.Gateway{
+			State: state, Host: "planted-host", Person: "planted-person", TokenID: "planted-id",
+		}
+	}
+	for name, tt := range map[string]struct {
+		gateway oauth.Gateway
+		want    map[string]any
+	}{
+		"no token": {oauth.Gateway{}, map[string]any{}},
+		"valid": {said(oauth.GatewayValid), map[string]any{
+			"gateway": "valid", "gateway_host": "planted-host",
+			"gateway_person": "planted-person", "gateway_token_id": "planted-id",
+		}},
+		// Nothing is taken from a token that was not found to be valid.
+		"invalid":   {said(oauth.GatewayInvalid), map[string]any{"gateway": "invalid"}},
+		"unchecked": {said(oauth.GatewayUnchecked), map[string]any{"gateway": "unchecked"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			records, spans := recordsOfGateway(t, tt.gateway)
+			for _, record := range records {
+				if got := gatewayFields(record); !maps.Equal(got, tt.want) {
+					t.Errorf("the record says %v of the gateway, want %v", got, tt.want)
+				}
+			}
+			if text := asJSON(t, spans); strings.Contains(text, "planted") {
+				t.Errorf("a span says who the gateway is: %s", text)
+			}
+		})
+	}
+}
+
+// TestLongNamesOfAGatewayAreCut has a gateway that says more than a record takes.
+func TestLongNamesOfAGatewayAreCut(t *testing.T) {
+	long := strings.Repeat("é", 10_000)
+	records, _ := recordsOfGateway(t, oauth.Gateway{
+		State: oauth.GatewayValid, Host: long, Person: long, TokenID: long,
+	})
+	for _, record := range records {
+		for _, name := range []string{"gateway_host", "gateway_person", "gateway_token_id"} {
+			if text, ok := record[name].(string); !ok || len(text) == 0 || len(text) > 300 {
+				t.Errorf("%s has %d bytes", name, len(text))
+			}
+		}
+	}
+}
+
 // step is something that happens to the calls of a connection.
 type step func(context.Context, *audit.Log, *audit.Pending)
 
@@ -232,7 +312,7 @@ func TestPending(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			log, records, _ := newLog(t)
-			ctx, pending := log.Follow(t.Context(), caller)
+			ctx, pending := log.Follow(t.Context(), caller, oauth.Gateway{})
 			for _, do := range tt.steps {
 				do(ctx, log, pending)
 			}
@@ -264,7 +344,7 @@ func TestPending(t *testing.T) {
 // which can take hours. No answer ends such a call.
 func TestACallWithoutAnIDHasItsRecordAtOnce(t *testing.T) {
 	log, records, _ := newLog(t)
-	ctx, pending := log.Follow(t.Context(), nil)
+	ctx, pending := log.Follow(t.Context(), nil, oauth.Gateway{})
 	pending.Read(ctx, request(t, jsonrpc.ID{}, "tools/call", `{}`))
 	if got := records(); len(got) != 1 || got[0]["outcome"] != "invalid_input" {
 		t.Errorf("the records are %v", got)
@@ -275,7 +355,7 @@ func TestACallWithoutAnIDHasItsRecordAtOnce(t *testing.T) {
 func TestPendingOfAClientThatIsGone(t *testing.T) {
 	log, records, _ := newLog(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	_, pending := log.Follow(ctx, nil)
+	_, pending := log.Follow(ctx, nil, oauth.Gateway{})
 	pending.Read(ctx, request(t, id(t, "1"), "tools/call", `{}`))
 	cancel()
 	pending.Close(ctx)

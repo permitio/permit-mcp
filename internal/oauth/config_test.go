@@ -61,6 +61,7 @@ func TestNewRefuses(t *testing.T) {
 		{"an unknown algorithm", algorithms("ES256", "leak"), "Issuers[1].Algorithms"},
 		{"an algorithm in lower case", algorithms("es256"), "Issuers[1].Algorithms"},
 		{"none", algorithms("ES256", "none"), "Issuers[1].Algorithms"},
+		{"EdDSA", algorithms("ES256", "EdDSA"), "Issuers[1].Algorithms"},
 		{"HS256", algorithms("HS256"), "Issuers[1].Algorithms"},
 		{"HS384", algorithms("ES256", "HS384"), "Issuers[1].Algorithms"},
 		{"HS512", algorithms("HS512"), "Issuers[1].Algorithms"},
@@ -76,7 +77,7 @@ func TestNewRefuses(t *testing.T) {
 			if !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("the error does not name %s: %v", tt.want, err)
 			}
-			for _, value := range []string{leak, "example.test", "mcp.test", "HS", "none"} {
+			for _, value := range []string{leak, "example.test", "mcp.test", "HS", "none", "Ed"} {
 				if strings.Contains(err.Error(), value) {
 					t.Errorf("the error prints %q: %v", value, err)
 				}

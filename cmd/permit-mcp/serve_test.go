@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -18,6 +20,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -572,6 +575,196 @@ func TestHTTPWhileValkeyIsDown(t *testing.T) {
 	if code != exitOK || !strings.Contains(logs, "no answer from Valkey") ||
 		strings.Contains(logs, "planted") {
 		t.Errorf("exit code %d, and the log is %s", code, logs)
+	}
+}
+
+// newValkey returns the URL of a stand-in for Valkey that says yes to every claim and counts
+// nothing, which is all that a server needs to apply one plan.
+func newValkey(t *testing.T) string {
+	t.Helper()
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	replies := map[string]string{
+		"HELLO": "%1\r\n+proto\r\n:3\r\n", "PING": "+PONG\r\n", "INCR": ":1\r\n",
+	}
+	serve := func(conn net.Conn) {
+		defer conn.Close()
+		lines := bufio.NewScanner(conn)
+		// A command is *n and then n texts, each as $length and the text.
+		for lines.Scan() {
+			count, err := strconv.Atoi(strings.TrimPrefix(lines.Text(), "*"))
+			if err != nil {
+				return
+			}
+			var parts []string // a length and a text for each
+			for range 2 * count {
+				if !lines.Scan() {
+					return
+				}
+				parts = append(parts, lines.Text())
+			}
+			if _, err := io.WriteString(conn, cmp.Or(replies[parts[1]], "+OK\r\n")); err != nil {
+				return
+			}
+		}
+	}
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go serve(conn)
+		}
+	}()
+	return "valkey://" + listener.Addr().String()
+}
+
+// gatewayToken returns a token like the one that the Permit MCP Gateway sends beside that of a
+// person, and the URL where the key that signed it is published.
+func gatewayToken(t *testing.T) (token, keysURL string) {
+	t.Helper()
+	public, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := json.Marshal(map[string]any{"keys": []map[string]string{{
+		"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(public),
+		"kid": "gateway-1", "alg": "EdDSA", "use": "sig",
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	published := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(keys) }))
+	t.Cleanup(published.Close)
+	now := time.Now()
+	signing := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
+		"iss": "agent-security-gateway", "sub": "pat", "aud": testMCPURL,
+		"tenant": "gateway.example.test", "jti": "gateway-token-1",
+		"exp": now.Add(5 * time.Minute).Unix(),
+		"iat": now.Add(-30 * time.Second).Unix(), "nbf": now.Add(-30 * time.Second).Unix(),
+	})
+	signing.Header["kid"] = "gateway-1"
+	token, err = signing.SignedString(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return token, published.URL
+}
+
+// TestHTTPThroughAGateway has a client like the Permit MCP Gateway: of 2025-11-25, without any
+// capabilities, and with the token of the gateway beside that of the person on every request.
+func TestHTTPThroughAGateway(t *testing.T) {
+	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
+	provider := newIssuer(t)
+	ofGateway, keysURL := gatewayToken(t)
+	settings := provider.settings()
+	apiURL, writes := newUserAPI(t)
+	settings[config.APIURL] = apiURL
+	settings[config.ValkeyURL] = newValkey(t)
+	settings[config.PlanKeys] = "planted-key-of-at-least-32-characters"
+	settings[config.GatewayJWKSURL] = keysURL
+	address, stop := startHTTP(t, settings)
+
+	// through returns a client that sends the token of the person, when there is one, and that of
+	// the gateway when asked to.
+	through := func(person string, gateway bool) *http.Client {
+		client := proxy(address, person)
+		next := client.Transport
+		client.Transport = roundTripper(func(r *http.Request) (*http.Response, error) {
+			r = r.Clone(r.Context())
+			if gateway {
+				r.Header.Set("X-Gateway-Auth", "Bearer "+ofGateway)
+			}
+			return next.RoundTrip(r)
+		})
+		return client
+	}
+	for name, gateway := range map[string]bool{"no token": false, "that of the gateway": true} {
+		request, err := http.NewRequestWithContext(
+			t.Context(), http.MethodPost, testMCPURL, strings.NewReader("{}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := through("", gateway).Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := response.Body.Close(); err != nil {
+			t.Error(err)
+		}
+		challenge := response.Header.Get("WWW-Authenticate")
+		if response.StatusCode != http.StatusUnauthorized ||
+			!strings.Contains(challenge, "resource_metadata=") {
+			t.Errorf("with %s: %s and the challenge %q", name, response.Status, challenge)
+		}
+	}
+
+	person := provider.token(t, testMCPURL, "a-client")
+	client := mcp.NewClient(&mcp.Implementation{Name: "gateway", Version: "1"},
+		&mcp.ClientOptions{Capabilities: &mcp.ClientCapabilities{}})
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
+		Endpoint: testMCPURL, HTTPClient: through(person, true),
+	}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := session.InitializeResult().ProtocolVersion; got != "2025-11-25" {
+		t.Fatalf("the protocol version is %s", got)
+	}
+	if names := toolNames(t, session); !slices.Contains(names, "apply_data_change") {
+		t.Errorf("the tools are %q", names)
+	}
+	callRead(t, session)
+	apply := planRename(t, session)
+	if text, failed := apply(); failed || !strings.Contains(text, `"after":"Danielle"`) {
+		t.Errorf("the plan is not applied: %s", text)
+	}
+	if got := writes(); !slices.Equal(got, []string{`PATCH {"first_name":"Danielle"}`}) {
+		t.Errorf("the Permit API got the writes %q", got)
+	}
+	if err := session.Close(); err != nil {
+		t.Error(err)
+	}
+
+	code, logs := stop()
+	if code != exitOK {
+		t.Errorf("exit code %d after the signal, want %d; the log is %s", code, exitOK, logs)
+	}
+	for _, secret := range []string{person, ofGateway, testAPIKey, "eyJ", "planted", "dana@"} {
+		if strings.Contains(logs, secret) {
+			t.Errorf("the log holds %q: %s", secret, logs)
+		}
+	}
+	records := 0
+	for line := range strings.Lines(logs) {
+		record := map[string]any{}
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatalf("%v: %s", err, line)
+		}
+		if record["msg"] != "tool call" {
+			continue
+		}
+		records++
+		if record["member"] != "member" || record["outcome"] != "ok" {
+			t.Errorf("a record is %s", line)
+		}
+		// What the records say of the gateway, which the keys and the token above make valid.
+		for name, want := range map[string]string{
+			"gateway": "valid", "gateway_host": "gateway.example.test", "gateway_person": "pat",
+			"gateway_token_id": "gateway-token-1",
+		} {
+			if record[name] != want {
+				t.Errorf("%s is %v, want %s: %s", name, record[name], want, line)
+			}
+		}
+	}
+	if records != 3 {
+		t.Errorf("%d records, want 3: %s", records, logs)
 	}
 }
 

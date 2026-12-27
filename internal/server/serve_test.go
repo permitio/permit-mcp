@@ -1,19 +1,26 @@
 package server_test
 
 import (
+	"bufio"
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/permitio/permit-mcp/v2/internal/logging"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
+	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 	"github.com/permitio/permit-mcp/v2/internal/server"
+	"github.com/permitio/permit-mcp/v2/internal/tools"
 )
 
 // patience is how long a test waits for what it expects to happen at once.
@@ -433,5 +440,91 @@ func TestWriteTimeoutBoundsAResponse(t *testing.T) {
 		if name == "a stream" && !strings.Contains(res.body, "notifications/progress") {
 			t.Errorf("the stream had not begun: %q", res.body)
 		}
+	}
+}
+
+// pipe is a listener with one connection, for a bubble, which has no network.
+type pipe struct{ conns chan net.Conn }
+
+func (p pipe) Accept() (net.Conn, error) {
+	conn, ok := <-p.conns
+	if !ok {
+		return nil, net.ErrClosed
+	}
+	return conn, nil
+}
+
+func (p pipe) Close() error   { return nil }
+func (p pipe) Addr() net.Addr { return &net.TCPAddr{} }
+
+// stuck are credentials that never come, so that a call takes all the time that it has.
+type stuck struct{}
+
+func (stuck) Token(ctx context.Context, _ *oauth.Caller) (logging.Secret, error) {
+	<-ctx.Done()
+	return logging.Secret{}, ctx.Err()
+}
+
+// TestTheLongestCallIsAnswered has a call that takes all its time, after a body that did too. A
+// client gets the answer with the timeouts that the server has by default. One that does not ask
+// for progress hears nothing until then, which is less than the 5 minutes that the Permit MCP
+// Gateway waits. So the server needs no keep-alives of its own.
+func TestTheLongestCallIsAnswered(t *testing.T) {
+	for name, meta := range map[string]string{
+		"JSON": "", "a stream": `,"_meta":{"progressToken":"p"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				api, err := permitapi.New("https://api.permit.test", stuck{}, http.DefaultClient)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s := server.New("v9.9.9", tools.Deps{API: api, APIKey: true},
+					slog.New(slog.DiscardHandler))
+				client, conn := net.Pipe()
+				listener := pipe{make(chan net.Conn, 1)}
+				listener.conns <- conn
+				ctx, stop := context.WithCancel(t.Context())
+				ended := make(chan struct{})
+				h := newHTTPServer(t, s, server.HTTPConfig{})
+				go func() {
+					_ = h.Serve(ctx, listener) // The listener fails once it is closed.
+					close(ended)
+				}()
+				defer func() {
+					_ = client.Close() // It never fails.
+					close(listener.conns)
+					stop()
+					<-ended
+				}()
+
+				body := strings.NewReplacer(`"planted"`, `"whoami"`, `"arguments":{}`,
+					`"arguments":{}`+meta).Replace(call(legacy))
+				begun := time.Now()
+				send := func(text string) {
+					if _, sendErr := io.WriteString(client, text); sendErr != nil {
+						t.Error(sendErr)
+					}
+				}
+				send("POST /mcp HTTP/1.1\r\nHost: " + publicHost + "\r\nAuthorization: " + token +
+					"\r\nContent-Type: application/json\r\nAccept: application/json," +
+					" text/event-stream\r\nMcp-Protocol-Version: " + legacy +
+					"\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n")
+				time.Sleep(29 * time.Second)
+				send(body)
+				res, err := http.ReadResponse(bufio.NewReader(client), nil)
+				if err != nil {
+					t.Fatalf("no answer after %s: %v", time.Since(begun), err)
+				}
+				defer func() { _ = res.Body.Close() }()
+				answer, err := io.ReadAll(res.Body)
+				if err != nil || !strings.Contains(string(answer), `"isError":true`) {
+					t.Errorf("the answer is %d %q (%v)", res.StatusCode, answer, err)
+				}
+				if took := time.Since(begun); took < 100*time.Second || took > 2*time.Minute {
+					t.Errorf("the answer came after %s", took)
+				}
+			})
+		})
 	}
 }

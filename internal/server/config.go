@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -88,6 +89,9 @@ type Auth struct {
 	// Metadata are the handlers that answer without authentication, by their path, such as the
 	// metadata of the protected resource.
 	Metadata map[string]http.Handler
+	// Gateway checks what a request has of oauth.GatewayHeader, for the audit record alone. When it
+	// is nil nothing is checked or recorded.
+	Gateway func(ctx context.Context, values []string) oauth.Gateway
 }
 
 // endpoint is what a valid HTTPConfig says about the MCP endpoint.

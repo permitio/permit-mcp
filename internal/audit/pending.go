@@ -20,6 +20,8 @@ type pendingKey struct{}
 type Pending struct {
 	log    *Log
 	caller *oauth.Caller
+	// gateway is what the records say of the gateway. It goes into them and nowhere else.
+	gateway oauth.Gateway
 
 	mu    sync.Mutex
 	calls map[jsonrpc.ID]*requests
@@ -34,9 +36,15 @@ type requests struct {
 	canceled bool
 }
 
-// Follow returns a Pending for the calls of caller, and the context to serve them with.
-func (l *Log) Follow(ctx context.Context, caller *oauth.Caller) (context.Context, *Pending) {
-	pending := &Pending{log: l, caller: caller, calls: map[jsonrpc.ID]*requests{}}
+// Follow returns a Pending for the calls of caller, and the context to serve them with. gateway is
+// what their records say of the gateway that they came through, and is empty when they came through
+// none.
+func (l *Log) Follow(
+	ctx context.Context, caller *oauth.Caller, gateway oauth.Gateway,
+) (context.Context, *Pending) {
+	pending := &Pending{
+		log: l, caller: caller, gateway: gateway, calls: map[jsonrpc.ID]*requests{},
+	}
 	return context.WithValue(ctx, pendingKey{}, pending), pending
 }
 
@@ -120,7 +128,7 @@ func (p *Pending) Close(ctx context.Context) {
 }
 
 func (p *Pending) record(ctx context.Context, canceled bool) {
-	ctx, call := p.log.begin(ctx, p.caller, Tool{})
+	ctx, call := p.log.begin(ctx, p.caller, Tool{}, p.gateway)
 	call.Outcome = InvalidInput
 	if canceled {
 		call.Outcome = Canceled

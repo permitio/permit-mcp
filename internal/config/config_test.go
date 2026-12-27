@@ -139,6 +139,8 @@ func TestHTTPRefuses(t *testing.T) {
 		{"a query", config.Issuer, "https://issuer.example.test/?" + secret, "without a user"},
 		{"no host", config.JWKSURL, "https:///" + secret, "with a host"},
 		{"another scheme", config.JWKSURL, "file:///" + secret, "http or https"},
+		{"plain http to the gateway", config.GatewayJWKSURL, "http://gw.test", "must use https"},
+		{"a user at it", config.GatewayJWKSURL, "https://" + secret + "@gw.test", "without a user"},
 		{"no URL", config.TokenURL, "https://%zz" + secret, "http or https"},
 		{"a switch that is neither", config.AllowPlainHTTP, secret, "must be true or false"},
 		{"plan keys without a store", config.PlanKeys, planKey, "needs PERMIT_MCP_VALKEY_URL"},
@@ -251,6 +253,22 @@ func TestPDPURL(t *testing.T) {
 		got, err := read(map[string]string{config.PDPURL: plain, config.AllowPlainHTTP: "true"})
 		if got != plain || err != nil {
 			t.Errorf("%s: plain http that is allowed gave %q, %v", mode, got, err)
+		}
+	}
+}
+
+func TestGatewayJWKSURL(t *testing.T) {
+	const plain = "http://gateway:8080/keys"
+	for _, url := range []string{
+		"", "https://gateway.example.test/keys", "http://localhost:8080/keys", plain,
+	} {
+		vars := valid()
+		vars[config.GatewayJWKSURL] = url
+		if url == plain {
+			vars[config.AllowPlainHTTP] = "true"
+		}
+		if got, err := config.HTTP(getenv(vars)); err != nil || got.GatewayJWKSURL != url {
+			t.Errorf("%q gave %q, %v", url, got.GatewayJWKSURL, err)
 		}
 	}
 }

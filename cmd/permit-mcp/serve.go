@@ -47,6 +47,16 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 	if err != nil {
 		return err
 	}
+	// Without the URL of its keys, nothing is checked or recorded of a gateway.
+	var gateway func(context.Context, []string) oauth.Gateway
+	if settings.GatewayJWKSURL != "" {
+		verifier, refused := oauth.NewGatewayVerifier(
+			settings.GatewayJWKSURL, settings.MCPURL, client, logger)
+		if refused != nil {
+			return fmt.Errorf("%s: %w", config.GatewayJWKSURL, refused)
+		}
+		gateway = verifier.Verify
+	}
 	exchange, err := credentials.NewExchange(settings.Exchange, client)
 	if err != nil {
 		return err
@@ -95,6 +105,7 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 			Metadata: map[string]http.Handler{
 				resource.MetadataPath(): resource.MetadataHandler(),
 			},
+			Gateway: gateway,
 		},
 	)
 	if err != nil {
@@ -188,15 +199,15 @@ func observe(
 	return tracing.Start(ctx, settings, version(debug.ReadBuildInfo()), logger)
 }
 
-// newHTTPClient returns the client for the identity provider, the Permit API and the PDP. Those
-// who use it set the deadline of each request.
+// newHTTPClient returns the client for the identity provider, the Permit API, the PDP and the keys
+// of a gateway. Those who use it set the deadline of each request.
 func newHTTPClient() *http.Client {
 	return &http.Client{Transport: &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
 		ForceAttemptHTTP2:   true,
 		TLSHandshakeTimeout: 10 * time.Second,
 		IdleConnTimeout:     90 * time.Second,
-		// All requests go to three hosts at most, so the default of 2 would close most connections.
+		// All requests go to a few hosts, so the default of 2 would close most connections.
 		MaxIdleConnsPerHost: 32,
 	}}
 }

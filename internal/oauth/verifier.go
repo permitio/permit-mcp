@@ -122,13 +122,9 @@ func (s *ResourceServer) callerOf(
 	if client == "" {
 		return nil, errClient
 	}
-	expiry, err := claims.GetExpirationTime()
-	if err != nil || expiry == nil {
-		return nil, errNoExpiry
-	}
-	// The library takes a start that is too large for a time.Time for one that is long past.
-	if start, ok := claims["nbf"].(float64); ok && start > float64(expiry.Unix()) {
-		return nil, jwt.ErrTokenNotValidYet
+	expiry, err := expiryOf(claims)
+	if err != nil {
+		return nil, err
 	}
 	scope, _ := claims["scope"].(string)
 	// Only a space separates scopes (RFC 6749), so strings.Fields would find too many.
@@ -138,8 +134,22 @@ func (s *ResourceServer) callerOf(
 		Subject:   subject,
 		ClientID:  client,
 		Scopes:    scopes,
-		ExpiresAt: expiry.Time,
+		ExpiresAt: expiry,
 	}, nil
+}
+
+// expiryOf returns when a token expires whose exp and nbf the library verified. It refuses what
+// the library lets through: a token that never expires, and one that starts only after its end.
+func expiryOf(claims jwt.MapClaims) (time.Time, error) {
+	expiry, err := claims.GetExpirationTime()
+	if err != nil || expiry == nil {
+		return time.Time{}, errNoExpiry
+	}
+	// The library takes a start that is too large for a time.Time for one that is long past.
+	if start, ok := claims["nbf"].(float64); ok && start > float64(expiry.Unix()) {
+		return time.Time{}, jwt.ErrTokenNotValidYet
+	}
+	return expiry.Time, nil
 }
 
 // isAccessToken tells an access token from the other tokens that an issuer signs with the same

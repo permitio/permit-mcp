@@ -57,7 +57,8 @@ func NewHTTPServer(s *Server, cfg HTTPConfig, auth Auth) (*HTTPServer, error) {
 	h := &HTTPServer{cfg: cfg}
 	// The body is read only after the caller is known and has a request left.
 	protected := auth.Protect(newCallers(cfg).bound(gate(
-		cfg.MaxRequestBodyBytes, cfg.Audit, newScopes(s.Tools, cfg.Audit, auth.Challenge),
+		cfg.MaxRequestBodyBytes, cfg.Audit, auth.Gateway,
+		newScopes(s.Tools, cfg.Audit, auth.Challenge),
 		h.transport(s.Server, true), h.transport(s.Server, false))))
 	if protected == nil {
 		return nil, errors.New("server: Auth.Protect returned no handler")

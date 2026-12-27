@@ -58,7 +58,8 @@ const (
 		" question of the server. Show them the plan, and apply it only after they said yes."
 	textCannotAsk = "A person has to confirm this change, and this client cannot show them a" +
 		" question of the server, so the server does not make it. Use a client that supports" +
-		" elicitation with forms, or make the change in the Permit dashboard."
+		" elicitation with forms, or make the change in the Permit dashboard. The Permit MCP" +
+		" Gateway does not pass the question on, so with it only the dashboard is left."
 	textDeclined = "The person declined this change, and this call changed nothing. Do not ask" +
 		" them again, and do not make the change in another way, unless they tell you to."
 	textDismissed = "No person confirmed this change, and this call changed nothing. Do not ask" +

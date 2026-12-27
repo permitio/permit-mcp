@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
@@ -563,6 +564,7 @@ func TestParseKeysSkipsKeysThatCannotBeUsed(t *testing.T) {
 		{"no key type", with(rsaGood, "kty", nil)},
 		{"a symmetric key", with(rsaGood, "kty", "oct")},
 		{"an unknown key type", with(ecGood, "kty", "OKP")},
+		{"an Ed25519 key", edJWK("bad", edKey(t))},
 		{"an unknown curve", with(ecGood, "crv", "secp256k1")},
 		{"n that is not base64url", with(rsaGood, "n", padded)},
 		{"e that is not base64url", with(rsaGood, "e", "AQAB!")},
@@ -587,11 +589,41 @@ func TestParseKeysSkipsKeysThatCannotBeUsed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			keys, err := parseKeys(keySetJSON(t, tt.key, rsaJWK("good")))
+			keys, err := parseKeys(keySetJSON(t, tt.key, rsaJWK("good")), algorithms)
 			if err != nil || len(keys) != 1 || keys[0].kid != "good" {
 				t.Errorf("parseKeys returned %v, %v; want the good key only", keys, err)
 			}
 		})
+	}
+}
+
+// TestParseKeysOfAGateway wants Ed25519 keys and no other.
+func TestParseKeysOfAGateway(t *testing.T) {
+	private := edKey(t)
+	good := edJWK("bad", private)
+	x := private[ed25519.SeedSize:]
+	public := ed25519.PublicKey(x)
+	for name, key := range map[string]jwk{
+		"an RSA key":                rsaJWK("bad"),
+		"an EC key":                 ecJWK(t, "bad", ecKey(t, elliptic.P256())),
+		"no kid":                    with(good, "kid", nil),
+		"for encryption":            with(good, "use", "enc"),
+		"no curve":                  with(good, "crv", nil),
+		"the curve X25519":          with(good, "crv", "X25519"),
+		"another key type":          with(good, "kty", "EC"),
+		"no x":                      with(good, "x", nil),
+		"x that is padded":          with(good, "x", b64(x)+"="),
+		"x that is not base64url":   with(good, "x", "!"),
+		"x of 31 bytes":             with(good, "x", b64(x[1:])),
+		"x of 33 bytes":             with(good, "x", b64(append([]byte{0}, x...))),
+		"the length of a P-256 key": with(good, "x", b64(append(x, x...))),
+	} {
+		data := keySetJSON(t, key, edJWK("good", private))
+		keys, err := parseKeys(data, gatewayAlgorithms)
+		if err != nil || len(keys) != 1 || keys[0].kid != "good" ||
+			!public.Equal(keys[0].public) {
+			t.Errorf("%s: parseKeys returned %v, %v; want the good key only", name, keys, err)
+		}
 	}
 }
 
@@ -603,7 +635,7 @@ func TestParseKeysReads(t *testing.T) {
 		"the exponent 3":         with(rsaJWK("one"), "e", b64([]byte{3})),
 		"the exponent 2^31-1":    with(rsaJWK("one"), "e", b64([]byte{0x7f, 0xff, 0xff, 0xff})),
 	} {
-		if keys, err := parseKeys(keySetJSON(t, key)); err != nil || len(keys) != 1 {
+		if keys, err := parseKeys(keySetJSON(t, key), algorithms); err != nil || len(keys) != 1 {
 			t.Errorf("%s: parseKeys returned %v, %v", name, keys, err)
 		}
 	}
@@ -611,7 +643,7 @@ func TestParseKeysReads(t *testing.T) {
 
 func TestParseKeysRefuses(t *testing.T) {
 	for _, body := range []string{"", "keys", "[]", "null", `{}`, `{"keys":{}}`, `{"keys":[]}`} {
-		if keys, err := parseKeys([]byte(body)); err == nil || keys != nil {
+		if keys, err := parseKeys([]byte(body), algorithms); err == nil || keys != nil {
 			t.Errorf("parseKeys(%q) = %v, %v; want an error", body, keys, err)
 		}
 	}

@@ -115,6 +115,7 @@ type Call struct {
 	log            *Log
 	tool           Tool
 	member, client string
+	gateway        oauth.Gateway
 	span           trace.Span
 }
 
@@ -126,14 +127,16 @@ type Call struct {
 func (l *Log) Begin(
 	ctx context.Context, id jsonrpc.ID, caller *oauth.Caller, tool Tool,
 ) (context.Context, *Call) {
+	var gateway oauth.Gateway
 	if pending, ok := ctx.Value(pendingKey{}).(*Pending); ok {
 		pending.begun(id)
+		gateway = pending.gateway
 	}
-	return l.begin(ctx, caller, tool)
+	return l.begin(ctx, caller, tool, gateway)
 }
 
 func (l *Log) begin(
-	ctx context.Context, caller *oauth.Caller, tool Tool,
+	ctx context.Context, caller *oauth.Caller, tool Tool, gateway oauth.Gateway,
 ) (context.Context, *Call) {
 	name := "tools/call"
 	attributes := []attribute.KeyValue{attribute.String("mcp.method.name", name)}
@@ -145,7 +148,7 @@ func (l *Log) begin(
 	// of the record.
 	ctx, span := l.tracer.Start(ctx, name, trace.WithNewRoot(),
 		trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(attributes...))
-	call := &Call{Operation: tool.Operation, log: l, tool: tool, span: span}
+	call := &Call{Operation: tool.Operation, log: l, tool: tool, gateway: gateway, span: span}
 	if caller != nil {
 		call.member, call.client = cut(caller.Subject), cut(caller.ClientID)
 	}
@@ -169,7 +172,7 @@ func (c *Call) End(ctx context.Context) {
 	if c.span.SpanContext().HasTraceID() {
 		traceID = c.span.SpanContext().TraceID().String()
 	}
-	c.log.logger.LogAttrs(ctx, slog.LevelInfo, "tool call",
+	record := []slog.Attr{
 		slog.String("organization", organization),
 		slog.String("member", c.member),
 		slog.String("client", c.client),
@@ -180,12 +183,31 @@ func (c *Call) End(ctx context.Context) {
 		slog.String("outcome", string(c.Outcome)),
 		slog.String("confirmation", string(c.Confirmation)),
 		slog.String("trace_id", traceID),
-	)
+	}
+	c.log.logger.LogAttrs(ctx, slog.LevelInfo, "tool call",
+		append(record, gatewayAttrs(c.gateway)...)...)
 	if c.Outcome != OK && c.Outcome != Asked {
 		c.span.SetAttributes(attribute.String("error.type", string(c.Outcome)))
 		c.span.SetStatus(codes.Error, "")
 	}
 	c.span.End()
+}
+
+// gatewayAttrs returns what a record says of the gateway of a call: nothing when there was none,
+// and who the token names only when it is valid.
+func gatewayAttrs(gateway oauth.Gateway) []slog.Attr {
+	if gateway.State == "" {
+		return nil
+	}
+	said := []slog.Attr{slog.String("gateway", string(gateway.State))}
+	if gateway.State == oauth.GatewayValid {
+		said = append(said,
+			slog.String("gateway_host", cut(gateway.Host)),
+			slog.String("gateway_person", cut(gateway.Person)),
+			slog.String("gateway_token_id", cut(gateway.TokenID)),
+		)
+	}
+	return said
 }
 
 // TooManyRequests writes that requests of caller are refused before they are read, because there
