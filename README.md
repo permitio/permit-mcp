@@ -135,7 +135,7 @@ go run ./cmd/permit-mcp version
 | --- | --- |
 | `cmd/permit-mcp` | The command |
 | `internal/config` | Reads the settings from environment variables |
-| `internal/server` | Builds the MCP server and serves it over stateless HTTP and over stdio |
+| `internal/server` | Builds the MCP server and serves it over stateless HTTP and over stdio. `testdata/surface.json` records what clients see |
 | `internal/tools` | The tools. `add` registers each one, checks the scope and the limits of its calls, and maps its errors |
 | `internal/catalog` | The operations of the Permit API: what each takes and answers, generated from the pinned specification, and what the tools may do with it |
 | `internal/audit` | The audit record and the trace of each call of a tool |
@@ -146,9 +146,9 @@ go run ./cmd/permit-mcp version
 | `internal/oauth` | Verifies the access token of a request, and gives the tools the signed-in caller and its scopes |
 | `internal/logging` | The loggers of the commands, which redact credentials, and `Secret`, the type that keeps one out of logs |
 | `internal/tracing` | Starts the OpenTelemetry traces and sends them to a collector when there is one |
-| `tools` | A Go module of its own for the checks: `cmd/checkgotest`, the tests of the CI scripts in `ci`, and the pinned versions of tools |
+| `tools` | A Go module of its own for the checks: the commands in `cmd`, the tests of the CI scripts in `ci`, and the pinned versions of tools |
+| `tools/conformance` | The pinned MCP conformance suite and the checks of it that may fail |
 | `.github/scripts` | What the workflows run |
-| `package.json` | The tools that check the TypeScript in `.github/scripts` |
 
 ## Security
 

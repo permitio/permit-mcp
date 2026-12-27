@@ -205,11 +205,14 @@ func TestWorkflowRules(t *testing.T) {
 
 func TestDependabot(t *testing.T) {
 	type update struct {
-		Ecosystem string         `yaml:"package-ecosystem"`
-		Directory string         `yaml:"directory"`
-		Target    string         `yaml:"target-branch"`
-		Cooldown  map[string]int `yaml:"cooldown"`
-		Ignore    []struct {
+		Ecosystem string `yaml:"package-ecosystem"`
+		Directory string `yaml:"directory"`
+		Target    string `yaml:"target-branch"`
+		Cooldown  struct {
+			Days    int      `yaml:"default-days"`
+			Exclude []string `yaml:"exclude"`
+		} `yaml:"cooldown"`
+		Ignore []struct {
 			Name  string   `yaml:"dependency-name"`
 			Types []string `yaml:"update-types"`
 		} `yaml:"ignore"`
@@ -221,13 +224,13 @@ func TestDependabot(t *testing.T) {
 	var got []string
 	for _, u := range config.Updates {
 		got = append(got, strings.TrimSpace(u.Target+" "+u.Ecosystem+" "+u.Directory))
-		if u.Cooldown["default-days"] < 7 {
+		if u.Cooldown.Days < 7 {
 			t.Errorf("%s in %s waits less than 7 days for a release", u.Ecosystem, u.Directory)
 		}
-		// GitHub rejects a pull request of Dependabot that changes npm files under .github.
-		if u.Ecosystem == "npm" &&
-			strings.HasPrefix(strings.TrimPrefix(u.Directory, "/"), ".github") {
-			t.Errorf("npm updates %s, where GitHub accepts no change of Dependabot", u.Directory)
+		for _, name := range u.Cooldown.Exclude {
+			if !strings.HasPrefix(name, "permitio/actions") {
+				t.Errorf("%s waits for no release of %s, which is not ours", u.Ecosystem, name)
+			}
 		}
 		for _, i := range u.Ignore {
 			// Dependabot reads the current version from rev, and a commit has no major version.
@@ -238,9 +241,8 @@ func TestDependabot(t *testing.T) {
 		}
 	}
 	want := []string{
-		"docker /", "github-actions /", "gomod /", "gomod /tools", "npm /", "pre-commit /",
-		"release/v1 github-actions /", "release/v1 npm /",
-		"release/v1 pre-commit /", "release/v1 uv /",
+		"docker /", "github-actions /", "gomod /", "gomod /tools", "npm /tools/conformance",
+		"pre-commit /", "release/v1 github-actions /", "release/v1 pre-commit /", "release/v1 uv /",
 	}
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
@@ -319,18 +321,30 @@ func TestImagePins(t *testing.T) {
 	}
 }
 
-// TestPnpmVersion keeps the pnpm that CI installs and the one that package.json asks for the same.
-func TestPnpmVersion(t *testing.T) {
-	lock, err := os.ReadFile(filepath.Join(repoRoot(t), "tools", "binaries.lock"))
-	if err != nil {
+// TestPnpmProject keeps the pnpm that CI installs the one that the project of the conformance suite
+// asks for, and that the project installs no release younger than 7 days and runs no script of a
+// package.
+func TestPnpmProject(t *testing.T) {
+	root := repoRoot(t)
+	match := regexp.MustCompile(`\[pnpm\]\nversion = (\S+)`).
+		FindStringSubmatch(read(t, filepath.Join(root, "tools", "binaries.lock")))
+	if match == nil {
+		t.Fatal("tools/binaries.lock has no pnpm")
+	}
+	project := filepath.Join(root, "tools", "conformance")
+	manifest := read(t, filepath.Join(project, "package.json"))
+	if !strings.Contains(manifest, `"pnpm@`+match[1]+`"`) {
+		t.Errorf("tools/binaries.lock has pnpm %s, which package.json does not name", match[1])
+	}
+	var settings struct {
+		MinimumReleaseAge int  `yaml:"minimumReleaseAge"`
+		IgnoreScripts     bool `yaml:"ignoreScripts"`
+	}
+	workspace := read(t, filepath.Join(project, "pnpm-workspace.yaml"))
+	if err := yaml.Unmarshal([]byte(workspace), &settings); err != nil {
 		t.Fatal(err)
 	}
-	manifest, err := os.ReadFile(filepath.Join(repoRoot(t), "package.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	match := regexp.MustCompile(`\[pnpm\]\nversion = (\S+)`).FindSubmatch(lock)
-	if match == nil || !strings.Contains(string(manifest), `"pnpm@`+string(match[1])+`"`) {
-		t.Errorf("tools/binaries.lock has pnpm %s, which package.json does not name", match)
+	if settings.MinimumReleaseAge < 7*24*60 || !settings.IgnoreScripts {
+		t.Errorf("pnpm-workspace.yaml has the settings %+v", settings)
 	}
 }

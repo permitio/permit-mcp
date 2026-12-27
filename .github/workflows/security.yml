@@ -107,10 +107,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
       - name: Count the open Dependabot pull requests
         id: queue
         continue-on-error: true
@@ -119,34 +115,67 @@ jobs:
         run: .github/scripts/dependabot-queue.sh
       - name: Post the report
         id: post
+        if: always()
+        uses: permitio/actions/slack-notify@6b18f2be28883bd66ee2efdf44cdf98fa789cc4d  # v1.0.0
+        with:
+          webhook-url: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
+          message: security-scan
+          needs: ${{ toJSON(needs) }}
+          steps: ${{ toJSON(steps) }}
+          config: |
+            {
+              "title": "Permit MCP security scan",
+              "parts": [
+                {
+                  "type": "check", "title": "Vulnerabilities", "job": "vulnerabilities",
+                  "passed": "None called, none with a fix from high up and none without a fix.",
+                  "counts": [
+                    {
+                      "count": "{needs.vulnerabilities.outputs.called}",
+                      "one": "called vulnerable function", "many": "called vulnerable functions"
+                    },
+                    {
+                      "count": "{needs.vulnerabilities.outputs.critical}",
+                      "one": "fixable critical vulnerability",
+                      "many": "fixable critical vulnerabilities"
+                    },
+                    {
+                      "count": "{needs.vulnerabilities.outputs.high}",
+                      "one": "fixable high vulnerability", "many": "fixable high vulnerabilities"
+                    },
+                    {
+                      "count": "{needs.vulnerabilities.outputs.unfixed}",
+                      "one": "vulnerability without a fix", "many": "vulnerabilities without a fix"
+                    }
+                  ]
+                },
+                {
+                  "type": "gitleaks", "title": "Secrets in the history", "job": "secrets",
+                  "count": "{needs.secrets.outputs.leaks}", "level": "alert"
+                },
+                {
+                  "type": "trufflehog", "title": "Secrets that still work",
+                  "job": "working-secrets", "count": "{needs.working-secrets.outputs.verified}"
+                },
+                {
+                  "type": "dependabot-queue", "title": "Dependabot pull requests", "step": "queue",
+                  "open": "{steps.queue.outputs.open}",
+                  "oldest-days": "{steps.queue.outputs.oldest_days}",
+                  "overdue-after": 13, "overdue": "alert"
+                }
+              ]
+            }
+      # Without an outcome the action did not start, such as on a runner without its version of
+      # Node.js. Nothing escapes TEXT, so it holds no branch, tag or other text from outside.
+      - name: Post that the message was not posted
+        if: always() && steps.post.outputs.outcome == ''
         env:
-          SECURITY_SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
-          VULNERABILITIES: ${{ needs.vulnerabilities.result }}
-          CALLED: ${{ needs.vulnerabilities.outputs.called }}
-          HIGH: ${{ needs.vulnerabilities.outputs.high }}
-          CRITICAL: ${{ needs.vulnerabilities.outputs.critical }}
-          UNFIXED: ${{ needs.vulnerabilities.outputs.unfixed }}
-          SECRETS: ${{ needs.secrets.result }}
-          LEAKS: ${{ needs.secrets.outputs.leaks }}
-          WORKING_SECRETS: ${{ needs.working-secrets.result }}
-          VERIFIED: ${{ needs.working-secrets.outputs.verified }}
-          QUEUE: ${{ steps.queue.outcome }}
-          OPEN: ${{ steps.queue.outputs.open }}
-          OLDEST_DAYS: ${{ steps.queue.outputs.oldest_days }}
-        run: node .github/scripts/security-slack.ts
-      # Needs nothing from the steps above, which may have failed.
-      - name: Post that the report failed
-        if: always() && steps.post.outcome != 'success'
-        env:
-          SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
+          WEBHOOK: ${{ secrets.PERMITIO_SECURITY_ALERTS_SLACK_WEBHOOK_URL }}
+          TEXT: >-
+            :rotating_light: ${{ github.repository }}: the security scan of main has no report.
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [[ -z $SLACK_WEBHOOK_URL ]]; then
-            echo "::warning title=Slack::The webhook is not set, so nothing was posted."
-            exit 0
-          fi
-          run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
-          jq -n --arg repo "$GITHUB_REPOSITORY" --arg run "$run_url" \
-            '{text: ":warning: \($repo) security scan of main: no report. <\($run)|View the run>"}' |
-            curl --fail --silent --show-error --max-time 10 --retry 2 --output /dev/null \
+          jq -n --arg text "$TEXT <$RUN|View the run>" '{text: $text}' |
+            curl --fail --silent --show-error --proto '=https' --max-time 10 --retry 2 \
               --header 'Content-Type: application/json' --data-binary @- \
-              --config <(printf 'url = "%s"\n' "$SLACK_WEBHOOK_URL")
+              --config <(printf 'url = "%s"\n' "$WEBHOOK") >/dev/null
