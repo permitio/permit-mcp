@@ -68,6 +68,41 @@ func TestMissingScope(t *testing.T) {
 	}
 }
 
+// TestChallenge wants every scope that the call needs in the one challenge, as a client asks its
+// user for what the challenge names, and with them those that the caller has allowed.
+func TestChallenge(t *testing.T) {
+	const metadata = "https://mcp.example.test/.well-known/oauth-protected-resource/mcp"
+	for _, tt := range []struct {
+		scope   string
+		allowed []string
+		scopes  string
+	}{
+		{ScopeRead, nil, "permit:read"},
+		{ScopeDelete, []string{ScopeRead}, "permit:read permit:delete"},
+		{
+			ScopePolicyWrite,
+			[]string{ScopeDelete, ScopeRead, ScopeDataWrite},
+			"permit:read permit:data:write permit:policy:write permit:delete",
+		},
+		// A scope that is not one of this server is not repeated.
+		{ScopeDataWrite, []string{ScopeRead, `other"`, "email"}, "permit:read permit:data:write"},
+	} {
+		answer := httptest.NewRecorder()
+		newEnvironment(t, testConfig()).server.Challenge(
+			answer, &Caller{Scopes: tt.allowed}, tt.scope)
+		want := []string{`Bearer error="insufficient_scope", resource_metadata="` + metadata +
+			`", scope="` + tt.scopes + `"`}
+		if got := answer.Header().Values("WWW-Authenticate"); !slices.Equal(got, want) {
+			t.Errorf("%s: the challenge is %q, want %q", tt.scope, got, want)
+		}
+		text := "insufficient scope: this needs " + tt.scope + ", which the access token does not" +
+			" grant; sign in again and allow it\n"
+		if answer.Code != http.StatusForbidden || answer.Body.String() != text {
+			t.Errorf("%s: the answer is %d %q", tt.scope, answer.Code, answer.Body)
+		}
+	}
+}
+
 // TestProviderDown wants an answer that does not send the client to sign in again: its token may
 // well be good.
 func TestProviderDown(t *testing.T) {

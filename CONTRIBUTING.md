@@ -62,9 +62,10 @@ the repository, the ref and the commit. The image is published nowhere yet.
 
 ### What clients see
 
-`internal/server/testdata/surface.json` holds the server's instructions and, for each tool, what
-`tools/list` says of it and the scope that a call needs. A test fails when it is out of date. Update
-it, check the diff and commit it with the change:
+`internal/server/testdata/surface.json` holds the server's instructions and, for each tool, its scope
+and what `tools/list` says of it to a caller who granted every scope. One who granted fewer sees only
+the tools of those scopes. A test fails when the file is out of date. Update it, check the diff and
+commit it with the change:
 
 ```sh
 go test ./internal/server -run '^TestSurfaceSnapshot$' -update

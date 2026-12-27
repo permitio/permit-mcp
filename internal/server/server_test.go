@@ -27,13 +27,18 @@ var noDeps = tools.Deps{}
 // discard is an audit log that nobody reads.
 var discard = audit.New(slog.New(slog.DiscardHandler), nil)
 
-func newServer() *mcp.Server {
+func newServer() *server.Server {
 	return server.New("v9.9.9", noDeps, slog.New(slog.DiscardHandler))
 }
 
+// newKeyServer is newServer for a server that acts with an API key, which lists every tool.
+func newKeyServer() *server.Server {
+	return server.New("v9.9.9", tools.Deps{APIKey: true}, slog.New(slog.DiscardHandler))
+}
+
 // addTool adds a tool named name that takes no input and answers with text.
-func addTool(s *mcp.Server, name string, text func() string) {
-	mcp.AddTool(s, &mcp.Tool{Name: name},
+func addTool(s *server.Server, name string, text func() string) {
+	mcp.AddTool(s.Server, &mcp.Tool{Name: name},
 		func(context.Context, *mcp.CallToolRequest, struct{}) (*mcp.CallToolResult, any, error) {
 			return &mcp.CallToolResult{
 				Content: []mcp.Content{&mcp.TextContent{Text: text()}},
@@ -43,7 +48,7 @@ func addTool(s *mcp.Server, name string, text func() string) {
 
 // connect connects a client to s in this process, asking for version, or the latest one when
 // version is empty.
-func connect(t *testing.T, s *mcp.Server, version string) *mcp.ClientSession {
+func connect(t *testing.T, s *server.Server, version string) *mcp.ClientSession {
 	t.Helper()
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	serverSession, err := s.Connect(t.Context(), serverTransport, nil)
@@ -136,7 +141,7 @@ func TestCapabilities(t *testing.T) {
 
 // TestListsArePrivate checks that no cache that is shared between users may keep a list.
 func TestListsArePrivate(t *testing.T) {
-	s := newServer()
+	s := newKeyServer()
 	addTool(s, "planted", func() string { return "" })
 	result, err := connect(t, s, "").ListTools(t.Context(), nil)
 	if err != nil {

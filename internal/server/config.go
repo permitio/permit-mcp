@@ -14,6 +14,7 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
 
 // The defaults of HTTPConfig.
@@ -71,7 +72,7 @@ type HTTPConfig struct {
 	DrainTimeout time.Duration
 	// Logger receives the logs of the transport. They go to stderr when it is nil.
 	Logger *slog.Logger
-	// Audit writes the records of the calls that are refused before a tool is looked for. It is
+	// Audit writes the records of the calls that are refused before they get to the tools. It is
 	// the one of the tools. When it is nil the records go to Logger.
 	Audit *audit.Log
 }
@@ -81,6 +82,9 @@ type Auth struct {
 	// Protect guards the MCP endpoint: it passes on only the requests of a caller that it has
 	// authenticated, and answers the others itself. It must be set.
 	Protect func(http.Handler) http.Handler
+	// Challenge answers a call whose caller did not grant scope, and says to the client how to get
+	// it. It must be set.
+	Challenge func(w http.ResponseWriter, caller *oauth.Caller, scope string)
 	// Metadata are the handlers that answer without authentication, by their path, such as the
 	// metadata of the protected resource.
 	Metadata map[string]http.Handler

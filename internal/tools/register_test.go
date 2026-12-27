@@ -236,9 +236,10 @@ func api(w http.ResponseWriter, r *http.Request) {
 }
 
 // TestEveryToolGoesThroughAdd compares the tools that clients see with those that add registered.
+// With an API key a client sees every tool, one that did not go through add too.
 func TestEveryToolGoesThroughAdd(t *testing.T) {
 	s := mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
-	registered := Register(s, Deps{})
+	registered := Register(s, Deps{APIKey: true})
 	b := &bench{t: t, server: s}
 	listed, err := b.session().ListTools(t.Context(), nil)
 	if err != nil {
@@ -310,6 +311,121 @@ func TestAddRefuses(t *testing.T) {
 		}()
 		add(b.registry, planted(answers))
 	})
+}
+
+// deletesInB is a tool that reads, but deletes what is in the organization B.
+func deletesInB(
+	run func(context.Context, *call, input) (output, error),
+) definition[input, output] {
+	d := planted(run)
+	d.scopeOf = func(in input) string {
+		if in.Organization == orgB {
+			return oauth.ScopeDelete
+		}
+		return ""
+	}
+	return d
+}
+
+// TestNeeds checks what a call needs and is about by its arguments, which nobody has checked yet.
+func TestNeeds(t *testing.T) {
+	b := newBench(t, false, nil)
+	add(b.registry, deletesInB(answers))
+	usual := planted(answers)
+	usual.name = "usual"
+	add(b.registry, usual)
+	for name, tt := range map[string]struct{ arguments, scope, target string }{
+		"input that needs more":  {`{"organization":"` + orgB + `"}`, oauth.ScopeDelete, orgB},
+		"input that does not":    {`{"organization":"` + orgA + `"}`, oauth.ScopeRead, orgA},
+		"no arguments":           {"", oauth.ScopeRead, ""},
+		"null":                   {"null", oauth.ScopeRead, ""},
+		"another type":           {`{"organization":5}`, oauth.ScopeRead, ""},
+		"a list":                 {`["` + orgB + `"]`, oauth.ScopeRead, ""},
+		"a name in another case": {`{"Organization":"` + orgB + `"}`, oauth.ScopeRead, ""},
+		"a name that is not listed": {
+			`{"organization":"` + orgB + `","x":1}`, oauth.ScopeRead, "",
+		},
+		"broken JSON": {`{"organization":"` + orgB, oauth.ScopeRead, ""},
+		// The SDK takes both of these, and the last of two values.
+		"a name twice, and text that is cut off": {
+			`{"organization":"\ud83d","organization":"` + orgB + `"}`, oauth.ScopeDelete, orgB,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var want []uuid.UUID
+			if tt.target != "" {
+				want = []uuid.UUID{uuid.MustParse(tt.target)}
+			}
+			scope, targets := b.registry.byName["planted"].Needs([]byte(tt.arguments))
+			if scope != tt.scope || !slices.Equal(targets, want) {
+				t.Errorf("got %q and %v, want %q and %v", scope, targets, tt.scope, want)
+			}
+			scope, targets = b.registry.byName["usual"].Needs([]byte(tt.arguments))
+			if scope != oauth.ScopeRead || !slices.Equal(targets, want) {
+				t.Errorf("without scopeOf got %q and %v", scope, targets)
+			}
+		})
+	}
+}
+
+// TestAPanicOfScopeOfIsLeftToTheHandler checks that a bug in scopeOf does not end the request
+// before the guard of the server covers it. The handler then runs into the same bug.
+func TestAPanicOfScopeOfIsLeftToTheHandler(t *testing.T) {
+	b := newBench(t, false, nil)
+	d := planted(answers)
+	d.scopeOf = func(input) string { panic(secret) }
+	add(b.registry, d)
+	if scope, _ := b.registry.byName["planted"].Needs(nil); scope != oauth.ScopeRead {
+		t.Errorf("the scope is %q", scope)
+	}
+	if text, failed := b.call("planted", input{}); !failed || strings.Contains(text, secret) {
+		t.Errorf("the answer is %q", text)
+	}
+	if got := b.records(); len(got) != 1 || got[0]["outcome"] != "failed" {
+		t.Errorf("the records are %v", got)
+	}
+}
+
+// TestTheHandlerChecksTheScopeOfTheInput has no check over HTTP before the call, so the handler is
+// the one that refuses it.
+func TestTheHandlerChecksTheScopeOfTheInput(t *testing.T) {
+	for name, tt := range map[string]struct {
+		scopes       []string
+		organization string
+		missing      string
+	}{
+		"input that needs more":           {[]string{oauth.ScopeRead}, orgB, oauth.ScopeDelete},
+		"input that needs more, granted":  {[]string{oauth.ScopeDelete}, orgB, ""},
+		"input that does not":             {[]string{oauth.ScopeRead}, orgA, ""},
+		"input that does not, no reading": {[]string{oauth.ScopeDelete}, orgA, oauth.ScopeRead},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, false, nil)
+			var ran []string
+			add(b.registry, deletesInB(func(_ context.Context, _ *call, in input) (output, error) {
+				ran = append(ran, in.Organization)
+				return output{}, nil
+			}))
+			b.caller = member("dana", tt.scopes...)
+			text, failed := b.call("planted", input{tt.organization})
+			outcome, runs := "ok", []string{tt.organization}
+			if tt.missing != "" {
+				outcome, runs = "missing_scope", nil
+			}
+			if failed != (tt.missing != "") || !strings.Contains(text, tt.missing) ||
+				!slices.Equal(ran, runs) {
+				t.Errorf(
+					"the answer is %q (failed: %v), and the tool ran for %q",
+					text,
+					failed,
+					ran,
+				)
+			}
+			if got := b.records(); len(got) != 1 || got[0]["outcome"] != outcome {
+				t.Errorf("the records are %v, want one that is %s", got, outcome)
+			}
+		})
+	}
 }
 
 // TestOneRecordPerCall makes calls that end in every way, and checks the one record of each.

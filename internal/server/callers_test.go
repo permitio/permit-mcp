@@ -46,7 +46,7 @@ func TestACallerHasALimitOfRequests(t *testing.T) {
 	h, err := server.NewHTTPServer(s, config(server.HTTPConfig{
 		CallerRequests: limits.Limit{PerMinute: 1, Burst: 3},
 		Audit:          audit.New(slog.New(slog.NewJSONHandler(logs, nil)), nil),
-	}), server.Auth{Protect: signInByToken})
+	}), server.Auth{Protect: signInByToken, Challenge: challenge})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestACallerHasALimitOfRequestsAtOnce(t *testing.T) {
 		return "done"
 	})
 	h, err := server.NewHTTPServer(s, config(server.HTTPConfig{}),
-		server.Auth{Protect: signInByToken})
+		server.Auth{Protect: signInByToken, Challenge: challenge})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,9 +19,12 @@ import (
 )
 
 // gate reads the body of a POST before the SDK does, up to limit bytes. It refuses what the server
-// does not serve, and gives a call that asks for its progress to stream, and everything else to
-// plain. A call of a tool gets its audit record, whoever refuses it.
-func gate(limit int64, log *audit.Log, plain, stream http.Handler) http.Handler {
+// does not serve, and a call whose caller did not grant its scope. It gives a call that asks for
+// its progress to stream, and everything else to plain. A call of a tool gets its audit record,
+// whoever refuses it.
+func gate(
+	limit int64, log *audit.Log, scopes *scopes, plain, stream http.Handler,
+) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			plain.ServeHTTP(w, r) // The SDK answers 405.
@@ -66,6 +69,9 @@ func gate(limit int64, log *audit.Log, plain, stream http.Handler) http.Handler 
 			})
 			return
 		}
+		if scopes.refuse(w, r, call) {
+			return
+		}
 		if wantsProgress(call) {
 			stream.ServeHTTP(w, r)
 			return
@@ -95,10 +101,10 @@ func refuse(header http.Header, call *jsonrpc.Request) *jsonrpc.Error {
 		// Without a version the SDK would serve the request as 2025-03-26, batches included.
 		return unsupportedVersion(strings.Join(versions, ", "))
 	}
-	// The SDK compares these headers with the body for 2026-07-28 only. A proxy that trusts them
-	// does not know that, so a false one is refused with every version.
-	if call != nil && !slices.Equal(versions, []string{version20260728}) &&
-		!headersMatch(header, call) {
+	// The SDK compares these headers with the body for 2026-07-28 only, and too late: the scope of
+	// the call is checked before. A proxy that trusts them does not know that, so a false one is
+	// refused here with every version.
+	if call != nil && !headersMatch(header, call) {
 		return &jsonrpc.Error{
 			Code:    mcp.CodeHeaderMismatch,
 			Message: "header mismatch: Mcp-Method or Mcp-Name does not match the body",

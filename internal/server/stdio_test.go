@@ -130,13 +130,13 @@ func serveStdio(t *testing.T, planted func() string) stdio {
 	return serveStdioOn(t, s)
 }
 
-func serveStdioOn(t *testing.T, s *mcp.Server) stdio {
+func serveStdioOn(t *testing.T, s *server.Server) stdio {
 	t.Helper()
 	return serveStdioThrough(t, s, func(out io.Writer) io.Writer { return out })
 }
 
 // serveStdioThrough is serveStdioOn with what wrap makes of the output of the server.
-func serveStdioThrough(t *testing.T, s *mcp.Server, wrap func(io.Writer) io.Writer) stdio {
+func serveStdioThrough(t *testing.T, s *server.Server, wrap func(io.Writer) io.Writer) stdio {
 	t.Helper()
 	inReader, inWriter := io.Pipe()
 	outReader, outWriter := io.Pipe()
@@ -293,7 +293,7 @@ func TestStdioForgetsCancelledCalls(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				started := make(chan struct{})
 				srv := newServer()
-				mcp.AddTool(srv, &mcp.Tool{Name: "planted"}, func(
+				mcp.AddTool(srv.Server, &mcp.Tool{Name: "planted"}, func(
 					ctx context.Context, _ *mcp.CallToolRequest, _ struct{},
 				) (*mcp.CallToolResult, any, error) {
 					close(started)

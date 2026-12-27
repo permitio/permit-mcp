@@ -58,6 +58,27 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. Without a collector no trace leaves the server |
 
+## Scopes
+
+Over HTTP, an access token grants scopes, and a tool needs one of them. So far every tool needs
+`permit:read`, and the server accepts no token without it. `tools/list` shows a caller only the
+tools whose scope the token grants.
+
+A request whose token lacks a scope that it needs is not served. The answer is `403 Forbidden` with a
+challenge, which names every scope that the request needs, the ones that the token grants already, and
+where a client finds out how to sign in:
+
+```http
+WWW-Authenticate: Bearer error="insufficient_scope", resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", scope="permit:read"
+```
+
+A client that supports this asks its user to allow those scopes, and sends the request again with the
+new token. With one that does not, the user has to sign in again and allow them.
+
+Scopes only narrow what a caller can do: the permissions of the member at Permit still apply. An API
+key has no scopes, so `permit-mcp stdio` lists every tool, and the Permit API decides what the key
+may do.
+
 ## Decisions
 
 `check`, `check_bulk`, `who_can` and `what_can` ask the PDP with the API key of the environment,
@@ -147,7 +168,7 @@ go run ./cmd/permit-mcp version
 | `cmd/permit-mcp` | The command |
 | `internal/config` | Reads the settings from environment variables |
 | `internal/server` | Builds the MCP server and serves it over stateless HTTP and over stdio. `testdata/surface.json` records what clients see |
-| `internal/tools` | The tools. `add` registers each one, checks the scope and the limits of its calls, and maps its errors |
+| `internal/tools` | The tools. `add` registers each one, checks the scope and the limits of its calls, and maps its errors. A caller sees only the tools whose scope they granted |
 | `internal/catalog` | The operations of the Permit API: what each takes and answers, generated from the pinned specification, and what the tools may do with it |
 | `internal/audit` | The audit record and the trace of each call of a tool |
 | `internal/limits` | Bounds how many calls a caller or an organization can make, in one replica or in all together |
@@ -155,7 +176,7 @@ go run ./cmd/permit-mcp version
 | `internal/permitapi` | The only package that sends requests to the Permit API and the PDP. A session checks the member and the organization first |
 | `internal/credentials` | The credential for a call to the Permit API: an API key, or a token that the identity provider gives in exchange for the caller's |
 | `internal/credentials/httpcall` | Sends a request with a span of its own, bounds its answer, keeps the answer out of errors, and stops sending to a service that is down |
-| `internal/oauth` | Verifies the access token of a request, and gives the tools the signed-in caller and its scopes |
+| `internal/oauth` | Verifies the access token of a request, gives the tools the signed-in caller and its scopes, and writes the challenge for a missing scope |
 | `internal/logging` | The loggers of the commands, which redact credentials, and `Secret`, the type that keeps one out of logs |
 | `internal/tracing` | Starts the OpenTelemetry traces and sends them to a collector when there is one |
 | `tools` | A Go module of its own for the checks: the commands in `cmd`, the tests of the CI scripts in `ci`, and the pinned versions of tools |

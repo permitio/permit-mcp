@@ -364,7 +364,7 @@ func TestCallAndItsRequest(t *testing.T) {
 	s := newServer()
 	started, ended := make(chan struct{}, 1), make(chan error, 1)
 	release := make(chan struct{})
-	mcp.AddTool(s, &mcp.Tool{Name: "planted"}, func(
+	mcp.AddTool(s.Server, &mcp.Tool{Name: "planted"}, func(
 		ctx context.Context, _ *mcp.CallToolRequest, _ struct{},
 	) (*mcp.CallToolResult, any, error) {
 		started <- struct{}{}
@@ -407,7 +407,7 @@ func TestCallAndItsRequest(t *testing.T) {
 // answered, whether its response is JSON or a stream that has already begun.
 func TestWriteTimeoutBoundsAResponse(t *testing.T) {
 	s := newServer()
-	mcp.AddTool(s, &mcp.Tool{Name: "planted"}, func(
+	mcp.AddTool(s.Server, &mcp.Tool{Name: "planted"}, func(
 		ctx context.Context, req *mcp.CallToolRequest, _ struct{},
 	) (*mcp.CallToolResult, any, error) {
 		if progress := req.Params.GetProgressToken(); progress != nil {

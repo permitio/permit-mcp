@@ -3,11 +3,13 @@ package oauth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -117,6 +119,26 @@ func (s *ResourceServer) Protect(next http.Handler) http.Handler {
 		})
 		auth.RequireBearerToken(verify, s.challenge)(accepted).ServeHTTP(answer, r)
 	})
+}
+
+// Challenge answers 403 to a request of caller whose token does not grant scope, and says which
+// scopes it needs. A client can then have its user allow them and try again. The text is for a
+// client that does not.
+func (s *ResourceServer) Challenge(w http.ResponseWriter, caller *Caller, scope string) {
+	// One challenge names all that the request needs, which includes what Protect wants of each. It
+	// also names what the token grants already: a client of the 2025-11-25 version may ask for no
+	// more than the challenge says, and its next token would lack the rest.
+	scopes := slices.Clone(s.challenge.Scopes)
+	for _, known := range []string{ScopeDataWrite, ScopePolicyWrite, ScopeDelete, ScopeAdmin} {
+		if known == scope || caller.HasScope(known) {
+			scopes = append(scopes, known)
+		}
+	}
+	// This is the format of auth.RequireBearerToken, which writes the challenges of Protect.
+	w.Header().Set("WWW-Authenticate", fmt.Sprintf(
+		"Bearer error=%q, resource_metadata=%q, scope=%q",
+		"insufficient_scope", s.challenge.ResourceMetadataURL, strings.Join(scopes, " ")))
+	http.Error(w, insufficientScope(scope).Error(), http.StatusForbidden)
 }
 
 // refusal writes the answer to a request that is not let through. The SDK answers 500 when a token

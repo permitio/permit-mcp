@@ -40,7 +40,8 @@ var allowedOpenInputs = map[string][]string{
 // the server authenticated its caller, so no input may name one.
 func TestNoToolTakesAUser(t *testing.T) {
 	s := newServer()
-	tools.Register(s, tools.Deps{})
+	// With an API key every tool is listed.
+	tools.Register(s, tools.Deps{APIKey: true})
 	listed := listTools(t, s)
 	for _, problem := range inputProblems(listed, allowedIdentityInputs, allowedOpenInputs) {
 		t.Error(problem)

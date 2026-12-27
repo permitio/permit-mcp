@@ -329,7 +329,7 @@ func TestBodyLimit(t *testing.T) {
 func TestProgress(t *testing.T) {
 	s := newServer()
 	mcp.AddTool(
-		s,
+		s.Server,
 		&mcp.Tool{Name: "planted"},
 		func(
 			ctx context.Context, req *mcp.CallToolRequest, _ struct{},

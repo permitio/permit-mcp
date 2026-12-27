@@ -29,12 +29,18 @@ type HTTPServer struct {
 }
 
 // NewHTTPServer returns the HTTP server of s, whose MCP endpoint only auth.Protect opens.
-func NewHTTPServer(s *mcp.Server, cfg HTTPConfig, auth Auth) (*HTTPServer, error) {
+func NewHTTPServer(s *Server, cfg HTTPConfig, auth Auth) (*HTTPServer, error) {
 	if s == nil {
 		return nil, errors.New("server: an MCP server is needed")
 	}
+	if s.Server == nil || len(s.Tools) == 0 {
+		return nil, errors.New("server: the MCP server must be one that New returned")
+	}
 	if auth.Protect == nil {
 		return nil, errors.New("server: Auth.Protect is needed; MCP is not served without it")
+	}
+	if auth.Challenge == nil {
+		return nil, errors.New("server: Auth.Challenge is needed; it answers a missing scope")
 	}
 	cfg, ep, err := complete(cfg)
 	if err != nil {
@@ -51,7 +57,8 @@ func NewHTTPServer(s *mcp.Server, cfg HTTPConfig, auth Auth) (*HTTPServer, error
 	h := &HTTPServer{cfg: cfg}
 	// The body is read only after the caller is known and has a request left.
 	protected := auth.Protect(newCallers(cfg).bound(gate(
-		cfg.MaxRequestBodyBytes, cfg.Audit, h.transport(s, true), h.transport(s, false))))
+		cfg.MaxRequestBodyBytes, cfg.Audit, newScopes(s.Tools, cfg.Audit, auth.Challenge),
+		h.transport(s.Server, true), h.transport(s.Server, false))))
 	if protected == nil {
 		return nil, errors.New("server: Auth.Protect returned no handler")
 	}

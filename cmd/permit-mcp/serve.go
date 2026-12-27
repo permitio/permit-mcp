@@ -79,7 +79,8 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 			Audit:        log,
 		},
 		server.Auth{
-			Protect: resource.Protect,
+			Protect:   resource.Protect,
+			Challenge: resource.Challenge,
 			Metadata: map[string]http.Handler{
 				resource.MetadataPath(): resource.MetadataHandler(),
 			},

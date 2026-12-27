@@ -39,9 +39,17 @@ func protocolVersions() []string {
 	return []string{version20260728, version20251125}
 }
 
+// Server is an MCP server and what there is to know of its tools. New makes one.
+type Server struct {
+	*mcp.Server
+
+	// Tools are the tools that New registered. The HTTP server finds the scope of a call in them.
+	Tools []tools.Info
+}
+
 // New returns the MCP server of the build that version names, with the tools registered. It logs
 // to logger, and to stderr when logger is nil.
-func New(version string, deps tools.Deps, logger *slog.Logger) *mcp.Server {
+func New(version string, deps tools.Deps, logger *slog.Logger) *Server {
 	logger = logging.OrStderr(logger)
 	deps.Logger = logger
 	s := mcp.NewServer(&mcp.Implementation{Name: "permit-mcp", Version: version},
@@ -58,8 +66,8 @@ func New(version string, deps tools.Deps, logger *slog.Logger) *mcp.Server {
 				c.CacheScope = "private"
 			},
 		})
-	tools.Register(s, deps)
+	registered := tools.Register(s, deps)
 	// The last one added runs first, so this covers the middleware of the tools too.
 	s.AddReceivingMiddleware(guard(logger))
-	return s
+	return &Server{Server: s, Tools: registered}
 }

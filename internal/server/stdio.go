@@ -36,7 +36,7 @@ const canceledCalls = time.Second
 // log writes the records of the calls that are refused before a tool is looked for. It is the one
 // of the tools.
 func ServeStdio(
-	ctx context.Context, s *mcp.Server, log *audit.Log, in io.Reader, out io.Writer,
+	ctx context.Context, s *Server, log *audit.Log, in io.Reader, out io.Writer,
 ) error {
 	lines := bufio.NewScanner(in)
 	lines.Buffer(nil, mcp.DefaultMaxLineLength)
