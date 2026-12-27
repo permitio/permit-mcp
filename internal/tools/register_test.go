@@ -39,12 +39,28 @@ const (
 type lockedBuffer struct {
 	mu   sync.Mutex
 	text bytes.Buffer
+	// grown is closed by the next write, for those who wait for it.
+	grown chan struct{}
 }
 
 func (b *lockedBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.grown != nil {
+		close(b.grown)
+		b.grown = nil
+	}
 	return b.text.Write(p)
+}
+
+// next returns a channel that the next write closes.
+func (b *lockedBuffer) next() <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.grown == nil {
+		b.grown = make(chan struct{})
+	}
+	return b.grown
 }
 
 func (b *lockedBuffer) String() string {
@@ -61,11 +77,33 @@ type bench struct {
 	logs     *lockedBuffer
 	// caller is who the next calls come from; nil is nobody.
 	caller *oauth.Caller
+	// person answers the questions of the server. A client without one cannot ask anybody. The
+	// other fields change the client too, so set them before the first call: protocol is the
+	// version that it speaks, the latest when it is empty, and capabilities what it says that it
+	// can do.
+	person       func(*mcp.ElicitParams) (*mcp.ElicitResult, error)
+	protocol     string
+	capabilities *mcp.ClientCapabilities
+	// alter changes the next calls on their way, as a client that does what it likes could.
+	alter func(*mcp.CallToolParamsRaw)
 
 	connected *mcp.ClientSession
 }
 
-// newBench returns a bench whose tools reach the Permit API that api stands in for.
+// answersWith returns a person who always gives the same answer.
+func answersWith(
+	action string, content map[string]any,
+) func(*mcp.ElicitParams) (*mcp.ElicitResult, error) {
+	return func(*mcp.ElicitParams) (*mcp.ElicitResult, error) {
+		return &mcp.ElicitResult{Action: action, Content: content}, nil
+	}
+}
+
+// agrees is a person who confirms every change.
+var agrees = answersWith("accept", map[string]any{"confirm": true})
+
+// newBench returns a bench whose tools reach the Permit API that api stands in for. A person at its
+// client confirms every change.
 func newBench(t *testing.T, apiKey bool, api http.HandlerFunc) *bench {
 	t.Helper()
 	if api == nil {
@@ -77,7 +115,7 @@ func newBench(t *testing.T, apiKey bool, api http.HandlerFunc) *bench {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &bench{t: t, logs: new(lockedBuffer), caller: member("dana")}
+	b := &bench{t: t, logs: new(lockedBuffer), caller: member("dana"), person: agrees}
 	logger := slog.New(slog.NewJSONHandler(b.logs, nil))
 	b.server = mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
 	b.registry = newRegistry(b.server, Deps{
@@ -133,6 +171,9 @@ func (b *bench) session() *mcp.ClientSession {
 				if call.Extra == nil {
 					call.Extra = &mcp.RequestExtra{}
 				}
+				if b.alter != nil {
+					b.alter(call.Params)
+				}
 				call.Extra.TokenInfo = tokenInfo(b.t, b.caller)
 			}
 			return next(ctx, method, req)
@@ -143,16 +184,26 @@ func (b *bench) session() *mcp.ClientSession {
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "planted-client"}, nil)
-	b.connected, err = client.Connect(b.t.Context(), forClient, nil)
+	options := &mcp.ClientOptions{Capabilities: b.capabilities}
+	if b.person != nil {
+		options.ElicitationHandler = func(
+			_ context.Context, req *mcp.ElicitRequest,
+		) (*mcp.ElicitResult, error) {
+			return b.person(req.Params)
+		}
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "planted-client"}, options)
+	connected, err := client.Connect(b.t.Context(), forClient,
+		&mcp.ClientSessionOptions{ProtocolVersion: b.protocol})
 	if err != nil {
 		b.t.Fatal(err)
 	}
 	b.t.Cleanup(func() {
-		_ = b.connected.Close()
+		_ = connected.Close()
 		_ = served.Wait()
 	})
-	return b.connected
+	b.connected = connected
+	return connected
 }
 
 // call calls a tool and returns its text, and whether it is that of an error.
@@ -186,6 +237,18 @@ func (b *bench) records() []map[string]any {
 		}
 	}
 	return records
+}
+
+// wantRecords waits until there are n records. A client that gives up does not wait for the call.
+func (b *bench) wantRecords(n int) {
+	b.t.Helper()
+	for {
+		written := b.logs.next()
+		if len(b.records()) >= n {
+			return
+		}
+		<-written
+	}
 }
 
 type input struct {
@@ -569,9 +632,7 @@ func TestACancelledCall(t *testing.T) {
 		t.Errorf("the error is %v", err)
 	}
 	<-ended
-	for begun := time.Now(); len(b.records()) == 0 && time.Since(begun) < 5*time.Second; {
-		time.Sleep(time.Millisecond)
-	}
+	b.wantRecords(1)
 	if records := b.records(); len(records) != 1 || records[0]["outcome"] != "canceled" {
 		t.Errorf("the records are %v", records)
 	}

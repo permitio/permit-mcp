@@ -147,7 +147,8 @@ func TestInstructions(t *testing.T) {
 		t.Errorf("a server that only reads says %q", reads)
 	}
 	writes := connect(t, newWritingServer(), "").InitializeResult().Instructions
-	if !strings.Contains(writes, "call plan_change") || strings.Contains(writes, "only reads") {
+	if !strings.Contains(writes, "call plan_change") || strings.Contains(writes, "only reads") ||
+		!strings.Contains(writes, "It can ask the person to confirm") {
 		t.Errorf("a server that can change something says %q", writes)
 	}
 	for _, instructions := range []string{reads, writes} {

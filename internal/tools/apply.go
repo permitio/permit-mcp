@@ -97,7 +97,7 @@ func apply(tier catalog.Tier) definition[applyInput, applyOutput] {
 		title: title,
 		// It is short, as the clients send the description of each tool with every request.
 		description: "Applies once a plan whose apply_with names this tool. Send the plan_change" +
-			" input and plan_id. Show the person the plan first. After an error, plan again.",
+			" input and plan_id. Show the person the plan first. After an error, do as it says.",
 		scope: tier.Scope(), operation: "catalog.apply", tier: tier,
 		// A write that only adds something is rare: an update replaces what is there.
 		destructive: true,
@@ -136,7 +136,12 @@ func runApply(
 	if session.Superuser() {
 		return applyOutput{}, permitapi.ErrSuperuser
 	}
-	ticket, err := verify(c, session, operation, in)
+	how := approvalOf(operation, c.reply.canAsk)
+	if how == approvalRefused {
+		c.record.Confirmation = audit.CannotAsk
+		return applyOutput{}, &applyError{audit.Refused, textCannotAsk, errCannotAsk}
+	}
+	ticket, err := verify(c, session, operation, in, how.purpose())
 	if err != nil {
 		return applyOutput{}, err
 	}
@@ -162,8 +167,13 @@ func runApply(
 			return applyOutput{}, fmt.Errorf("the body of %s: %w", operation.ID, err)
 		}
 	}
-	// PER-21794 asks a person here, who sees what planned says.
-	//
+	// A person sees what planned says. Their answer comes with a call that goes through all of the
+	// above again.
+	err = c.confirm(how,
+		planQuestion{operation, session.Organization(), in.Arguments, planned}, ticket)
+	if err != nil {
+		return applyOutput{}, err
+	}
 	// In another organization there can be nothing either where a plan creates something.
 	if err = session.Confirm(ctx); err != nil {
 		return applyOutput{}, err
@@ -186,16 +196,17 @@ func runApply(
 	return out, nil
 }
 
-// verify returns what the plan id of an apply holds, if it is for this call.
+// verify returns what the plan id of an apply holds, if it is for this call and that purpose.
 func verify(
 	c *call, session *permitapi.Session, operation catalog.Operation, in applyInput,
+	purpose plan.Purpose,
 ) (plan.Ticket, error) {
 	binding, err := bindingFor(c, session, operation, in.Arguments)
 	if err != nil {
 		return plan.Ticket{}, err
 	}
 	ticket, err := c.registry.deps.Changes.Plans.Verify(
-		plan.PurposePlan, binding, in.PlanID, time.Now())
+		purpose, binding, in.PlanID, time.Now())
 	switch {
 	case errors.Is(err, plan.ErrExpired):
 		return plan.Ticket{}, errPlanExpired

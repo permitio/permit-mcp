@@ -22,14 +22,20 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
+	"github.com/permitio/permit-mcp/v2/internal/plan"
 )
 
 // maxNameLength is the longest name of a tool that every client takes.
 const maxNameLength = 64
 
-// callTimeout is how long a call may take. The server has two minutes to answer a request, and its
+// callTimeout is how long a tool may take. The server has two minutes to answer a request, and its
 // body may take 30 seconds of those, so a call that runs into this is still answered and recorded.
 const callTimeout = 80 * time.Second
+
+// askTimeout is how long a call may take in which the SDK asks a person and runs the tool again. It
+// does so for a client of the older version of the protocol, and only over stdio. The answer comes
+// too late when the plan has expired.
+const askTimeout = plan.Lifetime + callTimeout
 
 // The limits of the calls. They are far above what one person or agent needs, and keep one that
 // runs wild from using up what the Permit API allows for all.
@@ -216,13 +222,22 @@ func add[In, Out any](r *registry, d definition[In, Out]) {
 		if !ok {
 			return nil, none, errInternal
 		}
+		ctx, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
 		// This is what is recorded when run panics.
 		c.record.Outcome = audit.Failed
 		c.record.Targets = ids(d.targets(in))
+		c.reply = replyOf(req)
 		err := c.authorize(req, d.scopeFor(in))
 		var out Out
 		if err == nil {
 			out, err = d.run(ctx, c, in)
+		}
+		if ask, ok := errors.AsType[*askError](err); ok {
+			c.record.Outcome = audit.Asked
+			return &mcp.CallToolResult{
+				InputRequests: mcp.InputRequestMap{confirmKey: ask.form}, RequestState: ask.state,
+			}, none, nil
 		}
 		if err != nil {
 			return c.refuse(ctx, err), none, nil
@@ -294,7 +309,7 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 		if !known {
 			record.Outcome = audit.UnknownTool
 		}
-		running, cancel := context.WithTimeout(ctx, callTimeout)
+		running, cancel := context.WithTimeout(ctx, askTimeout)
 		defer cancel()
 		res, err := next(context.WithValue(running, callKey{}, c), method, req)
 		if err != nil && record.Outcome == audit.OK {
@@ -303,6 +318,10 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 			r.deps.Logger.ErrorContext(ctx, "a tool gave a result that is not valid",
 				"tool", info.Name)
 			return nil, errInternal
+		}
+		if err != nil && record.Outcome == audit.Asked {
+			// The SDK asked within the call, and got no answer or one that does not fit the form.
+			return c.refuse(ctx, &applyError{audit.Dismissed, textDismissed, err}), nil
 		}
 		return res, err
 	}

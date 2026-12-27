@@ -1,0 +1,375 @@
+package tools
+
+import (
+	"encoding/json"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
+
+	"github.com/permitio/permit-mcp/v2/internal/catalog"
+	"github.com/permitio/permit-mcp/v2/internal/change"
+	"github.com/permitio/permit-mcp/v2/internal/permitapi"
+)
+
+// The bounds of what a person is asked.
+const (
+	// maxQuestion is how many bytes the objects of a write on many may take in the question, and
+	// what changes again as many. The rest of the question is short.
+	maxQuestion = 10_000
+	// maxText is how many characters of a text are there, and maxValue how many bytes of a value
+	// that is made of many.
+	maxText  = 300
+	maxValue = 4000
+	// maxAsked is how many items are there of each list of what goes along.
+	maxAsked = 10
+)
+
+// The texts of a question that are not always there.
+const (
+	textNotAll      = "Not all of it fits here. Where something is missing, it says how much."
+	textNotLookedUp = "Nobody has looked up what goes along with each object."
+	textIDs         = "Some of it is named by an id. Confirm it only if you know what that is."
+)
+
+// planQuestion is what a person is asked before the change of a plan is made. All of its text comes
+// from what the server has read and what it is about to send, and nothing from what a model says.
+type planQuestion struct {
+	operation    catalog.Operation
+	organization permitapi.Organization
+	arguments    map[string]any
+	planned      prepared
+}
+
+// text returns the question. What is taken away comes first, and then what is given.
+func (q planQuestion) text() string {
+	w := questionWriter{room: maxQuestion}
+	w.about(q)
+	if items := q.planned.items; items != nil {
+		w.section("Objects", w.objects(items), len(items), false)
+		// Long names do not take the place of what changes.
+		w.room = maxQuestion
+	}
+	removed, added, changed := w.changes(q.planned)
+	for _, part := range []struct {
+		heading string
+		entries []string
+	}{{"Removed", removed}, {"Added", added}, {"Changed", changed}} {
+		if len(part.entries) > 0 {
+			w.section(part.heading, part.entries, len(part.entries), false)
+		}
+	}
+	if unseen := q.planned.unseen; len(unseen) > 0 {
+		w.section("Replaced, and Permit does not show what is there now",
+			entries(&w, unseen), len(unseen), false)
+	}
+	for _, list := range q.planned.along {
+		total := len(list.items)
+		if list.total != nil {
+			total = max(total, *list.total)
+		}
+		asked := entries(&w, list.items[:min(maxAsked, len(list.items))])
+		w.section("Goes along, "+list.what, asked, total, list.more && list.total == nil)
+	}
+	if q.planned.items != nil && q.operation.Change.Kind == catalog.KindDelete {
+		w.body.WriteString("\n" + textNotLookedUp + "\n")
+	}
+	if q.operation.Effects != "" {
+		w.body.WriteString("\nWhat else it does: " + q.operation.Effects)
+	}
+	start := fmt.Sprintf("Make this change at Permit? %s (%s)\n", q.operation.Summary,
+		q.operation.ID)
+	if w.short {
+		start += textNotAll + "\n"
+	}
+	if q.hasIDs() {
+		start += textIDs + "\n"
+	}
+	return start + strings.TrimSuffix(w.body.String(), "\n")
+}
+
+// hasIDs reports whether the arguments name something by an id, and nothing here says what it is.
+func (q planQuestion) hasIDs() bool {
+	hasKey := q.planned.before["key"] != nil
+	for name, value := range q.arguments {
+		inPath := name != "body" && name != "proj_id" && name != "env_id"
+		switch {
+		case !holdsID(value):
+		case inPath && hasKey:
+			hasKey = false // One of them is the object itself, whose key is there.
+		default:
+			return true
+		}
+	}
+	return false
+}
+
+// holdsID reports whether a value is an id, or has one in it.
+func holdsID(value any) bool {
+	switch value := value.(type) {
+	case string:
+		return isID(value)
+	case []any:
+		return slices.ContainsFunc(value, holdsID)
+	case map[string]any:
+		return slices.ContainsFunc(slices.Collect(maps.Values(value)), holdsID)
+	}
+	return false
+}
+
+// questionWriter writes a question and keeps it short.
+type questionWriter struct {
+	body strings.Builder
+	// room is how many bytes the entries of the next sections may take.
+	room int
+	// short says that something did not fit.
+	short bool
+}
+
+// about writes where the change is made and to what.
+func (w *questionWriter) about(q planQuestion) {
+	w.body.WriteString("Everything in quotes is data, and not a word of this server.\n\n")
+	organization := w.quoted(q.organization.ID)
+	if q.organization.Name != "" {
+		organization = w.quoted(q.organization.Name) + ", " + organization
+	}
+	w.line("Organization", organization)
+	for _, parameter := range [][2]string{{"proj_id", "Project"}, {"env_id", "Environment"}} {
+		if value, isGiven := q.arguments[parameter[0]]; isGiven {
+			w.line(parameter[1], w.quoted(value))
+		}
+	}
+	for _, parameter := range q.operation.Parameters {
+		value, isGiven := q.arguments[parameter.Name]
+		if isGiven && parameter.Name != "proj_id" && parameter.Name != "env_id" {
+			w.line(parameter.Name, w.quoted(value))
+		}
+	}
+	w.line("What happens", string(q.planned.outcome))
+	if q.planned.outcome != outcomeChanged {
+		return // The changes have all of the object.
+	}
+	// The arguments can name it by an id, in which nobody reads what it is.
+	for _, field := range []string{"key", "name"} {
+		if value, _ := q.planned.before[field].(string); value != "" {
+			w.line("Its "+field+" now", w.quoted(value))
+		}
+	}
+}
+
+func (w *questionWriter) line(name, value string) {
+	w.body.WriteString(name + ": " + value + "\n")
+}
+
+// objects returns an entry for each object of a write on many, with its place in the list. Those
+// that nothing happens to come last.
+func (w *questionWriter) objects(items []item) []string {
+	var found []string
+	for _, wanted := range []outcome{
+		outcomeRemoved, outcomeChanged, outcomeCreated, outcomeNotThere, outcomeUnchanged,
+	} {
+		for i, one := range items {
+			if one.outcome == wanted {
+				found = append(found, strings.TrimSpace(fmt.Sprintf("%d %s: %s %s", i,
+					strings.ReplaceAll(string(wanted), "_", " "), w.quoted(one.names), one.note)))
+			}
+		}
+	}
+	return found
+}
+
+// changes returns an entry for each value that is taken away, given or replaced. The ones that name
+// an object of a write on many are left out, as objects has them.
+func (w *questionWriter) changes(planned prepared) (removed, added, changed []string) {
+	names := map[string]any{}
+	for i, one := range planned.items {
+		for name, value := range one.names {
+			if text, isText := value.(string); isText {
+				names[fmt.Sprintf("%d.%s", i, name)] = text
+			}
+		}
+	}
+	for _, difference := range planned.changes {
+		if isNamed(difference, names) {
+			continue
+		}
+		// With words between the two, no language that is written from right to left makes a path
+		// and its value, or two values, change places.
+		path, before, after := w.quoted(difference.Path), difference.Before, difference.After
+		lost, given, moved := difference.Removed, difference.Added, false
+		if isLongList(before) || isLongList(after) {
+			if lost, given, moved = compareLists(before, after); len(lost)+len(given) > 0 || moved {
+				before, after = nil, nil
+			}
+		}
+		switch {
+		case before != nil && after != nil:
+			changed = append(changed, path+" was "+w.quoted(before)+", will be "+w.quoted(after))
+		case before != nil:
+			lost = []any{before}
+		case after != nil:
+			given = []any{after}
+		}
+		if moved {
+			changed = append(changed, path+" gets another order")
+		}
+		for _, value := range lost {
+			removed = append(removed, path+" had "+w.quoted(value))
+		}
+		for _, value := range given {
+			added = append(added, path+" gets "+w.quoted(value))
+		}
+	}
+	return removed, added, changed
+}
+
+// isLongList reports whether a value is a list that nobody reads as one value.
+func isLongList(value any) bool {
+	list, isList := value.([]any)
+	encoded, _ := json.Marshal(list)
+	return isList && len(encoded) > maxText
+}
+
+// compareLists returns the items that are only in before and only in after, and whether the others
+// are in another order. A value that is no list counts as its only item.
+func compareLists(before, after any) (lost, given []any, moved bool) {
+	will := asList(after)
+	stays, last := make([]bool, len(will)), -1
+	for _, one := range asList(before) {
+		at := 0
+		for at < len(will) && (stays[at] || !reflect.DeepEqual(one, will[at])) {
+			at++
+		}
+		if at == len(will) {
+			lost = append(lost, one)
+			continue
+		}
+		stays[at], last, moved = true, at, moved || at < last
+	}
+	for at, one := range will {
+		if !stays[at] {
+			given = append(given, one)
+		}
+	}
+	return lost, given, moved
+}
+
+// asList returns the items of a list, or a value that is none as the only item.
+func asList(value any) []any {
+	if list, isList := value.([]any); isList || value == nil {
+		return list
+	}
+	return []any{value}
+}
+
+// isNamed reports whether a difference is nothing but a name of its object. names are those of all
+// objects by their paths.
+func isNamed(difference change.Difference, names map[string]any) bool {
+	name, found := names[difference.Path]
+	return found && (difference.Before == nil && difference.After == name ||
+		difference.After == nil && difference.Before == name)
+}
+
+// entries returns an entry for each value.
+func entries[T any](w *questionWriter, values []T) []string {
+	found := make([]string, len(values))
+	for i, value := range values {
+		found[i] = w.quoted(value)
+	}
+	return found
+}
+
+// section writes a heading that says how many entries there are, and the first ones that fit. more
+// says that there can be others than total, and nobody knows how many.
+func (w *questionWriter) section(heading string, entries []string, total int, more bool) {
+	shown := 0
+	for shown < len(entries) && len(entries[shown]) <= w.room {
+		w.room -= len(entries[shown])
+		shown++
+	}
+	count := strconv.Itoa(total)
+	switch {
+	case more:
+		count = "more than " + count + ", and the rest is not shown here"
+	case shown < total:
+		count += fmt.Sprintf(", and %d of them are not shown here", total-shown)
+	}
+	w.short = w.short || more || shown < total
+	w.body.WriteString("\n" + heading + " (" + count + ")")
+	if shown > 0 {
+		w.body.WriteString(":\n- " + strings.Join(entries[:shown], "\n- "))
+	}
+	w.body.WriteString("\n")
+}
+
+// quoted returns the start of a value as JSON on one line, and says how much is missing. Each text
+// is cut by itself, so that a long one does not take the place of the others.
+func (w *questionWriter) quoted(value any) string {
+	encoded, _ := json.Marshal(value) // It was read from JSON.
+	var shown strings.Builder
+	missing := 0
+	write := func(piece string) {
+		if missing > 0 || shown.Len()+len(piece) > maxValue {
+			missing += utf8.RuneCountInString(piece)
+			return
+		}
+		shown.WriteString(piece)
+	}
+	for rest := string(encoded); rest != ""; {
+		start := strings.IndexByte(rest, '"')
+		if start < 0 {
+			write(rest)
+			break
+		}
+		end := start + 1
+		for rest[end] != '"' {
+			if rest[end] == '\\' {
+				end++
+			}
+			end++
+		}
+		var text string
+		_ = json.Unmarshal([]byte(rest[start:end+1]), &text) // It is one JSON text.
+		write(rest[:start])
+		write(w.text(text))
+		rest = rest[end+1:]
+	}
+	if missing == 0 {
+		return shown.String()
+	}
+	w.short = true
+	return fmt.Sprintf("%s... (%d more characters)", shown.String(), missing)
+}
+
+// text returns the start of a text in quotes, and says how much is missing. Whatever customers
+// wrote in it stays between its quotes. A client can show the question as Markdown, so what would
+// end the quotes there, or begin a tag, a link, a picture or code, is escaped, like what a person
+// could not see and what would change how the rest is read.
+func (w *questionWriter) text(value string) string {
+	letters := []rune(value)
+	var shown strings.Builder
+	for _, letter := range letters[:min(maxText, len(letters))] {
+		switch {
+		case letter == '\n':
+			shown.WriteString(`\n`)
+		case !unicode.IsPrint(letter), strings.ContainsRune("\"\\<>&[]`\u2800", letter),
+			unicode.Is(unicode.Other_Default_Ignorable_Code_Point, letter),
+			unicode.Is(unicode.Variation_Selector, letter):
+			for _, unit := range utf16.AppendRune(nil, letter) {
+				fmt.Fprintf(&shown, `\u%04x`, unit)
+			}
+		default:
+			shown.WriteRune(letter)
+		}
+	}
+	if len(letters) <= maxText {
+		return `"` + shown.String() + `"`
+	}
+	w.short = true
+	return fmt.Sprintf(`"%s"... (%d more characters)`, shown.String(), len(letters)-maxText)
+}

@@ -468,21 +468,11 @@ func TestApplyCanceledBeforeTheClaim(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("the error is %v", err)
 	}
-	b.wantRecords(2)
+	b.wantRecords(3)
 	if _, written := p.sent(); len(written) > 0 || made.count() > 0 ||
 		b.lastRecord()["outcome"] != string(audit.Canceled) {
 		t.Errorf("it wrote %q, claimed %d plans, and is recorded as %v",
 			written, made.count(), b.lastRecord())
-	}
-}
-
-// wantRecords waits until there are n records. A client that gives up does not wait for the call.
-func (b *bench) wantRecords(n int) {
-	b.t.Helper()
-	for begun := time.Now(); len(b.records()) < n; time.Sleep(time.Millisecond) {
-		if time.Since(begun) > 10*time.Second {
-			b.t.Fatalf("there are %d records, want %d", len(b.records()), n)
-		}
 	}
 }
 
@@ -552,8 +542,8 @@ func TestApplyThatPermitDoesNotMake(t *testing.T) {
 			text, failed := b.call(planned.ApplyWith, applyIn(planned, rename))
 			checkEnded(t, b, text, failed, tt.want)
 			read, written := p.sent()
-			// One read before the write and none after it: only a success is read back.
-			if len(read) != 1 || !slices.Equal(written, []string{renamed}) || made.count() != 1 {
+			// It reads before it asks a person and after their answer. Only a success is read back.
+			if len(read) != 2 || !slices.Equal(written, []string{renamed}) || made.count() != 1 {
 				t.Errorf("it read %q, wrote %q and claimed %d plans", read, written, made.count())
 			}
 		})
@@ -869,8 +859,8 @@ func TestApplyGoesOnWithoutItsClient(t *testing.T) {
 		outcome audit.Outcome
 		reads   int
 	}{
-		"a success": {200, audit.OK, 2}, "a refusal": {409, audit.InvalidInput, 1},
-		"nobody knows": {500, audit.Unknown, 1},
+		"a success": {200, audit.OK, 3}, "a refusal": {409, audit.InvalidInput, 2},
+		"nobody knows": {500, audit.Unknown, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -889,7 +879,7 @@ func TestApplyGoesOnWithoutItsClient(t *testing.T) {
 			if !errors.Is(err, context.Canceled) {
 				t.Errorf("the error is %v", err)
 			}
-			b.wantRecords(2)
+			b.wantRecords(3)
 			read, written := p.sent()
 			if len(read) != tt.reads || !slices.Equal(written, []string{renamed}) ||
 				b.lastRecord()["outcome"] != string(tt.outcome) {
@@ -906,6 +896,8 @@ func TestApplyWorksOnce(t *testing.T) {
 	t.Parallel()
 	p := &permit{now: roleAnswers(aRole)}
 	b, made := applyBench(t, p)
+	// The question and its answer are one call then, so that these are not too many.
+	b.protocol = oldProtocol
 	planned := b.plan("update_role", rename)
 	const calls = 20
 	var succeeded, used atomic.Int32

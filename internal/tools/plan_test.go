@@ -36,6 +36,13 @@ var defaultCatalog = sync.OnceValues(catalog.Default)
 
 // ticketOf returns what a plan id holds, when it is for binding and these arguments.
 func ticketOf(id string, arguments []byte, binding plan.Binding) (plan.Ticket, error) {
+	return ticketFor(plan.PurposePlan, id, arguments, binding)
+}
+
+// ticketFor is ticketOf for a token of any purpose.
+func ticketFor(
+	purpose plan.Purpose, token string, arguments []byte, binding plan.Binding,
+) (plan.Ticket, error) {
 	value, err := decodeExact(arguments)
 	if err != nil {
 		return plan.Ticket{}, err
@@ -43,7 +50,7 @@ func ticketOf(id string, arguments []byte, binding plan.Binding) (plan.Ticket, e
 	if binding.Arguments, err = plan.DigestOf(value); err != nil {
 		return plan.Ticket{}, err
 	}
-	return planSigner().Verify(plan.PurposePlan, binding, id, time.Now())
+	return planSigner().Verify(purpose, binding, token, time.Now())
 }
 
 // allScopes are those that the operations of the tests need.
@@ -150,17 +157,22 @@ func (b *bench) plan(operation, arguments string) planOutput {
 	return out
 }
 
-// ticket returns what the plan id of a result holds, when it is for the caller of the bench.
-func (b *bench) ticket(out planOutput, arguments string) plan.Ticket {
-	b.t.Helper()
-	in, _ := planIn(out.Operation, arguments)["arguments"].(json.RawMessage)
+// binding returns what the tokens for the plan of a result are valid for, without its arguments.
+func (b *bench) binding(out planOutput) plan.Binding {
 	binding := plan.Binding{
 		Organization: uuid.MustParse(orgA), Operation: out.Operation, Scope: out.Scope,
 	}
 	if !b.registry.deps.APIKey {
 		binding.Caller = b.caller.Key()
 	}
-	ticket, err := ticketOf(out.PlanID, in, binding)
+	return binding
+}
+
+// ticket returns what the plan id of a result holds, when it is for the caller of the bench.
+func (b *bench) ticket(out planOutput, arguments string) plan.Ticket {
+	b.t.Helper()
+	in, _ := planIn(out.Operation, arguments)["arguments"].(json.RawMessage)
+	ticket, err := ticketOf(out.PlanID, in, b.binding(out))
 	if err != nil {
 		b.t.Fatalf("the plan id of %s: %v", out.Operation, err)
 	}

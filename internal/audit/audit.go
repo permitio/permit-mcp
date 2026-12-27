@@ -41,6 +41,26 @@ const (
 	Canceled Outcome = "canceled"
 	// Failed is a call that failed in this server.
 	Failed Outcome = "failed"
+	// Asked is a call that ended with a question to a person. Their answer comes with another call.
+	Asked Outcome = "asked"
+	// Declined is a call whose change the person did not want.
+	Declined Outcome = "declined"
+	// Dismissed is a call whose question the person closed, or nobody answered.
+	Dismissed Outcome = "dismissed"
+)
+
+// Confirmation says who agreed to the change of a call. It is empty when nobody had to, and when
+// the call did not come so far.
+type Confirmation string
+
+// The confirmations.
+const (
+	// Confirmed says that a person answered the question of the server with yes.
+	Confirmed Confirmation = "person"
+	// NotConfirmed says that the server asked a person, and that no yes came that counts.
+	NotConfirmed Confirmation = "asked"
+	// CannotAsk says that a person should have been asked, and that the client has no way to.
+	CannotAsk Confirmation = "cannot_ask"
 )
 
 // maxNameBytes is how much of a name from an access token is recorded. An identity provider may
@@ -89,6 +109,8 @@ type Call struct {
 	Targets []uuid.UUID
 	// Outcome is how the call ended. An empty one is recorded as Failed.
 	Outcome Outcome
+	// Confirmation is who agreed to the change of the call.
+	Confirmation Confirmation
 
 	log            *Log
 	tool           Tool
@@ -156,9 +178,10 @@ func (c *Call) End(ctx context.Context) {
 		slog.Any("target_ids", targets),
 		slog.String("tier", c.tool.Tier),
 		slog.String("outcome", string(c.Outcome)),
+		slog.String("confirmation", string(c.Confirmation)),
 		slog.String("trace_id", traceID),
 	)
-	if c.Outcome != OK {
+	if c.Outcome != OK && c.Outcome != Asked {
 		c.span.SetAttributes(attribute.String("error.type", string(c.Outcome)))
 		c.span.SetStatus(codes.Error, "")
 	}

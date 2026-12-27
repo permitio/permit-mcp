@@ -33,7 +33,7 @@ func describeOperation() definition[describeInput, describeOutput] {
 		title: "Describe a Permit API operation",
 		description: "Shows the input schema and the output fields of one operation of the" +
 			" Permit.io API. Use it with an id from search_operations. Then call the tool that" +
-			" run_with names, with the id and arguments that fit the input schema.",
+			" run_with names, with the id and such arguments.",
 		scope: oauth.ScopeRead, operation: "catalog.describe", tier: catalog.TierRead,
 		idempotent: true,
 		targets:    func(describeInput) []string { return nil },

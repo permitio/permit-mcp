@@ -19,6 +19,9 @@ var (
 	newKey = logging.NewSecret("permit_key_FAKE_new_0123456789abcdef")
 )
 
+// purposes are all that there are.
+var purposes = []Purpose{PurposePlan, PurposeUnasked, PurposeConfirm}
+
 // now is the time in the tests.
 var now = time.Date(2026, 12, 27, 12, 0, 0, 0, time.UTC)
 
@@ -63,7 +66,7 @@ func newTicket(t testing.TB) Ticket {
 func TestVerifyReturnsTheTicketThatWasSigned(t *testing.T) {
 	t.Parallel()
 	signer, b, want := newSigner(t, newKey), newBinding(t), newTicket(t)
-	for _, purpose := range []Purpose{PurposePlan, PurposeConfirm} {
+	for _, purpose := range purposes {
 		token := signer.Sign(purpose, b, want)
 		got, err := signer.Verify(purpose, b, token, now)
 		if err != nil {
@@ -105,15 +108,16 @@ func TestVerifyRefusesAnotherBinding(t *testing.T) {
 	}
 }
 
-func TestVerifyRefusesTheOtherPurpose(t *testing.T) {
+func TestVerifyRefusesAnotherPurpose(t *testing.T) {
 	t.Parallel()
 	signer, b := newSigner(t, newKey), newBinding(t)
-	for signed, asked := range map[Purpose]Purpose{
-		PurposePlan: PurposeConfirm, PurposeConfirm: PurposePlan,
-	} {
+	for _, signed := range purposes {
 		token := signer.Sign(signed, b, newTicket(t))
-		if _, err := signer.Verify(asked, b, token, now); !errors.Is(err, ErrInvalid) {
-			t.Errorf("a %s as a %s: the error is %v, want ErrInvalid", signed, asked, err)
+		for _, asked := range purposes {
+			if _, err := signer.Verify(asked, b, token, now); errors.Is(err, ErrInvalid) ==
+				(asked == signed) {
+				t.Errorf("a %s as a %s: the error is %v", signed, asked, err)
+			}
 		}
 	}
 }

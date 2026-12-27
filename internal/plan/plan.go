@@ -39,6 +39,10 @@ type Purpose string
 const (
 	// PurposePlan is for the id of a plan.
 	PurposePlan Purpose = "plan"
+	// PurposeUnasked is for the id of a plan that a person should confirm, made for a client that
+	// cannot ask them. As it is not that of any other plan, a client cannot get around the question
+	// by saying after the plan that it has no way to ask.
+	PurposeUnasked Purpose = "unasked"
 	// PurposeConfirm is for what a client sends back when the person confirmed a plan. The ID in
 	// its Ticket is that of the plan.
 	PurposeConfirm Purpose = "confirm"

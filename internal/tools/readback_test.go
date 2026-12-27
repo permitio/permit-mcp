@@ -468,9 +468,10 @@ func TestApplyReadsBackItems(t *testing.T) {
 			if want := strings.Join(slices.Insert(tt.notes, 0, noteLater), " "); out.Note != want {
 				t.Errorf("the note is %q, want %q", out.Note, want)
 			}
-			// It reads again what the plan did, and then what the write changed.
+			// It reads what the plan did before it asks a person and again after their answer, and
+			// then what the write changed.
 			after, written := p.sent()
-			if len(after) != len(before)+tt.reads || len(written) != 1 {
+			if len(after) != 2*len(before)+tt.reads || len(written) != 1 {
 				t.Errorf("the plan read %q, the apply %q, and it wrote %q", before, after, written)
 			}
 		})

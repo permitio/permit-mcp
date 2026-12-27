@@ -55,9 +55,10 @@ type planOutput struct {
 	Items          []planItem          `json:"items,omitempty"        jsonschema:"What happens to each object of an operation on many. Their changes are here, and not in changes"`
 	GoesAlong      []planAlong         `json:"goes_along"             jsonschema:"What is removed or changed along with it, or decides whether more is. The text in what says which. It is null when the plan did not look for that, as for an operation on many objects"`
 	Effects        string              `json:"effects,omitempty"      jsonschema:"What else changes. Not all of it is in the lists here"`
-	PlanID         string              `json:"plan_id,omitempty"      jsonschema:"What to give the tool that applies the plan. It is missing when nothing would change, or when not every change is shown"`
+	PlanID         string              `json:"plan_id,omitempty"      jsonschema:"What to give the tool that applies the plan. It is missing when nothing would change, when not every change is shown, or when confirmation says that the server does not make the change"`
 	ExpiresAt      string              `json:"expires_at,omitempty"   jsonschema:"When the plan can no longer be applied"`
 	ApplyWith      string              `json:"apply_with,omitempty"   jsonschema:"The tool that applies the plan. It takes the plan id with the same operation, organization_id and arguments"`
+	Confirmation   string              `json:"confirmation,omitempty" jsonschema:"How a person confirms the change. It is missing when nobody has to"`
 	Scope          string              `json:"scope"                  jsonschema:"What the sign-in must allow to apply it"`
 	Note           string              `json:"note,omitempty"         jsonschema:"What is missing here"`
 }
@@ -84,10 +85,9 @@ func planChange(operations *catalog.Catalog) definition[planInput, planOutput] {
 		name:  toolPlan,
 		title: "Plan a change at Permit",
 		description: "Shows what one operation of the Permit.io API that writes would change, and" +
-			" what goes along with it. It changes nothing itself. Use it with an id from" +
-			" search_operations and with arguments that fit the input schema from" +
-			" describe_operation. The result has a plan_id, which the tool that apply_with names" +
-			" takes, once and for five minutes.",
+			" what goes along with it. It changes nothing. It takes an id from" +
+			" search_operations, and arguments that describe_operation shows. apply_with names" +
+			" the tool that takes the plan_id, once and for five minutes.",
 		scope: oauth.ScopeRead, operation: "catalog.plan", tier: catalog.TierRead,
 		idempotent: true,
 		// A call needs what applying its plan does. A client does not see the tools whose scope it
@@ -151,8 +151,12 @@ func runPlanChange(ctx context.Context, c *call, in planInput) (planOutput, erro
 		out.Note += " " + noteNoPlan
 		return out, nil
 	}
+	how := approvalOf(operation, c.reply.canAsk)
+	if out.Confirmation = how.note(); how == approvalRefused {
+		return out, nil
+	}
 	expires := time.Now().Add(plan.Lifetime).Truncate(time.Second)
-	out.PlanID = c.registry.deps.Changes.Plans.Sign(plan.PurposePlan, found.binding,
+	out.PlanID = c.registry.deps.Changes.Plans.Sign(how.purpose(), found.binding,
 		plan.Ticket{ID: uuid.New(), State: found.state, Expires: expires})
 	out.ExpiresAt = expires.UTC().Format(time.RFC3339)
 	out.ApplyWith = applyTool(operation.Tier)

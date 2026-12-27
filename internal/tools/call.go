@@ -21,6 +21,7 @@ type call struct {
 	record   *audit.Call
 	// caller is nil when the server acts with an API key.
 	caller *oauth.Caller
+	reply  reply
 }
 
 // authorize finds out who makes the call, and refuses it unless they granted scope. The

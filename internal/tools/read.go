@@ -30,10 +30,9 @@ func read() definition[readInput, readOutput] {
 	return definition[readInput, readOutput]{
 		name:  toolRead,
 		title: "Read from the Permit API",
-		description: "Runs one operation of the Permit.io API that reads. It changes nothing. Use" +
-			" it with an id from search_operations and with arguments that fit the input schema" +
-			" from describe_operation. A list comes in pages: when more is true, the note says" +
-			" how to get the rest.",
+		description: "Runs one operation of the Permit.io API that reads. It changes nothing. It" +
+			" takes an id from search_operations, and arguments that describe_operation shows." +
+			" A list comes in pages: when more is true, the note says how to get the rest.",
 		scope: oauth.ScopeRead, operation: "catalog.read", tier: catalog.TierRead,
 		idempotent: true,
 		targets:    func(in readInput) []string { return []string{in.OrganizationID} },

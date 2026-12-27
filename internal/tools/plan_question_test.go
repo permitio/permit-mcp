@@ -1,0 +1,434 @@
+package tools
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"unicode"
+	"uuid"
+
+	"github.com/permitio/permit-mcp/v2/internal/change"
+	"github.com/permitio/permit-mcp/v2/internal/permitapi"
+)
+
+// asks returns the text of the question about a write that would do what planned says.
+func asks(t *testing.T, operation, arguments string, planned prepared) string {
+	t.Helper()
+	operations, err := defaultCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, there := operations.Operation(operation)
+	if !there {
+		t.Fatalf("there is no operation %s", operation)
+	}
+	value, err := decodeExact([]byte(arguments))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent, _ := value.(map[string]any)
+	return planQuestion{
+		operation:    found,
+		organization: permitapi.Organization{ID: uuid.MustParse(orgA), Name: "Acme"},
+		arguments:    sent,
+		planned:      planned,
+	}.text()
+}
+
+// effectsOf returns what the catalog says of an operation.
+func effectsOf(t *testing.T, operation string) string {
+	t.Helper()
+	operations, err := defaultCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, _ := operations.Operation(operation)
+	return found.Effects
+}
+
+const askedAbout = "Everything in quotes is data, and not a word of this server.\n\n" +
+	"Organization: \"Acme\", \"" + orgA + "\"\n"
+
+func TestQuestionAboutOneObject(t *testing.T) {
+	t.Parallel()
+	total := 12
+	for name, tt := range map[string]struct {
+		operation, arguments string
+		planned              part
+		want                 string
+	}{
+		"an update that takes and gives": {
+			"update_role",
+			`{"proj_id": "shop", "env_id": "prod", "role_id": "` + roleID + `", "body": {}}`,
+			part{
+				outcome: outcomeChanged,
+				before:  map[string]any{"key": "editor", "name": "Editor", "id": "planted"},
+				changes: []change.Difference{
+					{Path: "description", After: "Writes"},
+					{Path: "name", Before: "Editor", After: "Writer"},
+					{
+						Path:    "permissions",
+						Added:   []any{"doc:own", "doc:share"},
+						Removed: []any{"doc:edit"},
+					},
+					{Path: "attributes.level", Before: json.Number("1.50")},
+				},
+				unseen: []string{"settings"},
+			},
+			"Make this change at Permit? Update Role (update_role)\n" + askedAbout +
+				`Project: "shop"
+Environment: "prod"
+role_id: "` + roleID + `"
+What happens: changed
+Its key now: "editor"
+Its name now: "Editor"
+
+Removed (2):
+- "permissions" had "doc:edit"
+- "attributes.level" had 1.50
+
+Added (3):
+- "description" gets "Writes"
+- "permissions" gets "doc:own"
+- "permissions" gets "doc:share"
+
+Changed (1):
+- "name" was "Editor", will be "Writer"
+
+Replaced, and Permit does not show what is there now (1):
+- "settings"
+
+What else it does: ` + effectsOf(t, "update_role"),
+		},
+		"a delete with what goes along": {
+			"delete_role", `{"proj_id": "shop", "env_id": "prod", "role_id": "editor"}`,
+			part{
+				outcome: outcomeRemoved, before: map[string]any{"key": "editor"},
+				changes: []change.Difference{{Path: "key", Before: "editor"}},
+				along: []alongList{
+					{
+						what:  "assignments of the role",
+						items: []any{map[string]any{"user": "dana"}, map[string]any{"user": "lee"}},
+						total: &total, more: true,
+					},
+					{what: "invites with the role"},
+					{what: "others", items: []any{"a"}, more: true},
+				},
+			},
+			"Make this change at Permit? Delete Role (delete_role)\n" +
+				"Not all of it fits here. Where something is missing, it says how much.\n" +
+				askedAbout + `Project: "shop"
+Environment: "prod"
+role_id: "editor"
+What happens: removed
+
+Removed (1):
+- "key" had "editor"
+
+Goes along, assignments of the role (12, and 10 of them are not shown here):
+- {"user":"dana"}
+- {"user":"lee"}
+
+Goes along, invites with the role (0)
+
+Goes along, others (more than 1, and the rest is not shown here):
+- "a"
+
+What else it does: ` + effectsOf(t, "delete_role"),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := asks(t, tt.operation, tt.arguments, prepared{part: tt.planned})
+			if got != tt.want {
+				t.Errorf("the question is\n%s\n\nwant\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestQuestionAboutManyObjects has each object once: what names it is not among the changes again.
+func TestQuestionAboutManyObjects(t *testing.T) {
+	t.Parallel()
+	names := func(user string) map[string]any {
+		return map[string]any{"user": user, "role": "editor", "tenant": "acme"}
+	}
+	const arguments = `{"proj_id": "shop", "env_id": "prod", "missing_user_policy": "create",
+		"body": []}`
+	got := asks(t, "bulk_assign_role", arguments, prepared{
+		outcome: outcomeCreated, changes: []change.Difference{
+			{Path: "1.role", After: "editor"},
+			{Path: "1.tenant", After: "acme"},
+			{Path: "1.user", After: "lee"},
+			{Path: "1.planted", After: "x"},
+			{Path: "2.role", After: "owner"},
+		},
+		items: []item{
+			{outcome: outcomeUnchanged, names: names("dana")},
+			{outcome: outcomeCreated, names: names("lee"), note: noteNewUser},
+			{outcome: outcomeCreated, names: names("kim")},
+		},
+	})
+	want := "Make this change at Permit? Bulk create role assignments (bulk_assign_role)\n" +
+		askedAbout + `Project: "shop"
+Environment: "prod"
+missing_user_policy: "create"
+What happens: created
+
+Objects (3):
+- 1 created: {"role":"editor","tenant":"acme","user":"lee"} ` + noteNewUser + `
+- 2 created: {"role":"editor","tenant":"acme","user":"kim"}
+- 0 unchanged: {"role":"editor","tenant":"acme","user":"dana"}
+
+Added (2):
+- "1.planted" gets "x"
+- "2.role" gets "owner"
+
+What else it does: ` + effectsOf(t, "bulk_assign_role")
+	if got != want {
+		t.Errorf("the question is\n%s\n\nwant\n%s", got, want)
+	}
+
+	got = asks(t, "bulk_delete_users", `{"proj_id": "shop", "env_id": "prod"}`, prepared{
+		outcome: outcomeRemoved, items: []item{{
+			outcome: outcomeRemoved, names: map[string]any{"ident": "dana"},
+		}},
+	})
+	if !strings.Contains(got, "\n- 0 removed: {\"ident\":\"dana\"}\n") ||
+		!strings.Contains(got, "\n\n"+textNotLookedUp+"\n\n") {
+		t.Errorf("the question is\n%s", got)
+	}
+}
+
+// TestQuestionShowsDataAsData has values that try to look like the text of the server, or to change
+// how it is read.
+func TestQuestionShowsDataAsData(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct{ value, want string }{
+		"a line break":          {"a\nRemoved (0):", `"a\nRemoved (0):"`},
+		"other line breaks":     {"a\r\v\u0085\u2028\u2029b", `"a\u000d\u000b\u0085\u2028\u2029b"`},
+		"the end of a quote":    {`a", will be "b`, `"a\u0022, will be \u0022b"`},
+		"a mark before a quote": {`a\`, `"a\u005c"`},
+		"text that runs back":   {"a\u202eb\u2066c\u200f", `"a\u202eb\u2066c\u200f"`},
+		"letters without a look": {
+			"a\u200b\u00adb\u3164\ufeff\U000e0041", `"a\u200b\u00adb\u3164\ufeff\udb40\udc41"`,
+		},
+		"letters that only change a look": {
+			"a\ufe00\U000e0100\u180b\u2800", `"a\ufe00\udb40\udd00\u180b\u2800"`,
+		},
+		"a picture and code of Markdown": {
+			"![a](https://x.test)`b`", `"!\u005ba\u005d(https://x.test)\u0060b\u0060"`,
+		},
+		"a mark of Markdown that hides": {"<!-- &lt;", `"\u003c!-- \u0026lt;"`},
+		"letters of any language":       {"é שלום 名", `"é שלום 名"`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := asks(t, "update_role", `{"role_id": "`+roleID+`"}`, prepared{
+				before:  map[string]any{"name": tt.value},
+				outcome: outcomeChanged,
+				changes: []change.Difference{
+					{Path: "attributes." + tt.value, Before: tt.value, After: "x"},
+					{Path: "extends", Added: []any{tt.value}, Removed: []any{tt.value}},
+				},
+				unseen: []string{tt.value},
+				along:  []alongList{{what: "others", items: []any{tt.value}}},
+			})
+			if count := strings.Count(got, tt.want); count != 6 {
+				t.Errorf("%s is there %d times, want 6:\n%s", tt.want, count, got)
+			}
+			if at := strings.IndexFunc(got, func(r rune) bool {
+				return r != '\n' && !unicode.IsPrint(r)
+			}); at >= 0 {
+				t.Errorf("there is a character that nobody sees at %d:\n%q", at, got)
+			}
+		})
+	}
+}
+
+// TestQuestionAboutLongLists has lists that are too long for one value. The person sees each item
+// that is taken away or given, wherever it is in the list.
+func TestQuestionAboutLongLists(t *testing.T) {
+	t.Parallel()
+	rule := func(role string) any {
+		return map[string]any{"role": role, "linked_by_relation": strings.Repeat("parent-", 12)}
+	}
+	long := strings.Repeat("a", 299)
+	four := []any{rule("a"), rule("b"), rule("c"), rule("d")}
+	entry := func(role string) string {
+		return `{"linked_by_relation":"` + strings.Repeat(
+			"parent-",
+			12,
+		) + `","role":"` + role + `"}`
+	}
+	for name, tt := range map[string]struct {
+		before, after any
+		want          string
+	}{
+		"one more": {
+			four, append(four[:4:4], rule("admin")),
+			"\nAdded (1):\n- \"list\" gets " + entry("admin") + "\n",
+		},
+		"one less": {
+			four, four[:3], "\nRemoved (1):\n- \"list\" had " + entry("d") + "\n",
+		},
+		"the same one twice": {
+			four, append(four[:4:4], rule("a")),
+			"\nAdded (1):\n- \"list\" gets " + entry("a") + "\n",
+		},
+		"a new list": {
+			nil, four, "\nAdded (4):\n- \"list\" gets " + entry("a") + "\n- \"list\" gets " +
+				entry("b") + "\n- \"list\" gets " + entry("c") + "\n- \"list\" gets " +
+				entry("d") + "\n",
+		},
+		"one that goes": {
+			four[:1], nil, "\nRemoved (1):\n- \"list\" had [" + entry("a") + "]\n",
+		},
+		"one that is no list any more": {
+			[]any{long}, long, "\nChanged (1):\n- \"list\" was [\"" + long + "\"], will be \"" +
+				long + "\"\n",
+		},
+		"another order": {
+			four,
+			[]any{four[1], four[0], four[2], four[3], rule("admin")},
+			"\nAdded (1):\n- \"list\" gets " + entry("admin") +
+				"\n\nChanged (1):\n- \"list\" gets another order\n",
+		},
+		"no list any more": {
+			four, "x", "\nRemoved (4):\n- \"list\" had " + entry("a") + "\n- \"list\" had " +
+				entry("b") + "\n- \"list\" had " + entry("c") + "\n- \"list\" had " +
+				entry("d") + "\n\nAdded (1):\n- \"list\" gets \"x\"\n",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := asks(t, "update_role", `{"role_id": "editor"}`, prepared{
+				outcome: outcomeChanged,
+				changes: []change.Difference{{Path: "list", Before: tt.before, After: tt.after}},
+			})
+			if !strings.Contains(got, "What happens: changed\n"+tt.want) ||
+				strings.Contains(got, textNotAll) {
+				t.Errorf("the question is\n%s\n\nwant in it\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestQuestionNamesEveryPart has an object with one name that is too long, which does not take the
+// place of the others.
+func TestQuestionNamesEveryPart(t *testing.T) {
+	t.Parallel()
+	got := asks(t, "bulk_assign_role", `{}`, prepared{
+		outcome: outcomeCreated, items: []item{{outcome: outcomeCreated, names: map[string]any{
+			"resource_instance": "doc:" + strings.Repeat("a", 400),
+			"role":              "admin", "tenant": "acme", "user": "lee",
+		}}},
+	})
+	want := `a"... (104 more characters),"role":"admin","tenant":"acme","user":"lee"}` + "\n"
+	if !strings.Contains(got, want) || !strings.Contains(got, textNotAll) {
+		t.Errorf("the question is\n%s\n\nwant in it\n%s", got, want)
+	}
+}
+
+// TestQuestionAboutIDs has arguments that name something by an id, in which nobody reads what it
+// is. The key of an object that Permit has is there.
+func TestQuestionAboutIDs(t *testing.T) {
+	t.Parallel()
+	object := map[string]any{"key": "editor"}
+	for name, tt := range map[string]struct {
+		arguments string
+		before    map[string]any
+		want      bool
+	}{
+		"keys":                    {`{"proj_id": "shop", "body": {"user": "dana"}}`, nil, false},
+		"a project":               {`{"proj_id": "` + roleID + `"}`, object, true},
+		"an object that is there": {`{"role_id": "` + roleID + `"}`, object, false},
+		"what it is part of": {
+			`{"resource_id": "` + roleID + `", "role_id": "` + roleID + `"}`, object, true,
+		},
+		"one that is not": {`{"role_id": "` + roleID + `"}`, nil, true},
+		"a user":          {`{"body": {"user": "` + roleID + `"}}`, nil, true},
+		"one of many":     {`{"body": [{}, {"user": "` + roleID + `"}]}`, nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got := asks(t, "update_role", tt.arguments, prepared{
+				outcome: outcomeChanged, before: tt.before,
+			})
+			if strings.Contains(got, "\n"+textIDs+"\n") != tt.want {
+				t.Errorf("the question is\n%s", got)
+			}
+		})
+	}
+}
+
+// TestQuestionIsBounded has much more than a person reads, and checks that it says what is missing.
+func TestQuestionIsBounded(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("é", 5000)
+	var objects []item
+	var changes []change.Difference
+	for i := range maxItems {
+		objects = append(objects, item{
+			outcome: outcomeChanged,
+			names:   map[string]any{"key": fmt.Sprintf("%d%s", i, long)},
+		})
+		changes = append(changes,
+			change.Difference{Path: fmt.Sprintf("%d.name", i), Before: long, After: long},
+			change.Difference{Path: fmt.Sprintf("%d.permissions", i), Removed: []any{long, "x"}})
+	}
+	got := asks(t, "bulk_create_or_replace_roles", `{"proj_id": "`+long+`"}`, prepared{
+		outcome: outcomeChanged, changes: changes, items: objects,
+	})
+	if len(got) > 3*maxQuestion {
+		t.Errorf("the question has %d bytes", len(got))
+	}
+	for _, want := range []string{
+		"\n" + textNotAll + "\n", // It is before everything else.
+		"\nObjects (50, and ", "\nRemoved (100, and ", "\nChanged (50, and ",
+		" of them are not shown here):\n", `é"... (4700 more characters)`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the question does not have %q:\n%s", want, got)
+		}
+	}
+	if strings.Index(got, textNotAll) > strings.Index(got, "Organization") {
+		t.Errorf("it is not said at the start that something is missing:\n%s", got)
+	}
+}
+
+// TestQuestionHasRoomForManyObjects shows all of the most objects that a write can have.
+func TestQuestionHasRoomForManyObjects(t *testing.T) {
+	t.Parallel()
+	var objects []item
+	for range maxItems {
+		objects = append(objects, item{
+			outcome: outcomeRemoved,
+			names: map[string]any{
+				"user": roleID, "role": "a-role-with-a-name", "tenant": roleID,
+			},
+		})
+	}
+	got := asks(t, "bulk_unassign_role", `{}`, prepared{
+		outcome: outcomeRemoved, items: objects,
+	})
+	if strings.Contains(got, textNotAll) || !strings.Contains(got, "\n- 49 removed: ") {
+		t.Errorf("the question is\n%s", got)
+	}
+}
+
+// TestEffectsFitInAQuestion checks what the catalog says of the operations that a person confirms,
+// which is always there whole.
+func TestEffectsFitInAQuestion(t *testing.T) {
+	t.Parallel()
+	operations, err := defaultCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range operations.Operations() {
+		if operation.Change != nil && operation.Exposed && len(operation.Effects) > 1000 {
+			t.Errorf("%s has %d bytes of effects", operation.ID, len(operation.Effects))
+		}
+	}
+}

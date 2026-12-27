@@ -69,7 +69,7 @@ func TestRecordOfACall(t *testing.T) {
 	ctx, call := log.Begin(t.Context(), id(t, "1"), caller, tool)
 	call.Organization = org
 	call.Targets = []uuid.UUID{org}
-	call.Outcome = audit.OK
+	call.Outcome, call.Confirmation = audit.OK, audit.Confirmed
 	call.End(ctx)
 
 	got := records()
@@ -81,7 +81,8 @@ func TestRecordOfACall(t *testing.T) {
 		"level": "INFO", "msg": "tool call", "time": got[0]["time"],
 		"organization": org.String(), "member": "dana", "client": "client", "tool": "a_tool",
 		"operation": "thing.read", "target_ids": []any{org.String()}, "tier": "read",
-		"outcome": "ok", "trace_id": span.SpanContext.TraceID().String(),
+		"outcome": "ok", "confirmation": "person",
+		"trace_id": span.SpanContext.TraceID().String(),
 	}
 	wantText, gotText := asJSON(t, want), asJSON(t, got[0])
 	if gotText != wantText {
@@ -113,7 +114,7 @@ func TestARecordStartsAsAFailure(t *testing.T) {
 	call.End(ctx)
 	got := records()[0]
 	for _, name := range []string{
-		"organization", "member", "client", "tool", "operation", "tier",
+		"organization", "member", "client", "tool", "operation", "tier", "confirmation",
 	} {
 		if got[name] != "" {
 			t.Errorf("%s is %v", name, got[name])
@@ -127,6 +128,20 @@ func TestARecordStartsAsAFailure(t *testing.T) {
 	}
 	if span := spans()[0]; span.Name != "tools/call" || span.Status.Code != codes.Error {
 		t.Errorf("the span is %q with the status %v", span.Name, span.Status)
+	}
+}
+
+// TestAQuestionIsNoError has a call that ends with a question to a person, as it is meant to.
+func TestAQuestionIsNoError(t *testing.T) {
+	log, records, spans := newLog(t)
+	ctx, call := log.Begin(t.Context(), id(t, "1"), caller, tool)
+	call.Outcome = audit.Asked
+	call.End(ctx)
+	if got := records()[0]["outcome"]; got != "asked" {
+		t.Errorf("the outcome is %v", got)
+	}
+	if span := spans()[0]; span.Status.Code == codes.Error || len(span.Attributes) != 2 {
+		t.Errorf("the span has the status %v and the attributes %v", span.Status, span.Attributes)
 	}
 }
 
@@ -231,7 +246,7 @@ func TestPending(t *testing.T) {
 				if record["member"] != "dana" || record["trace_id"] == "" {
 					t.Errorf("the record is %v", record)
 				}
-				if keys := slices.Sorted(maps.Keys(record)); len(keys) != 12 {
+				if keys := slices.Sorted(maps.Keys(record)); len(keys) != 13 {
 					t.Errorf("the record has the fields %q", keys)
 				}
 				if strings.Contains(asJSON(t, record), "planted") {

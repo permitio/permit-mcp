@@ -60,6 +60,8 @@ type wireCase struct {
 	refusal string
 	// atOnce says that the plan reads many objects at once, so that its requests come in any order.
 	atOnce bool
+	// asks says that the server asks a person before it applies the plan.
+	asks bool
 }
 
 // wireRequest is a request that a service has to get.
@@ -221,7 +223,10 @@ func (w wireCase) title() string {
 // services are stand-ins, and returns what is not as the case says.
 func runCase(ctx context.Context, c *catalog.Catalog, w wireCase) error {
 	operation, _ := c.Operation(w.Operation)
-	w.atOnce = operation.Change != nil && operation.Change.Items != ""
+	if operation.Change != nil {
+		w.atOnce = operation.Change.Items != ""
+		w.asks = approvalOf(operation, true) == approvalAsked
+	}
 	services := standin.Start()
 	defer services.Close()
 	caller := services.SignIn(orgA, w.scopes()...)
@@ -292,8 +297,8 @@ func (w wireCase) scopes() []string {
 }
 
 // checkPlan checks what no case can say of the result of a plan: the plan id is for this caller
-// and call, and expires when the result says so, and the effects are those of the operation. It
-// returns the result without them.
+// and call, and expires when the result says so, the effects are those of the operation, and it
+// says whether a person is asked. It returns the result without them.
 func (w wireCase) checkPlan(
 	c *catalog.Catalog, caller *oauth.Caller, text string,
 ) (string, error) {
@@ -321,7 +326,11 @@ func (w wireCase) checkPlan(
 			return "", fmt.Errorf("the effects are %q", effects)
 		}
 	}
-	for _, name := range []string{"plan_id", "expires_at", "effects"} {
+	if note, _ := result["confirmation"].(string); planned &&
+		note != approvalOf(operation, true).note() {
+		return "", fmt.Errorf("the confirmation is %q", note)
+	}
+	for _, name := range []string{"plan_id", "expires_at", "effects", "confirmation"} {
 		if _, given := result[name]; given && !planned {
 			return "", fmt.Errorf("there is no plan, but the result has %s", name)
 		}
@@ -338,8 +347,11 @@ func (w wireCase) serve(services *standin.Services) error {
 	}
 	if w.changes() {
 		// Each request gets one answer. checkRequests sees when they come in another order. An
-		// apply reads again what its plan did.
+		// apply reads again what its plan did, and once more after the answer of a person.
 		left := slices.Concat(w.planned, w.planned, w.Requests)
+		if w.asks {
+			left = slices.Concat(w.planned, left)
+		}
 		services.Otherwise(func(
 			_ standin.Service, method, path string, query url.Values, _ string,
 		) (standin.Answer, bool) {
@@ -372,8 +384,9 @@ func (w wireCase) serve(services *standin.Services) error {
 }
 
 // callAs connects a client to server, in this process, calls a tool as caller, and returns the
-// text of its result and whether that is the text of an error. A result that holds anything else
-// than that text, and the same as structured content, is an error.
+// text of its result and whether that is the text of an error. A person at the client confirms
+// every change. A result that holds anything else than that text, and the same as structured
+// content, is an error.
 func callAs(
 	ctx context.Context, server *mcp.Server, caller *oauth.Caller, tool string, input any,
 ) (string, bool, error) {
@@ -395,8 +408,13 @@ func callAs(
 		return "", false, err
 	}
 	defer func() { _ = served.Close() }()
-	client, err := mcp.NewClient(&mcp.Implementation{Name: "wire"}, nil).
-		Connect(ctx, forClient, nil)
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "wire"}, &mcp.ClientOptions{
+		ElicitationHandler: func(
+			_ context.Context, req *mcp.ElicitRequest,
+		) (*mcp.ElicitResult, error) {
+			return agrees(req.Params)
+		},
+	}).Connect(ctx, forClient, nil)
 	if err != nil {
 		return "", false, err
 	}
@@ -450,11 +468,13 @@ func (w wireCase) checkRequests(got []standin.Request) error {
 	switch {
 	case w.planned != nil:
 		// The apply uses the token that its plan got by the exchange.
-		steps = [][]wireRequest{
-			sessionRequests, w.planned, sessionRequests[1:], w.planned,
-			// It asks once more for the organization before it writes.
-			sessionRequests[2:], w.Requests[:1], w.Requests[1:],
+		steps = [][]wireRequest{sessionRequests, w.planned, sessionRequests[1:], w.planned}
+		if w.asks {
+			// The answer of the person comes with a call of its own.
+			steps = append(steps, sessionRequests[1:], w.planned)
 		}
+		// It asks once more for the organization before it writes.
+		steps = append(steps, sessionRequests[2:], w.Requests[:1], w.Requests[1:])
 	case w.refusal == "":
 		steps = [][]wireRequest{sessionRequests, w.Requests}
 	}

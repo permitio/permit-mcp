@@ -131,12 +131,24 @@ A change takes two calls: a plan, which shows what would change, and an apply, w
    is no longer that of the plan. Then it sends the write once, never again, and shows what a read
    says afterwards.
 
-The server itself asks nobody to confirm: its instructions tell the model to show the plan to the
-person.
+Before a change of the policy, a delete, or a change of data that gives or takes access, the server
+asks the person at the client to confirm, through MCP elicitation. It writes the question itself,
+from the plan: the operation, where it applies, the differences and what goes along with them, what
+is lost first. Without a yes nothing is written, and the plan is not used up. The person has as long
+as the plan is valid. `confirmation` in the result of `plan_change` says beforehand what will happen:
 
-After an error of an apply tool, plan again: the new plan starts from what is there now. Do not
-repeat the call. When the error says that nobody knows whether Permit carried the write out, look at
-what is there before you do anything else.
+| The client | Policy, and data that gives or takes access | Deletes |
+| --- | --- | --- |
+| can show a form of the server | after the person confirmed | after the person confirmed |
+| cannot | without a question of the server: the model is told to show the plan and get a yes | refused, and the plan has no id |
+
+A client cannot when it does not say that it supports elicitation with forms, or when it uses the
+version 2025-11-25 of the protocol over HTTP, where the server has no way to ask it. The server
+cannot tell whether a client really showed the question to a person.
+
+After any other error of an apply tool, plan again: the new plan starts from what is there now. Do
+not repeat the call. When the error says that nobody knows whether Permit carried the write out,
+look at what is there before you do anything else.
 
 Not every operation that writes can be planned yet: `describe_operation` names `plan_change` in
 `run_with` for those that can. A Permit superuser can neither plan nor apply a change.
@@ -174,15 +186,24 @@ times, each time with the next of these values:
 ## Logs and limits
 
 The server logs to stderr: `http` in JSON, and `stdio` as text. Each call of a tool has one record,
-`tool call`, with the time, organization, member, client, tool, operation, target ids, tier, outcome
-and trace id, and nothing of its input or result. The outcome is `ok`, `unknown_tool`,
+`tool call`, with the time, organization, member, client, tool, operation, target ids, tier, outcome,
+confirmation and trace id, and nothing of its input or result. The outcome is `ok`, `unknown_tool`,
 `invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled`, `failed` or
 `unknown`, for a write of which nobody knows whether Permit carried it out. The operation in the
 record of `read`, `describe_operation`, `plan_change` and the apply tools is the one that the call
 names, once it is known to exist.
 
+Three more outcomes are about the question to a person: `asked` for a call that ended with the
+question, `declined` when they said no, and `dismissed` when they closed it or gave no answer that
+counts. The answer comes with a call and a record of its own, but over stdio with the version
+2025-11-25 of the protocol the question, the answer and the write are one call. The confirmation is
+`person` when they confirmed the change, `asked` when the server asked and no yes came that counts,
+`cannot_ask` when they should have confirmed it and the client cannot ask them, and empty for all
+other calls.
+
 Each caller can make 120 calls of tools in a minute, 30 of them at once, and all members of an
-organization together 600, 100 of them at once. A call may take 80 seconds.
+organization together 600, 100 of them at once. A call may take 80 seconds, and one that waits for
+the answer of a person over stdio as long as the plan is valid.
 
 Every replica counts these calls for itself, unless `PERMIT_MCP_VALKEY_URL` is set. Then all replicas
 count them together: 30 calls of a caller in each 15 seconds, and 100 of an organization in each 10.
