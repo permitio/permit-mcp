@@ -81,6 +81,8 @@ type Services struct {
 	answers  map[route]Answer
 	requests []Request
 	failures []error
+	// otherwise answers what answers does not. It may be nil.
+	otherwise func(service Service, method, path, body string) (Answer, bool)
 }
 
 // credential is what is known of a credential that was given out.
@@ -211,6 +213,12 @@ func (s *Services) reply(service Service, r *http.Request, body string) (Answer,
 	if exchange && form.Get("grant_type") == grantTokenExchange &&
 		form.Get("audience") == audience {
 		return s.exchange(form.Get("subject_token")), ""
+	}
+	// The identity provider does no more than the exchange.
+	if service != IDP && s.otherwise != nil {
+		if answer, ok := s.otherwise(service, r.Method, path, body); ok {
+			return answer, ""
+		}
 	}
 	// The status is one that the server does not try again after.
 	return Answer{Status: http.StatusBadRequest}, "nothing expects it"

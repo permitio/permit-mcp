@@ -152,6 +152,46 @@ By hand, to the newest release that is at least 7 days old, move:
 - the images in `.github/scripts/image.sh`, by version and digest: BuildKit, the scanner that writes
   the SBOM and the registry of a run.
 
+## Evaluation
+
+`internal/eval` measures how a model chooses among the tools of the server, and how many tokens
+that costs. It compares them with a baseline: `whoami`, the decision tools and one tool for each
+operation that reads. The server runs against stand-ins that answer with invented data, so no Permit
+account is needed. The tests of the package call no real model: the evaluation runs only when you
+start it.
+
+To see what a run is likely to cost, with no key and no call to a model:
+
+```sh
+go run ./internal/eval/run -dry-run
+```
+
+A run calls the Claude API, which **costs money**. It reads the key from `ANTHROPIC_API_KEY`, sends
+it to `api.anthropic.com` only and writes it nowhere:
+
+```sh
+go run ./internal/eval/run -max-usd 30 -report report.json > report.md
+```
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `-model` | `claude-opus-5-6` | The model. It needs a price in `internal/eval/price.go` |
+| `-effort` | `medium` | How hard the model is asked to work; empty leaves it to the model |
+| `-runs` | `3` | How often each task runs on each surface |
+| `-max-usd` | none | The most that the run may cost. A run that calls a model needs it |
+| `-tasks` | all | The ids of the tasks to run, separated by commas |
+| `-report` | none | A file for the whole report, as JSON, saved after every trial |
+
+`-max-usd` bounds the cost. Before each request, the run counts it at the most that it can cost,
+and stops if that could take the run over the bound. It then writes the report of what ran, says
+why it stopped and exits with 1, as it does after Ctrl-C. An estimate above the bound says so: to
+run everything, raise the bound or run fewer runs or tasks. The JSON report has the calls and the
+answers. Read the answers of the refusals: whether an answer declines is guessed from its words.
+
+The `Evaluation` workflow (`eval.yml`) does the same in GitHub Actions, started by hand, with the
+key in the secret `EVAL_ANTHROPIC_API_KEY`. It asks for the bound. The summary of the run is the
+report, and the artifact `eval-report` is the JSON.
+
 ## Commits and pull requests
 
 - Work on a branch and open a pull request. Pull requests are squash merged.
