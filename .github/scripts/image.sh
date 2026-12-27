@@ -10,7 +10,8 @@
 #   image.sh publish [repository]  what a push to main or of a v2 tag runs, in GitHub Actions only:
 #                                  build and check as above, copy the image to the repository and
 #                                  sign it there with the identity of the workflow. Without a
-#                                  repository, sign it in the registry of the run
+#                                  repository, sign it in the registry of the run. It does not sign
+#                                  in to the registry of the repository
 #   image.sh sign key|keyless <reference> <unsigned reference>
 #   image.sh attested <reference>
 #
@@ -42,6 +43,8 @@ root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 bin=$root/bin
 guard=$root/.github/scripts/guard.sh
 reference='^[^@[:space:]]+@sha256:[0-9a-f]{64}$'
+# Go takes no other tag for a version, so the server in the image would name another one.
+release='^refs/tags/v2\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 work=$(mktemp -d "${TMPDIR:-/tmp}/image.XXXXXX")
 # Set once there is something to remove.
 run='' context='' pulled=()
@@ -248,8 +251,8 @@ check() {
 publish() {
   [[ $# -le 1 ]] || fail "usage: $usage"
   [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_EVENT_NAME:-} == push &&
-    (${GITHUB_REF:-} == refs/heads/main || ${GITHUB_REF:-} == refs/tags/v2.*) ]] ||
-    fail "publish runs only in GitHub Actions, for a push to main or of a v2 tag"
+    (${GITHUB_REF:-} == refs/heads/main || ${GITHUB_REF:-} =~ $release) ]] ||
+    fail "publish runs only in GitHub Actions, for a push to main or of a tag such as v2.0.1"
   local repository=${1:-} target tag platform
   [[ -z $repository || $repository =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]] ||
     fail "the repository must be a registry and a path, without a tag or a digest"

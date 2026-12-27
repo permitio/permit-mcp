@@ -254,10 +254,17 @@ func TestDependabot(t *testing.T) {
 // push to main or of a v2 tag gets the identity that signs it, after CI passed.
 func TestImageJobs(t *testing.T) {
 	found := workflows(t)
-	runners := found["ci.yml"].Jobs["image"].runners()
+	image := found["ci.yml"].Jobs["image"]
+	runners := image.runners()
 	slices.Sort(runners)
 	if !slices.Equal(runners, []string{"ubuntu-24.04", "ubuntu-24.04-arm"}) {
 		t.Errorf("the image is checked on %v, want a runner of each architecture", runners)
+	}
+	if !slices.ContainsFunc(image.Steps, func(s step) bool {
+		return s.Run == `.github/scripts/image.sh check "$PLATFORM"` &&
+			s.Env["PLATFORM"] == "linux/${{ matrix.arch }}"
+	}) {
+		t.Error("no step of the image job checks the image for the platform of its runner")
 	}
 
 	for name, w := range found {

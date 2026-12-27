@@ -53,12 +53,12 @@ About the commands:
 - A vulnerability without a fix is a warning. Once a release fixes it, it fails the scan.
 - `image.sh check` builds the image for both platforms with an SBOM and provenance, scans both and
   signs the image, in a registry and a builder that it removes when it ends. It starts and checks
-  the image of Docker's own platform; `image.sh check linux/amd64` takes the other one, under
-  emulation. Its key is made for the run, and no transparency log records it.
+  the image of Docker's own platform, or of the one that you name, such as `linux/amd64`, which can
+  need emulation. Its key is made for the run, and no transparency log records it.
 
-A push to `main`, or of a `v2` tag on a commit of `main`, also signs the image with the identity of
-the workflow, once `CI` passed. The public transparency log of Sigstore keeps that signature, with
-the repository, the ref and the commit. The image is published nowhere yet.
+A push to `main`, or of a tag such as `v2.0.1` on a commit of `main`, also signs the image with the
+identity of the workflow, once `CI` passed. The public transparency log of Sigstore keeps that
+signature, with the repository, the ref and the commit. The image is published nowhere yet.
 
 ### What clients see
 
