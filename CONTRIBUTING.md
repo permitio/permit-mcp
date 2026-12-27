@@ -26,6 +26,8 @@ bin/prek install
 | Format and lint | `bin/prek run --all-files` |
 | Tests | `.github/scripts/test.sh` |
 | Tests | `.github/scripts/fuzz.sh` |
+| Tests | `.github/scripts/surface-changes.sh origin/main` |
+| Conformance | `.github/scripts/conformance.sh` |
 | Secrets | `.github/scripts/scan-secrets.sh origin/main..HEAD` |
 | Vulnerabilities | `.github/scripts/scan-vulnerabilities.sh` |
 | Image (amd64), Image (arm64) | `.github/scripts/image.sh check` |
@@ -57,6 +59,41 @@ About the commands:
 A push to `main`, or of a `v2` tag on a commit of `main`, also signs the image with the identity of
 the workflow, once `CI` passed. The public transparency log of Sigstore keeps that signature, with
 the repository, the ref and the commit. The image is published nowhere yet.
+
+### What clients see
+
+`internal/server/testdata/surface.json` holds the server's instructions and, for each tool, what
+`tools/list` says of it and the scope that a call needs. A test fails when it is out of date. Update
+it, check the diff and commit it with the change:
+
+```sh
+go test ./internal/server -run '^TestSurfaceSnapshot$' -update
+```
+
+On a pull request, CI compares it with the one of the base branch and writes each change to the log
+and the job summary, as BREAKING or non-breaking. A label fails nothing. `surface-changes.sh` prints
+the same for any base.
+
+### MCP conformance
+
+`conformance.sh` runs the [MCP conformance suite](https://github.com/modelcontextprotocol/conformance)
+against the built `permit-mcp http`, for each version of the protocol that the server serves. It
+takes the Node version of `tools/conformance/.nvmrc` and pnpm:
+
+```sh
+.github/scripts/fetch-tool.sh pnpm
+.github/scripts/conformance.sh
+```
+
+`tools/cmd/conformancepeers` stands in for the identity provider and the Permit API, all on
+loopback, and adds a token to each request of the suite, which cannot send one. The suite checks no
+authorization of a server; the tests of `internal/oauth` and `internal/server` do.
+
+`tools/conformance/expected-failures.yml` lists the checks that may fail, with the reason: most need
+the tools, prompts and resources of the suite's example server. Another failure fails the run, and so
+does a listed check that passes. The suite scores only some of its scenarios for a version of the
+protocol and only reports on the others; `conformance.sh` also runs `http-header-validation` on its
+own, which it does not score. Do not list a failure that shows a defect of the server.
 
 ## Slack messages
 
@@ -94,8 +131,8 @@ real secret is revoked, never accepted.
 
 ## Updating versions
 
-Dependabot updates the Go modules, the actions, the hooks and the base of the image in `Dockerfile`.
-Before you merge a new base, verify the signature of its digest:
+Dependabot updates the Go modules, the actions, the hooks, the MCP conformance suite and the base of
+the image in `Dockerfile`. Before you merge a new base, verify the signature of its digest:
 
 ```sh
 bin/cosign verify --certificate-oidc-issuer https://accounts.google.com \
@@ -106,7 +143,9 @@ bin/cosign verify --certificate-oidc-issuer https://accounts.google.com \
 By hand, to the newest release that is at least 7 days old, move:
 
 - the Go `toolchain` line of both `go.mod` files;
-- `tools/binaries.lock`, with the checksums that the release publishes;
+- `tools/binaries.lock`, with the checksums that the release publishes. pnpm's version is in
+  `tools/conformance/package.json` too;
+- the Node version, in `tools/conformance/.nvmrc`;
 - the images in `.github/scripts/image.sh`, by version and digest: BuildKit, the scanner that writes
   the SBOM and the registry of a run.
 

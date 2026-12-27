@@ -241,9 +241,8 @@ func TestDependabot(t *testing.T) {
 		}
 	}
 	want := []string{
-		"docker /", "github-actions /", "gomod /", "gomod /tools", "pre-commit /",
-		"release/v1 github-actions /",
-		"release/v1 pre-commit /", "release/v1 uv /",
+		"docker /", "github-actions /", "gomod /", "gomod /tools", "npm /tools/conformance",
+		"pre-commit /", "release/v1 github-actions /", "release/v1 pre-commit /", "release/v1 uv /",
 	}
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
@@ -319,5 +318,33 @@ func TestImagePins(t *testing.T) {
 				t.Errorf("%s: %q is not pinned by digest", path, image)
 			}
 		}
+	}
+}
+
+// TestPnpmProject keeps the pnpm that CI installs the one that the project of the conformance suite
+// asks for, and that the project installs no release younger than 7 days and runs no script of a
+// package.
+func TestPnpmProject(t *testing.T) {
+	root := repoRoot(t)
+	match := regexp.MustCompile(`\[pnpm\]\nversion = (\S+)`).
+		FindStringSubmatch(read(t, filepath.Join(root, "tools", "binaries.lock")))
+	if match == nil {
+		t.Fatal("tools/binaries.lock has no pnpm")
+	}
+	project := filepath.Join(root, "tools", "conformance")
+	manifest := read(t, filepath.Join(project, "package.json"))
+	if !strings.Contains(manifest, `"pnpm@`+match[1]+`"`) {
+		t.Errorf("tools/binaries.lock has pnpm %s, which package.json does not name", match[1])
+	}
+	var settings struct {
+		MinimumReleaseAge int  `yaml:"minimumReleaseAge"`
+		IgnoreScripts     bool `yaml:"ignoreScripts"`
+	}
+	workspace := read(t, filepath.Join(project, "pnpm-workspace.yaml"))
+	if err := yaml.Unmarshal([]byte(workspace), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings.MinimumReleaseAge < 7*24*60 || !settings.IgnoreScripts {
+		t.Errorf("pnpm-workspace.yaml has the settings %+v", settings)
 	}
 }
