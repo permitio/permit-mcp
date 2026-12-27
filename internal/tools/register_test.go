@@ -239,7 +239,7 @@ func api(w http.ResponseWriter, r *http.Request) {
 // With an API key a client sees every tool, one that did not go through add too.
 func TestEveryToolGoesThroughAdd(t *testing.T) {
 	s := mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
-	registered := Register(s, Deps{APIKey: true})
+	registered := Register(s, Deps{APIKey: true, Changes: &Changes{}})
 	b := &bench{t: t, server: s}
 	listed, err := b.session().ListTools(t.Context(), nil)
 	if err != nil {

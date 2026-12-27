@@ -253,7 +253,7 @@ func TestStdioAnswersTheCallInFlight(t *testing.T) {
 }
 
 // TestStdioGivesUp checks that a call that does not end, although it is canceled after 10s, does
-// not keep the server.
+// not keep the server for longer than one that has just begun to change something.
 func TestStdioGivesUp(t *testing.T) {
 	for _, tt := range connectionEnds {
 		t.Run(tt.name, func(t *testing.T) {
@@ -275,7 +275,7 @@ func TestStdioGivesUp(t *testing.T) {
 				err := <-s.done
 				waited := time.Since(before)
 				if err == nil || !strings.Contains(err.Error(), "still running") ||
-					waited != 11*time.Second {
+					waited != 32*time.Second {
 					t.Errorf("ServeStdio returned %v after %s for a call that does not end",
 						err, waited)
 				}

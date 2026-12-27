@@ -33,6 +33,23 @@ type inputError string
 // Error implements error.
 func (e inputError) Error() string { return string(e) }
 
+// applyError says how an apply ended for which the error of what it called does not say enough. The
+// user sees text, which is written in this server, as that of an inputError is.
+type applyError struct {
+	outcome audit.Outcome
+	text    string
+	cause   error
+}
+
+// Error implements error. Its text is for the log.
+func (e *applyError) Error() string { return e.cause.Error() }
+
+// Unwrap returns the cause.
+func (e *applyError) Unwrap() error { return e.cause }
+
+// errLate is the cause of an applyError that comes from no other error.
+var errLate = errors.New("there is not enough time left to apply a plan")
+
 // tryAgain says when to try again. A wait of zero is one that is not known.
 func tryAgain(wait time.Duration) string {
 	if wait <= 0 {
@@ -54,6 +71,9 @@ const policyGuard = "POLICY_GUARD_PROTECTED"
 func explain(err error, apiKey bool) (audit.Outcome, string) {
 	if outcome, text, ok := explainDecision(err); ok {
 		return outcome, text
+	}
+	if apply, ok := errors.AsType[*applyError](err); ok {
+		return apply.outcome, apply.text
 	}
 	limit, limited := errors.AsType[*limitError](err)
 	input, invalid := errors.AsType[inputError](err)
@@ -124,7 +144,9 @@ func (c *call) log(ctx context.Context, outcome audit.Outcome, err error) {
 	case outcome == audit.Failed:
 		// Nothing is known of such an error, and its text could hold what the call was about.
 		reason = fmt.Sprintf("%T", root(err))
-	case outcome == audit.Unavailable, errors.Is(err, permitapi.ErrCredentialRefused):
+	case outcome == audit.Unavailable,
+		outcome == audit.Unknown,
+		errors.Is(err, permitapi.ErrCredentialRefused):
 		// These errors promise to hold no secret and nothing of the account.
 	default:
 		return

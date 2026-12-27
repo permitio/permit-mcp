@@ -111,12 +111,19 @@ func prepare(
 	if out.state, err = plan.DigestOf(states); err != nil {
 		return prepared{}, err
 	}
+	out.binding, err = bindingFor(c, session, operation, arguments)
+	return out, err
+}
+
+// bindingFor returns what a plan of this caller for the write is valid for.
+func bindingFor(
+	c *call, session *permitapi.Session, operation catalog.Operation, arguments map[string]any,
+) (plan.Binding, error) {
 	digest, err := plan.DigestOf(arguments)
-	out.binding = plan.Binding{
+	return plan.Binding{
 		Caller: c.caller.Key(), Organization: session.Organization().ID,
 		Operation: operation.ID, Scope: operation.Tier.Scope(), Arguments: digest,
-	}
-	return out, err
+	}, err
 }
 
 // hasID reports whether there is an id at the path below value, in any item of the lists there.

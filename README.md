@@ -7,7 +7,7 @@
 
 Version 2.0 will be a [Model Context Protocol](https://modelcontextprotocol.io) server for
 [Permit.io](https://permit.io), written from scratch in Go. So far the `permit-mcp` command serves
-MCP over HTTP and over stdio, with these tools, none of which changes anything:
+MCP over HTTP and over stdio, with these tools:
 
 | Tool | What it does |
 | --- | --- |
@@ -19,6 +19,13 @@ MCP over HTTP and over stdio, with these tools, none of which changes anything:
 | `check_bulk` | The same for up to 100 questions at once |
 | `who_can` | Which users may do an action |
 | `what_can` | What a user may do |
+| `plan_change` | Shows what a write would change, without doing it |
+| `apply_data_change` | Applies a plan that changes data, such as one that creates a user or assigns a role |
+| `apply_policy_change` | Applies a plan that changes the policy, such as one that creates a role |
+| `apply_delete` | Applies a plan that deletes or takes away, such as a user's role |
+
+The last four are there when the server can [change something](#changing-something): over stdio
+always, over HTTP only with `PERMIT_MCP_PLAN_KEYS`. Without it, no tool changes anything.
 
 `read` lists 30 items at a time unless it is asked for more, and up to 100, or 1000 where the Permit
 API allows it. A result has at most 64 KiB of data. The result says when something is left out, and
@@ -54,15 +61,30 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_TOKEN_URL` | `http` | The token endpoint of the issuer, where the server exchanges a caller's token for one for the Permit API |
 | `PERMIT_MCP_CLIENT_ID` | `http` | The client that the server is at the issuer |
 | `PERMIT_MCP_CLIENT_SECRET` | `http` | The secret of that client |
-| `PERMIT_MCP_VALKEY_URL` | `http` | Optional: the [Valkey](https://valkey.io) that the replicas share their [limits](#logs-and-limits) through, such as `valkeys://valkey.example.com:6379`. It can hold a user and a password, and the number of a database as its path. `valkey` is the scheme without TLS, and `rediss` and `redis` mean the same as the two. It has to be one server, not a cluster |
+| `PERMIT_MCP_VALKEY_URL` | `http` | Optional: the [Valkey](https://valkey.io) that the replicas share, such as `valkeys://valkey.example.com:6379`. It holds the counts of their [limits](#logs-and-limits) and, with `PERMIT_MCP_PLAN_KEYS`, which needs it, the [ids of used plans](#valkey-and-plans). The URL can hold a user and a password, and the number of a database as its path. `valkey` is the scheme without TLS, and `rediss` and `redis` mean the same as the two. It has to be one server, not a cluster |
+| `PERMIT_MCP_PLAN_KEYS` | `http` | Optional: turns on [changes](#changing-something). One or two keys that plans are signed with, of at least 32 characters each, separated by a comma, the current one first. Every replica needs the same ones. They are secrets: make them at random, such as with `openssl rand -base64 32`. `stdio` needs no setting for changes: it can always make them, as far as its API key may |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. Without a collector no trace leaves the server |
 
+With `PERMIT_MCP_VALKEY_URL`, a server that you run outside the [container image](#container-image)
+also needs `VALKEY_NO_PROTOCOL_BUG_PANIC=true` in its environment, as the image sets it: without it,
+a reply from Valkey that nobody asked for ends the whole process.
+
 ## Scopes
 
-Over HTTP, an access token grants scopes, and a tool needs one of them. So far every tool needs
-`permit:read`, and the server accepts no token without it. `tools/list` shows a caller only the
-tools whose scope the token grants.
+Over HTTP, an access token grants scopes. The server accepts no token without `permit:read`, which
+is all that reading and [decisions](#decisions) need. To [plan a change](#changing-something) and to
+apply it, the token also needs the scope of the operation:
+
+| Scope | Operations that | Applied with |
+| --- | --- | --- |
+| `permit:data:write` | change data | `apply_data_change` |
+| `permit:policy:write` | change the policy | `apply_policy_change` |
+| `permit:delete` | delete or take away | `apply_delete` |
+
+`tools/list` shows a caller only the tools whose scope the token grants, so each apply tool appears
+once the token has its scope. `plan_change` is listed with `permit:read`, and a call of it asks for
+the scope of its operation.
 
 A request whose token lacks a scope that it needs is not served. The answer is `403 Forbidden` with a
 challenge, which names every scope that the request needs, the ones that the token grants already, and
@@ -93,14 +115,66 @@ on asking for up to that long.
 The cloud PDP [limits the requests](https://docs.permit.io/concepts/pdp/cloud-pdp-capabilities/) from
 one IP address in a minute. All callers of one server share those limits.
 
+## Changing something
+
+A change takes two calls: a plan, which shows what would change, and an apply, which does it.
+
+1. `plan_change` takes an operation, an organization and the arguments, and sends nothing but reads.
+   It shows the differences, what goes along with them, such as the assignments of a role that is
+   deleted, what else the operation changes, and which fields are replaced without Permit showing
+   what they have now. Its result has a `plan_id`, and `apply_with` names the tool that applies it.
+   There is no plan id when nothing would change, or when not every change could be shown, unless
+   the operation deletes.
+2. That tool takes the `plan_id` with the same `operation`, `organization_id` and `arguments`. The
+   server keeps no plan: the id is signed, and is valid once, for five minutes, for this caller,
+   these arguments and the state that was read. The tool reads the state again and refuses when it
+   is no longer that of the plan. Then it sends the write once, never again, and shows what a read
+   says afterwards.
+
+The server itself asks nobody to confirm: its instructions tell the model to show the plan to the
+person.
+
+After an error of an apply tool, plan again: the new plan starts from what is there now. Do not
+repeat the call. When the error says that nobody knows whether Permit carried the write out, look at
+what is there before you do anything else.
+
+Not every operation that writes can be planned yet: `describe_operation` names `plan_change` in
+`run_with` for those that can. A Permit superuser can neither plan nor apply a change.
+
+- A decision can use the old policy or data for a while, because a change reaches the PDP later.
+- The Permit API has no conditional writes. So a change that someone else makes between the second
+  read and the write is not noticed, and can be overwritten.
+
+Over stdio, each process signs plans with a key of its own, so after a restart, plan again.
+
+### Valkey and plans
+
+The Valkey keeps the id of each plan that was used, so that no replica applies it again.
+
+- Set its `maxmemory-policy` to `noeviction`, so that it forgets no id to free memory.
+- It can still lose ids when it restarts or fails over. A plan can then be applied a second time,
+  but only within its five minutes, and only while the state is still that of the plan.
+- While it cannot be reached, nothing is changed. Reading goes on.
+
+### Rotating a plan key
+
+A replica signs plans with the first key of `PERMIT_MCP_PLAN_KEYS`, and accepts plans that either
+key signed. To replace the key `old` with `new` without refusing a plan, restart all replicas three
+times, each time with the next of these values:
+
+1. `old,new`
+2. `new,old`
+3. `new`, once five minutes have passed since the last replica restarted with `new,old`
+
 ## Logs and limits
 
 The server logs to stderr: `http` in JSON, and `stdio` as text. Each call of a tool has one record,
 `tool call`, with the time, organization, member, client, tool, operation, target ids, tier, outcome
 and trace id, and nothing of its input or result. The outcome is `ok`, `unknown_tool`,
-`invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled` or `failed`. The
-operation in the record of `read` and `describe_operation` is the one that the call names, once it is
-known to exist.
+`invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled`, `failed` or
+`unknown`, for a write of which nobody knows whether Permit carried it out. The operation in the
+record of `read`, `describe_operation`, `plan_change` and the apply tools is the one that the call
+names, once it is known to exist.
 
 Each caller can make 120 calls of tools in a minute, 30 of them at once, and all members of an
 organization together 600, 100 of them at once. A call may take 80 seconds.
@@ -108,7 +182,7 @@ organization together 600, 100 of them at once. A call may take 80 seconds.
 Every replica counts these calls for itself, unless `PERMIT_MCP_VALKEY_URL` is set. Then all replicas
 count them together: 30 calls of a caller in each 15 seconds, and 100 of an organization in each 10.
 When the Valkey cannot be reached, a replica logs a warning, counts for itself for 10 seconds and
-then asks the Valkey again, so the server starts and works without it. The Valkey gets the counts
+then asks the Valkey again, so the server starts and reads without it. The Valkey gets the counts
 under hashes of the caller and the organization, and nothing else of them.
 
 Over HTTP there is a limit on all requests of a caller too, whatever they ask for: 600 in a minute,
@@ -174,7 +248,7 @@ go run ./cmd/permit-mcp version
 | `internal/plan` | Signs the ids of planned changes, and checks them |
 | `internal/audit` | The audit record and the trace of each call of a tool |
 | `internal/limits` | Bounds how many calls a caller or an organization can make, in one replica or in all together |
-| `internal/valkey` | Keeps in Valkey what the replicas share: the counts of the limits, and the ids of plans that were used |
+| `internal/valkey` | Keeps in Valkey what the replicas share: the counts of the limits, and the ids of used plans. A server that runs alone keeps those ids in memory |
 | `internal/permitapi` | The only package that sends requests to the Permit API and the PDP. A session checks the member and the organization first |
 | `internal/credentials` | The credential for a call to the Permit API: an API key, or a token that the identity provider gives in exchange for the caller's |
 | `internal/credentials/httpcall` | Sends a request with a span of its own, bounds its answer, keeps the answer out of errors, and stops sending to a service that is down |

@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -510,6 +511,68 @@ func TestWireCasesOfPlansFitTheSpecification(t *testing.T) {
 	}
 }
 
+// TestWireCasesOfAppliesFitTheSpecification checks the write, its answer and what is read after it.
+func TestWireCasesOfAppliesFitTheSpecification(t *testing.T) {
+	t.Parallel()
+	api := loadSpecification(t, "permit-api.json")
+	cases, err := loadApplyCases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range cases {
+		t.Run(one.title(), func(t *testing.T) {
+			t.Parallel()
+			if err := api.checkApply(one); err != nil {
+				t.Error(err)
+			}
+			if bytes.Contains(one.Result, []byte("planted")) {
+				t.Error("the result holds what must not come out")
+			}
+		})
+	}
+}
+
+// checkApply returns how the requests of an apply differ from what the specification says: first
+// the operation itself with the arguments of the plan, and then only reads.
+func (s specification) checkApply(one wireCase) error {
+	e := s.endpoints[one.Operation]
+	decoded, err := decodeExact(one.Arguments)
+	if err != nil {
+		return err
+	}
+	arguments, _ := decoded.(map[string]any)
+	path := map[string]string{}
+	for _, parameter := range e.Parameters {
+		if text, given := arguments[parameter.Name].(string); given && parameter.In == "path" {
+			path[parameter.Name] = text
+		}
+	}
+	if len(one.Requests) < 2 {
+		return errors.New("an apply has to write and to read back")
+	}
+	write := one.Requests[0]
+	problems := []error{checkOwnRequests(wireCase{Requests: one.Requests[:1]},
+		wireRequest{Method: e.method, Path: e.fill(path)})}
+	body, err := json.Marshal(arguments[bodyInput])
+	if err != nil {
+		return err
+	}
+	if write.Body == nil {
+		write.Body = json.RawMessage("null")
+	}
+	problems = append(problems, write.checkBody(string(body)))
+	status := cmp.Or(write.Status, http.StatusOK)
+	answer, listed := e.Responses[strconv.Itoa(status)]
+	switch {
+	case !listed || status > 299:
+		problems = append(problems, fmt.Errorf("the write has the status %d", status))
+	case write.Answer != nil || answer.schema() != nil:
+		problems = append(problems, s.fits(answer.schema(), write.Answer))
+	}
+	return errors.Join(append(problems,
+		s.checkPlanRequests(wireCase{Requests: one.Requests[1:]}))...)
+}
+
 func TestWireFilesAreAllRead(t *testing.T) {
 	t.Parallel()
 	files, err := os.ReadDir(filepath.Join("testdata", "wire"))
@@ -519,7 +582,9 @@ func TestWireFilesAreAllRead(t *testing.T) {
 	for _, file := range files {
 		reads, _ := filepath.Match("reads_*.json", file.Name())
 		plans, _ := filepath.Match("plans_*.json", file.Name())
-		if !reads && !plans && file.Name() != "decisions.json" && file.Name() != "refused.json" {
+		applies, _ := filepath.Match("applies_*.json", file.Name())
+		if !reads && !plans && !applies &&
+			file.Name() != "decisions.json" && file.Name() != "refused.json" {
 			t.Errorf("nothing reads testdata/wire/%s", file.Name())
 		}
 	}

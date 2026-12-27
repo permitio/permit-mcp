@@ -33,6 +33,8 @@ const (
 type Changes struct {
 	// Plans signs the ids of plans and checks them.
 	Plans *plan.Signer
+	// Claims makes each plan usable once.
+	Claims Claims
 }
 
 type planInput struct {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +18,7 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
+	"github.com/permitio/permit-mcp/v2/internal/plan"
 	"github.com/permitio/permit-mcp/v2/internal/server"
 	"github.com/permitio/permit-mcp/v2/internal/tools"
 	"github.com/permitio/permit-mcp/v2/internal/tracing"
@@ -69,6 +71,15 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 		}
 		defer store.Close()
 		deps.Counter = store
+		// With plan keys the server can change something. Each replica has to see which plans were
+		// used, so config takes the keys only with a Valkey.
+		if keys := settings.PlanKeys; len(keys) > 0 {
+			signer, refused := plan.NewSigner(keys[0], keys[1:]...)
+			if refused != nil {
+				return fmt.Errorf("%s: %w", config.PlanKeys, refused)
+			}
+			deps.Changes = &tools.Changes{Plans: signer, Claims: store}
+		}
 	}
 	httpServer, err := server.NewHTTPServer(
 		server.New(version(debug.ReadBuildInfo()), deps, logger),
@@ -138,9 +149,25 @@ func serveStdio(
 	if err != nil {
 		return err
 	}
-	mcpServer := server.New(version(debug.ReadBuildInfo()),
-		tools.Deps{API: api, PDP: pdp, APIKey: true, Catalog: operations, Audit: log}, logger)
+	changes, err := localChanges()
+	if err != nil {
+		return err
+	}
+	mcpServer := server.New(version(debug.ReadBuildInfo()), tools.Deps{
+		API: api, PDP: pdp, APIKey: true, Catalog: operations, Audit: log, Changes: changes,
+	}, logger)
 	return server.ServeStdio(ctx, mcpServer, log, stdin, stdout)
+}
+
+// localChanges returns what a server that runs alone changes things with: a key of this process
+// only, and the claims in memory. A plan is so applied by the process that made it, or not at all.
+func localChanges() (*tools.Changes, error) {
+	// rand.Text has 26 characters now, and a key needs 32.
+	signer, err := plan.NewSigner(logging.NewSecret(rand.Text() + rand.Text()))
+	if err != nil {
+		return nil, fmt.Errorf("the key of the plans: %w", err)
+	}
+	return &tools.Changes{Plans: signer, Claims: valkey.NewMemory()}, nil
 }
 
 // observe makes logger the one of the whole process, and starts the traces as the variables of

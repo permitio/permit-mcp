@@ -31,17 +31,24 @@ var allowedIdentityInputs = map[string][]string{
 // allowedOpenInputs lists, in the same way, the objects in the inputs that take names which their
 // schema does not list. A name of an acting identity could pass there without being seen.
 var allowedOpenInputs = map[string][]string{
-	// What read takes depends on the operation. Before it does anything else, its handler checks
-	// the arguments against the input schema of the operation, which allows no other names.
-	"read": {"/properties/arguments"},
+	// What read and plan_change take depends on the operation. Before they do anything else, their
+	// handlers check the arguments against the input schema of the operation, which allows no
+	// other names.
+	"read":        {"/properties/arguments"},
+	"plan_change": {"/properties/arguments"},
+	// The tools that apply a plan check them in the same way. They also have to be those that the
+	// same caller planned with.
+	"apply_data_change":   {"/properties/arguments"},
+	"apply_policy_change": {"/properties/arguments"},
+	"apply_delete":        {"/properties/arguments"},
 }
 
 // TestNoToolTakesAUser checks every tool that Register registers: the acting user comes from how
 // the server authenticated its caller, so no input may name one.
 func TestNoToolTakesAUser(t *testing.T) {
 	s := newServer()
-	// With an API key every tool is listed.
-	tools.Register(s, tools.Deps{APIKey: true})
+	// With an API key every tool is listed, and with Changes also those that change something.
+	tools.Register(s, tools.Deps{APIKey: true, Changes: &tools.Changes{}})
 	listed := listTools(t, s)
 	for _, problem := range inputProblems(listed, allowedIdentityInputs, allowedOpenInputs) {
 		t.Error(problem)

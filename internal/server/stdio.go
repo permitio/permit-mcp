@@ -24,13 +24,17 @@ const stdioDrain = 10 * time.Second
 // audit records.
 const canceledCalls = time.Second
 
+// stdioWrites is the same over stdio, where the process ends after it. A call that has begun to
+// change something is not canceled, and takes up to 20s more.
+const stdioWrites = 22 * time.Second
+
 // ServeStdio serves s over in and out, one message to a line, until ctx or in ends. It writes
 // nothing but messages to out. It does not close in or out, and may still be reading in when it
 // returns.
 //
 // A connection comes to its end when ctx or in does, or with a line of in that is not one message.
 // No further message is then taken, and the calls in flight have 10s to be answered. Those that are
-// not are canceled and have another second to return. It returns an error for such a line, and for
+// not are canceled and have another 22s to return. It returns an error for such a line, and for
 // calls that were not answered in time.
 //
 // log writes the records of the calls that are refused before a tool is looked for. It is the one
@@ -83,7 +87,7 @@ func ServeStdio(
 	case <-drain.Done():
 		select {
 		case err = <-closed:
-		case <-time.After(canceledCalls):
+		case <-time.After(stdioWrites):
 			answered = false
 		}
 	}

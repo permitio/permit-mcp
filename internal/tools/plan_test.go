@@ -807,8 +807,8 @@ func TestToolsForAnOperation(t *testing.T) {
 	}
 }
 
-// TestPlanChangeIsThereToWriteOnly compares the tools of the two kinds of servers.
-func TestPlanChangeIsThereToWriteOnly(t *testing.T) {
+// TestToolsThatChangeAreThereToWriteOnly compares the tools of the two kinds of servers.
+func TestToolsThatChangeAreThereToWriteOnly(t *testing.T) {
 	t.Parallel()
 	names := func(changes *Changes) []string {
 		var found []string
@@ -819,8 +819,12 @@ func TestPlanChangeIsThereToWriteOnly(t *testing.T) {
 	}
 	reads := names(nil)
 	writes := names(&Changes{Plans: planSigner()})
-	if slices.Contains(reads, toolPlan) || !slices.Contains(writes, toolPlan) ||
-		len(writes) != len(reads)+1 {
+	slices.Sort(reads)
+	slices.Sort(writes)
+	only := slices.DeleteFunc(slices.Clone(writes),
+		func(name string) bool { return slices.Contains(reads, name) })
+	want := []string{"apply_data_change", "apply_delete", "apply_policy_change", toolPlan}
+	if !slices.Equal(only, want) || len(writes) != len(reads)+len(want) {
 		t.Errorf("a server that reads has %q, and one that writes %q", reads, writes)
 	}
 }
@@ -855,6 +859,25 @@ func TestEveryChangeIsPlannedWithoutAWrite(t *testing.T) {
 	for _, operation := range c.Operations() {
 		if operation.Change != nil && !planned[operation.ID] {
 			t.Errorf("no case has a plan of %s", operation.ID)
+		}
+	}
+}
+
+// TestEveryChangeIsApplied sees that each operation with a Change has a case of its apply too.
+func TestEveryChangeIsApplied(t *testing.T) {
+	t.Parallel()
+	c, err := defaultCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases, err := loadApplyCases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, operation := range c.Operations() {
+		if operation.Change != nil && !slices.ContainsFunc(cases,
+			func(one wireCase) bool { return one.Operation == operation.ID }) {
+			t.Errorf("no case applies a plan of %s", operation.ID)
 		}
 	}
 }

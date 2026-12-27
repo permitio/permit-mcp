@@ -90,6 +90,9 @@ func Register(s *mcp.Server, deps Deps) []Info {
 	add(r, read())
 	if deps.Changes != nil {
 		add(r, planChange(r.deps.Catalog))
+		add(r, apply(catalog.TierDataWrite))
+		add(r, apply(catalog.TierPolicyWrite))
+		add(r, apply(catalog.TierDelete))
 	}
 	add(r, checkTool())
 	add(r, checkBulkTool())

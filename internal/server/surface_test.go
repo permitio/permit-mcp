@@ -37,7 +37,7 @@ type surface struct {
 // scopesOfTools is the scope of each tool.
 func scopesOfTools() map[string]string {
 	scopes := map[string]string{}
-	for _, info := range newServer().Tools {
+	for _, info := range newWritingServer().Tools {
 		scopes[info.Name] = info.Scope
 	}
 	return scopes
@@ -120,7 +120,7 @@ func (signedIn) RoundTrip(r *http.Request) (*http.Response, error) {
 // connectWithEveryScope connects a client to a server, with a token that grants every scope.
 func connectWithEveryScope(t *testing.T) *mcp.ClientSession {
 	t.Helper()
-	h, err := server.NewHTTPServer(newServer(), config(server.HTTPConfig{}), server.Auth{
+	h, err := server.NewHTTPServer(newWritingServer(), config(server.HTTPConfig{}), server.Auth{
 		Protect: signInWith(oauth.ScopeRead, oauth.ScopeDataWrite, oauth.ScopePolicyWrite,
 			oauth.ScopeDelete, oauth.ScopeAdmin),
 		Challenge: challenge,

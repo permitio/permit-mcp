@@ -390,11 +390,11 @@ func TestASuperuserChangesNothing(t *testing.T) {
 		send := func(api *backend) (sent int, err error) {
 			session := opened(t, api)
 			before := len(api.received())
-			err = session.send(t.Context(), method, orgA, new(any), nil, "v2", "projects")
+			err = session.Write(t.Context(), method, nil, nil, "v2", "projects")
 			return len(api.received()) - before, err
 		}
 		if sent, err := send(superuser(grant(orgA, "admin"))); sent != 0 ||
-			!errors.Is(err, ErrSuperuser) {
+			!errors.Is(err, ErrSuperuser) || !errors.Is(err, ErrNotSent) {
 			t.Errorf("%q of a superuser: %d requests, %v", method, sent, err)
 		}
 		if sent, err := send(

@@ -33,6 +33,7 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/plan"
 	"github.com/permitio/permit-mcp/v2/internal/standin"
+	"github.com/permitio/permit-mcp/v2/internal/valkey"
 )
 
 // wireCase is one call of a tool and what has to come of it.
@@ -49,9 +50,12 @@ type wireCase struct {
 	// Answer is the answer to the last of them. In a case of a plan each has its own.
 	Requests []wireRequest   `json:"requests"`
 	Answer   json.RawMessage `json:"answer,omitempty"`
-	// Result is what the tool returns, without the operation and organization_id that read and
-	// plan_change add. That of a plan is also without what checkPlan checks.
+	// Result is what the tool returns, without the operation and organization_id that read,
+	// plan_change and the tools that apply a plan add. That of a plan is also without what
+	// checkPlan checks, and that of an apply without its note when it is noteLater alone.
 	Result json.RawMessage `json:"result"`
+	// planned are the requests of the plan that a case applies, and nil in any other case.
+	planned []wireRequest
 	// refusal is the text of a call that has to be refused without a request.
 	refusal string
 }
@@ -65,7 +69,8 @@ type wireRequest struct {
 	Path  string          `json:"path"`
 	Query url.Values      `json:"query,omitempty"`
 	Body  json.RawMessage `json:"body,omitempty"`
-	// Status and Answer are what a request of a plan gets. The status is 200 when nothing is said.
+	// Status and Answer are what a request of a plan or of its apply gets. The status is 200 when
+	// nothing is said.
 	Status int             `json:"status,omitempty"`
 	Answer json.RawMessage `json:"answer,omitempty"`
 	// noOrganization says that the request names no organization to act in.
@@ -126,6 +131,36 @@ func loadPlanCases() ([]wireCase, error) {
 		cases[i].Tool = toolPlan
 	}
 	return cases, err
+}
+
+// loadApplyCases returns the cases of the tools that apply a plan. Their files have the write, what
+// is read after it and the result. The rest is in the case of the plan with the same title.
+func loadApplyCases() ([]wireCase, error) {
+	plans, err := loadPlanCases()
+	if err != nil {
+		return nil, err
+	}
+	cases, err := loadCases("applies_*.json")
+	if err != nil {
+		return nil, err
+	}
+	for i := range cases {
+		one := &cases[i]
+		at := slices.IndexFunc(plans, func(p wireCase) bool { return p.title() == one.title() })
+		if at < 0 || one.Tool != "" || one.Arguments != nil {
+			return nil, fmt.Errorf("%s: a case of an apply needs a plan with the same title, and"+
+				" takes the tool and the arguments from it", one.title())
+		}
+		var result struct {
+			ApplyWith string `json:"apply_with"`
+		}
+		if err = json.Unmarshal(plans[at].Result, &result); err != nil {
+			return nil, err
+		}
+		one.Tool, one.Arguments = result.ApplyWith, plans[at].Arguments
+		one.planned = plans[at].Requests
+	}
+	return cases, nil
 }
 
 // loadCases returns the cases in the files of testdata/wire whose names match pattern.
@@ -199,13 +234,25 @@ func runCase(ctx context.Context, c *catalog.Catalog, w wireCase) error {
 		API: api, PDP: pdp, Catalog: c, Logger: slog.New(slog.NewJSONHandler(logs, nil)),
 	}
 	tool, input := cmp.Or(w.Tool, toolRead), any(w.Arguments)
-	if w.Tool == "" || w.Tool == toolPlan {
-		input = map[string]any{"operation": w.Operation, "arguments": w.Arguments}
+	operation := map[string]any{"operation": w.Operation, "arguments": w.Arguments}
+	if w.Tool == "" || w.changes() {
+		input = operation
 	}
-	if w.Tool == toolPlan {
-		deps.Changes = &Changes{Plans: planSigner()}
+	if w.changes() {
+		deps.Changes = &Changes{Plans: planSigner(), Claims: valkey.NewMemory()}
 	}
 	Register(server, deps)
+	if w.planned != nil {
+		text, _, planErr := callAs(ctx, server, caller, toolPlan, input)
+		if planErr != nil {
+			return planErr
+		}
+		var planned planOutput
+		if err = json.Unmarshal([]byte(text), &planned); err != nil {
+			return fmt.Errorf("the plan %q: %w", text, err)
+		}
+		operation["plan_id"] = planned.PlanID
+	}
 	text, failed, err := callAs(ctx, server, caller, tool, input)
 	if err != nil {
 		return err
@@ -226,9 +273,13 @@ func runCase(ctx context.Context, c *catalog.Catalog, w wireCase) error {
 		w.checkRequests(services.Requests()), w.checkResult(text, failed))
 }
 
-// scopes returns what the caller of the case has granted. A plan needs the scope of its operation.
+// changes reports whether the case is one of a plan or of its apply.
+func (w wireCase) changes() bool { return w.Tool == toolPlan || w.planned != nil }
+
+// scopes returns what the caller of the case has granted. A plan needs the scope of its operation,
+// as its apply does.
 func (w wireCase) scopes() []string {
-	if w.Tool == toolPlan {
+	if w.changes() {
 		return []string{
 			oauth.ScopeRead, oauth.ScopeDataWrite, oauth.ScopePolicyWrite, oauth.ScopeDelete,
 		}
@@ -281,10 +332,10 @@ func (w wireCase) serve(services *standin.Services) error {
 	if len(w.Requests) == 0 {
 		return nil
 	}
-	if w.Tool == toolPlan {
+	if w.changes() {
 		// By their order, because two requests can differ in their query alone. checkRequests sees
-		// when they come in another one.
-		left := w.Requests
+		// when they come in another one. An apply reads again what its plan did.
+		left := slices.Concat(w.planned, w.planned, w.Requests)
 		services.Otherwise(func(standin.Service, string, string, string) (standin.Answer, bool) {
 			if len(left) == 0 {
 				return standin.Answer{}, false
@@ -388,7 +439,14 @@ func onlyText(result *mcp.CallToolResult) (string, error) {
 // in their order.
 func (w wireCase) checkRequests(got []standin.Request) error {
 	var want []wireRequest
-	if w.refusal == "" {
+	switch {
+	case w.planned != nil:
+		// The apply uses the token that its plan got by the exchange.
+		want = slices.Concat(sessionRequests, w.planned,
+			sessionRequests[1:], w.planned,
+			// It asks once more for the organization before it writes.
+			sessionRequests[2:], w.Requests)
+	case w.refusal == "":
 		want = slices.Concat(sessionRequests, w.Requests)
 	}
 	var problems []error
@@ -435,6 +493,13 @@ func (r wireRequest) header() http.Header {
 		header.Set("Authorization", "Bearer "+string(standin.ExchangedToken))
 		if !r.noOrganization {
 			header.Set("X-Permit-Active-Org-Id", orgA)
+		}
+		if r.Method != http.MethodGet {
+			// A write has a connection of its own, so that nothing sends it again.
+			header.Set("Connection", "close")
+		}
+		if r.Body != nil {
+			header.Set("Content-Type", "application/json")
 		}
 	}
 	return header
@@ -522,8 +587,11 @@ func (w wireCase) checkResult(text string, failed bool) error {
 	if !ok {
 		return errors.New("the result of the case is no object")
 	}
-	if w.Tool == "" || w.Tool == toolPlan {
+	if w.Tool == "" || w.changes() {
 		want["operation"], want["organization_id"] = w.Operation, orgA
+	}
+	if w.planned != nil {
+		want["note"] = cmp.Or(want["note"], any(noteLater))
 	}
 	if !reflect.DeepEqual(got, any(want)) {
 		wanted, err := json.Marshal(want)
@@ -540,8 +608,8 @@ func TestWireCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	for kind, load := range map[string]func() ([]wireCase, error){
-		"reads": loadReadCases, "plans": loadPlanCases, "decisions": loadDecisionCases,
-		"refused": loadRefusedCases,
+		"reads": loadReadCases, "plans": loadPlanCases, "applies": loadApplyCases,
+		"decisions": loadDecisionCases, "refused": loadRefusedCases,
 	} {
 		cases, err := load()
 		if err != nil {

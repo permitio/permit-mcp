@@ -494,7 +494,7 @@ func (bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 // client reach both.
 func TestReplicas(t *testing.T) {
 	ofServer := len(tools.Register(
-		mcp.NewServer(&mcp.Implementation{Name: "test"}, nil), tools.Deps{}))
+		mcp.NewServer(&mcp.Implementation{Name: "test"}, nil), writing))
 	front := httptest.NewUnstartedServer(nil)
 	public := "http://" + front.Listener.Addr().String() + "/mcp"
 	var targets []*url.URL
