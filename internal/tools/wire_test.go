@@ -58,6 +58,8 @@ type wireCase struct {
 	planned []wireRequest
 	// refusal is the text of a call that has to be refused without a request.
 	refusal string
+	// atOnce says that the plan reads many objects at once, so that its requests come in any order.
+	atOnce bool
 }
 
 // wireRequest is a request that a service has to get.
@@ -218,6 +220,8 @@ func (w wireCase) title() string {
 // runCase calls the tool of a case on a server of its own, which has the operations of c and whose
 // services are stand-ins, and returns what is not as the case says.
 func runCase(ctx context.Context, c *catalog.Catalog, w wireCase) error {
+	operation, _ := c.Operation(w.Operation)
+	w.atOnce = operation.Change != nil && operation.Change.Items != ""
 	services := standin.Start()
 	defer services.Close()
 	caller := services.SignIn(orgA, w.scopes()...)
@@ -234,9 +238,9 @@ func runCase(ctx context.Context, c *catalog.Catalog, w wireCase) error {
 		API: api, PDP: pdp, Catalog: c, Logger: slog.New(slog.NewJSONHandler(logs, nil)),
 	}
 	tool, input := cmp.Or(w.Tool, toolRead), any(w.Arguments)
-	operation := map[string]any{"operation": w.Operation, "arguments": w.Arguments}
+	sent := map[string]any{"operation": w.Operation, "arguments": w.Arguments}
 	if w.Tool == "" || w.changes() {
-		input = operation
+		input = sent
 	}
 	if w.changes() {
 		deps.Changes = &Changes{Plans: planSigner(), Claims: valkey.NewMemory()}
@@ -251,7 +255,7 @@ func runCase(ctx context.Context, c *catalog.Catalog, w wireCase) error {
 		if err = json.Unmarshal([]byte(text), &planned); err != nil {
 			return fmt.Errorf("the plan %q: %w", text, err)
 		}
-		operation["plan_id"] = planned.PlanID
+		sent["plan_id"] = planned.PlanID
 	}
 	text, failed, err := callAs(ctx, server, caller, tool, input)
 	if err != nil {
@@ -333,15 +337,19 @@ func (w wireCase) serve(services *standin.Services) error {
 		return nil
 	}
 	if w.changes() {
-		// By their order, because two requests can differ in their query alone. checkRequests sees
-		// when they come in another one. An apply reads again what its plan did.
+		// Each request gets one answer. checkRequests sees when they come in another order. An
+		// apply reads again what its plan did.
 		left := slices.Concat(w.planned, w.planned, w.Requests)
-		services.Otherwise(func(standin.Service, string, string, string) (standin.Answer, bool) {
-			if len(left) == 0 {
+		services.Otherwise(func(
+			_ standin.Service, method, path string, query url.Values, _ string,
+		) (standin.Answer, bool) {
+			i := slices.IndexFunc(left,
+				func(r wireRequest) bool { return r.asks(method, path, query) })
+			if i < 0 {
 				return standin.Answer{}, false
 			}
-			next := left[0]
-			left = left[1:]
+			next := left[i]
+			left = slices.Delete(left, i, i+1)
 			return standin.Answer{Status: next.Status, Body: string(next.Answer)}, true
 		})
 		return nil
@@ -436,18 +444,37 @@ func onlyText(result *mcp.CallToolResult) (string, error) {
 }
 
 // checkRequests returns how got differs from the requests that the call has to send, all of them
-// in their order.
+// in their order. Of a write on many, the reads of a step can come in any order.
 func (w wireCase) checkRequests(got []standin.Request) error {
-	var want []wireRequest
+	var steps [][]wireRequest
 	switch {
 	case w.planned != nil:
 		// The apply uses the token that its plan got by the exchange.
-		want = slices.Concat(sessionRequests, w.planned,
-			sessionRequests[1:], w.planned,
+		steps = [][]wireRequest{
+			sessionRequests, w.planned, sessionRequests[1:], w.planned,
 			// It asks once more for the organization before it writes.
-			sessionRequests[2:], w.Requests)
+			sessionRequests[2:], w.Requests[:1], w.Requests[1:],
+		}
 	case w.refusal == "":
-		want = slices.Concat(sessionRequests, w.Requests)
+		steps = [][]wireRequest{sessionRequests, w.Requests}
+	}
+	want := slices.Concat(steps...)
+	if w.atOnce && len(got) == len(want) {
+		// Those of one step in the same order on both sides, whatever that is.
+		got = slices.Clone(got)
+		end := 0
+		for _, step := range steps {
+			start := end
+			end += len(step)
+			slices.SortStableFunc(got[start:end], func(a, b standin.Request) int {
+				return cmp.Or(cmp.Compare(a.Path, b.Path),
+					cmp.Compare(a.Query.Encode(), b.Query.Encode()))
+			})
+			slices.SortStableFunc(want[start:end], func(a, b wireRequest) int {
+				return cmp.Or(cmp.Compare(a.Path, b.Path),
+					cmp.Compare(a.Query.Encode(), b.Query.Encode()))
+			})
+		}
 	}
 	var problems []error
 	for i := range max(len(want), len(got)) {
@@ -464,6 +491,11 @@ func (w wireCase) checkRequests(got []standin.Request) error {
 		}
 	}
 	return errors.Join(problems...)
+}
+
+// asks reports whether the request is one with the method for the path and the query.
+func (r wireRequest) asks(method, path string, query url.Values) bool {
+	return r.Method == method && r.Path == path && maps.EqualFunc(r.Query, query, slices.Equal)
 }
 
 // String implements fmt.Stringer, for what tests say of a request.

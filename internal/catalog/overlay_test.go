@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -72,6 +74,47 @@ func TestNeverExposed(t *testing.T) {
 		if !ok && id != "elements_login_as" {
 			t.Errorf("there is no operation %q", id)
 		}
+	}
+}
+
+// keepWhatIsThere are the exposed operations that take a PUT and overwrite nothing that a caller
+// could lose without a word.
+var keepWhatIsThere = []string{
+	// They add a member to a group.
+	"assign_group_to_group", "assign_user_to_group",
+	// It sets one setting, which is all that its body has.
+	"update_implicit_grants_conditions",
+}
+
+// TestOverwritesAreDeletes sees that what replaces an object, and so can take away what the caller
+// left out, needs the scope of a delete. A copy of an environment replaces everything in the other
+// one, which is for administrators.
+func TestOverwritesAreDeletes(t *testing.T) {
+	t.Parallel()
+	c, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies := 0
+	for _, operation := range c.Operations() {
+		if !operation.Exposed || operation.Method == http.MethodGet {
+			continue
+		}
+		want := operation.Tier
+		switch {
+		case strings.HasPrefix(operation.ID, "copy_"):
+			want = TierAdmin
+			copies++
+		case slices.Contains(keepWhatIsThere, operation.ID):
+		case operation.Method == http.MethodPut, strings.Contains(operation.ID, "replace"):
+			want = TierDelete
+		}
+		if operation.Tier != want {
+			t.Errorf("%q is of the tier %s, want %s", operation.ID, operation.Tier, want)
+		}
+	}
+	if copies == 0 {
+		t.Error("no operation copies an environment")
 	}
 }
 

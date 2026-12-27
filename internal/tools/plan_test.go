@@ -61,12 +61,17 @@ const (
 	factsAt  = "/v2/facts/shop/prod"
 )
 
-// planBench returns a bench with the tools of a server that writes, over the real catalog, and the
-// requests that come after the session has been opened.
-func planBench(t *testing.T, apiKey bool, answers planned) (*bench, *[]string) {
+// planBench returns a bench with the tools of a server that writes, over the real catalog, and a
+// function that returns the requests that came after the session was opened.
+func planBench(t *testing.T, apiKey bool, answers planned) (*bench, func() []string) {
 	t.Helper()
-	asked := new([]string)
-	b := newBench(t, apiKey, func(w http.ResponseWriter, r *http.Request) {
+	// The reads about many items come at once, and one that the plan no longer waits for can still
+	// come after its answer.
+	var (
+		mu    sync.Mutex
+		asked []string
+	)
+	b := writeBench(t, apiKey, func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Errorf("a plan sent %s %s", r.Method, r.RequestURI)
 		}
@@ -86,7 +91,9 @@ func planBench(t *testing.T, apiKey bool, answers planned) (*bench, *[]string) {
 			_, _ = io.WriteString(w, answer)
 			return
 		}
-		*asked = append(*asked, r.RequestURI)
+		mu.Lock()
+		asked = append(asked, r.RequestURI)
+		mu.Unlock()
 		var status int
 		if _, err := fmt.Sscanf(answer, "%d", &status); err == nil {
 			w.WriteHeader(status)
@@ -94,6 +101,17 @@ func planBench(t *testing.T, apiKey bool, answers planned) (*bench, *[]string) {
 		}
 		_, _ = io.WriteString(w, answer)
 	})
+	return b, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(asked)
+	}
+}
+
+// writeBench returns a bench with the tools of a server that writes, over the real catalog.
+func writeBench(t *testing.T, apiKey bool, permit http.HandlerFunc) *bench {
+	t.Helper()
+	b := newBench(t, apiKey, permit)
 	c, err := defaultCatalog()
 	if err != nil {
 		t.Fatal(err)
@@ -103,7 +121,7 @@ func planBench(t *testing.T, apiKey bool, answers planned) (*bench, *[]string) {
 	add(b.registry, read())
 	add(b.registry, describeOperation())
 	add(b.registry, planChange(c))
-	return b, asked
+	return b
 }
 
 // planIn has the arguments as the text that a client sends, with the environment added to them.
@@ -271,8 +289,8 @@ func TestPlanRefuses(t *testing.T) {
 			if !failed || !strings.HasPrefix(text, tt.want) {
 				t.Errorf("the answer is %q (an error: %t), want %q", text, failed, tt.want)
 			}
-			if (len(*asked) > 0) != tt.asks {
-				t.Errorf("the plan asked for %q", *asked)
+			if (len(asked()) > 0) != tt.asks {
+				t.Errorf("the plan asked for %q", asked())
 			}
 			if all := text + b.logs.String(); strings.Contains(all, "planted\"") ||
 				strings.Contains(text, "planted") {
@@ -289,8 +307,8 @@ func TestPlanRefusesAKeyThatCannotBeLookedUp(t *testing.T) {
 	b, asked := planBench(t, false, nil)
 	for _, key := range []string{".", ".."} {
 		text, failed := b.call(toolPlan, planIn("create_user", `{"body": {"key": "`+key+`"}}`))
-		if !failed || text != string(errNewKey) || len(*asked) > 0 {
-			t.Errorf("a user %q: %q, after asking for %q", key, text, *asked)
+		if !failed || text != string(errNewKey) || len(asked()) > 0 {
+			t.Errorf("a user %q: %q, after asking for %q", key, text, asked())
 		}
 	}
 }
@@ -339,13 +357,71 @@ func TestPlanOfNothing(t *testing.T) {
 			b, _ := planBench(t, false, tt.answers)
 			got := b.plan(tt.operation, tt.arguments)
 			want := planOutput{
-				Operation: tt.operation, OrganizationID: orgA, Changes: []change.Difference{},
-				GoesAlong: []planAlong{}, Scope: got.Scope, Note: noteNothing,
+				Operation: tt.operation, OrganizationID: orgA, Outcome: outcomeUnchanged,
+				Changes: []change.Difference{}, GoesAlong: []planAlong{}, Scope: got.Scope,
+				Note: noteNothing,
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Errorf("the plan is %+v", got)
 			}
 		})
+	}
+}
+
+// TestPlanOfAReplacement sees the plan say whether there is something to replace.
+func TestPlanOfAReplacement(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		answers planned
+		body    string
+		outcome outcome
+		changes []change.Difference
+	}{
+		"nobody is there": {
+			nil, `{"key": "lee", "email": "lee@example.com"}`, outcomeCreated,
+			[]change.Difference{
+				{Path: "email", After: "lee@example.com"}, {Path: "key", After: "lee"},
+			},
+		},
+		"somebody is there": {
+			planned{factsAt + "/users/lee": `{"key": "lee", "email": "l@example.com",
+				"first_name": "Lee", "attributes": {"level": 1}}`},
+			`{"key": "lee", "email": "lee@example.com", "attributes": {}}`, outcomeChanged,
+			[]change.Difference{
+				{Path: "attributes.level", Before: json.Number("1")},
+				{Path: "email", Before: "l@example.com", After: "lee@example.com"},
+			},
+		},
+		"the same is there": {
+			planned{factsAt + "/users/lee": `{"key": "lee", "email": "l@example.com"}`},
+			`{"key": "lee"}`, outcomeUnchanged,
+			[]change.Difference{},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b, _ := planBench(t, false, tt.answers)
+			got := b.plan("replace_user", `{"user_id": "lee", "body": `+tt.body+`}`)
+			if got.Outcome != tt.outcome || !reflect.DeepEqual(got.Changes, tt.changes) ||
+				(got.PlanID == "") != (tt.outcome == outcomeUnchanged) {
+				t.Errorf("the plan is %+v", got)
+			}
+		})
+	}
+}
+
+// TestPlanSaysWhatIsAdded sends roles to a user who can have others: those stay, so the plan does
+// not say that they are replaced.
+func TestPlanSaysWhatIsAdded(t *testing.T) {
+	t.Parallel()
+	b, _ := planBench(t, false, planned{factsAt + "/users/lee": `{"key": "lee"}`})
+	got := b.plan("replace_user", `{"user_id": "lee", "body": {"key": "lee",
+		"role_assignments": [{"role": "editor", "tenant": "acme"}]}}`)
+	want := []change.Difference{{Path: "role_assignments", After: []any{
+		map[string]any{"role": "editor", "tenant": "acme"},
+	}}}
+	if !reflect.DeepEqual(got.Changes, want) || got.NotCompared != nil || got.Note != "" {
+		t.Errorf("the plan is %+v", got)
 	}
 }
 
@@ -391,7 +467,7 @@ func TestPlanNeedsTheScopeOfTheTier(t *testing.T) {
 			func(granted string) bool { return granted == scope })...)
 		text, failed := b.call(toolPlan, planIn(operation, `{}`))
 		records := b.records()
-		if !failed || !strings.Contains(text, scope) || len(*asked) > 0 ||
+		if !failed || !strings.Contains(text, scope) || len(asked()) > 0 ||
 			len(records) != 1 || records[0]["outcome"] != string(audit.MissingScope) {
 			t.Errorf("%s without %s answers %q, and is recorded as %v",
 				operation, scope, text, records)
@@ -411,8 +487,8 @@ func TestPlanForASuperuser(t *testing.T) {
 	text, failed := b.call(toolPlan, planIn("delete_role", `{"role_id": "editor"}`))
 	_, want := explain(permitapi.ErrSuperuser, false)
 	// The list of projects is what opens the session of a superuser.
-	if !failed || text != want || !slices.Equal(*asked, []string{"/v2/projects"}) {
-		t.Errorf("the answer is %q after asking for %q", text, *asked)
+	if !failed || text != want || !slices.Equal(asked(), []string{"/v2/projects"}) {
+		t.Errorf("the answer is %q after asking for %q", text, asked())
 	}
 }
 
@@ -556,10 +632,13 @@ func TestPlanRefusesPolicyByItsID(t *testing.T) {
 	for operation, bodies := range map[string][]string{
 		"create_role": {
 			`{"body": {"key": "k", "name": "K", "permissions": ["doc:read", "ID"]}}`,
+			`{"body": {"key": "k", "name": "K", "permissions": ["doc:read", "ID:read"]}}`,
+			`{"body": {"key": "k", "name": "K", "permissions": ["doc:read", "doc:ID"]}}`,
 			`{"body": {"key": "k", "name": "K", "extends": ["viewer", "ID"]}}`,
 		},
 		"update_role": {
 			`{"role_id": "editor", "body": {"permissions": ["ID"]}}`,
+			`{"role_id": "editor", "body": {"permissions": ["ID:read"]}}`,
 			`{"role_id": "editor", "body": {"extends": ["ID"]}}`,
 			`{"role_id": "editor", "body": {"granted_to": {"users_with_role": [
 				{"role": "a", "on_resource": "b", "linked_by_relation": "c"},
@@ -583,16 +662,66 @@ func TestPlanRefusesPolicyByItsID(t *testing.T) {
 			`{"body": {"key": "kim", "role_assignments": [
 				{"role": "viewer", "tenant": "acme"}, {"role": "ID", "tenant": "acme"}]}}`,
 		},
+		"update_resource": {
+			`{"resource_id": "doc", "body": {"relations": {"parent": "ID"}}}`,
+			`{"resource_id": "doc", "body": {"roles": {"a": {"name": "A",
+				"permissions": ["ID"]}}}}`,
+			`{"resource_id": "doc", "body": {"roles": {"a": {"name": "A", "extends": ["ID"]}}}}`,
+			`{"resource_id": "doc", "body": {"roles": {"a": {"name": "A", "granted_to": {
+				"users_with_role": [
+					{"role": "a", "on_resource": "b", "linked_by_relation": "ID"}]}}}}}`,
+		},
+		"replace_resource": {
+			`{"resource_id": "doc", "body": {"name": "D", "actions": {},
+				"relations": {"parent": "ID"}}}`,
+		},
 	} {
 		for _, body := range bodies {
 			b, asked := planBench(t, false, roleAnswers(aRole))
 			text, failed := b.call(toolPlan,
 				planIn(operation, strings.ReplaceAll(body, "ID", id)))
-			if !failed || text != string(errPolicyID) || len(*asked) > 0 {
-				t.Errorf("%s with %s answers %s after asking for %q", operation, body, text, *asked)
+			if !failed || text != string(errPolicyID) || len(asked()) > 0 {
+				t.Errorf(
+					"%s with %s answers %s after asking for %q",
+					operation,
+					body,
+					text,
+					asked(),
+				)
 			}
 		}
 	}
+}
+
+// TestPlanRefusesTheRoleOfAllMembers has the role that Permit gives to every member of a tenant. It
+// lists none of them, so a plan would say that nobody has the role.
+func TestPlanRefusesTheRoleOfAllMembers(t *testing.T) {
+	t.Parallel()
+	const role = `{"id": "10600000-0000-4000-8000-000000000009", "key": "tenant-association"}`
+	answers := roleAnswers(aRole)
+	answers[schemaAt+"/roles/members"] = role
+	answers[schemaAt+"/resources/__tenant"] = `{"id": "n1", "key": "__tenant", "roles": {}}`
+	answers[schemaAt+"/resources/doc"] = `{"id": "n2", "key": "doc", "roles": {}}`
+	answers[factsAt+"/role_assignments/detailed"] = noItems
+	const (
+		grant  = `{"role_id": "members", "body": {"permissions": ["doc:read"]}}`
+		assign = `{"body": {"user": "dana", "role": "tenant-association", "tenant": "acme"}}`
+		others = `{"resource_id": "__tenant", "body": {"roles": {"admin": {"name": "A"}}}}`
+	)
+	for arguments, operation := range map[string]string{
+		`{"role_id": "members"}`: "delete_role", grant: "update_role", assign: "assign_role",
+		others: "update_resource",
+	} {
+		b, _ := planBench(t, false, answers)
+		if text, failed := b.call(toolPlan, planIn(operation, arguments)); !failed ||
+			text != string(errMembership) {
+			t.Errorf("%s with %s answers %s", operation, arguments, text)
+		}
+	}
+	b, _ := planBench(t, false, answers)
+	b.plan("update_resource", `{"resource_id": "doc", "body": {"roles": {"a": {"name": "A"}}}}`)
+	b.plan("update_resource", `{"resource_id": "__tenant", "body": {"roles": {
+		"tenant-association": {"name": "Members"}}}}`)
 }
 
 // TestPlanTakesIDsAsKeys has a user, a tenant and an instance whose keys look like an id.

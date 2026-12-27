@@ -740,6 +740,11 @@ func TestExplain(t *testing.T) {
 			&permitapi.StatusError{Code: 403, ErrorCode: "POLICY_GUARD_PROTECTED"}, false,
 			audit.Refused, "policy guard",
 		},
+		"403 for one of several reasons": {
+			&permitapi.StatusError{Code: 403, ErrorCode: "FORBIDDEN_ACCESS"}, false,
+			audit.Refused, "Some possible reasons are that you have no access to it, that a" +
+				" policy guard protects the object, or that the object is built into Permit.",
+		},
 		"404": {&permitapi.StatusError{Code: 404}, false, audit.InvalidInput, "ids and keys"},
 		"400": {&permitapi.StatusError{Code: 400}, false, audit.InvalidInput, "input schema"},
 		"422": {&permitapi.StatusError{Code: 422}, false, audit.InvalidInput, "input schema"},

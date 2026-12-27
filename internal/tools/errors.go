@@ -63,8 +63,13 @@ func tryAgain(wait time.Duration) string {
 	return fmt.Sprintf("Try again in %d seconds.", seconds)
 }
 
-// policyGuard is the error code of the Permit API for what a policy guard does not allow.
-const policyGuard = "POLICY_GUARD_PROTECTED"
+// The error codes of the Permit API for what it does not allow.
+const (
+	// policyGuard is for an environment that a policy guard protects.
+	policyGuard = "POLICY_GUARD_PROTECTED"
+	// forbidden is for most other reasons, and nothing but the text of the answer tells them apart.
+	forbidden = "FORBIDDEN_ACCESS"
+)
 
 // explain returns how a call that failed with err ended, and what to tell the user: what to do
 // next, in a text that has nothing of what the error says about the server or the account.
@@ -128,6 +133,11 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 			" keys in the arguments."
 	case answered && status.Code == http.StatusForbidden && status.ErrorCode == policyGuard:
 		return audit.Refused, "A policy guard protects this environment at Permit. Ask an" +
+			" administrator of the organization for help."
+	case answered && status.Code == http.StatusForbidden && status.ErrorCode == forbidden:
+		return audit.Refused, "Permit does not allow this. Some possible reasons are that you" +
+			" have no access to it, that a policy guard protects the object, or that the object" +
+			" is built into Permit. Check that it is the right one, and then ask an" +
 			" administrator of the organization for help."
 	case answered && status.Code == http.StatusForbidden:
 		return audit.Refused, "You have no access to this at Permit. Ask an administrator of the" +

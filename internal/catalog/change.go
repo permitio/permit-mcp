@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 )
@@ -17,6 +18,8 @@ const (
 	KindCreate Kind = "create"
 	// KindUpdate replaces the fields of an object that the body has.
 	KindUpdate Kind = "update"
+	// KindReplace does what KindUpdate does, or creates the object when there is none.
+	KindReplace Kind = "replace"
 	// KindDelete removes an object.
 	KindDelete Kind = "delete"
 	// KindAdd adds the texts of a list in the body to a list of an object, and KindRemove takes
@@ -33,16 +36,25 @@ type Change struct {
 	Before Lookup
 	// List is the field that KindAdd and KindRemove change, in the object and in the body.
 	List string
-	// Merge and NullKeeps are for KindUpdate, which replaces the whole value of each field that is
-	// sent. Merge are the paths of the objects in the body whose fields it replaces one by one, and
-	// NullKeeps those of the fields that null does not clear. A "*" in a path stands for every key.
+	// Merge and NullKeeps are for KindUpdate and KindReplace, which replace the whole value of each
+	// field that is sent. Merge are the paths of the objects in the body whose fields they replace
+	// one by one, and NullKeeps those of the fields that null does not clear. A "*" in a path
+	// stands for every key.
 	Merge, NullKeeps []string
+	// Adds are the fields of the body of such a write whose items it adds to what is there. They
+	// take nothing away, whether a read shows what is there or not.
+	Adds []string
+	// Nested are the paths of texts in the object that the body has one level higher: with
+	// "relations.*.resource", the body has {"relations": {"parent": "folder"}} for what the object
+	// has as {"relations": {"parent": {"resource": "folder"}}}.
+	Nested []string
 	// Keys are the paths in the body of what names a part of the policy, such as a role, a relation
 	// or a permission, or a list of them. Permit takes an id there too, and a plan does not, since
 	// nobody can read in one what it is. A "*" in a path stands for every key. Users, tenants and
 	// instances do not belong here, because customers have keys for them that look like an id.
 	Keys []string
-	// Idempotent says that a create of what exists changes nothing. Without it, Permit refuses one.
+	// Idempotent says that a create of what exists changes nothing, and neither does a delete of
+	// one of many Items that is not there. Without it, Permit refuses that.
 	Idempotent bool
 	// Along are the lists of what changes along with the object, as far as reads show it. Effects
 	// says the rest.
@@ -50,6 +62,17 @@ type Change struct {
 	// Access says that a data write gives or takes access, so that a person has to confirm it, as
 	// they do every write of the other tiers.
 	Access bool
+
+	// Items is where a write has a list of what it is about: "body.operations", or "body" when the
+	// body is the list. Everything else here then says what happens to one item, which takes the
+	// place of the body: "body.key" is the key of the item, and "body" the item when it is a text.
+	Items From
+	// Same are the fields that an item of KindReplace must have as the object does. Permit finds
+	// the object by them, or it keeps what is there without a word.
+	Same []string
+	// Resets are the fields that such an item changes also when it leaves them out, with what they
+	// have then.
+	Resets map[string]any
 }
 
 // Lookup is a read that a plan sends.
@@ -76,16 +99,25 @@ type Along struct {
 
 	// What says what the items are, such as "role assignments".
 	What string
+	// Of is the field of an object that has parts by their keys, such as the roles of a resource
+	// type, when an update deletes the parts that it leaves out. The list is then of what goes
+	// along with these, and there is none when no part goes. Permit is asked once for each part.
+	Of string
+	// Scan says that Permit has no filter for such a part. A plan then looks through the items of
+	// the whole list, up to a fixed number of pages, for those that use one that goes.
+	Scan bool
 }
 
 // From is the path to a value: "body.role" is in the arguments of the write, and "before.id" in the
-// object that Change.Before got. Only what is in Along can use that one.
+// object that Change.Before got. Only what is in Along can use that one. With Along.Of, "part.id"
+// is in a part that goes, and "part.key" is its key.
 type From string
 
 // The first names of a From.
 const (
 	FromBody   = "body"
 	FromBefore = "before"
+	FromPart   = "part"
 )
 
 // Split returns where the value is, and the path to it from there.
@@ -112,9 +144,21 @@ func (c *Catalog) checkChange(write Operation) (problems []error) {
 	if change.Access && write.Tier != TierDataWrite {
 		refuse(" has Access, which only a data write needs")
 	}
-	body := bodyOf(write, c.schemas)
+	if change.Items != "" {
+		var whole any
+		if write.Body != nil {
+			_ = json.Unmarshal(write.Body.Schema, &whole)
+		}
+		source, path := change.Items.Split()
+		if source != FromBody || !hasList(whole, path, c.schemas) {
+			refuse(": the body has no list at %q", change.Items)
+			// Nothing below can be checked without the items.
+			return problems
+		}
+	}
+	body := c.written(write)
 	switch change.Kind {
-	case KindCreate, KindUpdate, KindAdd, KindRemove:
+	case KindCreate, KindUpdate, KindReplace, KindAdd, KindRemove:
 		if body == nil {
 			refuse(" is of the kind %s, but the operation has no body", change.Kind)
 		}
@@ -122,12 +166,13 @@ func (c *Catalog) checkChange(write Operation) (problems []error) {
 	default:
 		refuse(": there is no kind %q", change.Kind)
 	}
-	if change.Idempotent && change.Kind != KindCreate {
-		refuse(" has Idempotent, which is for a create")
+	if change.Idempotent && change.Kind != KindCreate &&
+		(change.Kind != KindDelete || change.Items == "") {
+		refuse(" has Idempotent, which is for a create, or for the Items of a delete")
 	}
-	rules := slices.Concat(change.Merge, change.NullKeeps)
-	if len(rules) > 0 && change.Kind != KindUpdate {
-		refuse(" has Merge or NullKeeps, which are for an update")
+	rules := slices.Concat(change.Merge, change.NullKeeps, change.Adds)
+	if len(rules) > 0 && change.Kind != KindUpdate && change.Kind != KindReplace {
+		refuse(" has Merge, NullKeeps or Adds, which are for an update")
 	}
 	for _, path := range rules {
 		if len(c.schemasAt(body, strings.Split(path, "."))) == 0 {
@@ -140,13 +185,16 @@ func (c *Catalog) checkChange(write Operation) (problems []error) {
 			refuse(": Keys: the body has no text at %q", path)
 		}
 	}
-	if err := c.checkLookup(write, change.Before, nil); err != nil {
+	if err := c.checkLookup(write, change.Before, nil, nil); err != nil {
 		refuse(": Before: %w", err)
 		// Nothing below can be checked without the object.
 		return problems
 	}
 	before, _ := c.Operation(change.Before.Read)
 	state := answer(before.Definition, c.schemas)
+	for _, err := range c.checkItems(change, body, state) {
+		refuse("%w", err)
+	}
 	isList := change.Kind == KindAdd || change.Kind == KindRemove
 	switch {
 	case !isList && change.List != "":
@@ -155,14 +203,26 @@ func (c *Catalog) checkChange(write Operation) (problems []error) {
 		len(c.schemasAt(state, []string{change.List})) == 0):
 		refuse(": the body and the object do not both have the list %q", change.List)
 	}
-	if len(change.Along) > 0 && change.Kind == KindCreate {
+	for _, path := range change.Nested {
+		names := strings.Split(path, ".")
+		text := c.schemasAt(body, names[:len(names)-1])
+		if len(text) == 0 || slices.ContainsFunc(text, schema.isObject) ||
+			len(c.schemasAt(state, names)) == 0 {
+			refuse(": Nested: %q is not one level below a text of the body", path)
+		}
+	}
+	if len(change.Along) > 0 && change.Kind == KindCreate && change.Items == "" {
 		refuse(" has Along, and nothing goes along with an object that is not there yet")
 	}
 	for _, along := range change.Along {
 		if along.What == "" {
 			refuse(": Along: %s does not say what it lists", along.Read)
 		}
-		if err := c.checkLookup(write, along.Lookup, state); err != nil {
+		part, err := c.partOf(change, along, body, state)
+		if err == nil {
+			err = c.checkLookup(write, along.Lookup, state, part)
+		}
+		if err != nil {
 			refuse(": Along: %w", err)
 		} else if read, _ := c.Operation(along.Read); read.List == ListNone {
 			// A plan would say that there is nothing.
@@ -172,9 +232,78 @@ func (c *Catalog) checkChange(write Operation) (problems []error) {
 	return problems
 }
 
+// partOf returns the schemas of the parts that a list is about, or nil when it is about the whole
+// object, and an error when there are no such parts, or when the read has nothing to do with them.
+func (c *Catalog) partOf(change *Change, along Along, body, state []schema) ([]schema, error) {
+	if along.Of == "" {
+		if along.Scan {
+			return nil, fmt.Errorf("%s has Scan without Of", along.Read)
+		}
+		return nil, nil
+	}
+	path := []string{along.Of, "*"}
+	part := c.schemasAt(state, path)
+	if change.Kind != KindUpdate && change.Kind != KindReplace ||
+		len(c.schemasAt(body, path)) == 0 || !slices.ContainsFunc(part, schema.isObject) {
+		return nil, fmt.Errorf("there is no update of parts at %q", along.Of)
+	}
+	named := false
+	for _, value := range along.With {
+		from, _ := value.(From)
+		source, _ := from.Split()
+		named = named || source == FromPart
+	}
+	if named == along.Scan {
+		// Without either, the plan would list what goes along with no part.
+		return nil, fmt.Errorf("%s needs a value of the part or Scan, and not both", along.Read)
+	}
+	// Every part has a key, also when it does not say so itself.
+	return append(part, schema{"properties": map[string]any{
+		"key": map[string]any{"type": "string"},
+	}}), nil
+}
+
+// checkItems returns what is wrong with what a Change says of Items. body are the schemas of an
+// item, and state those of the object that it is about.
+func (c *Catalog) checkItems(change *Change, body, state []schema) (problems []error) {
+	refuse := func(format string, arguments ...any) {
+		problems = append(problems, fmt.Errorf(format, arguments...))
+	}
+	if (len(change.Same) > 0 || len(change.Resets) > 0) &&
+		(change.Items == "" || change.Kind != KindReplace) {
+		refuse(" has Same or Resets, which are for Items of the kind replace")
+		return problems
+	}
+	if change.Items == "" {
+		return nil
+	}
+	if !slices.ContainsFunc(slices.Collect(maps.Values(change.Before.With)), func(value any) bool {
+		_, isFrom := value.(From)
+		return isFrom
+	}) {
+		refuse(" has Items, and Before does not look each one up by itself")
+	}
+	if len(change.Along) > 0 {
+		refuse(" has Along, which nobody looks up for each of many items")
+	}
+	for _, field := range change.Same {
+		if len(c.schemasAt(body, []string{field})) == 0 ||
+			len(c.schemasAt(state, []string{field})) == 0 {
+			refuse(": the item and the object do not both have %q", field)
+		}
+	}
+	for field := range change.Resets {
+		if len(c.schemasAt(body, []string{field})) == 0 {
+			refuse(": the body has no %q", field)
+		}
+	}
+	return problems
+}
+
 // checkLookup returns what is wrong with a read that the plan of a write sends. before are the
-// schemas of the object that the plan got first, or nil when there is none yet.
-func (c *Catalog) checkLookup(write Operation, lookup Lookup, before []schema) error {
+// schemas of the object that the plan got first, or nil when there is none yet, and part those of a
+// part of it.
+func (c *Catalog) checkLookup(write Operation, lookup Lookup, before, part []schema) error {
 	read, ok := c.Operation(lookup.Read)
 	if !ok || !read.Exposed || read.Tier != TierRead {
 		return fmt.Errorf("%q is no exposed read", lookup.Read)
@@ -192,7 +321,7 @@ func (c *Catalog) checkLookup(write Operation, lookup Lookup, before []schema) e
 		case From:
 			source, path := value.Split()
 			at := map[string][]schema{
-				FromBody: bodyOf(write, c.schemas), FromBefore: before,
+				FromBody: c.written(write), FromBefore: before, FromPart: part,
 			}[source]
 			found := c.schemasAt(at, path)
 			if len(found) == 0 || slices.ContainsFunc(found, schema.isObject) {
@@ -233,6 +362,33 @@ func bodyOf(operation Operation, schemas map[string]json.RawMessage) []schema {
 		return nil
 	}
 	return parse(operation.Body.Schema, schemas)
+}
+
+// written returns the schemas of what a write with a Change sends about one object: its body, or an
+// item of the list in it.
+func (c *Catalog) written(write Operation) []schema {
+	body := bodyOf(write, c.schemas)
+	if write.Change.Items == "" {
+		return body
+	}
+	_, path := write.Change.Items.Split()
+	return c.schemasAt(body, path)
+}
+
+// hasList reports whether path leads from a schema to a list.
+func hasList(source any, path []string, schemas map[string]json.RawMessage) bool {
+	s, _ := source.(map[string]any)
+	if target, isRef := s["$ref"].(string); isRef {
+		var next any
+		// One that cannot be read has no list.
+		_ = json.Unmarshal(schemas[strings.TrimPrefix(target, "#/$defs/")], &next)
+		return hasList(next, path, schemas)
+	}
+	if len(path) == 0 {
+		return s["type"] == "array"
+	}
+	properties, _ := s["properties"].(map[string]any)
+	return hasList(properties[path[0]], path[1:], schemas)
 }
 
 // schemasAt returns the schemas of what is at path below at.

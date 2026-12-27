@@ -74,6 +74,107 @@
               "array"
             ]
           },
+          "items": {
+            "description": "What Permit shows now of each object of an operation on many. Their changes are here, and not in changes",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "changes": {
+                  "description": "What is different after it, as in the changes of an operation on one object",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "added": {
+                        "items": true,
+                        "type": [
+                          "null",
+                          "array"
+                        ]
+                      },
+                      "after": true,
+                      "before": true,
+                      "path": {
+                        "type": "string"
+                      },
+                      "removed": {
+                        "items": true,
+                        "type": [
+                          "null",
+                          "array"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "path"
+                    ],
+                    "type": "object"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "index": {
+                  "description": "The place of the item in the list of the arguments, counted from 0",
+                  "type": "integer"
+                },
+                "item": {
+                  "additionalProperties": true,
+                  "description": "What names the object in the item",
+                  "type": "object"
+                },
+                "not_compared": {
+                  "description": "The fields that are replaced and that Permit does not show",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "not_confirmed": {
+                  "description": "The paths of its planned changes that Permit does not show as they were planned",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "note": {
+                  "description": "What else there is to know about the item",
+                  "type": "string"
+                },
+                "outcome": {
+                  "description": "What happens to the object: created, changed, removed, unchanged, or not_there when Permit skips the item because there is no such object or user",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "item",
+                "outcome",
+                "changes"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "items_not_confirmed": {
+            "description": "The index of each item that Permit does not show as it was planned, or that could not be read",
+            "items": {
+              "type": "integer"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
           "not_compared": {
             "description": "The fields that were sent and that Permit does not show, so that nobody can tell from here what they have now",
             "items": {
@@ -191,6 +292,107 @@
               "array"
             ]
           },
+          "items": {
+            "description": "What Permit shows now of each object of an operation on many. Their changes are here, and not in changes",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "changes": {
+                  "description": "What is different after it, as in the changes of an operation on one object",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "added": {
+                        "items": true,
+                        "type": [
+                          "null",
+                          "array"
+                        ]
+                      },
+                      "after": true,
+                      "before": true,
+                      "path": {
+                        "type": "string"
+                      },
+                      "removed": {
+                        "items": true,
+                        "type": [
+                          "null",
+                          "array"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "path"
+                    ],
+                    "type": "object"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "index": {
+                  "description": "The place of the item in the list of the arguments, counted from 0",
+                  "type": "integer"
+                },
+                "item": {
+                  "additionalProperties": true,
+                  "description": "What names the object in the item",
+                  "type": "object"
+                },
+                "not_compared": {
+                  "description": "The fields that are replaced and that Permit does not show",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "not_confirmed": {
+                  "description": "The paths of its planned changes that Permit does not show as they were planned",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "note": {
+                  "description": "What else there is to know about the item",
+                  "type": "string"
+                },
+                "outcome": {
+                  "description": "What happens to the object: created, changed, removed, unchanged, or not_there when Permit skips the item because there is no such object or user",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "item",
+                "outcome",
+                "changes"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "items_not_confirmed": {
+            "description": "The index of each item that Permit does not show as it was planned, or that could not be read",
+            "items": {
+              "type": "integer"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
           "not_compared": {
             "description": "The fields that were sent and that Permit does not show, so that nobody can tell from here what they have now",
             "items": {
@@ -302,6 +504,107 @@
                 "path"
               ],
               "type": "object"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "items": {
+            "description": "What Permit shows now of each object of an operation on many. Their changes are here, and not in changes",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "changes": {
+                  "description": "What is different after it, as in the changes of an operation on one object",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "added": {
+                        "items": true,
+                        "type": [
+                          "null",
+                          "array"
+                        ]
+                      },
+                      "after": true,
+                      "before": true,
+                      "path": {
+                        "type": "string"
+                      },
+                      "removed": {
+                        "items": true,
+                        "type": [
+                          "null",
+                          "array"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "path"
+                    ],
+                    "type": "object"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "index": {
+                  "description": "The place of the item in the list of the arguments, counted from 0",
+                  "type": "integer"
+                },
+                "item": {
+                  "additionalProperties": true,
+                  "description": "What names the object in the item",
+                  "type": "object"
+                },
+                "not_compared": {
+                  "description": "The fields that are replaced and that Permit does not show",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "not_confirmed": {
+                  "description": "The paths of its planned changes that Permit does not show as they were planned",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "note": {
+                  "description": "What else there is to know about the item",
+                  "type": "string"
+                },
+                "outcome": {
+                  "description": "What happens to the object: created, changed, removed, unchanged, or not_there when Permit skips the item because there is no such object or user",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "item",
+                "outcome",
+                "changes"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
+          "items_not_confirmed": {
+            "description": "The index of each item that Permit does not show as it was planned, or that could not be read",
+            "items": {
+              "type": "integer"
             },
             "type": [
               "null",
@@ -740,7 +1043,7 @@
             "type": "string"
           },
           "goes_along": {
-            "description": "What is removed or changed along with it, or decides whether more is. The text in what says which",
+            "description": "What is removed or changed along with it, or decides whether more is. The text in what says which. It is null when the plan did not look for that, as for an operation on many objects",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -779,6 +1082,87 @@
               "array"
             ]
           },
+          "items": {
+            "description": "What happens to each object of an operation on many. Their changes are here, and not in changes",
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "changes": {
+                  "description": "What is different after it, as in the changes of an operation on one object",
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "added": {
+                        "items": true,
+                        "type": [
+                          "null",
+                          "array"
+                        ]
+                      },
+                      "after": true,
+                      "before": true,
+                      "path": {
+                        "type": "string"
+                      },
+                      "removed": {
+                        "items": true,
+                        "type": [
+                          "null",
+                          "array"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "path"
+                    ],
+                    "type": "object"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "index": {
+                  "description": "The place of the item in the list of the arguments, counted from 0",
+                  "type": "integer"
+                },
+                "item": {
+                  "additionalProperties": true,
+                  "description": "What names the object in the item",
+                  "type": "object"
+                },
+                "not_compared": {
+                  "description": "The fields that are replaced and that Permit does not show",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": [
+                    "null",
+                    "array"
+                  ]
+                },
+                "note": {
+                  "description": "What else there is to know about the item",
+                  "type": "string"
+                },
+                "outcome": {
+                  "description": "What happens to the object: created, changed, removed, unchanged, or not_there when Permit skips the item because there is no such object or user",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "index",
+                "item",
+                "outcome",
+                "changes"
+              ],
+              "type": "object"
+            },
+            "type": [
+              "null",
+              "array"
+            ]
+          },
           "not_compared": {
             "description": "The fields that are replaced and that Permit does not show, so that nobody knows what they have now",
             "items": {
@@ -801,6 +1185,10 @@
             "description": "The organization that it is planned in",
             "type": "string"
           },
+          "outcome": {
+            "description": "What happens to the object: created, changed, removed or unchanged. For an operation on many objects it is what happens to all that anything happens to, or changed when that differs",
+            "type": "string"
+          },
           "plan_id": {
             "description": "What to give the tool that applies the plan. It is missing when nothing would change, or when not every change is shown",
             "type": "string"
@@ -813,6 +1201,7 @@
         "required": [
           "operation",
           "organization_id",
+          "outcome",
           "changes",
           "goes_along",
           "scope"

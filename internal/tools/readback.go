@@ -20,54 +20,168 @@ const (
 		" planned. Somebody may have changed it since. Look at it with read."
 	noteNotCompared = "Permit does not show the fields in not_compared, so nobody can tell from" +
 		" here what they have now."
+	noteItemsNotConfirmed = "Permit does not show the items in items_not_confirmed as they were" +
+		" planned, or they could not be read. Look at them with read, and do not repeat this call."
 	noteNotReadBack = "What is there now could not be read, so it is not shown here. Look at it" +
 		" with read, and do not repeat this call."
 )
 
-// readBack returns what an apply shows of the planned changes, by what Permit has now that it made
-// them. They are there, so nothing that goes wrong here is an error of the call.
-func (r reader) readBack(ctx context.Context, planned []change.Difference) applyOutput {
-	now, err := r.object(ctx)
+// noteItemNotRead is the note of an item.
+const noteItemNotRead = "What is there now could not be read."
+
+// applyItem is what a write on many objects did to one of them.
+type applyItem struct {
+	planItem
+
+	NotConfirmed []string `json:"not_confirmed,omitempty" jsonschema:"The paths of its planned changes that Permit does not show as they were planned"`
+}
+
+// readBack returns what an apply shows of what was planned, by what Permit has now that it made the
+// change. The change is there, so nothing that goes wrong here is an error of the call.
+func (r reader) readBack(ctx context.Context, planned prepared) applyOutput {
+	read := r.readOne
+	if planned.items != nil {
+		read = r.readEach
+	}
+	out, err := read(ctx, planned)
 	if err == nil {
-		var out applyOutput
-		if out, err = r.compare(planned, now); err == nil {
-			// The SDK refuses a result with a number that no float64 holds.
-			_, err = withFloats(map[string]any{"result": out})
+		// The SDK refuses a result with a number that no float64 holds.
+		_, err = withFloats(map[string]any{"result": out})
+	}
+	if err != nil {
+		return applyOutput{Changes: []change.Difference{}, Note: noteLater + " " + noteNotReadBack}
+	}
+	return out
+}
+
+// readOne reads back a write on one object.
+func (r reader) readOne(ctx context.Context, planned prepared) (applyOutput, error) {
+	now, err := r.object(ctx)
+	if err != nil {
+		return applyOutput{}, err
+	}
+	found := r.compare(planned.changes, now)
+	short, _, err := prepared{changes: found.changes}.show()
+	if err != nil {
+		return applyOutput{}, err
+	}
+	out := applyOutput{NotCompared: found.unseen}
+	out.Changes, out.NotConfirmed = found.split(short.Changes)
+	out.Note = notes(short.Note, map[string]bool{
+		noteNotConfirmed: len(found.missing) > 0, noteNotCompared: len(found.unseen) > 0,
+	})
+	return out, nil
+}
+
+// readEach reads back a write on many objects, each as a write on one. What it left as it was is
+// not read again. An object that cannot be read does not keep the others from being shown.
+func (r reader) readEach(ctx context.Context, planned prepared) (applyOutput, error) {
+	bodies := itemsOf(r.write, r.arguments)
+	found := make([]compared, len(bodies))
+	shown := prepared{items: make([]item, len(bodies))}
+	err := atOnce(ctx, len(bodies), func(ctx context.Context, i int) error {
+		one := planned.items[i]
+		after := item{outcome: one.outcome, unseen: one.unseen, names: one.names}
+		if len(one.changes) > 0 {
+			of := r.forItem(bodies[i])
+			if now, err := of.object(ctx); err != nil {
+				after.note = noteItemNotRead
+			} else {
+				found[i] = of.compare(one.changes, now)
+				after.changes, after.unseen = found[i].changes, found[i].unseen
+			}
 		}
-		if err == nil {
-			return out
+		shown.items[i] = after
+		return nil
+	})
+	if err != nil {
+		return applyOutput{}, err
+	}
+	short, _, err := shown.show()
+	if err != nil {
+		return applyOutput{}, err
+	}
+	out := applyOutput{Changes: []change.Difference{}, Items: make([]applyItem, len(short.Items))}
+	unseen := false
+	for i, one := range shown.items {
+		// All of them are named here, also those that there is no room for.
+		if len(found[i].missing) > 0 || one.note != "" {
+			out.ItemsNotConfirmed = append(out.ItemsNotConfirmed, i)
+		}
+		unseen = unseen || len(one.unseen) > 0
+	}
+	for i, one := range short.Items {
+		next := applyItem{planItem: one}
+		next.Changes, next.NotConfirmed = found[i].split(one.Changes)
+		out.Items[i] = next
+	}
+	out.Note = notes(short.Note, map[string]bool{
+		noteItemsNotConfirmed: len(out.ItemsNotConfirmed) > 0, noteNotCompared: unseen,
+	})
+	return out, nil
+}
+
+// notes returns the note of an apply that made its change: noteLater, those of the others that
+// hold, and rest.
+func notes(rest string, hold map[string]bool) string {
+	all := []string{noteLater}
+	for _, note := range []string{noteNotConfirmed, noteItemsNotConfirmed, noteNotCompared} {
+		if hold[note] {
+			all = append(all, note)
 		}
 	}
-	return applyOutput{Changes: []change.Difference{}, Note: noteLater + " " + noteNotReadBack}
+	if rest != "" {
+		all = append(all, rest)
+	}
+	return strings.Join(all, " ")
+}
+
+// compared is what Permit shows after a write of what was planned for one object.
+type compared struct {
+	// changes are those that Permit made, after the paths of the ones in missing. These come first
+	// so that they are not what is left out when the result is too long.
+	changes []change.Difference
+	// missing are the paths of what was planned and is not there.
+	missing map[string]bool
+	// unseen are the fields that were sent and that no read shows.
+	unseen []string
+}
+
+// split tells apart what was made and the paths of what is missing.
+func (c compared) split(changes []change.Difference) (made []change.Difference, missing []string) {
+	made = []change.Difference{}
+	for _, difference := range changes {
+		if c.missing[difference.Path] {
+			missing = append(missing, difference.Path)
+		} else {
+			made = append(made, difference)
+		}
+	}
+	return made, missing
 }
 
 // compare says of each planned change whether now, which is the object after the write or nil when
 // there is none, has it. It does not compare the whole object with one that was planned: Permit
 // adds an id, times and defaults of its own.
-func (r reader) compare(
-	planned []change.Difference, now map[string]any,
-) (applyOutput, error) {
+func (r reader) compare(planned []change.Difference, now map[string]any) compared {
 	write := r.write.Change
 	paths := r.shown(write.Before)
 	visible := newFields(paths)
 	picked, _ := visible.pick(now)
 	state, _ := picked.(map[string]any)
-	out := applyOutput{Changes: []change.Difference{}}
-	if write.Kind != catalog.KindDelete {
-		out.NotCompared = visible.hidden(nil, r.arguments[bodyInput])
+	out := compared{missing: map[string]bool{}}
+	if body, isObject := r.arguments[bodyInput].(map[string]any); isObject &&
+		write.Kind != catalog.KindDelete {
+		out.unseen = visible.hidden(nil, nested(write, body))
 	}
-	missing := map[string]bool{}
-	// The paths of what is missing come first, so that they are not what is left out when the
-	// result is too long.
-	var result prepared
 	var made []change.Difference
 	for _, difference := range planned {
 		value := at(state, difference.Path)
 		switch {
-		case overlaps(out.NotCompared, difference.Path):
+		case overlaps(out.unseen, difference.Path):
 		case !r.has(now, value, difference, visible.isData(difference.Path)):
-			missing[difference.Path] = true
-			result.changes = append(result.changes, change.Difference{Path: difference.Path})
+			out.missing[difference.Path] = true
+			out.changes = append(out.changes, change.Difference{Path: difference.Path})
 		default:
 			if difference.After != nil && value != nil {
 				difference.After = value
@@ -77,32 +191,10 @@ func (r reader) compare(
 	}
 	if write.Kind == catalog.KindCreate {
 		made = slices.DeleteFunc(change.Diff(nil, state, dataPaths(paths)),
-			func(difference change.Difference) bool { return missing[difference.Path] })
+			func(difference change.Difference) bool { return out.missing[difference.Path] })
 	}
-	result.changes = append(result.changes, made...)
-	short, _, err := result.show()
-	if err != nil {
-		return applyOutput{}, err
-	}
-	for _, difference := range short.Changes {
-		if missing[difference.Path] {
-			out.NotConfirmed = append(out.NotConfirmed, difference.Path)
-		} else {
-			out.Changes = append(out.Changes, difference)
-		}
-	}
-	notes := []string{noteLater}
-	if len(missing) > 0 {
-		notes = append(notes, noteNotConfirmed)
-	}
-	if len(out.NotCompared) > 0 {
-		notes = append(notes, noteNotCompared)
-	}
-	if short.Note != "" {
-		notes = append(notes, short.Note)
-	}
-	out.Note = strings.Join(notes, " ")
-	return out, nil
+	out.changes = append(out.changes, made...)
+	return out
 }
 
 // has reports whether now has a planned change, at whose path it shows value.

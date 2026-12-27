@@ -25,6 +25,7 @@
       }
     ],
     "result": {
+      "outcome": "created",
       "changes": [
         {"path": "object", "after": "document:report"},
         {"path": "relation", "after": "parent"},
@@ -145,6 +146,7 @@
       }
     ],
     "result": {
+      "outcome": "removed",
       "changes": [
         {"path": "attributes.department", "before": "sales"},
         {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
@@ -256,6 +258,7 @@
       }
     ],
     "result": {
+      "outcome": "created",
       "changes": [
         {"path": "role", "after": "viewer"},
         {"path": "tenant", "after": "acme"},
@@ -373,6 +376,7 @@
       }
     ],
     "result": {
+      "outcome": "removed",
       "changes": [
         {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
         {"path": "id", "before": "10000000-0000-4000-8000-000000000001"},
@@ -432,6 +436,7 @@
       }
     ],
     "result": {
+      "outcome": "created",
       "changes": [
         {"path": "attributes.department", "after": "sales"},
         {"path": "email", "after": "dana@example.com"},
@@ -473,6 +478,7 @@
       }
     ],
     "result": {
+      "outcome": "changed",
       "changes": [
         {"path": "attributes.department", "before": "sales"},
         {"path": "attributes.team", "after": "west"},
@@ -482,6 +488,35 @@
       "goes_along": [],
       "apply_with": "apply_data_change",
       "scope": "permit:data:write"
+    }
+  },
+  {
+    "operation": "replace_user",
+    "name": "who is not there",
+    "arguments": {
+      "proj_id": "shop",
+      "env_id": "prod",
+      "user_id": "lee",
+      "body": {"key": "lee", "email": "lee@example.com", "attributes": {"department": "sales"}}
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/users/lee",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "outcome": "created",
+      "changes": [
+        {"path": "attributes.department", "after": "sales"},
+        {"path": "email", "after": "lee@example.com"},
+        {"path": "key", "after": "lee"}
+      ],
+      "goes_along": [],
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
     }
   }
 ]

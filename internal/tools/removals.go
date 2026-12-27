@@ -1,0 +1,368 @@
+package tools
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/permitio/permit-mcp/v2/internal/catalog"
+)
+
+// maxLookups is how many requests a plan sends for the single parts that an update deletes, and for
+// the condition sets that go with them. The lists that it looks through come on top of that: one
+// for each kind of part at most, and maxPages bounds each.
+const maxLookups = 50
+
+// tenantType is the key of the resource type that stands for tenants.
+const tenantType = "__tenant"
+
+const (
+	errManyRemoved = inputError("This deletes so much at once that a plan cannot look up all that" +
+		" goes along with it. Delete less at a time.")
+
+	// rulesOfSets are what goes along with condition sets that go along themselves.
+	rulesOfSets = "condition set rules with one of these condition sets"
+)
+
+// deleted are the parts of a resource type that an update deletes because it leaves them out.
+type deleted struct {
+	// typeID and typeKey are those of the type.
+	typeID, typeKey string
+	// parts has the parts by the field that they are in, such as roles, and by their keys.
+	parts map[string]map[string]any
+}
+
+// deletes returns the parts that a write deletes of the object before. Null deletes none.
+func deletes(write *catalog.Change, before, body map[string]any) deleted {
+	gone := deleted{text(before["id"]), text(before["key"]), map[string]map[string]any{}}
+	for _, along := range write.Along {
+		parts, _ := before[along.Of].(map[string]any)
+		if sent, isSent := body[along.Of].(map[string]any); isSent {
+			gone.parts[along.Of] = maps.Clone(parts)
+			maps.DeleteFunc(gone.parts[along.Of], func(key string, _ any) bool {
+				_, stays := sent[key]
+				return stays
+			})
+		}
+	}
+	return gone
+}
+
+// text returns a value that is a text, and "" for any other.
+func text(value any) string {
+	found, _ := value.(string)
+	return found
+}
+
+// has reports whether the part with a key goes. field is what the part is in.
+func (d deleted) has(field string, key any) bool {
+	_, goes := d.parts[field][text(key)]
+	return goes
+}
+
+// inside returns the type without what goes along inside it: the actions in its action groups, and
+// what splitRole takes out of its roles.
+func (d deleted) inside(known map[string]any) map[string]any {
+	left := maps.Clone(known)
+	for field, change := range map[string]func(any) any{
+		"action_groups": func(group any) any {
+			actions, _ := group.([]any)
+			stay, _ := split(actions, func(action any) bool { return d.has("actions", action) })
+			return stay
+		},
+		"roles": func(value any) any {
+			role, _ := value.(map[string]any)
+			stays, _ := d.splitRole(role, true)
+			return stays
+		},
+	} {
+		if parts, there := known[field].(map[string]any); there {
+			changed := map[string]any{}
+			for key, part := range parts {
+				changed[key] = change(part)
+			}
+			left[field] = changed
+		}
+	}
+	return left
+}
+
+// splitRole returns a role without the texts and rules in it that name a part that goes, and these
+// alone, or nil when there are none. own says that it is a role of the type. Only such a role can
+// extend roles of the type and have rules that use a relation of it. Its permissions are the keys
+// of actions, and those of every other role have the key of a type before them.
+func (d deleted) splitRole(role map[string]any, own bool) (stays, goes map[string]any) {
+	stays, goes = maps.Clone(role), map[string]any{}
+	take := func(from, stays, goes map[string]any, field string, uses func(any) bool) {
+		items, _ := from[field].([]any)
+		if stay, gone := split(items, uses); gone != nil {
+			stays[field], goes[field] = stay, gone
+		}
+	}
+	take(role, stays, goes, "permissions", func(item any) bool {
+		// The type of tenants shows the environment roles as its own, with permissions for all
+		// types and only the keys of the actions. What they lose is in the list of these roles.
+		action, ofType := text(item), own && d.typeKey != tenantType
+		if !own {
+			action, ofType = strings.CutPrefix(action, d.typeKey+":")
+		}
+		return ofType && d.has("actions", action)
+	})
+	take(role, stays, goes, "extends", func(item any) bool { return own && d.has("roles", item) })
+	granted, _ := role["granted_to"].(map[string]any)
+	grantedStays, grantedGoes := maps.Clone(granted), map[string]any{}
+	take(granted, grantedStays, grantedGoes, "users_with_role", func(item any) bool {
+		rule, _ := item.(map[string]any)
+		return rule["on_resource"] == d.typeKey && d.has("roles", rule["role"]) ||
+			own && d.has("relations", rule["linked_by_relation"])
+	})
+	if len(grantedGoes) > 0 {
+		stays["granted_to"], goes["granted_to"] = grantedStays, grantedGoes
+	}
+	if len(goes) == 0 {
+		return role, nil
+	}
+	return stays, goes
+}
+
+// split returns the items for which goes is false, and those for which it is true, or nil when
+// there are none of these.
+func split(items []any, goes func(any) bool) (stay, gone []any) {
+	stay = []any{}
+	for _, item := range items {
+		if goes(item) {
+			gone = append(gone, item)
+		} else {
+			stay = append(stay, item)
+		}
+	}
+	return stay, gone
+}
+
+// roles returns those of the environment roles that lose something, with what it is.
+func (d deleted) roles(items []any) []any {
+	return losers(items, func(role map[string]any) map[string]any {
+		_, goes := d.splitRole(role, false)
+		return goes
+	})
+}
+
+// types returns those of the other resource types whose roles lose something, with what it is.
+func (d deleted) types(items []any) []any {
+	return losers(items, func(other map[string]any) map[string]any {
+		lost := map[string]any{}
+		roles, _ := other["roles"].(map[string]any)
+		for key, role := range roles {
+			role, _ := role.(map[string]any)
+			if _, goes := d.splitRole(role, false); goes != nil {
+				lost[key] = goes
+			}
+		}
+		// What its own roles lose is among the changes.
+		if len(lost) == 0 || other["id"] == d.typeID {
+			return nil
+		}
+		return map[string]any{"roles": lost}
+	})
+}
+
+// losers returns the items that lose something, each as its names with what it loses.
+func losers(items []any, loses func(map[string]any) map[string]any) []any {
+	found := []any{}
+	for _, item := range items {
+		object, _ := item.(map[string]any)
+		lost := loses(object)
+		if lost == nil {
+			continue
+		}
+		for _, name := range []string{"id", "key", "name"} {
+			if object[name] != nil {
+				lost[name] = object[name]
+			}
+		}
+		found = append(found, lost)
+	}
+	return found
+}
+
+// sets returns those of the condition sets that use an attribute that goes, and all sets below
+// them.
+func (d deleted) sets(items []any) []any {
+	gone := map[string]bool{}
+	for count := -1; count < len(gone); {
+		count = len(gone)
+		for _, item := range items {
+			set, _ := item.(map[string]any)
+			parent := text(set["parent_id"])
+			if gone[parent] || set["resource_id"] == d.typeID && d.inCondition(set["conditions"]) {
+				gone[text(set["id"])] = true
+			}
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(items), func(item any) bool {
+		set, _ := item.(map[string]any)
+		return !gone[text(set["id"])]
+	})
+}
+
+// inCondition reports whether a condition uses an attribute that goes. It looks where Permit does,
+// which does not see what is inside a "not" and keeps such a set.
+func (d deleted) inCondition(condition any) bool {
+	object, _ := condition.(map[string]any)
+	for name, value := range object {
+		// Only "allOf" and "anyOf" have a list, of other conditions.
+		if conditions, isList := value.([]any); d.isReference(name) ||
+			isList && slices.ContainsFunc(conditions, d.inCondition) {
+			return true
+		}
+		comparison, _ := value.(map[string]any)
+		for _, operand := range comparison {
+			operands, isList := operand.([]any)
+			if !isList {
+				operands = []any{operand}
+			}
+			if slices.ContainsFunc(operands, func(operand any) bool {
+				reference, _ := operand.(map[string]any)
+				return d.isReference(text(reference["ref"]))
+			}) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isReference reports whether a text such as "resource.owner" names an attribute that goes. The
+// types that Permit makes itself, such as __user, have a name of their own in conditions.
+func (d deleted) isReference(name string) bool {
+	object, path, _ := strings.Cut(name, ".")
+	if end := strings.IndexAny(path, ".[]"); end >= 0 {
+		path = path[:end]
+	}
+	return d.has("attributes", path) && (object == "resource" || "__"+object == d.typeKey ||
+		object == "subject" && d.typeKey == "__user")
+}
+
+// removals finds out what goes along with the parts that an update deletes, outside of the object
+// that they are in.
+type removals struct {
+	reader
+	deleted
+
+	before map[string]any
+	// lookups is how many requests were sent for single parts.
+	lookups int
+}
+
+// along returns the lists that are called for by one of Change.Along. There are none when it is
+// about parts and none of them goes.
+func (r *removals) along(ctx context.Context, along catalog.Along) ([]alongList, error) {
+	parts := r.parts[along.Of]
+	if along.Of != "" && len(parts) == 0 {
+		return nil, nil
+	}
+	if along.Scan {
+		return r.scanFor(ctx, along)
+	}
+	things := objects{catalog.FromBefore: r.before}
+	if along.Of == "" {
+		list, err := r.reader.along(ctx, along, things)
+		return []alongList{list}, err
+	}
+	all := noneOf(along.What)
+	for _, key := range slices.Sorted(maps.Keys(parts)) {
+		part, _ := parts[key].(map[string]any)
+		part = maps.Clone(part)
+		if part == nil {
+			part = map[string]any{}
+		}
+		part["key"] = key
+		things[catalog.FromPart] = part
+		if err := r.lookup(ctx, along, things, &all); err != nil {
+			return nil, err
+		}
+	}
+	return []alongList{all}, nil
+}
+
+// lookup sends a request for one part, and adds what goes along with it to a list.
+func (r *removals) lookup(
+	ctx context.Context, along catalog.Along, things objects, to *alongList,
+) error {
+	if r.lookups++; r.lookups > maxLookups {
+		return errManyRemoved
+	}
+	list, err := r.reader.along(ctx, along, things)
+	if err != nil {
+		return err
+	}
+	to.items, to.more = append(to.items, list.items...), to.more || list.more
+	if to.total != nil && list.total != nil {
+		*to.total += *list.total
+	} else {
+		to.total = nil
+	}
+	return nil
+}
+
+// noneOf returns a list of what, with nothing in it.
+func noneOf(what string) alongList {
+	return alongList{what: what, items: []any{}, total: new(int)}
+}
+
+// scanFor looks through a list for the items that use a part that goes. When these are condition
+// sets, their rules go as well.
+func (r *removals) scanFor(ctx context.Context, along catalog.Along) ([]alongList, error) {
+	read, values, err := r.values(along.Lookup, objects{catalog.FromBefore: r.before})
+	if err != nil {
+		return nil, err
+	}
+	uses := map[string]func(deleted, []any) []any{
+		"list_roles": deleted.roles, "list_resources": deleted.types,
+		"list_condition_sets": deleted.sets,
+	}[read.ID]
+	if uses == nil {
+		return nil, fmt.Errorf("tools: no plan can look through %s", read.ID)
+	}
+	items, complete, err := r.scan(ctx, read, values)
+	if err != nil {
+		return nil, err
+	}
+	// The parts of one kind only, because each kind has a list of its own.
+	only := deleted{r.typeID, r.typeKey, map[string]map[string]any{along.Of: r.parts[along.Of]}}
+	items = uses(only, items)
+	picked, _ := newFields(r.shown(along.Lookup)).pick(items)
+	list := alongList{what: along.What, more: !complete}
+	list.items, _ = picked.([]any)
+	if complete {
+		list.total = new(len(items))
+	}
+	if read.ID != "list_condition_sets" {
+		return []alongList{list}, nil
+	}
+	rules, err := r.rulesOf(ctx, items)
+	if list.more {
+		rules.more, rules.total = true, nil
+	}
+	return []alongList{list, rules}, err
+}
+
+// rulesOf returns the rules of condition sets.
+func (r *removals) rulesOf(ctx context.Context, sets []any) (alongList, error) {
+	all := noneOf(rulesOfSets)
+	for _, item := range sets {
+		set, _ := item.(map[string]any)
+		filter := "resource_set"
+		if set["type"] == "userset" {
+			filter = "user_set"
+		}
+		if err := r.lookup(ctx, catalog.Along{
+			Read: "list_set_permissions", With: map[string]any{filter: catalog.From("part.id")},
+		}, objects{catalog.FromPart: set}, &all); err != nil {
+			return alongList{}, err
+		}
+	}
+	return all, nil
+}

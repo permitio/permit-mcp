@@ -13,8 +13,8 @@ import (
 )
 
 // The answers of the stand-ins for what is not set by path: the reads of the catalog and the four
-// endpoints of the PDP. What the world has is in them, and the rest is made up. The stand-ins do
-// not say what the query of a request was, so a filter in it changes nothing.
+// endpoints of the PDP. What the world has is in them, and the rest is made up. A filter in the
+// query of a request changes nothing.
 
 // record is one object of an answer, as far as the world says what is in it. A field of the
 // operation that it lacks is made up.
@@ -32,14 +32,16 @@ func exposedRead(operation catalog.Operation) bool {
 // invented returns what the stand-ins answer to a request that no path was set for.
 func invented(
 	operations *catalog.Catalog,
-) func(standin.Service, string, string, string) (standin.Answer, bool) {
+) func(standin.Service, string, string, url.Values, string) (standin.Answer, bool) {
 	var reads []catalog.Operation
 	for _, operation := range operations.Operations() {
 		if exposedRead(operation) {
 			reads = append(reads, operation)
 		}
 	}
-	return func(service standin.Service, method, path, body string) (standin.Answer, bool) {
+	return func(
+		service standin.Service, method, path string, _ url.Values, body string,
+	) (standin.Answer, bool) {
 		switch {
 		case service == standin.PDP && method == http.MethodPost:
 			return decision(path, body)

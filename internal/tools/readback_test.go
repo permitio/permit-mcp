@@ -2,11 +2,17 @@ package tools
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
+	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/change"
@@ -342,5 +348,255 @@ func TestApplyKeepsItsResultShort(t *testing.T) {
 	out = applied(t, "delete_role", `{"role_id": "editor"}`, roleAnswers(role), roleAnswers(role))
 	if len(out.NotConfirmed) != 15 || len(out.Changes) > 0 {
 		t.Errorf("not confirmed are %q", out.NotConfirmed)
+	}
+}
+
+// TestApplyReadsBackItems has writes on many objects. The result says of each item what Permit
+// shows after the write, and names those that are not as planned.
+func TestApplyReadsBackItems(t *testing.T) {
+	t.Parallel()
+	const (
+		dana, lee, kim = usersAt + "dana", usersAt + "lee", usersAt + "kim"
+		create         = `{"operations": [{"key": "dana"}, {"key": "lee", "email": "l@example.com"},
+			{"key": "kim", "role_assignments": [{"role": "editor", "tenant": "acme"}]}]}`
+		remove = `{"idents": ["dana", "nobody", "lee"]}`
+		assign = `[{"user": "dana", "role": "editor", "tenant": "acme"},
+			{"user": "dana", "role": "viewer", "tenant": "acme"}]`
+		viewer = assignedAt + "?per_page=100&role=viewer&tenant=acme&user=dana"
+	)
+	made := planned{
+		dana: `{"id": "1", "key": "dana"}`, kim: `{"id": "3", "key": "kim"}`,
+		lee: `{"id": "2", "key": "lee", "email": "l@example.com"}`,
+	}
+	without := func(answers planned, path, answer string) planned {
+		answers = maps.Clone(answers)
+		answers[path] = answer
+		return answers
+	}
+	const (
+		first = `{"index": 0, "item": {"key": "dana"}, "outcome": "created", "changes": [
+			{"path": "id", "after": "1"}, {"path": "key", "after": "dana"}]}`
+		second = `{"index": 1, "item": {"key": "lee"}, "outcome": "created", "changes": [
+			{"path": "email", "after": "l@example.com"}, {"path": "id", "after": "2"},
+			{"path": "key", "after": "lee"}]}`
+		third = `{"index": 2, "item": {"key": "kim"}, "outcome": "created", "changes": [
+			{"path": "id", "after": "3"}, {"path": "key", "after": "kim"}],
+			"not_compared": ["role_assignments"]}`
+		nobody = `{"index": 1, "item": {"ident": "nobody"}, "outcome": "not_there", "changes": []}`
+	)
+	for name, tt := range map[string]struct {
+		operation, body string
+		now, then       planned
+		items           string
+		notConfirmed    []int
+		notes           []string
+		// reads is how many come after the write.
+		reads int
+	}{
+		"all as planned": {
+			"bulk_create_users", create,
+			planned{},
+			made,
+			`[` + first + `,` + second + `,` + third + `]`, nil,
+			[]string{noteNotCompared},
+			3,
+		},
+		"one has another value and one is not there": {
+			"bulk_create_users", create,
+			planned{},
+			planned{dana: made[dana], lee: `{"id": "2", "key": "lee", "email": "x@example.com"}`},
+			`[` + first + `, {"index": 1, "item": {"key": "lee"}, "outcome": "created",
+				"changes": [{"path": "id", "after": "2"}, {"path": "key", "after": "lee"}],
+				"not_confirmed": ["email"]}, {"index": 2, "item": {"key": "kim"},
+				"outcome": "created", "changes": [], "not_compared": ["role_assignments"],
+				"not_confirmed": ["key"]}]`,
+			[]int{1, 2},
+			[]string{noteItemsNotConfirmed, noteNotCompared},
+			3,
+		},
+		"one cannot be read": {
+			"bulk_create_users", create,
+			planned{},
+			without(made, lee, "403"),
+			`[` + first + `, {"index": 1, "item": {"key": "lee"}, "outcome": "created",
+				"changes": [], "note": "` + noteItemNotRead + `"},` + third + `]`,
+			[]int{1},
+			[]string{noteItemsNotConfirmed, noteNotCompared},
+			3,
+		},
+		"one is still there and one never was": {
+			"bulk_delete_users", remove,
+			planned{dana: made[dana], lee: `{"key": "lee"}`},
+			planned{lee: `{"key": "lee"}`},
+			`[{"index": 0, "item": {"ident": "dana"}, "outcome": "removed", "changes": [
+				{"path": "id", "before": "1"}, {"path": "key", "before": "dana"}]}, ` + nobody + `,
+				{"index": 2, "item": {"ident": "lee"}, "outcome": "removed", "changes": [],
+					"not_confirmed": ["key"]}]`,
+			[]int{2},
+			[]string{noteItemsNotConfirmed},
+			2,
+		},
+		"what was there before is not read again": {
+			"bulk_assign_role", assign,
+			planned{editorOfDana: one("1"), assignedAt: noItems, dana: aUser},
+			planned{viewer: `{"data": [{"id": "7", "user": {"key": "dana"},
+				"role": {"key": "viewer"}, "tenant": {"key": "acme"}}], "total_count": 1}`},
+			`[{"index": 0, "item": {"user": "dana", "role": "editor", "tenant": "acme"},
+				"outcome": "unchanged", "changes": []},
+				{"index": 1, "item": {"user": "dana", "role": "viewer", "tenant": "acme"},
+				"outcome": "created", "changes": [{"path": "id", "after": "7"},
+					{"path": "role.key", "after": "viewer"},
+					{"path": "tenant.key", "after": "acme"},
+					{"path": "user.key", "after": "dana"}]}]`,
+			nil, nil, 1,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := &permit{now: tt.now, then: tt.then}
+			b, _ := applyBench(t, p)
+			arguments := `{"body": ` + tt.body + `}`
+			plan := b.plan(tt.operation, arguments)
+			before, _ := p.sent()
+			out := b.apply(plan, arguments)
+			sameJSON(t, encoded(t, out.Items), tt.items)
+			if !slices.Equal(out.ItemsNotConfirmed, tt.notConfirmed) || out.NotConfirmed != nil ||
+				out.NotCompared != nil || len(out.Changes) > 0 {
+				t.Errorf("the result is %+v, want the items %v not confirmed", out,
+					tt.notConfirmed)
+			}
+			if want := strings.Join(slices.Insert(tt.notes, 0, noteLater), " "); out.Note != want {
+				t.Errorf("the note is %q, want %q", out.Note, want)
+			}
+			// It reads again what the plan did, and then what the write changed.
+			after, written := p.sent()
+			if len(after) != len(before)+tt.reads || len(written) != 1 {
+				t.Errorf("the plan read %q, the apply %q, and it wrote %q", before, after, written)
+			}
+		})
+	}
+}
+
+// TestApplyKeepsManyItemsShort has items whose values are too long to show them all. Those that are
+// not as planned are named also when there is no room for them.
+func TestApplyKeepsManyItemsShort(t *testing.T) {
+	t.Parallel()
+	now, idents := planned{}, []string{}
+	for i := range 10 {
+		name := "u" + strconv.Itoa(i)
+		now[usersAt+name] = `{"key": "` + name + `", "first_name": "` +
+			strings.Repeat("x", maxDataBytes/5) + `"}`
+		idents = append(idents, `"`+name+`"`)
+	}
+	then := maps.Clone(now)
+	maps.DeleteFunc(then, func(path, _ string) bool { return path != usersAt+"u9" })
+	out := applied(t, "bulk_delete_users",
+		`{"body": {"idents": [`+strings.Join(idents, ",")+`]}}`, now, then)
+	encoded, err := json.Marshal(out)
+	if err != nil || len(encoded) > maxDataBytes+1000 || len(out.Items) != 10 ||
+		!strings.Contains(out.Note, "too long") {
+		t.Errorf("the result has %d bytes, %d items and the note %q", len(encoded),
+			len(out.Items), out.Note)
+	}
+	if !slices.Equal(out.ItemsNotConfirmed, []int{9}) ||
+		!slices.Equal(out.Items[9].NotConfirmed, []string{"first_name", "key"}) {
+		t.Errorf("not confirmed are %v, and the last item is %+v", out.ItemsNotConfirmed,
+			out.Items[9])
+	}
+}
+
+// TestApplyShowsFirstWhatIsNotAsPlanned has a new user with more attributes than there is room for.
+func TestApplyShowsFirstWhatIsNotAsPlanned(t *testing.T) {
+	t.Parallel()
+	attributes := make([]string, 5000)
+	for i := range attributes {
+		attributes[i] = fmt.Sprintf(`"a%d": %d`, i, i)
+	}
+	lee := planned{usersAt + "lee": `{"key": "lee", "email": "other@example.com",
+		"attributes": {` + strings.Join(attributes, ",") + `}}`}
+	const user = `{"key": "lee", "email": "lee@example.com"}`
+	one := applied(t, "create_user", `{"body": `+user+`}`, nil, lee)
+	many := applied(t, "bulk_create_users", `{"body": {"operations": [`+user+`]}}`, nil, lee)
+	for _, got := range [][]string{one.NotConfirmed, many.Items[0].NotConfirmed} {
+		if !slices.Equal(got, []string{"email"}) {
+			t.Errorf("not confirmed are %q", got)
+		}
+	}
+	if !strings.Contains(one.Note, "not shown") || !strings.Contains(many.Note, "not shown") {
+		t.Errorf("the notes are %q and %q", one.Note, many.Note)
+	}
+}
+
+// TestApplyOfAsManyItemsAsFit deletes as many relationships as one call takes, while Permit is
+// slow. Each is found by the ids of its instances alone, which are four reads: the most that an
+// item needs. The write takes nearly all the time that one request has.
+func TestApplyOfAsManyItemsAsFit(t *testing.T) {
+	t.Parallel()
+	const slowWrite, slowRead = 9900 * time.Millisecond, 350 * time.Millisecond
+	idents := make([]string, maxItems)
+	for i := range idents {
+		idents[i] = fmt.Sprintf(
+			`{"subject": "folder:a", "relation": "parent", "object": "document:d%d"}`, i)
+	}
+	arguments := `{"body": {"idents": [` + strings.Join(idents, ",") + `]}}`
+	for name, tt := range map[string]struct {
+		// after is how long a read takes that comes after the write.
+		after time.Duration
+		// all says that the time is enough to read each item back.
+		all bool
+	}{
+		"slow":                   {slowRead, true},
+		"slower once it is made": {3 * slowRead, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := &permit{}
+			b, _ := applyBench(t, p)
+			synctest.Test(t, func(t *testing.T) {
+				b.t = t
+				var wrote atomic.Bool
+				b.through(subjects{}, hooked{inProcess{p}, func(r *http.Request) *http.Response {
+					takes := slowRead
+					switch {
+					case r.Method != http.MethodGet:
+						takes = slowWrite
+					case !strings.HasPrefix(r.URL.Path, factsAt):
+						return nil
+					case wrote.Load():
+						takes = tt.after
+					}
+					select {
+					case <-time.After(takes):
+					case <-r.Context().Done():
+						return nil
+					}
+					if r.Method != http.MethodGet {
+						wrote.Store(true)
+						return nil
+					}
+					key, one := strings.CutPrefix(r.URL.Path, factsAt+"/resource_instances/")
+					if one {
+						return answered(http.StatusOK, "", `{"id": "id of `+key+`"}`)
+					}
+					object, byID := strings.CutPrefix(r.URL.Query().Get("object"), "id of ")
+					if !byID || wrote.Load() {
+						return answered(http.StatusOK, "", `[]`)
+					}
+					return answered(http.StatusOK, "", `[{"id": "`+object+`"}]`)
+				}})
+				planned := b.plan("bulk_delete_relationship_tuples", arguments)
+				out := b.apply(planned, arguments)
+				if len(out.Items) != maxItems || (len(out.ItemsNotConfirmed) == 0) != tt.all {
+					t.Fatalf("%d items are shown, %v are not confirmed, and the note is %q",
+						len(out.Items), out.ItemsNotConfirmed, out.Note)
+				}
+				for i, one := range out.Items {
+					if unread := slices.Contains(out.ItemsNotConfirmed, i); unread !=
+						(one.Note == noteItemNotRead) || unread == (len(one.Changes) > 0) {
+						t.Errorf("item %d is %+v", i, one)
+					}
+				}
+			})
+		})
 	}
 }

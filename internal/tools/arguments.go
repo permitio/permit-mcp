@@ -61,7 +61,7 @@ func checkArguments(
 		return fmt.Errorf("the input schema of %s: %w", operation.ID, err)
 	}
 	if whole.Validate(arguments) == nil {
-		return nil
+		return checkItems(operation, arguments)
 	}
 	// The error of the validator quotes the value. So what is wrong is found by checking each
 	// argument alone, for which none may be required.

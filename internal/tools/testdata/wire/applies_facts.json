@@ -329,5 +329,73 @@
         {"path": "last_name", "before": "Lee"}
       ]
     }
+  },
+  {
+    "operation": "replace_user",
+    "name": "who is not there",
+    "requests": [
+      {
+        "method": "PUT",
+        "path": "/v2/facts/shop/prod/users/lee",
+        "body": {
+          "key": "lee",
+          "email": "lee@example.com",
+          "attributes": {
+            "department": "sales"
+          }
+        },
+        "status": 201,
+        "answer": {
+          "id": "10a00000-0000-4000-8000-000000000002",
+          "organization_id": "99999999-0000-4000-8000-000000000001",
+          "project_id": "99999999-0000-4000-8000-000000000002",
+          "environment_id": "99999999-0000-4000-8000-000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "key": "lee",
+          "first_name": "planted-name"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/users/lee",
+        "answer": {
+          "key": "lee",
+          "email": "lee@example.com",
+          "attributes": {
+            "department": "sales"
+          },
+          "id": "10a00000-0000-4000-8000-000000000002",
+          "organization_id": "99999999-0000-4000-8000-000000000001",
+          "project_id": "99999999-0000-4000-8000-000000000002",
+          "environment_id": "99999999-0000-4000-8000-000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "associated_tenants": [],
+          "roles": [
+            {
+              "role": "planted-role",
+              "tenant": "planted-tenant"
+            }
+          ]
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {
+          "path": "attributes.department",
+          "after": "sales"
+        },
+        {
+          "path": "email",
+          "after": "lee@example.com"
+        },
+        {
+          "path": "key",
+          "after": "lee"
+        }
+      ]
+    }
   }
 ]

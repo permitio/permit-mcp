@@ -144,6 +144,11 @@ Not every operation that writes can be planned yet: `describe_operation` names `
 - A decision can use the old policy or data for a while, because a change reaches the PDP later.
 - The Permit API has no conditional writes. So a change that someone else makes between the second
   read and the write is not noticed, and can be overwritten.
+- A change that creates something does not notice when a key in its arguments names another object by
+  now, such as a role that was deleted and created again since the plan.
+- An operation on many objects takes up to 50 of them in a call, so that there is time for all of
+  them when Permit is slow. The result says of each what Permit shows now, and lists those that are
+  not as planned in `items_not_confirmed`.
 
 Over stdio, each process signs plans with a key of its own, so after a restart, plan again.
 

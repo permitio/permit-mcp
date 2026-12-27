@@ -103,6 +103,64 @@ func schemaRoleList(role []string) []string {
 	return shown
 }
 
+// schemaResourceChange returns what an update of a resource type does, or its replacement. They
+// differ in the urn that the type gets without one in the body, and a plan of a replacement puts
+// that into the body.
+func schemaResourceChange(kind Kind) *Change {
+	keys := []string{"relations.*"}
+	for _, key := range schemaRoleKeys {
+		keys = append(keys, "roles.*."+key)
+	}
+	return &Change{
+		Kind: kind, Before: Lookup{Read: "get_resource"}, Keys: keys,
+		Merge: []string{"actions.*", "attributes.*", "roles.*", "roles.*.granted_to"},
+		NullKeeps: []string{
+			"urn", "attributes", "relations", "roles", "roles.*.permissions", "roles.*.extends",
+		},
+		Nested: []string{"relations.*.resource"},
+		// By ids where there is a filter, as a key can also be that of a part of another type.
+		Along: []Along{
+			{
+				What: "condition set rules that allow an action that goes", Of: "actions",
+				Read: "list_set_permissions", With: map[string]any{"permission": From("part.id")},
+			},
+			{
+				What: "environment roles, with the permissions that they lose", Of: "actions",
+				Read: "list_roles", Scan: true,
+			},
+			{
+				What: "assignments of a role that goes", Of: "roles",
+				Read: "list_role_assignments_detailed",
+				With: map[string]any{"role": From("part.id")}, Show: factsAssignmentKeys,
+			},
+			{
+				What: "invites with a role that goes", Of: "roles",
+				Read: "list_user_invites", With: map[string]any{"role": From("part.id")},
+			},
+			{
+				What: "other resource types, with the derived role rules that their roles lose. " +
+					"__tenant has the environment roles",
+				Of: "roles", Read: "list_resources", Scan: true,
+				With: map[string]any{"include_built_in": true},
+			},
+			{
+				What: "relationships in a relation that goes", Of: "relations",
+				Read: "list_relationship_tuples", With: map[string]any{
+					"relation": From("part.key"), "object_type": From("before.id"),
+					"include_total_count": true,
+				},
+			},
+			{
+				What: "condition sets that use an attribute that goes, and the sets below them. " +
+					"Permit does not list the sets that it makes itself, whose keys start with " +
+					"__autogen_",
+				Of: "attributes", Read: "list_condition_sets", Scan: true,
+				Show: []string{"id", "key", "name", "type"},
+			},
+		},
+	}
+}
+
 // schemaEntries are the decisions about the operations below /v2/schema.
 var schemaEntries = map[string]Entry{
 	"bulk_create_or_replace_roles": {
@@ -115,10 +173,20 @@ var schemaEntries = map[string]Entry{
 		Effects: "A role that exists gets the name, description, attributes and permissions of " +
 			"the body: what the body leaves out of these is emptied, and permissions that it " +
 			"does not list are revoked from everyone who has the role. Permissions through " +
-			"action groups stay. extends and granted_to replace the roles that it extends and " +
+			"action groups stay, although a plan shows them as removed, and permissions cannot " +
+			"name an action group. extends and granted_to replace the roles that it extends and " +
 			"its derived role rules when they are given, and a null granted_to deletes the " +
-			"rules. Roles that the body does not name stay, and so do all role assignments. Also " +
+			"rules. when of granted_to changes only together with the rules. Roles that the " +
+			"body does not name stay, and so do all role assignments. Also " +
 			"creates a user set for each new role.",
+		// The tools read a role of a resource type with get_resource_role instead.
+		Change: &Change{
+			Kind: KindReplace, Items: "body.operations", Same: []string{"key"},
+			Resets: map[string]any{"description": nil, "attributes": nil, "permissions": nil},
+			Merge:  []string{"granted_to"}, NullKeeps: []string{"extends"},
+			Keys:   slices.Concat([]string{"resource"}, schemaRoleKeys),
+			Before: Lookup{Read: "get_role", With: map[string]any{"role_id": From("body.key")}},
+		},
 	},
 	"list_condition_sets": {
 		Exposed: true,
@@ -356,9 +424,12 @@ var schemaEntries = map[string]Entry{
 			"groups and condition set rules that have it. When the body has attributes, " +
 			"relations or roles, deletes the ones that it does not list: an attribute with the " +
 			"condition sets of the type that use it, a relation with its relationships and " +
-			"derived role rules, a role with its assignments and permissions. Fields that the " +
-			"body leaves out stay as they are. When it creates the type, it has the effects of " +
-			"create_resource.",
+			"derived role rules, a role with its permissions, assignments and invites and the " +
+			"derived role rules that name it. Relations that it lists get a new description. " +
+			"Without a urn the type gets the one that Permit makes, also in place of another " +
+			"one. Other fields that the body leaves out stay as they are. When it creates the " +
+			"type, it has the effects of create_resource.",
+		Change: schemaResourceChange(KindReplace),
 	},
 	"update_resource": {
 		Exposed: true,
@@ -371,9 +442,11 @@ var schemaEntries = map[string]Entry{
 			"given map leaves out is deleted. An action is also deleted from the roles, action " +
 			"groups and condition set rules that have it, an attribute with the condition sets " +
 			"of the type that use it, a relation with its relationships and derived role rules, " +
-			"a role with its assignments and permissions. type_attributes replaces the whole map " +
-			"too. In a role that stays, permissions, extends and granted_to do what they do in " +
-			"update_resource_role.",
+			"a role with its permissions, assignments and invites and the derived role rules " +
+			"that name it. Relations that it lists get a new description. type_attributes " +
+			"replaces the whole map too. In a role that stays, permissions, extends and " +
+			"granted_to do what they do in update_resource_role.",
+		Change: schemaResourceChange(KindUpdate),
 	},
 	"delete_resource": {
 		Exposed: true,

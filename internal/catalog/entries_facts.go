@@ -21,10 +21,22 @@ var factsTupleFields = []string{
 	"id", "subject", "relation", "object", "tenant", "created_at",
 }
 
+// factsTuple gets the relationship that the body of a write names. There is one at most, whatever
+// its tenant.
+var factsTuple = Lookup{Read: "list_relationship_tuples", With: map[string]any{
+	"subject": From("body.subject"), "relation": From("body.relation"),
+	"object": From("body.object"),
+}}
+
 // factsInstanceFields are shown of a resource instance. Only a detailed answer has relationships.
 var factsInstanceFields = []string{
 	"id", "key", "resource", "tenant", "attributes.*", "relationships.subject",
 	"relationships.relation", "relationships.object", "created_at", "updated_at",
+}
+
+// factsInstanceState is what an instance has itself, without its relationships.
+var factsInstanceState = []string{
+	"id", "key", "resource", "tenant", "attributes.*", "created_at", "updated_at",
 }
 
 // factsAssignmentFields are shown of a role assignment that an operation made or removed.
@@ -118,6 +130,18 @@ var factsEntries = map[string]Entry{
 		Effects: "Replaces all attributes of an instance that exists, and removes them all when " +
 			"none are sent. Such an instance stays in its tenant and keeps its relationships and " +
 			"role assignments.",
+		Change: &Change{
+			Kind: KindReplace, Items: "body.operations", Same: []string{"key", "tenant"},
+			Resets: map[string]any{"attributes": map[string]any{}}, Keys: []string{"resource"},
+			// Its search also finds an instance by its id, and Same refuses that one.
+			Before: Lookup{
+				Read: "list_resource_instances_detailed",
+				With: map[string]any{
+					"resource": From("body.resource"), "search": From("body.key"),
+				},
+				Show: factsInstanceState,
+			},
+		},
 	},
 	"bulk_delete_resource_instances": {
 		Exposed: true,
@@ -127,12 +151,25 @@ var factsEntries = map[string]Entry{
 		Effects: "Also deletes the relationships of each instance, the role assignments on it " +
 			"and the invites to it, so users lose the access that came from them. When it is a " +
 			"group, its users are no longer members.",
+		Change: &Change{
+			Kind: KindDelete, Items: "body.idents", Idempotent: true,
+			Before: Lookup{
+				Read: "get_resource_instance",
+				With: map[string]any{"instance_id": From(FromBody)},
+			},
+		},
 	},
 	"bulk_create_tenants": {
 		Exposed: true,
 		Tier:    TierDataWrite,
 		Description: "Creates many tenants at once. It fails when one of them exists. " +
 			"create_tenant creates one.",
+		Change: &Change{
+			Kind: KindCreate, Items: "body.operations",
+			Before: Lookup{
+				Read: "get_tenant", With: map[string]any{"tenant_id": From("body.key")},
+			},
+		},
 	},
 	"bulk_delete_tenants": {
 		Exposed:     true,
@@ -141,6 +178,10 @@ var factsEntries = map[string]Entry{
 		Effects: "Also deletes their resource instances, relationships, role assignments and " +
 			"invites, and ends the membership and the Elements sessions of their users. The " +
 			"users stay, but lose the access that they had there.",
+		Change: &Change{
+			Kind: KindDelete, Items: "body.idents",
+			Before: Lookup{Read: "get_tenant", With: map[string]any{"tenant_id": From(FromBody)}},
+		},
 	},
 	"bulk_create_users": {
 		Exposed: true,
@@ -150,6 +191,12 @@ var factsEntries = map[string]Entry{
 			"creates one.",
 		Effects: "Each of role_assignments makes the user a member of the tenant that it names, " +
 			"and creates the resource instance that it names as type:key when there is none.",
+		// Any of role_assignments gives access.
+		Change: &Change{
+			Kind: KindCreate, Items: "body.operations", Access: true,
+			Keys:   []string{"role_assignments.role"},
+			Before: Lookup{Read: "get_user", With: map[string]any{"user_id": From("body.key")}},
+		},
 	},
 	"bulk_replace_users": {
 		Exposed: true,
@@ -160,6 +207,11 @@ var factsEntries = map[string]Entry{
 			"its value, and null clears it. role_assignments adds roles and removes none. Each " +
 			"of role_assignments makes the user a member of the tenant that it names, and " +
 			"creates the resource instance that it names as type:key when there is none.",
+		Change: &Change{
+			Kind: KindReplace, Items: "body.operations", Same: []string{"key"},
+			Before: Lookup{Read: "get_user", With: map[string]any{"user_id": From("body.key")}},
+			Adds:   []string{"role_assignments"}, Keys: []string{"role_assignments.role"},
+		},
 	},
 	"bulk_delete_users": {
 		Exposed:     true,
@@ -167,7 +219,12 @@ var factsEntries = map[string]Entry{
 		Description: "Deletes many users of an environment at once. delete_user deletes one.",
 		Effects: "Also deletes the role assignments of each user, their memberships of tenants " +
 			"and groups, and their Elements sessions. Access requests that they reviewed no " +
-			"longer name a reviewer.",
+			"longer name a reviewer. A text that is the id of one user and the key of another " +
+			"deletes both, and a plan shows one of them.",
+		Change: &Change{
+			Kind: KindDelete, Items: "body.idents", Idempotent: true,
+			Before: Lookup{Read: "get_user", With: map[string]any{"user_id": From(FromBody)}},
+		},
 	},
 	"get_email_configuration": {
 		Exposed: true,
@@ -261,11 +318,7 @@ var factsEntries = map[string]Entry{
 			"that role derivations give them through the relationship.",
 		Change: &Change{
 			Kind: KindCreate, Idempotent: true, Access: true, Keys: []string{"relation"},
-			// There is one at most, whatever its tenant.
-			Before: Lookup{Read: "list_relationship_tuples", With: map[string]any{
-				"subject": From("body.subject"), "relation": From("body.relation"),
-				"object": From("body.object"),
-			}},
+			Before: factsTuple,
 		},
 	},
 	"delete_relationship_tuple": {
@@ -285,6 +338,10 @@ var factsEntries = map[string]Entry{
 		Effects: "Creates each subject or object that is named as type:key when there is none, " +
 			"in the tenant of the other one or in the one that is named. Users get the roles " +
 			"that role derivations give them through the relationships.",
+		Change: &Change{
+			Kind: KindCreate, Items: "body.operations", Idempotent: true, Access: true,
+			Keys: []string{"relation"}, Before: factsTuple,
+		},
 	},
 	"bulk_delete_relationship_tuples": {
 		Exposed: true,
@@ -294,6 +351,9 @@ var factsEntries = map[string]Entry{
 		Effects: "Users lose the roles that role derivations gave them through the " +
 			"relationships. This can also take a role away from a group, or a group out of " +
 			"another one, because these are relationships too.",
+		Change: &Change{
+			Kind: KindDelete, Items: "body.idents", Idempotent: true, Before: factsTuple,
+		},
 	},
 	"list_relationship_tuples_detailed": {
 		Exposed: true,
@@ -343,8 +403,12 @@ var factsEntries = map[string]Entry{
 		Tier:    TierDataWrite,
 		Description: "Replaces the attributes of one resource instance. Nothing else of an " +
 			"instance can change.",
-		Fields:  factsInstanceFields,
-		Effects: "Replaces all attributes: those that are not sent are removed.",
+		Fields: factsInstanceFields,
+		Effects: "Replaces all attributes: those that are not sent are removed. The conditions " +
+			"of resource sets use them, so users can gain or lose access to the instance.",
+		Change: &Change{
+			Kind: KindUpdate, Access: true, Before: Lookup{Read: "get_resource_instance"},
+		},
 	},
 	"delete_resource_instance": {
 		Exposed:     true,
@@ -436,7 +500,12 @@ var factsEntries = map[string]Entry{
 			"ignored or is created.",
 		Fields: []string{"assignments_created"},
 		Effects: "Makes the users members of the tenants. Creates each resource instance that is " +
-			"named as type:key when there is none, and with the policy create also each user.",
+			"named as type:key when there is none, and with the policy create also each user. A " +
+			"text that is the id of one user and the key of another means the one with the id.",
+		Change: &Change{
+			Kind: KindCreate, Items: FromBody, Idempotent: true, Access: true,
+			Keys: []string{"role"}, Before: factsAssignment,
+		},
 	},
 	"bulk_unassign_role": {
 		Exposed: true,
@@ -446,6 +515,10 @@ var factsEntries = map[string]Entry{
 		Fields: []string{"assignments_removed"},
 		Effects: "Ends the membership of a tenant for each user who has no role left in it and " +
 			"on its resource instances. The users stay.",
+		Change: &Change{
+			Kind: KindDelete, Items: FromBody, Idempotent: true, Before: factsAssignment,
+			Keys: []string{"role"},
+		},
 	},
 	"list_role_assignments_detailed": {
 		Exposed: true,
@@ -511,8 +584,10 @@ var factsEntries = map[string]Entry{
 		Tier:    TierDataWrite,
 		Description: "Changes the name, description or attributes of one tenant. What is not " +
 			"sent stays.",
-		Fields:  factsTenantFields,
-		Effects: "attributes replaces all attributes of the tenant.",
+		Fields: factsTenantFields,
+		Effects: "attributes replaces all attributes of the tenant. The conditions of condition " +
+			"sets use them, so users can gain or lose access in it.",
+		Change: &Change{Kind: KindUpdate, Access: true, Before: Lookup{Read: "get_tenant"}},
 	},
 	"delete_tenant": {
 		Exposed: true,
@@ -640,6 +715,10 @@ var factsEntries = map[string]Entry{
 			"its value, and null clears it. role_assignments adds roles and removes none. Each " +
 			"of role_assignments makes the user a member of the tenant that it names, and " +
 			"creates the resource instance that it names as type:key when there is none.",
+		Change: &Change{
+			Kind: KindReplace, Before: Lookup{Read: "get_user"}, Adds: []string{"role_assignments"},
+			Keys: []string{"role_assignments.role"},
+		},
 	},
 	"update_user": {
 		Exposed: true,

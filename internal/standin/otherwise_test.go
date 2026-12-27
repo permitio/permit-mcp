@@ -2,6 +2,7 @@ package standin
 
 import (
 	"net/http"
+	"net/url"
 	"testing"
 )
 
@@ -9,9 +10,11 @@ func TestOtherwiseAnswersWhatNoAnswerDoes(t *testing.T) {
 	s := start(t)
 	key := s.GiveServerKey(orgID, "", "")
 	s.Answer(API, http.MethodGet, "/v2/set", Answer{Body: "set"})
-	s.Otherwise(func(service Service, method, path, body string) (Answer, bool) {
-		return Answer{Body: string(service) + " " + method + " " + path + " " + body},
-			path != "/v2/unknown"
+	s.Otherwise(func(
+		service Service, method, path string, query url.Values, body string,
+	) (Answer, bool) {
+		return Answer{Body: string(service) + " " + method + " " + path + " " + query.Encode() +
+			" " + body}, path != "/v2/unknown"
 	})
 
 	for _, tt := range []struct {
@@ -20,7 +23,8 @@ func TestOtherwiseAnswersWhatNoAnswerDoes(t *testing.T) {
 		want               string
 	}{
 		{http.MethodGet, "/v2/set", "", http.StatusOK, "set"},
-		{http.MethodPost, "/v2/a%20b", "{}", http.StatusOK, "api POST /v2/a%20b {}"},
+		{http.MethodPost, "/v2/a%20b", "{}", http.StatusOK, "api POST /v2/a%20b  {}"},
+		{http.MethodGet, "/v2/b?c=d&a=b", "", http.StatusOK, "api GET /v2/b a=b&c=d "},
 		{http.MethodGet, "/v2/unknown", "", http.StatusBadRequest, ""},
 	} {
 		got := send(t, s, API, tt.method, tt.path, bearer(key.Reveal()), tt.body)
@@ -40,7 +44,7 @@ func TestOtherwiseAnswersWhatNoAnswerDoes(t *testing.T) {
 func TestOtherwiseComesAfterTheChecks(t *testing.T) {
 	s := start(t)
 	caller := s.SignIn(orgID)
-	s.Otherwise(func(Service, string, string, string) (Answer, bool) {
+	s.Otherwise(func(Service, string, string, url.Values, string) (Answer, bool) {
 		return Answer{Body: "otherwise"}, true
 	})
 

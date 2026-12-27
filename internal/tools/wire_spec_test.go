@@ -541,10 +541,15 @@ func (s specification) checkApply(one wireCase) error {
 		return err
 	}
 	arguments, _ := decoded.(map[string]any)
-	path := map[string]string{}
+	path, query := map[string]string{}, url.Values{}
 	for _, parameter := range e.Parameters {
-		if text, given := arguments[parameter.Name].(string); given && parameter.In == "path" {
+		text, given := arguments[parameter.Name].(string)
+		switch {
+		case !given:
+		case parameter.In == "path":
 			path[parameter.Name] = text
+		case parameter.In == "query":
+			query.Set(parameter.Name, text)
 		}
 	}
 	if len(one.Requests) < 2 {
@@ -552,7 +557,7 @@ func (s specification) checkApply(one wireCase) error {
 	}
 	write := one.Requests[0]
 	problems := []error{checkOwnRequests(wireCase{Requests: one.Requests[:1]},
-		wireRequest{Method: e.method, Path: e.fill(path)})}
+		wireRequest{Method: e.method, Path: e.fill(path), Query: query})}
 	body, err := json.Marshal(arguments[bodyInput])
 	if err != nil {
 		return err

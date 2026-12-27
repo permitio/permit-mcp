@@ -82,7 +82,9 @@ type Services struct {
 	requests []Request
 	failures []error
 	// otherwise answers what answers does not. It may be nil.
-	otherwise func(service Service, method, path, body string) (Answer, bool)
+	otherwise func(
+		service Service, method, path string, query url.Values, body string,
+	) (Answer, bool)
 }
 
 // credential is what is known of a credential that was given out.
@@ -216,7 +218,7 @@ func (s *Services) reply(service Service, r *http.Request, body string) (Answer,
 	}
 	// The identity provider does no more than the exchange.
 	if service != IDP && s.otherwise != nil {
-		if answer, ok := s.otherwise(service, r.Method, path, body); ok {
+		if answer, ok := s.otherwise(service, r.Method, path, r.URL.Query(), body); ok {
 			return answer, ""
 		}
 	}

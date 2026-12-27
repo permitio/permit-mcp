@@ -21,6 +21,7 @@
       }
     ],
     "result": {
+      "outcome": "created",
       "changes": [
         {"path": "attributes.department", "after": "sales"},
         {"path": "extends", "added": ["viewer"]},
@@ -83,6 +84,7 @@
       }
     ],
     "result": {
+      "outcome": "changed",
       "changes": [
         {"path": "granted_to.when.no_direct_roles_on_object", "before": true, "after": false},
         {"path": "name", "before": "Viewer", "after": "Reader"},
@@ -200,6 +202,7 @@
       }
     ],
     "result": {
+      "outcome": "removed",
       "changes": [
         {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
         {
@@ -288,6 +291,7 @@
       }
     ],
     "result": {
+      "outcome": "changed",
       "changes": [{"path": "permissions", "added": ["document:share"]}],
       "goes_along": [],
       "apply_with": "apply_policy_change",
@@ -321,6 +325,7 @@
       }
     ],
     "result": {
+      "outcome": "changed",
       "changes": [{"path": "permissions", "removed": ["document:read"]}],
       "goes_along": [],
       "apply_with": "apply_delete",

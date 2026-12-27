@@ -1,0 +1,342 @@
+package tools
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/permitio/permit-mcp/v2/internal/catalog"
+	"github.com/permitio/permit-mcp/v2/internal/permitapi"
+)
+
+// maxPages is how many pages of a list a plan looks through.
+const maxPages = 10
+
+const errNoInstance = inputError(
+	"The subject or the object does not exist, and then Permit refuses" +
+		" the whole call.",
+)
+
+const errManyTenants = inputError("The key of this tenant is a part of the keys and names of so" +
+	" many others that it cannot be found among them, so this cannot be planned.")
+
+// dataPaths returns the paths of the free data of customers among the Fields of an entry, which are
+// those that end in "*".
+func dataPaths(fields []string) []string {
+	var paths []string
+	for _, field := range fields {
+		if path, isData := strings.CutSuffix(field, ".*"); isData {
+			paths = append(paths, path)
+		}
+	}
+	return paths
+}
+
+// objects are what a From can lead into beside the body, by its first name.
+type objects map[string]map[string]any
+
+// reader sends the reads that say what a write would do.
+type reader struct {
+	catalog   *catalog.Catalog
+	session   *permitapi.Session
+	write     catalog.Operation
+	arguments map[string]any
+}
+
+// object returns the object that the write is about as Permit has it, or nil when there is none.
+func (r reader) object(ctx context.Context) (map[string]any, error) {
+	lookup := r.write.Change.Before
+	read, values, err := r.values(lookup, nil)
+	if err != nil {
+		return nil, err
+	}
+	value, items, counts, err := r.ask(ctx, read, values)
+	status, answered := errors.AsType[*permitapi.StatusError](err)
+	switch {
+	case answered && status.Code == http.StatusNotFound:
+		return nil, nil
+	case err != nil:
+		return nil, err
+	case read.ID == "get_tenant":
+		items, err = r.tenants(ctx, value, values["tenant_id"])
+	case read.ID == "list_relationship_tuples" && len(items) == 0 &&
+		r.write.Change.Kind == catalog.KindDelete:
+		items, counts, err = r.relationship(ctx, read, values)
+	case read.List == catalog.ListNone:
+		items = []any{value}
+	}
+	if err != nil {
+		return nil, err
+	}
+	var found map[string]any
+	for _, item := range items {
+		object, isObject := item.(map[string]any)
+		switch {
+		case !isObject:
+			return nil, badAnswer(read)
+		case slices.ContainsFunc(lookup.Exact, func(name string) bool {
+			return values[name] == nil && object[name] != nil
+		}):
+			continue
+		case found != nil:
+			return nil, errAmbiguous
+		}
+		found = object
+	}
+	// The one that is meant can also be among those that are not on this page.
+	if _, more := counted(items, counts); more {
+		return nil, errAmbiguous
+	}
+	return found, nil
+}
+
+// relationship looks for a relationship again, by the ids of its two instances. One can have the id
+// of a resource type in its names where an instance has the key, or the other way round. Permit
+// deletes it by either name, and a list finds it by the one that it has.
+func (r reader) relationship(
+	ctx context.Context, read catalog.Operation, values map[string]any,
+) (items []any, counts map[string]any, err error) {
+	write := *r.write.Change
+	write.Before = catalog.Lookup{
+		Read: "get_resource_instance",
+		With: map[string]any{"instance_id": catalog.From(catalog.FromBody)},
+	}
+	r.write.Change = &write
+	for _, name := range []string{"subject", "object"} {
+		var instance map[string]any
+		if instance, err = r.forItem(values[name]).object(ctx); err != nil {
+			return nil, nil, err
+		}
+		if instance == nil {
+			return nil, nil, errNoInstance
+		}
+		if text(instance["id"]) == "" {
+			// Without a value the filter would match every relationship.
+			return nil, nil, badAnswer(r.write)
+		}
+		values[name] = instance["id"]
+	}
+	_, items, counts, err = r.ask(ctx, read, values)
+	return items, counts, err
+}
+
+// tenants returns the tenant that get_tenant answered with, as Permit has it now, or nothing when
+// it is gone. get_tenant can answer from a cache that is a week old, and a list does not. name is
+// what the write calls the tenant: its id, or its key, which another one can have by now.
+func (r reader) tenants(ctx context.Context, cached, name any) (found []any, err error) {
+	tenant, _ := cached.(map[string]any)
+	id, _ := tenant["id"].(string)
+	read, values, err := r.values(catalog.Lookup{
+		Read: "list_tenants", With: map[string]any{"search": catalog.From("before.key")},
+	}, objects{catalog.FromBefore: tenant})
+	if err != nil {
+		return nil, err
+	}
+	items, all, err := r.scan(ctx, read, values)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		if object, _ := item.(map[string]any); object["id"] == id ||
+			object["key"] == name {
+			found = append(found, item)
+		}
+	}
+	if len(found) == 0 && !all {
+		return nil, errManyTenants
+	}
+	return found, nil
+}
+
+// named returns the body of replace_resource with the names that Permit gives the type: the key in
+// the path when there is no such type yet, and a new urn when the body has none, also in place of
+// one that a customer chose.
+func (r reader) named(ctx context.Context, before, body map[string]any) (map[string]any, error) {
+	key := text(r.arguments["resource_id"])
+	named := maps.Clone(body)
+	if before == nil {
+		named["key"] = key
+	}
+	if named["urn"] != nil {
+		return named, nil
+	}
+	project, err := r.one(ctx, "get_project")
+	if err != nil {
+		return nil, err
+	}
+	namespace, chosen := project["urn_namespace"].(string)
+	if !chosen {
+		organization, err := r.one(ctx, "get_active_organization")
+		if err != nil {
+			return nil, err
+		}
+		if organization["key"] == nil || project["key"] == nil {
+			return nil, badAnswer(r.write)
+		}
+		namespace = text(organization["key"]) + ":" + text(project["key"])
+	}
+	named["urn"] = "prn:" + strings.Trim(namespace, ":") + ":" + key
+	return named, nil
+}
+
+// one returns the object that a read answers with. Its parameters are among the arguments.
+func (r reader) one(ctx context.Context, id string) (map[string]any, error) {
+	read, values, err := r.values(catalog.Lookup{Read: id}, nil)
+	if err != nil {
+		return nil, err
+	}
+	value, _, _, err := r.ask(ctx, read, values)
+	object, _ := value.(map[string]any)
+	return object, err
+}
+
+// scan returns the items on the first maxPages pages of a list, and whether those are all.
+func (r reader) scan(ctx context.Context, read catalog.Operation, values map[string]any) (
+	items []any, all bool, err error,
+) {
+	seen := map[string]bool{}
+	all = true
+	for number := range maxPages {
+		values[pageParameter] = json.Number(strconv.Itoa(number + 1))
+		_, page, _, err := r.ask(ctx, read, values)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, item := range page {
+			object, _ := item.(map[string]any)
+			id := text(object["id"])
+			if id != "" && seen[id] {
+				// The order was another one for this page, so an item can be on none of them.
+				all = false
+				continue
+			}
+			seen[id] = true
+			items = append(items, item)
+		}
+		if len(page) < maxPageSize {
+			return items, all, nil
+		}
+	}
+	return items, false, nil
+}
+
+// along returns a list of what changes along with the object, or with a part of it.
+func (r reader) along(
+	ctx context.Context, along catalog.Along, things objects,
+) (alongList, error) {
+	read, values, err := r.values(along.Lookup, things)
+	if err != nil {
+		return alongList{}, err
+	}
+	_, items, counts, err := r.ask(ctx, read, values)
+	if err != nil {
+		return alongList{}, err
+	}
+	total, more := counted(items, counts)
+	picked, _ := newFields(r.shown(along.Lookup)).pick(items)
+	items, _ = picked.([]any)
+	return alongList{what: along.What, items: items, total: total, more: more}, nil
+}
+
+// shown returns the paths of what a plan shows of the answer to a read.
+func (r reader) shown(lookup catalog.Lookup) []string {
+	if lookup.Show != nil {
+		return lookup.Show
+	}
+	read, _ := r.catalog.Operation(lookup.Read)
+	return read.Fields
+}
+
+// counted returns how many items a list has in all, when Permit says so, and whether there are, or
+// may be, more than these.
+func counted(items []any, counts map[string]any) (total *int, more bool) {
+	if number, ok := count(counts, "total_count"); ok {
+		return &number, number > len(items)
+	}
+	return nil, len(items) >= maxPageSize
+}
+
+// values returns a read and the values of its parameters. A filter without a value would match
+// everything, so one that has to have a value and does not is an error.
+func (r reader) values(lookup catalog.Lookup, things objects) (
+	read catalog.Operation, values map[string]any, err error,
+) {
+	// The gate of the catalog has checked that there is one.
+	read, _ = r.catalog.Operation(lookup.Read)
+	values = map[string]any{}
+	for _, parameter := range read.Parameters {
+		value, given := lookup.With[parameter.Name]
+		from, isFrom := value.(catalog.From)
+		switch {
+		case parameter.Name == pageSizeParameter:
+			value = json.Number(strconv.Itoa(maxPageSize))
+		case isFrom:
+			if value, err = r.at(from, things); err != nil {
+				return read, nil, err
+			}
+		case !given:
+			value = r.arguments[parameter.Name]
+		}
+		if value == "" {
+			return read, nil, errEmptyValue
+		}
+		if value != nil {
+			values[parameter.Name] = value
+		}
+	}
+	if len(lookup.OneOf) > 0 && !slices.ContainsFunc(lookup.OneOf,
+		func(name string) bool { return values[name] != nil }) {
+		return read, nil, inputError("One of these needs a value: " +
+			strings.Join(lookup.OneOf, ", ") + ".")
+	}
+	return read, values, nil
+}
+
+// at returns the value that from leads to, or nil when the arguments have none. An object always
+// has one.
+func (r reader) at(from catalog.From, things objects) (any, error) {
+	source, path := from.Split()
+	value := r.arguments[bodyInput]
+	if source != catalog.FromBody {
+		value = things[source]
+	}
+	for _, name := range path {
+		object, _ := value.(map[string]any)
+		value = object[name]
+	}
+	if source != catalog.FromBody && (value == nil || value == "") {
+		return nil, badAnswer(r.write)
+	}
+	return value, nil
+}
+
+// ask sends a read and returns its answer as decodeAnswer does. A list always has items.
+func (r reader) ask(ctx context.Context, read catalog.Operation, values map[string]any) (
+	value any, items []any, counts map[string]any, err error,
+) {
+	segments, query, err := request(read, values, r.session.Organization().ID.String())
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	var answer json.RawMessage
+	if err = r.session.Read(ctx, &answer, query, segments...); err != nil {
+		return nil, nil, nil, err
+	}
+	value, items, counts, err = decodeAnswer(read, answer)
+	if err == nil && read.List != catalog.ListNone && items == nil {
+		err = badAnswer(read)
+	}
+	return value, items, counts, err
+}
+
+// badAnswer says that Permit answered something that a plan cannot be made from.
+func badAnswer(operation catalog.Operation) error {
+	return fmt.Errorf("%w: an answer for the plan of %s is not what the specification says",
+		permitapi.ErrUnavailable, operation.ID)
+}
