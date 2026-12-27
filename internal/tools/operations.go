@@ -27,6 +27,37 @@ func (r *registry) operation(id string) (catalog.Operation, error) {
 	return found, nil
 }
 
+// The tools that operations run with. A plan has to be applied by one more tool, which it names.
+const (
+	toolRead = "read"
+	toolPlan = "plan_change"
+)
+
+// toolFor returns the tool to call for an operation, or "" when this server has none.
+func (r *registry) toolFor(operation catalog.Operation) string {
+	switch {
+	case readable(operation):
+		return toolRead
+	case operation.Change != nil && r.deps.Changes != nil:
+		return toolPlan
+	}
+	return ""
+}
+
+// runsWith returns nil when tool is the one to call for the operation, and otherwise an inputError
+// that says which one is.
+func (r *registry) runsWith(operation catalog.Operation, tool string) error {
+	switch r.toolFor(operation) {
+	case tool:
+		return nil
+	case toolRead:
+		return inputError("This operation only reads. Call the tool read for it.")
+	case toolPlan:
+		return inputError("This operation changes something. Call the tool plan_change for it.")
+	}
+	return inputError(noteCannotRun)
+}
+
 // readable reports whether the tool read may run the operation.
 func readable(operation catalog.Operation) bool {
 	return operation.Tier == catalog.TierRead && operation.Method == http.MethodGet

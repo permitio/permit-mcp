@@ -246,7 +246,7 @@ func TestWireCasesCoverEveryOperation(t *testing.T) {
 	}
 	var cases []wireCase
 	for _, load := range []func() ([]wireCase, error){
-		loadReadCases, loadDecisionCases, loadRefusedCases,
+		loadReadCases, loadPlanCases, loadDecisionCases, loadRefusedCases,
 	} {
 		loaded, err := load()
 		if err != nil {

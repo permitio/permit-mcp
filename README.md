@@ -170,6 +170,8 @@ go run ./cmd/permit-mcp version
 | `internal/server` | Builds the MCP server and serves it over stateless HTTP and over stdio. `testdata/surface.json` records what clients see |
 | `internal/tools` | The tools. `add` registers each one, checks the scope and the limits of its calls, and maps its errors. A caller sees only the tools whose scope they granted |
 | `internal/catalog` | The operations of the Permit API: what each takes and answers, generated from the pinned specification, and what the tools may do with it |
+| `internal/change` | Works out what a write changes: the state after it, and the difference |
+| `internal/plan` | Signs the ids of planned changes, and checks them |
 | `internal/audit` | The audit record and the trace of each call of a tool |
 | `internal/limits` | Bounds how many calls a caller or an organization can make, in one replica or in all together |
 | `internal/valkey` | Keeps in Valkey what the replicas share: the counts of the limits, and the ids of plans that were used |

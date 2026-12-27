@@ -5,6 +5,7 @@ package tools
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -447,6 +448,68 @@ func TestWireCasesOfDecisionsFitTheSpecification(t *testing.T) {
 	}
 }
 
+// checkPlanRequests returns an error unless the requests of a plan are all reads of the
+// specification, and their answers fit it. A plan that sends a write has a case that does not pass.
+func (s specification) checkPlanRequests(one wireCase) error {
+	var problems []error
+	for _, request := range one.Requests {
+		path := strings.Split(request.Path, "/")
+		var found *endpoint
+		for _, e := range s.endpoints {
+			fits := func(segment, value string) bool {
+				return segment == value || strings.HasPrefix(segment, "{") && value != ""
+			}
+			if e.method == http.MethodGet && request.Method == http.MethodGet &&
+				slices.EqualFunc(strings.Split(e.path, "/"), path, fits) &&
+				// A path with fewer parameters is the one that Permit takes.
+				(found == nil || strings.Count(e.path, "{") < strings.Count(found.path, "{")) {
+				found = &e
+			}
+		}
+		switch {
+		case found == nil:
+			problems = append(problems, fmt.Errorf("%s is no read", request))
+		case cmp.Or(request.Status, http.StatusOK) == http.StatusOK:
+			if err := s.fits(found.Responses["200"].schema(), request.Answer); err != nil {
+				problems = append(problems, fmt.Errorf("the answer to %s: %w", request, err))
+			}
+		}
+	}
+	return errors.Join(problems...)
+}
+
+func TestWireCasesOfPlansFitTheSpecification(t *testing.T) {
+	t.Parallel()
+	api := loadSpecification(t, "permit-api.json")
+	cases, err := loadPlanCases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range cases {
+		t.Run(one.title(), func(t *testing.T) {
+			t.Parallel()
+			body := struct {
+				Body json.RawMessage `json:"body"`
+			}{}
+			if err := json.Unmarshal(one.Arguments, &body); err != nil {
+				t.Fatal(err)
+			}
+			e := api.endpoints[one.Operation]
+			if schema := e.RequestBody.schema(); schema != nil {
+				if err := api.fits(schema, body.Body); err != nil {
+					t.Errorf("the body: %v", err)
+				}
+			}
+			if err := api.checkPlanRequests(one); err != nil {
+				t.Error(err)
+			}
+			if bytes.Contains(one.Result, []byte("planted")) {
+				t.Error("the result holds what must not come out")
+			}
+		})
+	}
+}
+
 func TestWireFilesAreAllRead(t *testing.T) {
 	t.Parallel()
 	files, err := os.ReadDir(filepath.Join("testdata", "wire"))
@@ -454,11 +517,9 @@ func TestWireFilesAreAllRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, file := range files {
-		reads, err := filepath.Match("reads_*.json", file.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !reads && file.Name() != "decisions.json" && file.Name() != "refused.json" {
+		reads, _ := filepath.Match("reads_*.json", file.Name())
+		plans, _ := filepath.Match("plans_*.json", file.Name())
+		if !reads && !plans && file.Name() != "decisions.json" && file.Name() != "refused.json" {
 			t.Errorf("nothing reads testdata/wire/%s", file.Name())
 		}
 	}

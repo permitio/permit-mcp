@@ -67,7 +67,7 @@ func TestDescribeARead(t *testing.T) {
 	var want map[string]any
 	if err := json.Unmarshal([]byte(`{
 		"id": "get_user", "description": "Gets a user.", "tier": "read",
-		"scope": "permit:read", "can_run": true,
+		"scope": "permit:read", "run_with": "read",
 		"input_schema": {
 			"type": "object", "additionalProperties": false, "required": ["user_id"],
 			"properties": {"user_id": {"type": "string"}, "kind": {"$ref": "#/$defs/Kind"}},
@@ -85,8 +85,9 @@ func TestDescribeARead(t *testing.T) {
 func TestDescribeAWriteThatCannotRun(t *testing.T) {
 	got := describeText(t, described(t), "delete_user")
 	note, _ := got["note"].(string)
-	if got["can_run"] != false || !strings.Contains(note, "cannot run this operation yet") {
-		t.Errorf("can_run is %v and the note %q", got["can_run"], note)
+	if _, runs := got["run_with"]; runs ||
+		!strings.Contains(note, "cannot run this operation yet") {
+		t.Errorf("run_with is %v and the note %q", got["run_with"], note)
 	}
 	fields, ok := got["output_fields"].([]any)
 	if !ok || len(fields) != 0 || got["effects"] != "Their roles are deleted too." ||

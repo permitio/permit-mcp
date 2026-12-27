@@ -69,6 +69,11 @@ var (
 		"role", "on_resource", "linked_by_relation", "when.no_direct_roles_on_object",
 	}
 
+	// schemaRoleKeys are where the body of a role names other parts of the policy.
+	schemaRoleKeys = []string{
+		"permissions", "extends", "granted_to.users_with_role.role",
+		"granted_to.users_with_role.on_resource", "granted_to.users_with_role.linked_by_relation",
+	}
 	// schemaRoleFields are shown of a role.
 	schemaRoleFields = []string{
 		"id", "key", "name", "description", "permissions", "extends", "attributes.*",
@@ -559,8 +564,8 @@ var schemaEntries = map[string]Entry{
 		Effects: "permissions replaces the whole list, with the permissions through action " +
 			"groups: everyone who has the role, or a role that extends it, loses what the list " +
 			"leaves out. extends replaces all roles that it extends. users_with_role in " +
-			"granted_to replaces all its derived role rules, and a null granted_to deletes them. " +
-			"attributes replaces the whole map.",
+			"granted_to replaces all its derived role rules, but a rule that is there already " +
+			"keeps its when. A null granted_to deletes them. attributes replaces the whole map.",
 	},
 	"delete_resource_role": {
 		Exposed: true,
@@ -656,6 +661,11 @@ var schemaEntries = map[string]Entry{
 		Effects: "Also creates a user set that matches the users who have the role. With " +
 			"granted_to, everyone who fits its derived role rules has the role without an " +
 			"assignment.",
+		Change: &Change{
+			Kind:   KindCreate,
+			Before: Lookup{Read: "get_role", With: map[string]any{"role_id": From("body.key")}},
+			Keys:   schemaRoleKeys,
+		},
 	},
 	"get_role": {
 		Exposed: true,
@@ -674,8 +684,15 @@ var schemaEntries = map[string]Entry{
 		Effects: "permissions replaces the whole list, with the permissions through action " +
 			"groups: everyone who has the role, or a role that extends it, loses what the list " +
 			"leaves out. extends replaces all roles that it extends. users_with_role in " +
-			"granted_to replaces all its derived role rules, and a null granted_to deletes them. " +
-			"attributes replaces the whole map.",
+			"granted_to replaces all its derived role rules, but a rule that is there already " +
+			"keeps its when. A null granted_to deletes them. attributes replaces the whole map.",
+		Change: &Change{
+			Kind:      KindUpdate,
+			Before:    Lookup{Read: "get_role"},
+			Merge:     []string{"granted_to"},
+			NullKeeps: []string{"permissions", "extends"},
+			Keys:      schemaRoleKeys,
+		},
 	},
 	"delete_role": {
 		Exposed: true,
@@ -686,6 +703,22 @@ var schemaEntries = map[string]Entry{
 			"rules that give it or that start from it, the user set that matches its users with " +
 			"the sets below it and their rules, its permission levels in Elements, and the " +
 			"invites with it. Roles that extend it lose the permissions that they have from it.",
+		Change: &Change{
+			Kind:   KindDelete,
+			Before: Lookup{Read: "get_role"},
+			// By its id, as the key can also be that of a role of a resource type.
+			Along: []Along{
+				{
+					What: "assignments of the role", Read: "list_role_assignments_detailed",
+					With: map[string]any{"role": From("before.id")},
+					Show: factsAssignmentKeys,
+				},
+				{
+					What: "invites with the role", Read: "list_user_invites",
+					With: map[string]any{"role": From("before.id")},
+				},
+			},
+		},
 	},
 	"get_role_ancestors": {
 		Exposed: true,
@@ -711,6 +744,10 @@ var schemaEntries = map[string]Entry{
 			"does it for a role of a resource type.",
 		Fields:  schemaRoleFields,
 		Effects: "Everyone who has the role, or a role that extends it, gains these permissions.",
+		Change: &Change{
+			Kind: KindAdd, List: "permissions", Keys: []string{"permissions"},
+			Before: Lookup{Read: "get_role"},
+		},
 	},
 	"remove_permissions_from_role": {
 		Exposed: true,
@@ -721,6 +758,10 @@ var schemaEntries = map[string]Entry{
 		Fields: schemaRoleFields,
 		Effects: "Everyone who has the role, or a role that extends it, loses these permissions, " +
 			"unless they also have them in another way.",
+		Change: &Change{
+			Kind: KindRemove, List: "permissions", Keys: []string{"permissions"},
+			Before: Lookup{Read: "get_role"},
+		},
 	},
 	"list_user_attributes": {
 		Exposed: true,

@@ -45,7 +45,7 @@ type searchOutput struct {
 }
 
 type searchResult struct {
-	ID          string `json:"id"          jsonschema:"What to give describe_operation and read"`
+	ID          string `json:"id"          jsonschema:"What to give describe_operation"`
 	Description string `json:"description"`
 	Tier        string `json:"tier"        jsonschema:"How much harm the operation can do. The tool read runs those of the tier read"`
 }
@@ -56,8 +56,8 @@ func searchOperations() definition[searchInput, searchOutput] {
 		name:  "search_operations",
 		title: "Search Permit API operations",
 		description: "Finds operations of the Permit.io API by a few words, best first. Use it" +
-			" first, to learn what there is. Then call describe_operation with the id of one, and" +
-			" after that the tool read with the id and arguments that fit its input schema.",
+			" first, to learn what there is. Then call describe_operation with the id of one, to" +
+			" see its input schema and the tool to call for it.",
 		scope: oauth.ScopeRead, operation: "catalog.search", tier: catalog.TierRead,
 		idempotent: true,
 		targets:    func(searchInput) []string { return nil },

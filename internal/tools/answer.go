@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -66,21 +67,12 @@ func pageOf(query url.Values) (page, error) {
 func shape(
 	operation catalog.Operation, asked page, answer json.RawMessage,
 ) (readOutput, error) {
-	// A number stays as it is written, because one of a customer can be too long for a float.
-	decoder := json.NewDecoder(bytes.NewReader(answer))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
-		return readOutput{}, fmt.Errorf("the answer to %s: %w", operation.ID, err)
+	value, items, counts, err := decodeAnswer(operation, answer)
+	if err != nil {
+		return readOutput{}, err
 	}
 	listed := newFields(operation.Fields)
-	items, isList := value.([]any)
-	var counts map[string]any
-	if !isList && (operation.List == catalog.ListPaged || operation.List == catalog.ListEither) {
-		counts, _ = value.(map[string]any)
-		items, isList = counts["data"].([]any)
-	}
-	if isList {
+	if items != nil {
 		return shapeList(listed, asked, items, counts)
 	}
 	data, _ := listed.pick(value)
@@ -92,6 +84,25 @@ func shape(
 		return readOutput{Note: noteTooLong}, nil
 	}
 	return readOutput{Data: data}, nil
+}
+
+// decodeAnswer returns the answer to an operation. For a list, items are its items, and not nil,
+// and counts is the object that they came in, or nil when they came as an array.
+func decodeAnswer(operation catalog.Operation, answer json.RawMessage) (
+	value any, items []any, counts map[string]any, err error,
+) {
+	// A number stays as it is written, because one of a customer can be too long for a float.
+	decoder := json.NewDecoder(bytes.NewReader(answer))
+	decoder.UseNumber()
+	if err = decoder.Decode(&value); err != nil {
+		return nil, nil, nil, fmt.Errorf("the answer to %s: %w", operation.ID, err)
+	}
+	items, isList := value.([]any)
+	if !isList && (operation.List == catalog.ListPaged || operation.List == catalog.ListEither) {
+		counts, _ = value.(map[string]any)
+		items, _ = counts["data"].([]any)
+	}
+	return value, items, counts, nil
 }
 
 // shapeList is shape for the items of a list. counts is the object that they came in, which says
@@ -130,7 +141,7 @@ func shapeList(
 		// Nothing says how many there are, and a full page can be the last one.
 		out.More = all == asked.size
 	}
-	data, fit, err := listed.fit(items)
+	data, fit, _, err := listed.fit(items, maxDataBytes)
 	if err != nil {
 		return readOutput{}, err
 	}
@@ -221,10 +232,7 @@ func (f *fields) pick(value any) (any, bool) {
 		}
 		picked := map[string]any{}
 		for key, item := range value {
-			below, named := f.below[key]
-			if !named {
-				below = f.below["*"]
-			}
+			below := f.at(key)
 			if below == nil {
 				continue
 			}
@@ -240,11 +248,43 @@ func (f *fields) pick(value any) (any, bool) {
 	return value, true
 }
 
-// fit picks from the items of a list, from the first one on, as many as fit into the data. It also
-// returns how many items that covers. One that is no object has no fields and is left out.
-func (f *fields) fit(items []any) (data []any, covered int, err error) {
+// at returns the fields below the key of an object, or nil when none of them is seen.
+func (f *fields) at(key string) *fields {
+	if below, named := f.below[key]; named {
+		return below
+	}
+	return f.below["*"]
+}
+
+// hidden returns the paths in value that f does not have, each once. path is that of value.
+func (f *fields) hidden(path []string, value any) []string {
+	if f == nil {
+		return []string{strings.Join(path, ".")}
+	}
+	var found []string
+	if f.all {
+		return nil
+	}
+	switch value := value.(type) {
+	case []any:
+		for _, item := range value {
+			found = append(found, f.hidden(path, item)...)
+		}
+	case map[string]any:
+		for key, item := range value {
+			found = append(found, f.at(key).hidden(append(path, key), item)...)
+		}
+	}
+	slices.Sort(found)
+	return slices.Compact(found)
+}
+
+// fit picks from the items of a list, from the first one on, as many as fit into limit bytes. It
+// also returns how many items that covers and the size of the data. An item that is no object has
+// no fields and is left out.
+func (f *fields) fit(items []any, limit int) (data []any, covered, size int, err error) {
 	data = []any{}
-	size := len("[")
+	size = len("[")
 	for i, item := range items {
 		object, isObject := item.(map[string]any)
 		picked, ok := f.pick(object)
@@ -253,14 +293,14 @@ func (f *fields) fit(items []any) (data []any, covered int, err error) {
 		}
 		encoded, err := json.Marshal(picked)
 		if err != nil {
-			return nil, 0, fmt.Errorf("an item of the data: %w", err)
+			return nil, 0, 0, fmt.Errorf("an item of the data: %w", err)
 		}
 		// A comma or the closing bracket comes after it.
-		size += len(encoded) + 1
-		if size > maxDataBytes {
-			return data, i, nil
+		if size+len(encoded)+1 > limit {
+			return data, i, size, nil
 		}
+		size += len(encoded) + 1
 		data = append(data, picked)
 	}
-	return data, len(items), nil
+	return data, len(items), size, nil
 }

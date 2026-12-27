@@ -28,7 +28,7 @@ type readOutput struct {
 // read returns the tool that runs one read operation of the Permit API.
 func read() definition[readInput, readOutput] {
 	return definition[readInput, readOutput]{
-		name:  "read",
+		name:  toolRead,
 		title: "Read from the Permit API",
 		description: "Runs one operation of the Permit.io API that reads. It changes nothing. Use" +
 			" it with an id from search_operations and with arguments that fit the input schema" +
@@ -48,8 +48,8 @@ func runRead(ctx context.Context, c *call, in readInput) (readOutput, error) {
 	}
 	// The record names the operation now that it is known to be one of the catalog.
 	c.record.Operation = operation.ID
-	if !readable(operation) {
-		return readOutput{}, inputError(noteCannotRun)
+	if err = c.registry.runsWith(operation, toolRead); err != nil {
+		return readOutput{}, err
 	}
 	err = checkArguments(c.registry.deps.Catalog, operation, in.Arguments)
 	if err != nil {

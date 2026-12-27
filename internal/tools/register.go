@@ -46,6 +46,9 @@ type Deps struct {
 	Catalog *catalog.Catalog
 	// PDP answers the questions of the decision tools.
 	PDP *permitapi.PDP
+	// Changes is what the tools need that change something. When it is nil the server only reads
+	// and has none of them.
+	Changes *Changes
 	// APIKey says that the server acts with an API key for one local client, so that nobody signs
 	// in. Without it, a call that has no signed-in caller is refused.
 	APIKey bool
@@ -85,6 +88,9 @@ func Register(s *mcp.Server, deps Deps) []Info {
 	add(r, searchOperations())
 	add(r, describeOperation())
 	add(r, read())
+	if deps.Changes != nil {
+		add(r, planChange(r.deps.Catalog))
+	}
 	add(r, checkTool())
 	add(r, checkBulkTool())
 	add(r, whoCanTool())

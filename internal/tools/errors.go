@@ -71,7 +71,7 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 		return audit.InvalidInput, "You have access to several organizations. Call whoami to see" +
 			" them, and then give the organization_id of the one to use."
 	case errors.Is(err, oauth.ErrInsufficientScope):
-		// It comes from authorize alone, and names the scope and nothing else.
+		// It names the scope and nothing else.
 		return audit.MissingScope, err.Error()
 	case errors.Is(err, oauth.ErrNoCaller):
 		return audit.Refused, "Sign in to use this server."

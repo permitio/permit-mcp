@@ -17,13 +17,13 @@ type describeInput struct {
 type describeOutput struct {
 	ID           string   `json:"id"`
 	Description  string   `json:"description"`
-	Tier         string   `json:"tier"              jsonschema:"How much harm the operation can do"`
-	Scope        string   `json:"scope"             jsonschema:"What the sign-in must allow"`
-	CanRun       bool     `json:"can_run"           jsonschema:"Whether the tool read runs it"`
-	InputSchema  any      `json:"input_schema"      jsonschema:"The JSON Schema of the arguments"`
-	OutputFields []string `json:"output_fields"     jsonschema:"The fields that an answer keeps: each is a path from the answer, or from one item of a list, with dots between the names, where an array on the way stands for each of its items, a * for each key of a map, and .* at the end for everything below"`
-	Effects      string   `json:"effects,omitempty" jsonschema:"What else changes"`
-	Note         string   `json:"note,omitempty"    jsonschema:"Why it cannot run"`
+	Tier         string   `json:"tier"               jsonschema:"How much harm the operation can do"`
+	Scope        string   `json:"scope"              jsonschema:"What the sign-in must allow"`
+	RunWith      string   `json:"run_with,omitempty" jsonschema:"The tool to call for it. It is missing when this server cannot run it"`
+	InputSchema  any      `json:"input_schema"       jsonschema:"The JSON Schema of the arguments"`
+	OutputFields []string `json:"output_fields"      jsonschema:"The fields that an answer keeps: each is a path from the answer, or from one item of a list, with dots between the names, where an array on the way stands for each of its items, a * for each key of a map, and .* at the end for everything below"`
+	Effects      string   `json:"effects,omitempty"  jsonschema:"What else changes"`
+	Note         string   `json:"note,omitempty"     jsonschema:"Why it cannot run"`
 }
 
 // describeOperation returns the tool that says what an operation takes and answers.
@@ -32,8 +32,8 @@ func describeOperation() definition[describeInput, describeOutput] {
 		name:  "describe_operation",
 		title: "Describe a Permit API operation",
 		description: "Shows the input schema and the output fields of one operation of the" +
-			" Permit.io API. Use it with an id from search_operations. Then call the tool read" +
-			" with the id and arguments that fit the input schema, when can_run is true.",
+			" Permit.io API. Use it with an id from search_operations. Then call the tool that" +
+			" run_with names, with the id and arguments that fit the input schema.",
 		scope: oauth.ScopeRead, operation: "catalog.describe", tier: catalog.TierRead,
 		idempotent: true,
 		targets:    func(describeInput) []string { return nil },
@@ -57,12 +57,12 @@ func runDescribeOperation(
 	out := describeOutput{
 		ID: operation.ID, Description: operation.Description,
 		Tier: string(operation.Tier), Scope: operation.Tier.Scope(),
-		CanRun: readable(operation), InputSchema: schema,
+		RunWith: c.registry.toolFor(operation), InputSchema: schema,
 		// A copy, and an empty list rather than null when there are none.
 		OutputFields: append([]string{}, operation.Fields...),
 		Effects:      operation.Effects,
 	}
-	if !out.CanRun {
+	if out.RunWith == "" {
 		out.Note = noteCannotRun
 	}
 	return out, nil

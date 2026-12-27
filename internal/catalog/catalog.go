@@ -123,6 +123,8 @@ type Entry struct {
 	// Effects says what else changes, such as what is deleted along with it. It is empty when
 	// nothing does.
 	Effects string
+	// Change says how a write is planned. It is nil for a read, and for a write that cannot be yet.
+	Change *Change
 }
 
 // Operation is an operation with the decisions about it.
@@ -158,10 +160,15 @@ func New(file File, entries map[string]Entry) (*Catalog, error) {
 	for _, id := range slices.Sorted(maps.Keys(left)) {
 		problems = append(problems, fmt.Errorf("catalog: there is no operation %q", id))
 	}
+	slices.SortFunc(c.operations, compareID)
+	for _, operation := range c.operations {
+		if operation.Change != nil {
+			problems = append(problems, c.checkChange(operation)...)
+		}
+	}
 	if err := errors.Join(problems...); err != nil {
 		return nil, err
 	}
-	slices.SortFunc(c.operations, compareID)
 	return c, nil
 }
 

@@ -164,7 +164,9 @@ does.
 Every operation of the two catalogs has a case in `internal/tools/testdata/wire/`, and a test fails
 for one that has none. `reads_*.json` and `decisions.json` hold, per case, the arguments, the
 requests that the server has to send, the answer of the stand-in and the result of the tool.
-`refused.json` lists the operations that `read` refuses.
+`plans_*.json` has the same for each write that can be planned, with an answer for each request, and
+without the plan id, its expiry and the effects in the result, which the test checks itself. Every
+request of a plan is a read. `refused.json` lists the operations that no tool runs.
 
 Write a case from the pinned specification, not from what the server sends or returns. The tests
 check that:

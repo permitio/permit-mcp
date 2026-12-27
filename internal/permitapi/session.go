@@ -242,6 +242,9 @@ func (a *Account) Member() *Member {
 	return a.member
 }
 
+// Superuser reports whether the account is one of a Permit superuser, who can only read here.
+func (a *Account) Superuser() bool { return a.superuser }
+
 // Grants returns the grants of the member in every organization, or the one scope of the API key.
 func (a *Account) Grants() []Grant {
 	return a.grants
