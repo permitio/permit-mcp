@@ -258,10 +258,22 @@ func connect(t *testing.T, transport mcp.Transport) (*mcp.ClientSession, error) 
 	return client.Connect(t.Context(), transport, nil)
 }
 
+// TestHTTP runs whoami as a member, and has the spans sent to a collector when the server ends.
 func TestHTTP(t *testing.T) {
-	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
+	var spans strings.Builder // Only the handler uses it until the command has ended.
+	collector := httptest.NewServer(http.HandlerFunc(
+		func(_ http.ResponseWriter, r *http.Request) { _, _ = io.Copy(&spans, r.Body) }))
+	defer collector.Close()
 	provider := newIssuer(t)
 	settings := provider.settings()
+	for name, value := range map[string]string{
+		"OTEL_EXPORTER_OTLP_ENDPOINT": collector.URL,
+		"OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+		"OTEL_BSP_SCHEDULE_DELAY":     "3600000", // Nothing is sent before the server ends.
+	} {
+		t.Setenv(name, value) // The exporter reads its variables itself.
+		settings[name] = value
+	}
 	settings[config.APIURL] = newPermitAPI(t)
 	address, stop := startHTTP(t, settings)
 
@@ -320,6 +332,10 @@ func TestHTTP(t *testing.T) {
 	}
 
 	code, logs := stop()
+	collector.Close() // It waits for the handler.
+	if !strings.Contains(spans.String(), "tools/call whoami") {
+		t.Errorf("the server ended without sending the last spans: %q", spans.String())
+	}
 	if code != exitOK {
 		t.Errorf("exit code %d after the signal, want %d; the log is %s", code, exitOK, logs)
 	}

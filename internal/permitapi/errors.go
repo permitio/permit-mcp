@@ -25,6 +25,8 @@ var (
 	// API lets them do everything in every organization, so this package is what limits them.
 	ErrSuperuser = errors.New("a Permit superuser can only read here, and only in the" +
 		" organizations that they have a grant in")
+	// ErrNoOrganization says that the member has access to no organization at all.
+	ErrNoOrganization = errors.New("the member has access to no organization")
 	// ErrOrganizationNotGranted says that the caller cannot use the organization.
 	ErrOrganizationNotGranted = errors.New("no access to the organization")
 	// ErrCredentialRefused says that the identity provider or the Permit API refused the

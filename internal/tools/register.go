@@ -10,6 +10,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -78,7 +79,7 @@ func Register(s *mcp.Server, deps Deps) []Info {
 }
 
 // definition is a tool whose input is an In and whose result is an Out. Their schemas come from
-// the types: an In allows no other fields than its own.
+// the types: an In allows no other fields than its own, and an Out does.
 type definition[In, Out any] struct {
 	name, title, description string
 	scope, operation         string
@@ -134,8 +135,13 @@ func add[In, Out any](r *registry, d definition[In, Out]) {
 	if err := check(info, d.destructive); err != nil {
 		panic(fmt.Sprintf("tools: %q: %v", d.name, err))
 	}
+	result, err := jsonschema.For[Out](nil)
+	if err != nil {
+		panic(fmt.Sprintf("tools: the result of %q: %v", d.name, err))
+	}
+	allowMore(result)
 	tool := &mcp.Tool{
-		Name: d.name, Title: d.title, Description: d.description,
+		Name: d.name, Title: d.title, Description: d.description, OutputSchema: result,
 		Annotations: &mcp.ToolAnnotations{
 			Title:           d.title,
 			ReadOnlyHint:    d.tier == TierRead,
@@ -168,6 +174,24 @@ func add[In, Out any](r *registry, d definition[In, Out]) {
 	})
 	r.infos = append(r.infos, info)
 	r.byName[d.name] = info
+}
+
+// allowMore changes the schema of a Go type so that its objects allow other fields at any depth.
+// Clients keep the schemas that they listed, and some check each result with them. Those would
+// refuse every result of a tool once a new version of the server adds a field to it.
+func allowMore(schema *jsonschema.Schema) {
+	if schema == nil {
+		return
+	}
+	// The schema that nothing fits is what stands for false. A map has the one of its values here.
+	if others := schema.AdditionalProperties; others != nil && others.Not != nil {
+		schema.AdditionalProperties = nil
+	}
+	allowMore(schema.AdditionalProperties)
+	allowMore(schema.Items)
+	for _, property := range schema.Properties {
+		allowMore(property)
+	}
 }
 
 // check returns what is wrong with a tool.

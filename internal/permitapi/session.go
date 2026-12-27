@@ -160,7 +160,7 @@ func (s *Session) openMember(ctx context.Context) error {
 	case asked != uuid.Nil():
 		return fmt.Errorf("%w that was asked for", ErrOrganizationNotGranted)
 	case len(granted) == 0:
-		return fmt.Errorf("%w: the member has none", ErrOrganizationNotGranted)
+		return ErrNoOrganization
 	case len(granted) > 1:
 		return &ChooseOrganizationError{Organizations: granted, Account: &s.Account}
 	default:

@@ -266,6 +266,26 @@ func TestEveryToolGoesThroughAdd(t *testing.T) {
 	}
 }
 
+// TestAResultCanGrow checks that the schema of no result refuses a field that a later version adds.
+// A client keeps the schemas that it listed, and may check each result with them.
+func TestAResultCanGrow(t *testing.T) {
+	s := mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
+	Register(s, Deps{})
+	listed, err := (&bench{t: t, server: s}).session().ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range listed.Tools {
+		schema, err := json.Marshal(tool.OutputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(schema), `"additionalProperties":false`) {
+			t.Errorf("%s allows no other fields in its result: %s", tool.Name, schema)
+		}
+	}
+}
+
 func TestAddRefuses(t *testing.T) {
 	for name, spoil := range map[string]func(*definition[input, output]){
 		"no name":        func(d *definition[input, output]) { d.name = "" },
@@ -598,6 +618,7 @@ func TestExplain(t *testing.T) {
 		"a superuser":    {permitapi.ErrSuperuser, false, audit.Refused, "superuser can only read"},
 		"no credential":  {permitapi.ErrCredentialRefused, false, audit.Refused, "Sign in again"},
 		"a refused key":  {permitapi.ErrCredentialRefused, true, audit.Refused, "PERMIT_API_KEY"},
+		"none granted":   {permitapi.ErrNoOrganization, false, audit.Refused, "to invite you"},
 		"not granted":    {permitapi.ErrOrganizationNotGranted, false, audit.Refused, "whoami"},
 		"not of the key": {permitapi.ErrOrganizationNotGranted, true, audit.Refused, "API key"},
 		"several organizations": {
