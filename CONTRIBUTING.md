@@ -26,7 +26,6 @@ bin/prek install
 | Format and lint | `bin/prek run --all-files` |
 | Tests | `.github/scripts/test.sh` |
 | Tests | `.github/scripts/fuzz.sh` |
-| Slack scripts | see below |
 | Secrets | `.github/scripts/scan-secrets.sh origin/main..HEAD` |
 | Vulnerabilities | `.github/scripts/scan-vulnerabilities.sh` |
 | Image (amd64), Image (arm64) | `.github/scripts/image.sh check` |
@@ -59,14 +58,23 @@ A push to `main`, or of a `v2` tag on a commit of `main`, also signs the image w
 the workflow, once `CI` passed. The public transparency log of Sigstore keeps that signature, with
 the repository, the ref and the commit. The image is published nowhere yet.
 
-The scripts that post to Slack are TypeScript. Checking them takes the Node version of `.nvmrc`:
+## Slack messages
 
-```sh
-.github/scripts/fetch-tool.sh pnpm
-bin/pnpm install --frozen-lockfile
-bin/pnpm run check
-bin/pnpm test
-```
+The workflows post to Slack with the action `permitio/actions/slack-notify`. `message` in a step
+says which kind of message it is, and `config` holds its titles and texts, and which counts it
+shows. [The action's README](https://github.com/permitio/actions/blob/main/slack-notify/README.md)
+describes both.
+
+To change a text, change `config` in the workflow. The counts come from the outputs of the jobs.
+
+To try a message without posting it, work on a branch: add `dry-run: true` to the inputs of the
+step, let the `if` of its job pass there, and start the workflow by hand. The output `payload` of
+the step is the message as JSON. Never print that of a security message, as the logs are public. A
+test fails while `dry-run` is there.
+
+The last step of each of these jobs posts with curl when the action did not start. When GitHub
+cannot download the action, no step runs, and only the failed run shows it. Nothing escapes the text
+of the last step, so put no branch name or other text from outside in it.
 
 ## Changing CI
 
@@ -86,8 +94,8 @@ real secret is revoked, never accepted.
 
 ## Updating versions
 
-Dependabot updates the Go modules, the actions, the hooks, the npm packages and the base of the
-image in `Dockerfile`. Before you merge a new base, verify the signature of its digest:
+Dependabot updates the Go modules, the actions, the hooks and the base of the image in `Dockerfile`.
+Before you merge a new base, verify the signature of its digest:
 
 ```sh
 bin/cosign verify --certificate-oidc-issuer https://accounts.google.com \
@@ -98,9 +106,7 @@ bin/cosign verify --certificate-oidc-issuer https://accounts.google.com \
 By hand, to the newest release that is at least 7 days old, move:
 
 - the Go `toolchain` line of both `go.mod` files;
-- `tools/binaries.lock`, with the checksums that the release publishes. pnpm's version is in
-  `package.json` too;
-- the Node version, in `.nvmrc` and `package.json`, with `@types/node`;
+- `tools/binaries.lock`, with the checksums that the release publishes;
 - the images in `.github/scripts/image.sh`, by version and digest: BuildKit, the scanner that writes
   the SBOM and the registry of a run.
 

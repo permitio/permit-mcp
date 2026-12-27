@@ -1,5 +1,0 @@
-# Versions younger than 7 days (in minutes) are not installed, and no package runs a script.
-minimumReleaseAge: 10080
-ignoreScripts: true
-savePrefix: ""
-engineStrict: true

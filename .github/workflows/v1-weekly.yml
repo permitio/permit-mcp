@@ -37,17 +37,30 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run security.yml --repo "$GITHUB_REPOSITORY" --ref release/v1
       - name: Post that a run did not start
+        id: post
         if: failure()
+        uses: permitio/actions/slack-notify@6b18f2be28883bd66ee2efdf44cdf98fa789cc4d  # v1.0.0
+        with:
+          webhook-url: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          if-no-webhook: warn
+          message: notice
+          config: |
+            {
+              "level": "alert",
+              "title": "The weekly runs of release/v1 did not start",
+              "text": "GitHub did not start the CI or the security report of `release/v1` in {github.repository}, so this week has no result of it. [View the run]({run.url})"
+            }
+      # Without an outcome the action did not start, such as on a runner without its version of
+      # Node.js. Nothing escapes TEXT, so it holds no branch, tag or other text from outside.
+      - name: Post that the message was not posted
+        if: failure() && steps.post.outputs.outcome == ''
         env:
-          SLACK_WEBHOOK_URL: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          WEBHOOK: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          TEXT: >-
+            :rotating_light: ${{ github.repository }}: the weekly runs of release/v1 did not start.
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [[ -z $SLACK_WEBHOOK_URL ]]; then
-            echo "::warning title=Slack::The webhook is not set, so nothing was posted."
-            exit 0
-          fi
-          run_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
-          jq -n --arg repo "$GITHUB_REPOSITORY" --arg run "$run_url" \
-            '{text: ":warning: \($repo) weekly runs of release/v1: did not start. <\($run)|View the run>"}' |
-            curl --fail --silent --show-error --max-time 10 --retry 2 --output /dev/null \
+          jq -n --arg text "$TEXT <$RUN|View the run>" '{text: $text}' |
+            curl --fail --silent --show-error --proto '=https' --max-time 10 --retry 2 \
               --header 'Content-Type: application/json' --data-binary @- \
-              --config <(printf 'url = "%s"\n' "$SLACK_WEBHOOK_URL")
+              --config <(printf 'url = "%s"\n' "$WEBHOOK") >/dev/null
