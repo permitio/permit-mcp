@@ -62,7 +62,7 @@ stamped=${version%+dirty}
 # A version of a commit ends in its short hash; a release is a tag of the commit.
 if [[ $stamped != *-${commit:0:12} ]] &&
   ! { [[ $stamped =~ ^v2\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] &&
-    git -C "$root" tag --points-at "$commit" | grep -Fxq -- "$stamped"; }; then
+    grep -Fxq -- "$stamped" < <(git -C "$root" tag --points-at "$commit"); }; then
   "$guard" printf '%s\n' "$printed"
   finding "The version of the image does not name the commit ${commit:0:12}."
 fi
