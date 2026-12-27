@@ -287,6 +287,41 @@ func TestCheckImageRunsLockedDown(t *testing.T) {
 	}
 }
 
+// TestCheckImageOfARelease: the go command stamps the highest version of a commit, which can be
+// another one than the version whose image is checked.
+func TestCheckImageOfARelease(t *testing.T) {
+	r := newRepository(t)
+	commit := r.commit()
+	r.git("tag", "v2.0.0-rc.1")
+	r.git("tag", "v2.0.0")
+	s := newStubs(t)
+	s.write("docker", dockerStub)
+	s.write("curl", curlStub)
+	s.write("config.json", "{"+goodUser+","+goodEnv+","+goodRun+"}")
+	s.write("fs.tar", tarball(t, imageFiles()))
+	s.write("running", "true\n")
+	s.write("exitcode", "0\n")
+	for _, tt := range []struct {
+		tag, stamped string
+		code         int
+		want         string
+	}{
+		{"v2.0.0-rc.1", "v2.0.0-rc.1", 0, "passed every check"},
+		{"v2.0.0-rc.1", "v2.0.0", 1, "is not v2.0.0-rc.1"},
+		{"v2.0.0", "v2.0.0+dirty", 1, "is not v2.0.0"},
+		{"", "v2.0.0", 0, "passed every check"},
+	} {
+		t.Run(tt.tag+" stamped "+tt.stamped, func(t *testing.T) {
+			s.write("version", "permit-mcp "+tt.stamped+"\n")
+			args := []string{"img", commit}
+			if tt.tag != "" {
+				args = append(args, tt.tag)
+			}
+			r.script(s.env(), "check-image.sh", args...).want(t, tt.code, tt.want)
+		})
+	}
+}
+
 // TestCheckImageTakesAFullCommit: a short or a symbolic name would compare with any version.
 func TestCheckImageTakesAFullCommit(t *testing.T) {
 	r := newRepository(t)
@@ -311,7 +346,8 @@ verify)
     echo "Error: dial tcp: connection refused"
     exit 1
   fi
-  [[ ${!#} == "$SIGNED" && -z ${REJECT_ALL:-} ]] || { echo "Error: no signatures found"; exit 10; }
+  [[ ${!#} == "$SIGNED" && -z ${REJECT_ALL:-} ]] ||
+    { echo "Error: ${REASON:-no signatures found}"; exit 10; }
   ;;
 esac
 `
@@ -622,6 +658,12 @@ build)
   ;;
 imagetools)
   [[ $2 == inspect ]] || exit 0
+  if [[ ${!#} != *@* ]]; then
+    [[ -z ${REGISTRY_DOWN:-} ]] || { echo "ERROR: connection refused" >&2; exit 1; }
+    [[ -n ${PUBLISHED:-} ]] || { echo "ERROR: ${!#}: not found" >&2; exit 1; }
+    echo "$PUBLISHED"
+    exit
+  fi
   if [[ ${!#} == *"${SIGNED#*@}" ]]; then cat "$STUB/index"; else cat "$STUB/attestation"; fi
   ;;
 esac
@@ -630,6 +672,11 @@ esac
 
 // publish runs image.sh publish as a push of ref would, and returns the calls of the stand-ins.
 func publish(t *testing.T, ref string, env ...string) (result, string, string) {
+	t.Helper()
+	return publishTo(t, "registry.example.test/permit-mcp", ref, env...)
+}
+
+func publishTo(t *testing.T, repository, ref string, env ...string) (result, string, string) {
 	t.Helper()
 	digest := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
 	manifest := func(arch, c, of string) string {
@@ -653,7 +700,9 @@ func publish(t *testing.T, ref string, env ...string) (result, string, string) {
 	}
 	r.write("bin/cosign", cosignStub, 0o700)
 	r.write("bin/trivy", trivyStub, 0o700)
-	r.write(".github/scripts/check-image.sh", "#!/usr/bin/env bash\n", 0o700)
+	r.write(".github/scripts/check-image.sh", `#!/usr/bin/env bash
+printf 'check-image.sh %s\n' "${*:2}" >>"$STUB/calls"
+`, 0o700)
 	commit := r.commit()
 	s.write("index", `{"manifests":[`+manifest("amd64", "1", "3")+","+manifest("arm64", "2", "4")+
 		`]}`)
@@ -671,7 +720,7 @@ func publish(t *testing.T, ref string, env ...string) (result, string, string) {
 		"ACTIONS_ID_TOKEN_REQUEST_TOKEN=FAKE",
 		"SIGNED=registry.example.test/permit-mcp@" + digest("a"),
 	}, env...)...)
-	got := r.script(env, "image.sh", "publish", "registry.example.test/permit-mcp")
+	got := r.script(env, "image.sh", "publish", repository)
 	return got, s.calls(), commit
 }
 
@@ -700,9 +749,12 @@ func TestPublish(t *testing.T) {
 		t.Run(ref, func(t *testing.T) {
 			got, calls, commit := publish(t, ref)
 			got.want(t, 0, "verified")
+			check := "check-image.sh " + commit + " " + tag + "\n"
 			if tag == "sha-" {
 				tag += commit
+				check = "check-image.sh " + commit + "\n"
 			}
+			inOrder(t, calls, check)
 			inOrder(t, calls,
 				"provenance-add-gha=false",
 				"docker pull --quiet 127.0.0.1:4711/permit-mcp@sha256:"+strings.Repeat("1", 64),
@@ -713,6 +765,14 @@ func TestPublish(t *testing.T) {
 			)
 		})
 	}
+	// Only main may have no repository yet. A release without its image would be incomplete.
+	t.Run("a tag without a repository", func(t *testing.T) {
+		got, calls, _ := publishTo(t, "", "refs/tags/v2.0.0")
+		got.want(t, 2, "needs a repository")
+		if calls != "" {
+			t.Errorf("something was built or signed:\n%s", calls)
+		}
+	})
 	t.Run("signing fails", func(t *testing.T) {
 		got, calls, commit := publish(t, "refs/heads/main", "SIGN_FAILS=1")
 		got.want(t, 2, "signing")
@@ -720,4 +780,65 @@ func TestPublish(t *testing.T) {
 			t.Errorf("an unsigned image got its tag:\n%s", calls)
 		}
 	})
+}
+
+// TestPublishNeverMovesAVersion: another run would build an image with other provenance, and so
+// with another digest.
+func TestPublishNeverMovesAVersion(t *testing.T) {
+	const repository = "registry.example.test/permit-mcp"
+	digest := "sha256:" + strings.Repeat("a", 64)
+	tests := []struct {
+		name string
+		env  []string
+		code int
+		want string
+	}{
+		{"this workflow published it", []string{"PUBLISHED=" + digest}, 0, "is there already"},
+		{
+			"without a signature",
+			[]string{"PUBLISHED=" + digest, "REJECT_ALL=1"},
+			1, "is not signed by this workflow",
+		},
+		{
+			"signed by another workflow",
+			[]string{
+				"PUBLISHED=" + digest, "REJECT_ALL=1",
+				"REASON=no matching signatures: none of the expected identities matched",
+			},
+			1, "is not signed by this workflow",
+		},
+		{
+			"signed for another commit",
+			[]string{
+				"PUBLISHED=" + digest,
+				"REJECT_ALL=1",
+				"REASON=no matching signatures: expected GitHub Workflow SHA not found",
+			},
+			1,
+			"is not signed by this workflow",
+		},
+		{
+			"the signature cannot be read",
+			[]string{"PUBLISHED=" + digest, "SIGNED=" + otherRef, "NETWORK_DOWN=1"},
+			2, "could not be checked",
+		},
+		{"the registry does not answer", []string{"REGISTRY_DOWN=1"}, 2, "could not run"},
+		{"an answer without a digest", []string{"PUBLISHED=nothing"}, 2, "could not run"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, calls, commit := publish(t, "refs/tags/v2.0.0", tt.env...)
+			got.want(t, tt.code, tt.want)
+			if strings.Contains(calls, "imagetools create") ||
+				strings.Contains(calls, "cosign sign ") {
+				t.Errorf("the image was published again:\n%s", calls)
+			}
+			if tt.code != 0 {
+				return
+			}
+			inOrder(t, calls, "cosign verify --certificate-identity "+
+				"https://github.com/o/r/.github/workflows/ci.yml@refs/tags/v2.0.0 ",
+				"--certificate-github-workflow-sha "+commit+" "+repository+"@"+digest)
+		})
+	}
 }

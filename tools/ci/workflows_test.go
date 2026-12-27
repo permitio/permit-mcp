@@ -27,6 +27,7 @@ type job struct {
 	Permissions yaml.Node `yaml:"permissions"`
 	If          string    `yaml:"if"`
 	Needs       yaml.Node `yaml:"needs"`
+	Environment string    `yaml:"environment"`
 	Continue    any       `yaml:"continue-on-error"`
 	Steps       []step    `yaml:"steps"`
 	Strategy    struct {
@@ -89,6 +90,11 @@ func workflows(t *testing.T) map[string]workflow {
 	return found
 }
 
+// releaseJobs are the jobs of a tag, in the order in which they run.
+var releaseJobs = []string{
+	"release-check", "release-build", "release-image", "release-publish", "release-verify",
+}
+
 func TestCINeedsEveryJob(t *testing.T) {
 	ci := workflows(t)["ci.yml"]
 	aggregate := ci.Jobs["ci"]
@@ -97,8 +103,9 @@ func TestCINeedsEveryJob(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id := range ci.Jobs {
-		// image-publish and notify run after CI.
-		if id != "ci" && id != "image-publish" && id != "notify" {
+		// The jobs that publish, and those that post how it ended, run after CI.
+		if id != "ci" && id != "image-publish" && !strings.HasPrefix(id, "notify") &&
+			!slices.Contains(releaseJobs, id) {
 			want = append(want, id)
 		}
 	}
@@ -181,7 +188,7 @@ func TestWorkflowRules(t *testing.T) {
 					" and permissions", name, id)
 			}
 			if strings.Contains(j.If, "always()") &&
-				!slices.Contains([]string{"ci", "notify"}, id) {
+				!slices.Contains([]string{"ci", "notify", "notify-release"}, id) {
 				t.Errorf("%s: %s runs if always(); use !cancelled()", name, id)
 			}
 			for _, s := range j.Steps {
@@ -251,26 +258,13 @@ func TestDependabot(t *testing.T) {
 }
 
 // TestImageJobs keeps that the image is checked on a runner of each architecture, and that only a
-// push to main or of a v2 tag gets the identity that signs it, after CI passed.
+// push to main publishes it without a reviewer, after CI passed.
 func TestImageJobs(t *testing.T) {
 	found := workflows(t)
 	runners := found["ci.yml"].Jobs["image"].runners()
 	slices.Sort(runners)
 	if !slices.Equal(runners, []string{"ubuntu-24.04", "ubuntu-24.04-arm"}) {
 		t.Errorf("the image is checked on %v, want a runner of each architecture", runners)
-	}
-
-	for name, w := range found {
-		for id, j := range w.Jobs {
-			var permissions map[string]string
-			if err := j.Permissions.Decode(&permissions); err != nil {
-				t.Fatalf("%s: %s: %v", name, id, err)
-			}
-			if permissions["id-token"] != "" && (name != "ci.yml" || id != "image-publish") {
-				t.Errorf("%s: %s can get an identity token, which signs as this repository", name,
-					id)
-			}
-		}
 	}
 
 	// A publish that times out counts as cancelled, not as failed.
@@ -284,8 +278,9 @@ func TestImageJobs(t *testing.T) {
 	if err := publish.Needs.Decode(&needs); err != nil || needs != "ci" {
 		t.Errorf("image-publish needs %q, want ci: %v", needs, err)
 	}
+	// The image of a tag is that of release-image, which waits for a reviewer.
 	want := "!cancelled() && needs.ci.result == 'success' && github.event_name == 'push' && " +
-		"(github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v2.'))"
+		"github.ref == 'refs/heads/main'"
 	if publish.If != want {
 		t.Errorf("image-publish runs if %q, want %q", publish.If, want)
 	}
@@ -293,6 +288,79 @@ func TestImageJobs(t *testing.T) {
 		names := strings.Contains(s.Run, "IMAGE_REPOSITORY")
 		if names && s.If != "vars.IMAGE_REPOSITORY != ''" {
 			t.Errorf("a step publishes if %q, want only once IMAGE_REPOSITORY is set", s.If)
+		}
+	}
+}
+
+// TestReleaseJobs keeps that each job of a release runs only after the one before it succeeded, so
+// that nothing is public before a reviewer of the environment release approved release-image, and
+// that only the jobs that need a right have it.
+func TestReleaseJobs(t *testing.T) {
+	ci := workflows(t)["ci.yml"]
+	before := "ci"
+	for _, id := range releaseJobs {
+		j, ok := ci.Jobs[id]
+		if !ok {
+			t.Fatalf("ci.yml has no job %s", id)
+		}
+		var needs string
+		if err := j.Needs.Decode(&needs); err != nil || needs != before {
+			t.Errorf("%s needs %q, want %s: %v", id, needs, before, err)
+		}
+		// Without a status function, a job is skipped when one far before it was, as the review of
+		// new dependencies is for a tag. With !cancelled(), only the result here holds it back.
+		want := "!cancelled() && needs." + before + ".result == 'success'"
+		if before == "ci" {
+			want += " && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v2.')"
+		}
+		if j.If != want {
+			t.Errorf("%s runs if %q, want %q", id, j.If, want)
+		}
+		if environment := map[string]string{"release-image": "release"}[id]; j.Environment !=
+			environment {
+			t.Errorf("%s has the environment %q, want %q", id, j.Environment, environment)
+		}
+		for _, s := range j.Steps {
+			// The scripts that call gh, which does nothing in a job without a token.
+			calls := regexp.MustCompile(`release-(check|verify)\.sh|release-publish\.sh publish`)
+			if _, has := s.Env["GH_TOKEN"]; has != calls.MatchString(s.Run) {
+				t.Errorf("%s: a step has GH_TOKEN: %t: %q", id, has, s.Run)
+			}
+		}
+		before = id
+	}
+	if got := ci.Jobs["notify-release"].If; !strings.Contains(got,
+		"needs.release-verify.result != 'success'") {
+		t.Errorf("notify-release runs if %q, which misses a release that did not succeed", got)
+	}
+
+	// An identity token signs as this repository, and contents: write makes and changes a release.
+	want := map[string][]string{
+		"id-token":     {"ci.yml image-publish", "ci.yml release-image", "ci.yml release-publish"},
+		"contents":     {"ci.yml release-publish"},
+		"attestations": {"ci.yml release-publish"},
+	}
+	got := map[string][]string{}
+	for name, w := range workflows(t) {
+		for id, j := range w.Jobs {
+			var permissions map[string]string
+			if err := j.Permissions.Decode(&permissions); err != nil {
+				t.Fatalf("%s: %s: %v", name, id, err)
+			}
+			for permission := range want {
+				if permissions[permission] == "write" {
+					got[permission] = append(got[permission], name+" "+id)
+				}
+			}
+			if j.Environment != "" && id != "release-image" {
+				t.Errorf("%s: %s has the environment %q", name, id, j.Environment)
+			}
+		}
+	}
+	for permission, jobs := range want {
+		slices.Sort(got[permission])
+		if !slices.Equal(got[permission], jobs) {
+			t.Errorf("%s: write is for %q, want %q", permission, got[permission], jobs)
 		}
 	}
 }

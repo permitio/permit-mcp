@@ -56,9 +56,9 @@ About the commands:
   the image of Docker's own platform; `image.sh check linux/amd64` takes the other one, under
   emulation. Its key is made for the run, and no transparency log records it.
 
-A push to `main`, or of a `v2` tag on a commit of `main`, also signs the image with the identity of
-the workflow, once `CI` passed. The public transparency log of Sigstore keeps that signature, with
-the repository, the ref and the commit. The image is published nowhere yet.
+A push to `main` also signs the image with the identity of the workflow, once `CI` passed. The public
+transparency log of Sigstore keeps that signature, with the repository, the ref and the commit. The
+image is published nowhere yet. A tag of 2.x runs the same checks and then a [release](#releases).
 
 ### What clients see
 
@@ -117,6 +117,9 @@ of the last step, so put no branch name or other text from outside in it.
 ## Changing CI
 
 - A new job in `ci.yml` goes into the `needs` of the `ci` job, and `EXPECTED_JOBS` changes to match.
+- A job of a release runs only when the one before it succeeded, and names that job in its `if`:
+  `!cancelled()` alone would let it run after a failure. Only `release-image` names the environment
+  `release`, as each job that names it waits for an approval of its own.
 - Logic goes into a script in `.github/scripts` with a test in `tools/ci`. Print the output of other
   programs through `guard.sh`, so that it cannot run workflow commands.
 - Pin an action to a commit, with its version in a comment.
@@ -249,4 +252,82 @@ report, and the artifact `eval-report` is the JSON.
 - Write the subject in the imperative, in at most 72 characters.
 - This repository is public. [AGENTS.md](AGENTS.md) says what text in it must not contain.
 
-There is no release process yet, as 2.0 has nothing to release.
+## Releases
+
+There is no release of 2.x yet. A tag `v2.<minor>.<patch>` on a commit of `main` makes one, and a tag
+with a hyphen, such as `v2.1.0-rc.1`, a pre-release. After the checks of every push, `ci.yml` runs
+these jobs, each only when the one before it succeeded:
+
+| Job | What it does |
+| --- | --- |
+| Check the tag | Fails when the tag is not such a version or its commit is not on `main`, when `IMAGE_REPOSITORY` is not set, and when the environment `release` is missing, asks no reviewer or lets admins go past them |
+| Build the binaries | Builds the archives for Linux, macOS and Windows on amd64 and arm64, an SBOM and the checksums. The run keeps them as the artifact `release`. Fails when a program does not carry the version of the tag, and runs none of them |
+| Publish the image of the release | **Waits for a reviewer** of the environment `release`. Then builds, checks, publishes and signs the image, with the tag as its tag |
+| Publish the release | Signs the checksums, attests where the files were built, puts everything into a draft release, reads it back and publishes it last |
+| Check the published release | Downloads the files and pulls the image as a user would, with a token that can only read, and checks all of it |
+
+The first two publish nothing, but a pushed tag is public by itself: `go install` takes the version
+from it before anyone approves. So push a tag only once `CI` passed on `main` for its commit.
+
+### Set up once
+
+An admin of the repository does this before the first tag:
+
+1. Make the environment `release` (Settings, Environments) with required reviewers. Turn on
+   **Prevent self-review**, turn off **Allow administrators to bypass configured protection rules**,
+   and let only tags `v2.*` deploy to it. GitHub makes a missing environment by itself, without any
+   reviewer; the first job of a release fails before that can happen.
+2. Set the variable `IMAGE_REPOSITORY` (Settings, Secrets and variables, Actions) to the registry and
+   path of the image, from which anyone can pull. No registry is chosen yet, so no job logs in to
+   one: that step goes into `release-image` and `image-publish` first. Until then, pushing the image
+   fails, in a release after the approval. With the variable, each push to `main` publishes an image
+   too.
+3. Turn on **Enable release immutability** (Settings, General, Releases), so that nobody can change
+   the files or the tag of a published release.
+4. Keep the ruleset `Release tags`, and let only the reviewers of `release` bypass it. GitHub runs the
+   workflows of the commit that is tagged, so whoever can push a tag of 2.x can tag a commit whose
+   `ci.yml` waits for nobody. For the same reason, a password that can push the tag of a version to
+   the registry belongs into the environment `release`, not into the repository.
+
+### Make a release
+
+1. Wait for `CI` to pass on `main`. Tag the newest commit of `main`: GitHub does not let a workflow
+   make a release of an older commit when a workflow has changed since.
+
+   ```sh
+   git fetch origin main
+   git tag v2.0.0-rc.1 origin/main
+   git push origin v2.0.0-rc.1
+   ```
+
+   Release a pre-release first, and the version itself from a later commit: the programs carry the
+   highest version of their commit, so a pre-release cannot be built again once its commit has another.
+   For 2.0.0, that later commit changes what this file, the README and [SECURITY.md](SECURITY.md) say
+   of 2.0: each archive holds the README of its commit, and a published release cannot change.
+2. When the binaries are built, a reviewer looks at the run and approves it, or rejects it. GitHub
+   fails a run that nobody approved within 30 days.
+3. When the last job passed, edit the notes of the release: GitHub allows that at any time.
+
+If a job fails, choose **Re-run failed jobs**. That goes on with the draft that is there. Nothing that
+is public is replaced. An image of the version that is there passes when this workflow signed it for
+the same tag and commit, and a release when its archives are those of the run; the last job checks
+the rest of it. Anything else fails. A tag that the first job refuses can be deleted, and the next
+version takes another number.
+
+If the last job finds something wrong (exit code 1), the version is public and cannot change. Say so
+in its notes, and release the next patch version. With exit code 2 the check did not run, so run it
+again.
+
+### 1.x and 2.x
+
+GitHub reads the workflows of a tag, and those of a release, at the commit of the tag. So:
+
+- A tag `v2.*` on `main` starts `ci.yml` of `main`. No workflow there starts when a release is
+  published, and what a workflow publishes with its own token starts no other one. The workflow with
+  which 1.x publishes to PyPI is on `release/v1` only.
+- A tag `v1.*` on `release/v1` starts nothing, as no workflow there names a tag. Publishing a GitHub
+  release for it starts `release.yml` of that branch, which refuses a tag that is not on
+  `release/v1` or is not the version in its `pyproject.toml`.
+
+A test keeps the first half; the second was read from the workflows of `release/v1` when this was
+written. Once 2.0.0 is out, clear **Set as the latest release** when you publish one of 1.x.

@@ -81,8 +81,13 @@ func TestSlackLastSteps(t *testing.T) {
 	)
 	want := map[string]struct{ secret, status, text string }{
 		"ci.yml notify": {
-			rnd, "always()", ":red_circle: permitio/permit-mcp: a push to main or of a v2 tag " +
-				"did not pass. CI ended with cancelled, the image with skipped.",
+			rnd, "always()", ":red_circle: permitio/permit-mcp: a push to main did not pass. " +
+				"CI ended with cancelled, the image with skipped.",
+		},
+		"ci.yml notify-release": {
+			rnd, "always()", ":red_circle: permitio/permit-mcp: a release of 2.x did not " +
+				"finish. CI ended with cancelled, publishing with failure, the check after it " +
+				"with skipped.",
 		},
 		"security.yml notify": {
 			security, "always()", ":rotating_light: permitio/permit-mcp: the security scan of " +
@@ -130,6 +135,8 @@ exit "$EXIT"
 					"${{ github.server_url }}", "https://github.com",
 					"${{ needs.ci.result }}", "cancelled",
 					"${{ needs.image-publish.result }}", "skipped",
+					"${{ needs.release-publish.result }}", "failure",
+					"${{ needs.release-verify.result }}", "skipped",
 					"${{ secrets."+w.secret+" }}", webhook+w.secret,
 				)
 				for key, value := range p.last.Env {
@@ -166,7 +173,13 @@ exit "$EXIT"
 func TestSlackMessages(t *testing.T) {
 	placeholder := regexp.MustCompile(`\{(needs|steps)\.([\w-]+)\.(?:outputs\.)?([\w-]+)\}`)
 	webhook := regexp.MustCompile(`secrets\.\w*WEBHOOK\w*`)
-	for name, p := range slackPosts(t) {
+	posts := slackPosts(t)
+	perFile := map[string]int{}
+	for name := range posts {
+		file, _, _ := strings.Cut(name, " ")
+		perFile[file]++
+	}
+	for name, p := range posts {
 		var config struct {
 			Parts []struct {
 				Job  string `json:"job"`
@@ -204,11 +217,12 @@ func TestSlackMessages(t *testing.T) {
 		if dryRun, ok := p.post.With["dry-run"]; ok {
 			t.Errorf("%s has dry-run: %s, so it posts nothing", name, dryRun)
 		}
-		// Each webhook goes to the two steps that post, and to nothing else of the workflow.
+		// The webhook goes to the two steps of each job that posts, and to nothing else.
 		file, _, _ := strings.Cut(name, " ")
 		found := webhook.FindAllString(
 			read(t, filepath.Join(repoRoot(t), ".github", "workflows", file)), -1)
-		if got := p.post.With["webhook-url"]; len(found) != 2 || p.last.Env["WEBHOOK"] != got {
+		if got := p.post.With["webhook-url"]; len(found) != 2*perFile[file] ||
+			p.last.Env["WEBHOOK"] != got {
 			t.Errorf("%s: %q reach other steps than the two that post", name, found)
 		}
 	}

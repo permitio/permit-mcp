@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# check-image.sh <image> <commit> checks an image of the server that the local Docker holds:
+# check-image.sh <image> <commit> [tag] checks an image of the server that the local Docker holds:
 #   - it runs as a numeric user that is not root, `permit-mcp http` by default, and sets no setting
 #     but PERMIT_MCP_LISTEN=:8080 and VALKEY_NO_PROTOCOL_BUG_PANIC=true;
-#   - `version` names <commit>;
+#   - `version` names <commit>, and is the tag when one is given;
 #   - the server is its only program, so it holds no shell;
 #   - with a read-only filesystem and no capabilities, the server answers /livez and /readyz with
 #     200 and /mcp without a token with 401, and SIGTERM ends it with exit code 0.
@@ -21,9 +21,11 @@ finding() {
   exit 1
 }
 
-[[ $# -eq 2 && -n $1 && $2 =~ ^[0-9a-f]{40}$ ]] || fail "usage: check-image.sh <image> <commit>"
+[[ ($# -eq 2 || $# -eq 3 && -n $3) && -n $1 && $2 =~ ^[0-9a-f]{40}$ ]] ||
+  fail "usage: check-image.sh <image> <commit> [tag]"
 image=$1
 commit=$2
+tag=${3:-}
 root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 guard=$root/.github/scripts/guard.sh
 work=$(mktemp -d "${TMPDIR:-/tmp}/check-image.XXXXXX")
@@ -67,6 +69,11 @@ if [[ $stamped != *-${commit:0:12} ]] &&
     git -C "$root" tag --points-at "$commit" | grep -Fxq -- "$stamped"; }; then
   "$guard" printf '%s\n' "$printed"
   finding "The version of the image does not name the commit ${commit:0:12}."
+fi
+# The go command stamps the highest version of the commit, which can be another one.
+if [[ -n $tag && $version != "$tag" ]]; then
+  "$guard" printf '%s\n' "$printed"
+  finding "The version of the image is not $tag."
 fi
 [[ $version == "$stamped" || ${CI:-} != true ]] ||
   finding "The image was built from a changed checkout: its version ends in +dirty."

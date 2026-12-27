@@ -277,6 +277,58 @@ For one local client over stdio, with the API key of your environment:
 docker run --rm -i --env PERMIT_API_KEY permit-mcp stdio
 ```
 
+## Verifying a release
+
+There is no release of 2.0 yet. Each release on the
+[releases page](https://github.com/permitio/permit-mcp/releases) will hold:
+
+- `permit-mcp_<version>_<os>_<arch>.tar.gz` for Linux and macOS (`darwin`), and `.zip` for Windows,
+  each for `amd64` and `arm64`. `<version>` has no `v`.
+- `sbom.cdx.json`, the software bill of materials of the binaries, in CycloneDX.
+- `checksums.txt`, the SHA-256 of the six archives and of the SBOM.
+- `checksums.txt.sigstore.json`, the signature of `checksums.txt`.
+
+To check a release you need [cosign](https://github.com/sigstore/cosign) 3 and the
+[GitHub CLI](https://cli.github.com), signed in. Set the tag and your archive, and download:
+
+```sh
+tag=v2.0.0
+file=permit-mcp_${tag#v}_linux_amd64.tar.gz
+base=https://github.com/permitio/permit-mcp/releases/download/$tag
+for name in "$file" checksums.txt checksums.txt.sigstore.json; do
+  curl --fail --location --proto '=https' --output "$name" "$base/$name"
+done
+```
+
+Check the checksum (on macOS, `shasum -a 256` in place of `sha256sum`), then that the release
+workflow of this repository signed the checksums at this tag:
+
+```sh
+grep "  $file\$" checksums.txt | sha256sum --check
+identity=https://github.com/permitio/permit-mcp/.github/workflows/ci.yml@refs/tags/$tag
+cosign verify-blob --bundle checksums.txt.sigstore.json --certificate-identity "$identity" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums.txt
+```
+
+Check the build provenance, which says which workflow run built the file:
+
+```sh
+gh attestation verify "$file" --repo permitio/permit-mcp --cert-identity "$identity" \
+  --source-ref "refs/tags/$tag" --deny-self-hosted-runners
+```
+
+The image of a release is signed in the same way. Its repository does not exist yet, so
+`<image-repository>` below stands for it:
+
+```sh
+cosign verify --certificate-identity "$identity" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  "<image-repository>:$tag"
+```
+
+The output names the digest that was verified. Run the image by that digest,
+`<image-repository>@sha256:...`, as a tag can be moved.
+
 ## Development
 
 You need Go 1.27 or newer, `jq`, `curl` and a Unix shell. On Linux, the race detector
