@@ -16,6 +16,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -421,6 +422,57 @@ func TestHTTP(t *testing.T) {
 	}
 }
 
+// TestHTTPWhileValkeyIsDown has a Valkey that ends every connection. The server starts and reads
+// all the same, and its log says why the limits are not shared.
+func TestHTTPWhileValkeyIsDown(t *testing.T) {
+	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
+	down, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer down.Close()
+	var connections atomic.Int64
+	go func() {
+		for {
+			conn, ended := down.Accept()
+			if ended != nil {
+				return
+			}
+			connections.Add(1)
+			_ = conn.Close()
+		}
+	}()
+	provider := newIssuer(t)
+	settings := provider.settings()
+	settings[config.APIURL] = newPermitAPI(t)
+	settings[config.ValkeyURL] = "valkey://user:planted-password@" + down.Addr().String()
+	settings[config.PlanKeys] = "planted-key-of-at-least-32-characters"
+	address, stop := startHTTP(t, settings)
+	if connections.Load() != 0 {
+		t.Error("the server connects to Valkey before it has something to ask")
+	}
+
+	session, err := connect(t, &mcp.StreamableClientTransport{
+		Endpoint:   testMCPURL,
+		HTTPClient: proxy(address, provider.token(t, testMCPURL, "a-client")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	callRead(t, session)
+	if err := session.Close(); err != nil {
+		t.Error(err)
+	}
+	if connections.Load() == 0 {
+		t.Error("the limits do not use Valkey")
+	}
+	code, logs := stop()
+	if code != exitOK || !strings.Contains(logs, "no answer from Valkey") ||
+		strings.Contains(logs, "planted") {
+		t.Errorf("exit code %d, and the log is %s", code, logs)
+	}
+}
+
 // TestStdio runs three tools with an API key, and has the spans sent to a collector.
 func TestStdio(t *testing.T) {
 	var spans strings.Builder // Only the handler uses it until the command has ended.
@@ -564,6 +616,24 @@ func TestServeRefusesItsSettings(t *testing.T) {
 			"the client secret as the address", "http",
 			with(config.Listen, "planted-secret", config.ClientSecret, "planted-secret"),
 			"[redacted]",
+		},
+		{
+			"the password of Valkey as the address", "http",
+			with(config.Listen, "planted/password",
+				config.ValkeyURL, "valkeys://:planted%2Fpassword@valkey.example.test"),
+			"[redacted]",
+		},
+		{
+			"a plan key as the address", "http",
+			with(config.Listen, strings.Repeat("planted-", 4),
+				config.PlanKeys, strings.Repeat("planted-", 4),
+				config.ValkeyURL, "valkeys://valkey.example.test"),
+			"[redacted]",
+		},
+		{
+			"a database that no Valkey has", "http",
+			with(config.ValkeyURL, "valkeys://valkey.example.test/99999999999999999999"),
+			config.ValkeyURL + ": the URL of Valkey must",
 		},
 		{
 			"the key of the collector as the address", "http",

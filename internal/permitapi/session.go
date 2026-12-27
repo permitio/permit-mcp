@@ -342,7 +342,7 @@ func (a *Account) send(
 	if organization != uuid.Nil() {
 		req.Header.Set("X-Permit-Active-Org-Id", organization.String())
 	}
-	answer, err := httpcall.Do(a.client.http, req, "Permit API "+req.Method, maxAnswerBytes)
+	answer, err := a.client.breaker.Do(a.client.http, req, "Permit API "+req.Method, maxAnswerBytes)
 	switch {
 	case httpcall.ConnectionFailed(err):
 		return fmt.Errorf("%w: %w", errConnection, err)

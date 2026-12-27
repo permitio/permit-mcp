@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/permitio/permit-mcp/v2/internal/credentials/httpcall"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 )
 
@@ -219,7 +218,7 @@ func (d *Decider) ask(ctx context.Context, query, result any, segments ...string
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+d.key.Reveal())
-	answer, err := httpcall.Do(client.http, req, "PDP POST", maxAnswerBytes)
+	answer, err := client.breaker.Do(client.http, req, "PDP POST", maxAnswerBytes)
 	if err != nil {
 		return &PDPError{reason: err}
 	}

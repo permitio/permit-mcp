@@ -743,7 +743,7 @@
           },
           "limits": {
             "additionalProperties": false,
-            "description": "How many tool calls each replica of the server allows",
+            "description": "How many tool calls are allowed",
             "properties": {
               "caller": {
                 "additionalProperties": false,

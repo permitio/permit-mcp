@@ -35,6 +35,8 @@ type Client struct {
 	credentials credentials.Source
 	http        *http.Client
 	timeout     time.Duration
+	// breaker stops the requests while the server keeps failing.
+	breaker httpcall.Breaker
 }
 
 // New returns a Client for the server at baseURL, whose credentials come from source. Requests are

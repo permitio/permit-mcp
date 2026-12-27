@@ -508,7 +508,8 @@ func TestTheModeIsNotGuessed(t *testing.T) {
 
 func TestACallerHasALimit(t *testing.T) {
 	b := newBench(t, false, api)
-	b.registry.callers = limits.New(limits.Limit{PerMinute: 1, Burst: 2})
+	b.registry.caller = limits.NewShared(
+		"caller", limits.Limit{PerMinute: 1, Burst: 2}, nil, b.registry.deps.Logger)
 	ran := 0
 	add(b.registry, planted(func(context.Context, *call, input) (output, error) {
 		ran++
@@ -555,7 +556,8 @@ func TestAnOrganizationHasALimit(t *testing.T) {
 		}
 		api(w, r)
 	})
-	b.registry.organizations = limits.New(limits.Limit{PerMinute: 1, Burst: 2})
+	b.registry.organization = limits.NewShared(
+		"organization", limits.Limit{PerMinute: 1, Burst: 2}, nil, b.registry.deps.Logger)
 	add(b.registry, planted(opens))
 
 	b.caller = member("stranger")

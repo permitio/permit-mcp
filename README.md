@@ -25,6 +25,10 @@ API allows it. A result has at most 64 KiB of data. The result says when somethi
 how to get the rest. When the Permit API cannot be reached, or answers with 429 or a server error,
 `read` tries up to three times.
 
+When 10 requests in a row to the Permit API, the PDP or the token endpoint fail, because there is no
+connection, no answer in time or a server error, the server sends that service nothing for 5 seconds.
+Calls that need it fail at once. Then one request goes through, to see whether the service is back.
+
 ## Running the server
 
 `permit-mcp stdio` serves the one client that starts it, and acts with a Permit API key.
@@ -50,7 +54,8 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_TOKEN_URL` | `http` | The token endpoint of the issuer, where the server exchanges a caller's token for one for the Permit API |
 | `PERMIT_MCP_CLIENT_ID` | `http` | The client that the server is at the issuer |
 | `PERMIT_MCP_CLIENT_SECRET` | `http` | The secret of that client |
-| `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` URLs to other machines, for a network that you trust. The default is `false` |
+| `PERMIT_MCP_VALKEY_URL` | `http` | Optional: the [Valkey](https://valkey.io) that the replicas share their [limits](#logs-and-limits) through, such as `valkeys://valkey.example.com:6379`. It can hold a user and a password, and the number of a database as its path. `valkey` is the scheme without TLS, and `rediss` and `redis` mean the same as the two. It has to be one server, not a cluster |
+| `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. Without a collector no trace leaves the server |
 
 ## Decisions
@@ -79,11 +84,17 @@ known to exist.
 Each caller can make 120 calls of tools in a minute, 30 of them at once, and all members of an
 organization together 600, 100 of them at once. A call may take 80 seconds.
 
+Every replica counts these calls for itself, unless `PERMIT_MCP_VALKEY_URL` is set. Then all replicas
+count them together: 30 calls of a caller in each 15 seconds, and 100 of an organization in each 10.
+When the Valkey cannot be reached, a replica logs a warning, counts for itself for 10 seconds and
+then asks the Valkey again, so the server starts and works without it. The Valkey gets the counts
+under hashes of the caller and the organization, and nothing else of them.
+
 Over HTTP there is a limit on all requests of a caller too, whatever they ask for: 600 in a minute,
 in bursts of up to 200, and no more than 20 that are being served. The server answers
 `429 Too Many Requests` to the others before it reads them, and logs `too many requests` with the
 member and the client at most once a minute. A request body can have 64 KiB. Every replica counts
-for itself.
+these for itself.
 
 ## Container image
 
@@ -139,10 +150,11 @@ go run ./cmd/permit-mcp version
 | `internal/tools` | The tools. `add` registers each one, checks the scope and the limits of its calls, and maps its errors |
 | `internal/catalog` | The operations of the Permit API: what each takes and answers, generated from the pinned specification, and what the tools may do with it |
 | `internal/audit` | The audit record and the trace of each call of a tool |
-| `internal/limits` | Bounds how many calls a caller or an organization can make |
+| `internal/limits` | Bounds how many calls a caller or an organization can make, in one replica or in all together |
+| `internal/valkey` | Keeps in Valkey what the replicas share: the counts of the limits, and the ids of plans that were used |
 | `internal/permitapi` | The only package that sends requests to the Permit API and the PDP. A session checks the member and the organization first |
 | `internal/credentials` | The credential for a call to the Permit API: an API key, or a token that the identity provider gives in exchange for the caller's |
-| `internal/credentials/httpcall` | Sends a request with a span of its own, bounds its answer and keeps the answer out of errors |
+| `internal/credentials/httpcall` | Sends a request with a span of its own, bounds its answer, keeps the answer out of errors, and stops sending to a service that is down |
 | `internal/oauth` | Verifies the access token of a request, and gives the tools the signed-in caller and its scopes |
 | `internal/logging` | The loggers of the commands, which redact credentials, and `Secret`, the type that keeps one out of logs |
 | `internal/tracing` | Starts the OpenTelemetry traces and sends them to a collector when there is one |

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -31,6 +33,8 @@ const (
 	ClientID       = "PERMIT_MCP_CLIENT_ID"
 	ClientSecret   = "PERMIT_MCP_CLIENT_SECRET" //nolint:gosec // the name of a variable
 	AllowPlainHTTP = "PERMIT_MCP_ALLOW_PLAIN_HTTP"
+	ValkeyURL      = "PERMIT_MCP_VALKEY_URL"
+	PlanKeys       = "PERMIT_MCP_PLAN_KEYS"
 )
 
 const (
@@ -38,6 +42,9 @@ const (
 	defaultPDPURL = "https://cloud-pdp.api.permit.io"
 	defaultListen = "127.0.0.1:8080"
 )
+
+// minPlanKeyLength is the length of the shortest key that plans are signed with.
+const minPlanKeyLength = 32
 
 // StdioSettings are the settings of a server that one local client starts.
 type StdioSettings struct {
@@ -65,6 +72,25 @@ type HTTPSettings struct {
 	OAuth oauth.Config
 	// Exchange says how an accepted token is exchanged for one for the Permit API.
 	Exchange credentials.ExchangeConfig
+	// ValkeyURL is the URL of the Valkey that the replicas share. It is empty when there is none.
+	ValkeyURL logging.Secret
+	// PlanKeys are the keys that plans are signed with, the current one first. There are none
+	// when the server only reads.
+	PlanKeys []logging.Secret
+}
+
+// Secrets returns all that must not get into the logs.
+func (s HTTPSettings) Secrets() []logging.Secret {
+	var secrets []logging.Secret
+	for _, issuer := range s.Exchange.Issuers {
+		secrets = append(secrets, issuer.ClientSecret)
+	}
+	if u, err := url.Parse(s.ValkeyURL.Reveal()); err == nil && u.User != nil {
+		// The password can stand in a text without the rest of the URL.
+		password, _ := u.User.Password()
+		secrets = append(secrets, s.ValkeyURL, logging.NewSecret(password))
+	}
+	return append(secrets, s.PlanKeys...)
 }
 
 // Stdio reads the settings of the stdio mode with getenv.
@@ -113,6 +139,8 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 				Audience:      audience,
 			}},
 		},
+		ValkeyURL: e.valkeyURL(),
+		PlanKeys:  e.planKeys(),
 	}
 	return settings, errors.Join(e.problems...)
 }
@@ -175,16 +203,69 @@ func (e *env) url(name, fallback string) string {
 	return text
 }
 
+// valkeyURL reads the URL of the Valkey, which may be left out. A query is refused, because the
+// client would take options from it, such as one that accepts any certificate.
+func (e *env) valkeyURL() logging.Secret {
+	text := e.get(ValkeyURL)
+	if text == "" {
+		return logging.Secret{}
+	}
+	schemes := []string{"valkey", "valkeys", "redis", "rediss"}
+	u, err := url.Parse(text)
+	switch {
+	case err != nil || !slices.Contains(schemes, u.Scheme) || u.Hostname() == "" ||
+		!databases.MatchString(u.Path) || strings.ContainsAny(text, "?#"):
+		e.problem(ValkeyURL, "must be a valkey, valkeys, redis or rediss URL with a host, and"+
+			" without a query, a fragment or a path other than the number of a database")
+	case u.Scheme != "valkeys" && u.Scheme != "rediss" && !trusted(u, e.get):
+		e.problem(ValkeyURL, "must use valkeys or rediss, unless its host is this machine or "+
+			AllowPlainHTTP+" is true")
+	}
+	return logging.NewSecret(text)
+}
+
+// databases matches the path of the URL of a Valkey.
+var databases = regexp.MustCompile(`^(/[0-9]*)?$`)
+
+// planKeys reads the keys that plans are signed with. They need a Valkey, because without one a
+// plan could be used once at each replica.
+func (e *env) planKeys() []logging.Secret {
+	text := e.get(PlanKeys)
+	if text == "" {
+		return nil
+	}
+	if e.get(ValkeyURL) == "" {
+		e.problem(PlanKeys, "needs "+ValkeyURL)
+	}
+	keys := list(text)
+	tooShort := func(key string) bool { return len(key) < minPlanKeyLength }
+	if len(keys) < 1 || len(keys) > 2 || slices.ContainsFunc(keys, tooShort) {
+		e.problem(PlanKeys, fmt.Sprintf("must be one or two keys, separated by a comma, of at"+
+			" least %d characters each", minPlanKeyLength))
+	}
+	secrets := make([]logging.Secret, len(keys))
+	for i, key := range keys {
+		secrets[i] = logging.NewSecret(key)
+	}
+	return secrets
+}
+
 // RequireHTTPS returns an error when a secret that is sent to u could be read on its way: u does
 // not use https, its host is not this machine, and AllowPlainHTTP does not say that the network is
 // trusted. The error does not name u.
 func RequireHTTPS(u *url.URL, getenv func(string) string) error {
-	allowed, err := strconv.ParseBool(getenv(AllowPlainHTTP))
-	if u.Scheme == "https" || isLoopback(u.Hostname()) || (err == nil && allowed) {
+	if u.Scheme == "https" || trusted(u, getenv) {
 		return nil
 	}
 	return errors.New("must use https, unless its host is this machine or " + AllowPlainHTTP +
 		" is true")
+}
+
+// trusted reports whether what is sent to u without TLS is safe: it stays on this machine, or
+// AllowPlainHTTP says that the network is trusted.
+func trusted(u *url.URL, getenv func(string) string) bool {
+	allowed, err := strconv.ParseBool(getenv(AllowPlainHTTP))
+	return isLoopback(u.Hostname()) || (err == nil && allowed)
 }
 
 func isLoopback(host string) bool {

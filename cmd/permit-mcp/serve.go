@@ -20,6 +20,7 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/server"
 	"github.com/permitio/permit-mcp/v2/internal/tools"
 	"github.com/permitio/permit-mcp/v2/internal/tracing"
+	"github.com/permitio/permit-mcp/v2/internal/valkey"
 )
 
 // serveHTTP serves MCP to callers who sign in, until ctx ends. Every call acts as its caller.
@@ -28,8 +29,8 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 	if err != nil {
 		return err
 	}
-	for _, issuer := range settings.Exchange.Issuers {
-		out.Hide(issuer.ClientSecret)
+	for _, secret := range settings.Secrets() {
+		out.Hide(secret)
 	}
 	logger := out.JSON() // The logs of a deployed server are read by programs.
 	traces, err := observe(ctx, getenv, out, logger)
@@ -61,6 +62,14 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 		return err
 	}
 	deps := tools.Deps{API: api, PDP: pdp, Catalog: operations, Audit: log}
+	if settings.ValkeyURL.Reveal() != "" {
+		store, failed := valkey.Open(settings.ValkeyURL)
+		if failed != nil {
+			return fmt.Errorf("%s: %w", config.ValkeyURL, failed)
+		}
+		defer store.Close()
+		deps.Counter = store
+	}
 	httpServer, err := server.NewHTTPServer(
 		server.New(version(debug.ReadBuildInfo()), deps, logger),
 		server.HTTPConfig{

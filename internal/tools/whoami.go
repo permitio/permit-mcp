@@ -40,7 +40,7 @@ type whoamiOutput struct {
 	OrganizationID string               `json:"organization_id,omitempty" jsonschema:"The organization that the projects are of"`
 	Projects       []whoamiProject      `json:"projects"                  jsonschema:"The projects of the organization. It is null when there are several organizations and none was asked for"`
 	Scopes         []string             `json:"scopes"                    jsonschema:"What the sign-in allows. It is null with an API key, which has no scopes"`
-	Limits         whoamiLimits         `json:"limits"                    jsonschema:"How many tool calls each replica of the server allows"`
+	Limits         whoamiLimits         `json:"limits"                    jsonschema:"How many tool calls are allowed"`
 	Note           string               `json:"note,omitempty"            jsonschema:"What is missing here and how to get it"`
 }
 

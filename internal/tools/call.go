@@ -48,7 +48,7 @@ func (c *call) open(ctx context.Context, organization string) (*permitapi.Sessio
 	}
 	// The Permit API has confirmed that the caller has access, so the call counts for it.
 	c.record.Organization = session.Organization().ID
-	if wait := c.registry.organizations.Take(c.record.Organization.String()); wait > 0 {
+	if wait := c.registry.organization.Take(ctx, c.record.Organization.String()); wait > 0 {
 		return nil, &limitError{"The members of this organization make", wait}
 	}
 	return session, nil

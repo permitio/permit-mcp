@@ -10,6 +10,7 @@ import (
 
 	"github.com/permitio/permit-mcp/v2/internal/config"
 	"github.com/permitio/permit-mcp/v2/internal/credentials"
+	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
 
@@ -140,6 +141,7 @@ func TestHTTPRefuses(t *testing.T) {
 		{"another scheme", config.JWKSURL, "file:///" + secret, "http or https"},
 		{"no URL", config.TokenURL, "https://%zz" + secret, "http or https"},
 		{"a switch that is neither", config.AllowPlainHTTP, secret, "must be true or false"},
+		{"plan keys without a store", config.PlanKeys, planKey, "needs PERMIT_MCP_VALKEY_URL"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -154,6 +156,46 @@ func TestHTTPRefuses(t *testing.T) {
 				t.Errorf("the error says a value, or more than one thing: %v", err)
 			}
 		})
+	}
+}
+
+func TestValkeyURLIsRefused(t *testing.T) {
+	const secret = "permit_key_FAKEsecret" //nolint:gosec // a fake key
+	const noTLS, noURL = "must use valkeys or rediss", "must be a valkey, valkeys, redis or rediss"
+	for text, want := range map[string]string{
+		"valkey://:" + secret + "@valkey.test":     noTLS,
+		"redis://:" + secret + "@10.0.0.1":         noTLS,
+		"https://:" + secret + "@valkey.test":      noURL,
+		"valkeys://:" + secret + "@":               noURL,
+		"valkeys://valkey.test?password=" + secret: noURL,
+		"valkeys://valkey.test/" + secret:          noURL,
+		"valkeys://%zz" + secret:                   noURL,
+	} {
+		vars := valid()
+		vars[config.ValkeyURL] = text
+		_, err := config.HTTP(getenv(vars))
+		if err == nil || !strings.HasPrefix(err.Error(), "PERMIT_MCP_VALKEY_URL "+want) ||
+			strings.Contains(err.Error(), secret) {
+			t.Errorf("%s: the error is %v", text, err)
+		}
+	}
+}
+
+func TestPlanKeysAreRefused(t *testing.T) {
+	for name, text := range map[string]string{
+		"one that is too short": planKey[1:],
+		"a second that is":      planKey + "," + olderPlanKey[1:],
+		"three":                 planKey + "," + olderPlanKey + "," + planKey,
+		"none":                  " , ",
+	} {
+		vars := valid()
+		vars[config.ValkeyURL] = "valkeys://valkey.example.test"
+		vars[config.PlanKeys] = text
+		_, err := config.HTTP(getenv(vars))
+		if err == nil || err.Error() != "PERMIT_MCP_PLAN_KEYS must be one or two keys,"+
+			" separated by a comma, of at least 32 characters each" {
+			t.Errorf("%s: the error is %v", name, err)
+		}
 	}
 }
 
@@ -210,5 +252,82 @@ func TestPDPURL(t *testing.T) {
 		if got != plain || err != nil {
 			t.Errorf("%s: plain http that is allowed gave %q, %v", mode, got, err)
 		}
+	}
+}
+
+// The keys that plans are signed with in the tests, each as short as one may be.
+const (
+	planKey      = "permit_key_FAKE_plan_current_key"
+	olderPlanKey = "permit_key_FAKE_plan_retired_key"
+)
+
+func TestValkeyURL(t *testing.T) {
+	got, err := config.HTTP(getenv(valid()))
+	if err != nil || got.ValkeyURL.Reveal() != "" {
+		t.Errorf("without one it is %q, %v", got.ValkeyURL.Reveal(), err)
+	}
+	for _, url := range []string{
+		"valkeys://valkey.example.test", "rediss://user:permit_key_FAKE@valkey.example.test:6380/2",
+		"valkey://localhost:6379", "redis://127.0.0.1", "valkey://[::1]:6379/0",
+	} {
+		vars := valid()
+		vars[config.ValkeyURL] = url
+		if got, err = config.HTTP(getenv(vars)); err != nil || got.ValkeyURL.Reveal() != url {
+			t.Errorf("%s gave %q, %v", url, got.ValkeyURL.Reveal(), err)
+		}
+	}
+
+	vars := valid()
+	vars[config.ValkeyURL] = "valkey://valkey.example.test"
+	vars[config.AllowPlainHTTP] = "true"
+	if _, err = config.HTTP(getenv(vars)); err != nil {
+		t.Errorf("a network that is trusted gave %v", err)
+	}
+}
+
+func TestPlanKeys(t *testing.T) {
+	vars := valid()
+	vars[config.ValkeyURL] = "valkeys://valkey.example.test"
+	for text, want := range map[string][]string{
+		"":                                  nil,
+		planKey:                             {planKey},
+		" " + planKey + ", " + olderPlanKey: {planKey, olderPlanKey},
+	} {
+		vars[config.PlanKeys] = text
+		got, err := config.HTTP(getenv(vars))
+		if err != nil {
+			t.Errorf("%q: %v", text, err)
+		}
+		if keys := revealed(got.PlanKeys); !slices.Equal(keys, want) {
+			t.Errorf("%q gave the keys %q, want %q", text, keys, want)
+		}
+	}
+}
+
+func revealed(secrets []logging.Secret) []string {
+	var texts []string
+	for _, secret := range secrets {
+		texts = append(texts, secret.Reveal())
+	}
+	return texts
+}
+
+// TestSecrets checks that all that is secret in the settings can be hidden from the logs. A
+// password can stand in an error without the rest of its URL.
+func TestSecrets(t *testing.T) {
+	vars := valid()
+	vars[config.ValkeyURL] = "valkeys://user:permit_key_FAKE%2Fvalkey@valkey.example.test"
+	vars[config.PlanKeys] = planKey + "," + olderPlanKey
+	settings, err := config.HTTP(getenv(vars))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := revealed(settings.Secrets())
+	want := []string{
+		vars[config.ClientSecret], vars[config.ValkeyURL], "permit_key_FAKE/valkey",
+		planKey, olderPlanKey,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the secrets are %q, want %q", got, want)
 	}
 }

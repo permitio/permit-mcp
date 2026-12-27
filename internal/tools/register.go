@@ -50,6 +50,9 @@ type Deps struct {
 	Audit *audit.Log
 	// Logger receives why a call failed. When it is nil that goes to stderr.
 	Logger *slog.Logger
+	// Counter counts the calls for the limits, for all replicas together. When it is nil each
+	// replica counts for itself.
+	Counter limits.Counter
 }
 
 // Info is what the server knows of a tool besides what its clients see.
@@ -99,12 +102,12 @@ type registry struct {
 	deps   Deps
 	infos  []Info
 	byName map[string]Info
-	// callers bounds the calls of one caller. It is charged first, and so it is what protects the
+	// caller bounds the calls of one caller. It is charged first, and so it is what protects the
 	// requests that open a session: until the Permit API has confirmed the organization, its id is
 	// only what a client says, and charging that would let anyone use up the calls of others.
-	callers *limits.Limiter
-	// organizations bounds the calls in one organization, by all its members together.
-	organizations *limits.Limiter
+	caller *limits.Shared
+	// organization bounds the calls in one organization, by all its members together.
+	organization *limits.Shared
 }
 
 // newRegistry returns a registry, and has s run every call through it.
@@ -118,7 +121,9 @@ func newRegistry(s *mcp.Server, deps Deps) *registry {
 	}
 	r := &registry{
 		server: s, deps: deps, byName: map[string]Info{},
-		callers: limits.New(callerLimit), organizations: limits.New(organizationLimit),
+		caller: limits.NewShared("caller", callerLimit, deps.Counter, deps.Logger),
+		organization: limits.NewShared(
+			"organization", organizationLimit, deps.Counter, deps.Logger),
 	}
 	s.AddReceivingMiddleware(r.record)
 	return r
@@ -225,7 +230,7 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 		defer record.End(ctx)
 
 		c := &call{registry: r, record: record}
-		if wait := r.callers.Take(caller.Key()); wait > 0 {
+		if wait := r.caller.Take(ctx, caller.Key()); wait > 0 {
 			return c.refuse(ctx, &limitError{"You make", wait}), nil
 		}
 		// This holds until the tool runs.
