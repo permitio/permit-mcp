@@ -82,20 +82,21 @@ var (
 	schemaResourceRoleFields = slices.Concat(schemaRoleFields, []string{"resource", "resource_id"})
 
 	// schemaRoleListFields are shown of the roles above or below a role.
-	schemaRoleListFields = []string{
-		"roles.id", "roles.key", "roles.name", "roles.description", "roles.permissions",
-		"roles.extends", "roles.attributes.*", "roles.granted_to.users_with_role.role",
-		"roles.granted_to.users_with_role.on_resource",
-		"roles.granted_to.users_with_role.linked_by_relation",
-		"roles.granted_to.users_with_role.when.no_direct_roles_on_object",
-		"roles.granted_to.when.no_direct_roles_on_object", "roles.created_at", "roles.updated_at",
-	}
+	schemaRoleListFields = schemaRoleList(schemaRoleFields)
 
 	// schemaResourceRoleListFields are shown of the roles above or below a role of a resource type.
-	schemaResourceRoleListFields = slices.Concat(
-		schemaRoleListFields, []string{"roles.resource", "roles.resource_id"},
-	)
+	schemaResourceRoleListFields = schemaRoleList(schemaResourceRoleFields)
 )
+
+// schemaRoleList returns what is shown of a list of roles. The specification has them below
+// "roles", as an array or as a page with the array below "data".
+func schemaRoleList(role []string) []string {
+	shown := []string{"roles.total_count", "roles.page_count"}
+	for _, field := range role {
+		shown = append(shown, "roles."+field, "roles.data."+field)
+	}
+	return shown
+}
 
 // schemaEntries are the decisions about the operations below /v2/schema.
 var schemaEntries = map[string]Entry{

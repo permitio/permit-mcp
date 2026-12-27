@@ -113,6 +113,25 @@ removed or changed in one issue: it updates the open one, or else opens one. It 
 or closes the issue. Differences do not fail the run; a specification that cannot be fetched or read
 does.
 
+## Wire cases
+
+Every operation of the two catalogs has a case in `internal/tools/testdata/wire/`, and a test fails
+for one that has none. `reads_*.json` and `decisions.json` hold, per case, the arguments, the
+requests that the server has to send, the answer of the stand-in and the result of the tool.
+`refused.json` lists the operations that `read` refuses.
+
+Write a case from the pinned specification, not from what the server sends or returns. The tests
+check that:
+
+- every parameter that a caller can give is in some case, never with its default value, and no two
+  arguments of a case have the same value;
+- every property that the specification lets an answer have is in an answer of the operation, so that
+  it is either shown in a result or left out of it;
+- a list that can come as an array or as a page has a case of each;
+- each answer holds something with `planted` in it that the result does not.
+
+A person has to read each new result: the tests cannot tell what must not come out.
+
 ## Updating versions
 
 Dependabot updates the Go modules, the actions, the hooks, the npm packages and the base of the

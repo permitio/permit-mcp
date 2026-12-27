@@ -405,28 +405,25 @@ func TestReadStaysInTheOrganizationOfTheSession(t *testing.T) {
 	}
 }
 
-// TestReadForASuperuser runs every exposed read of the Permit API for a superuser with a grant in
-// the organization A. All of them work there but the list of organizations, which would have every
-// organization there is, and none works in another organization.
+// TestReadForASuperuser runs the wire cases, which every exposed read has, for a superuser with a
+// grant in the organization A. All of them work there but the list of organizations, which would
+// have every organization there is, and none works in another organization.
 func TestReadForASuperuser(t *testing.T) {
 	t.Parallel()
 	c, err := catalog.Default()
 	if err != nil {
 		t.Fatal(err)
 	}
-	file, err := catalog.PermitAPI()
+	cases, err := loadReadCases()
 	if err != nil {
 		t.Fatal(err)
 	}
 	me := fmt.Sprintf(`{"id": %q, "is_superuser": true, "grants": [%s]}`,
 		memberID, grantOf("org", "read", orgA, "", ""))
 	works := 0
-	for _, operation := range c.Operations() {
-		if !operation.Exposed || operation.Tier != catalog.TierRead {
-			continue
-		}
-		answer, err := json.Marshal(sample(t, file.Schemas, operation.Response, 0))
-		if err != nil {
+	for _, one := range cases {
+		var arguments map[string]any
+		if err := json.Unmarshal(one.Arguments, &arguments); err != nil {
 			t.Fatal(err)
 		}
 		opens := map[string]string{
@@ -441,32 +438,26 @@ func TestReadForASuperuser(t *testing.T) {
 				return
 			}
 			asked = append(asked, r.RequestURI)
-			_, _ = w.Write(answer)
+			_, _ = w.Write(one.Answer)
 		})
 		b.registry.deps.Catalog = c
 		add(b.registry, read())
-		arguments := map[string]any{}
-		for _, parameter := range operation.Parameters {
-			if isInput(parameter) {
-				arguments[parameter.Name] = sample(t, file.Schemas, parameter.Schema, 0)
-			}
-		}
-		in := readInput{Operation: operation.ID, OrganizationID: orgA, Arguments: arguments}
+		in := readInput{Operation: one.Operation, OrganizationID: orgA, Arguments: arguments}
 		text, failed := b.call("read", in)
-		if operation.ID == "list_organizations" {
+		if one.Operation == "list_organizations" {
 			if !failed || len(asked) != 0 || !strings.Contains(text, "superuser can only read") {
-				t.Errorf("%s asked for %q and answers %s", operation.ID, asked, text)
+				t.Errorf("%s asked for %q and answers %s", one.title(), asked, text)
 			}
 			continue
 		}
 		works++
 		if failed || len(asked) != 1 {
-			t.Errorf("%s asked for %q and answers %s", operation.ID, asked, text)
+			t.Errorf("%s asked for %q and answers %s", one.title(), asked, text)
 		}
 		asked, opens = nil, map[string]string{"/v2/members/me": me}
 		in.OrganizationID = orgB
 		if text, failed = b.call("read", in); !failed || len(asked) != 0 {
-			t.Errorf("%s asked for %q in another organization: %s", operation.ID, asked, text)
+			t.Errorf("%s asked for %q in another organization: %s", one.title(), asked, text)
 		}
 	}
 	if works == 0 {

@@ -1,0 +1,155 @@
+[
+  {
+    "operation": "list_elements_configs",
+    "name": "array",
+    "arguments": {"proj_id": "shop", "env_id": "prod"},
+    "requests": [
+      {"method": "GET", "path": "/v2/elements/shop/prod/config", "query": {"per_page": ["30"]}}
+    ],
+    "answer": [
+      {
+        "key": "user-management",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "organization_id": "99999999-0000-4000-8000-000000000001",
+        "project_id": "99999999-0000-4000-8000-000000000002",
+        "environment_id": "99999999-0000-4000-8000-000000000003",
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-02-03T04:05:06Z",
+        "is_active": true,
+        "name": "User management",
+        "elements_type": "user_management",
+        "settings": {"theme": 1},
+        "email_notifications": true,
+        "roles_to_levels": {
+          "LEVEL_1": [
+            {
+              "id": "10000000-0000-4000-8000-000000000001",
+              "key": "admin",
+              "name": "Admin",
+              "resource_id": "10400000-0000-4000-8000-000000000001",
+              "planted": "planted"
+            }
+          ]
+        },
+        "webhook": {
+          "type": "elements",
+          "id": "99999999-0000-4000-8000-000000000004",
+          "organization_id": "99999999-0000-4000-8000-000000000005",
+          "project_id": "99999999-0000-4000-8000-000000000006",
+          "environment_id": "99999999-0000-4000-8000-000000000007",
+          "created_at": "1999-12-31T23:59:59Z",
+          "updated_at": "1999-12-31T23:59:59Z",
+          "url": "planted-url"
+        }
+      }
+    ],
+    "result": {
+      "data": [
+        {
+          "key": "user-management",
+          "id": "10000000-0000-4000-8000-000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "is_active": true,
+          "name": "User management",
+          "elements_type": "user_management",
+          "email_notifications": true,
+          "roles_to_levels": {
+            "LEVEL_1": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "key": "admin",
+                "name": "Admin",
+                "resource_id": "10400000-0000-4000-8000-000000000001"
+              }
+            ]
+          }
+        }
+      ],
+      "page": 1,
+      "per_page": 30,
+      "more": false
+    }
+  },
+  {
+    "operation": "list_elements_configs",
+    "name": "paged",
+    "arguments": {"proj_id": "shop", "env_id": "prod", "page": 2, "per_page": 7},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/elements/shop/prod/config",
+        "query": {"page": ["2"], "per_page": ["7"]}
+      }
+    ],
+    "answer": {
+      "data": [
+        {
+          "key": "user-management",
+          "id": "10000000-0000-4000-8000-000000000001",
+          "organization_id": "99999999-0000-4000-8000-000000000001",
+          "project_id": "99999999-0000-4000-8000-000000000002",
+          "environment_id": "99999999-0000-4000-8000-000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "is_active": true,
+          "name": "User management",
+          "elements_type": "user_management",
+          "settings": {"theme": 1},
+          "email_notifications": true,
+          "roles_to_levels": {
+            "LEVEL_1": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "key": "admin",
+                "name": "Admin",
+                "resource_id": "10400000-0000-4000-8000-000000000001",
+                "planted": "planted"
+              }
+            ]
+          },
+          "webhook": {
+            "type": "elements",
+            "id": "99999999-0000-4000-8000-000000000004",
+            "organization_id": "99999999-0000-4000-8000-000000000005",
+            "project_id": "99999999-0000-4000-8000-000000000006",
+            "environment_id": "99999999-0000-4000-8000-000000000007",
+            "created_at": "1999-12-31T23:59:59Z",
+            "updated_at": "1999-12-31T23:59:59Z",
+            "url": "planted-url"
+          }
+        }
+      ],
+      "total_count": 8,
+      "page_count": 2
+    },
+    "result": {
+      "data": [
+        {
+          "key": "user-management",
+          "id": "10000000-0000-4000-8000-000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "is_active": true,
+          "name": "User management",
+          "elements_type": "user_management",
+          "email_notifications": true,
+          "roles_to_levels": {
+            "LEVEL_1": [
+              {
+                "id": "10000000-0000-4000-8000-000000000001",
+                "key": "admin",
+                "name": "Admin",
+                "resource_id": "10400000-0000-4000-8000-000000000001"
+              }
+            ]
+          }
+        }
+      ],
+      "page": 2,
+      "per_page": 7,
+      "total_count": 8,
+      "more": false
+    }
+  }
+]

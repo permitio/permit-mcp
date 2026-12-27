@@ -1,0 +1,91 @@
+[
+  {
+    "operation": "list_api_events_v2_history_get",
+    "arguments": {
+      "method": ["GET", "PATCH"],
+      "path": ["/v2/facts", "/v2/schema"],
+      "success": false,
+      "status_code": [200, 404],
+      "client_ip": ["192.0.2.1", "192.0.2.2"],
+      "actor_type": ["user", "api_key"],
+      "actor_id": ["member-1", "member-2"],
+      "actor_display_name": "Dana Lee",
+      "project_id": ["shop", "web"],
+      "env_id": ["prod", "staging"],
+      "timestamp_from": 1700000000,
+      "timestamp_until": 1700003600,
+      "page": 2,
+      "per_page": 7
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/history",
+        "query": {
+          "method": ["GET", "PATCH"],
+          "path": ["/v2/facts", "/v2/schema"],
+          "success": ["false"],
+          "status_code": ["200", "404"],
+          "client_ip": ["192.0.2.1", "192.0.2.2"],
+          "actor_type": ["user", "api_key"],
+          "actor_id": ["member-1", "member-2"],
+          "actor_display_name": ["Dana Lee"],
+          "project_id": ["shop", "web"],
+          "env_id": ["prod", "staging"],
+          "timestamp_from": ["1700000000"],
+          "timestamp_until": ["1700003600"],
+          "page": ["2"],
+          "per_page": ["7"]
+        }
+      }
+    ],
+    "answer": {
+      "data": [
+        {
+          "timestamp": "2026-04-05T06:07:08Z",
+          "timestamp_utc": "1999-12-31T23:59:59Z",
+          "method": "GET",
+          "path": "/v2/facts/shop/prod/users",
+          "success": false,
+          "status": 404,
+          "request_id": "99999999-0000-4000-8000-000000000001",
+          "client_ip": "planted-client-ip",
+          "actor_type": "user",
+          "actor_id": "10f00000-0000-4000-8000-000000000001",
+          "actor_display_name": "Dana Lee",
+          "org_id": "99999999-0000-4000-8000-000000000002",
+          "project_key": "shop",
+          "project_id": "10200000-0000-4000-8000-000000000001",
+          "env_key": "prod",
+          "env_id": "10300000-0000-4000-8000-000000000001",
+          "id": "10000000-0000-4000-8000-000000000001"
+        }
+      ],
+      "total_count": 8,
+      "page_count": 2,
+      "pagination_count": 8
+    },
+    "result": {
+      "data": [
+        {
+          "timestamp": "2026-04-05T06:07:08Z",
+          "method": "GET",
+          "path": "/v2/facts/shop/prod/users",
+          "status": 404,
+          "actor_type": "user",
+          "actor_id": "10f00000-0000-4000-8000-000000000001",
+          "actor_display_name": "Dana Lee",
+          "project_key": "shop",
+          "project_id": "10200000-0000-4000-8000-000000000001",
+          "env_key": "prod",
+          "env_id": "10300000-0000-4000-8000-000000000001",
+          "id": "10000000-0000-4000-8000-000000000001"
+        }
+      ],
+      "page": 2,
+      "per_page": 7,
+      "total_count": 8,
+      "more": false
+    }
+  }
+]

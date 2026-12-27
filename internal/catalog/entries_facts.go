@@ -330,10 +330,14 @@ var factsEntries = map[string]Entry{
 		Exposed: true,
 		Tier:    TierRead,
 		Description: "Lists which users have which roles in tenants and on resource instances, " +
-			"with ids only. list_role_assignments_detailed takes the same filters and has the " +
-			"keys and names.",
+			"by their ids, and with detailed by their keys too. " +
+			"list_role_assignments_detailed takes the same filters and also has names and " +
+			"attributes.",
+		// A detailed answer has the ids in objects, and no plain ones.
 		Fields: []string{
 			"id", "user_id", "role_id", "tenant_id", "resource_instance_id", "created_at",
+			"user.id", "user.key", "role.id", "role.key", "tenant.id", "tenant.key",
+			"resource_instance.id", "resource_instance.key", "resource_instance.resource",
 		},
 	},
 	"assign_role": {

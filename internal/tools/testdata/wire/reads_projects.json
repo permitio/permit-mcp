@@ -1,0 +1,513 @@
+[
+  {
+    "operation": "get_active_policy_repo",
+    "arguments": {"proj_id": "shop"},
+    "requests": [{"method": "GET", "path": "/v2/projects/shop/repos/active"}],
+    "answer": {
+      "id": "10000000-0000-4000-8000-000000000001",
+      "status": "invalid",
+      "failure_reason": "The branch has no policy",
+      "key": "policies",
+      "url": "git@example.com:shop/policies.git",
+      "main_branch_name": "main",
+      "credentials": {
+        "auth_type": "ssh",
+        "username": "planted-username",
+        "public_key": "planted-public-key",
+        "private_key": "planted-secret"
+      },
+      "activate_when_validated": true,
+      "delete_env_branch_on_env_delete": true,
+      "planted": "planted"
+    },
+    "result": {
+      "data": {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "status": "invalid",
+        "failure_reason": "The branch has no policy",
+        "key": "policies",
+        "url": "git@example.com:shop/policies.git",
+        "main_branch_name": "main",
+        "credentials": {"auth_type": "ssh"},
+        "activate_when_validated": true,
+        "delete_env_branch_on_env_delete": true
+      },
+      "more": false
+    }
+  },
+  {
+    "operation": "get_copy_environment_async_result",
+    "name": "success",
+    "arguments": {"proj_id": "shop", "env_id": "prod", "task_id": "copy-1", "wait": 5},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/envs/prod/copy/async/copy-1/result",
+        "query": {"wait": ["5"]}
+      }
+    ],
+    "answer": {
+      "task_id": "copy-1",
+      "status": "success",
+      "result": {
+        "key": "prod",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "organization_id": "99999999-0000-4000-8000-000000000001",
+        "project_id": "99999999-0000-4000-8000-000000000002",
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-02-03T04:05:06Z",
+        "avp_policy_store_id": "planted-avp-policy-store-id",
+        "name": "Production",
+        "description": "Reports of the shop",
+        "custom_branch_name": "production",
+        "jwks": {
+          "ttl": 600,
+          "url": "https://planted.example.com",
+          "jwks": {"keys": [{"theme": "planted-theme"}]},
+          "issuer": "planted-issuer",
+          "audience": "planted-audience",
+          "user_key_claim": "planted-user-key-claim"
+        },
+        "settings": {"theme": "planted-theme"},
+        "jwks_unpinned": ["planted-jwks-unpinned"]
+      },
+      "error": null,
+      "planted": "planted"
+    },
+    "result": {
+      "data": {
+        "task_id": "copy-1",
+        "status": "success",
+        "result": {
+          "key": "prod",
+          "id": "10000000-0000-4000-8000-000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Production",
+          "description": "Reports of the shop",
+          "custom_branch_name": "production"
+        },
+        "error": null
+      },
+      "more": false
+    }
+  },
+  {
+    "operation": "get_copy_environment_async_result",
+    "name": "failure",
+    "arguments": {"proj_id": "shop", "env_id": "prod", "task_id": "copy-1", "wait": 5},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/envs/prod/copy/async/copy-1/result",
+        "query": {"wait": ["5"]}
+      }
+    ],
+    "answer": {
+      "task_id": "copy-1",
+      "status": "failure",
+      "result": null,
+      "error": {
+        "id": "planted-id",
+        "title": "Copy failed",
+        "support_link": "https://planted.example.com",
+        "error_code": "INVALID_INPUT",
+        "message": "The rule does not compile",
+        "additional_info": {"user": "planted-user"}
+      },
+      "planted": "planted"
+    },
+    "result": {
+      "data": {
+        "task_id": "copy-1",
+        "status": "failure",
+        "result": null,
+        "error": {
+          "title": "Copy failed",
+          "error_code": "INVALID_INPUT",
+          "message": "The rule does not compile"
+        }
+      },
+      "more": false
+    }
+  },
+  {
+    "operation": "get_environment",
+    "arguments": {"proj_id": "shop", "env_id": "prod"},
+    "requests": [{"method": "GET", "path": "/v2/projects/shop/envs/prod"}],
+    "answer": {
+      "key": "prod",
+      "id": "10000000-0000-4000-8000-000000000001",
+      "organization_id": "99999999-0000-4000-8000-000000000001",
+      "project_id": "99999999-0000-4000-8000-000000000002",
+      "created_at": "2026-01-02T03:04:05Z",
+      "updated_at": "2026-02-03T04:05:06Z",
+      "avp_policy_store_id": "planted-avp-policy-store-id",
+      "name": "Production",
+      "description": "Reports of the shop",
+      "custom_branch_name": "production",
+      "jwks": {
+        "ttl": 600,
+        "url": "https://example.com/jwks.json",
+        "jwks": {"keys": [{"theme": "planted-theme"}]},
+        "issuer": "https://issuer.example.com",
+        "audience": "shop-api",
+        "user_key_claim": "sub"
+      },
+      "settings": {"theme": "planted-theme"},
+      "jwks_unpinned": ["jwks"],
+      "email_configuration": "99999999-0000-4000-8000-000000000003"
+    },
+    "result": {
+      "data": {
+        "key": "prod",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-02-03T04:05:06Z",
+        "name": "Production",
+        "description": "Reports of the shop",
+        "custom_branch_name": "production",
+        "jwks": {
+          "url": "https://example.com/jwks.json",
+          "issuer": "https://issuer.example.com",
+          "audience": "shop-api",
+          "user_key_claim": "sub"
+        },
+        "jwks_unpinned": ["jwks"]
+      },
+      "more": false
+    }
+  },
+  {
+    "operation": "get_policy_repo",
+    "arguments": {"proj_id": "shop", "repo_id": "policies"},
+    "requests": [{"method": "GET", "path": "/v2/projects/shop/repos/policies"}],
+    "answer": {
+      "id": "10000000-0000-4000-8000-000000000001",
+      "status": "invalid",
+      "failure_reason": "The branch has no policy",
+      "key": "policies",
+      "url": "git@example.com:shop/policies.git",
+      "main_branch_name": "main",
+      "credentials": {
+        "auth_type": "ssh",
+        "username": "planted-username",
+        "public_key": "planted-public-key",
+        "private_key": "planted-secret"
+      },
+      "activate_when_validated": true,
+      "delete_env_branch_on_env_delete": true,
+      "planted": "planted"
+    },
+    "result": {
+      "data": {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "status": "invalid",
+        "failure_reason": "The branch has no policy",
+        "key": "policies",
+        "url": "git@example.com:shop/policies.git",
+        "main_branch_name": "main",
+        "credentials": {"auth_type": "ssh"},
+        "activate_when_validated": true,
+        "delete_env_branch_on_env_delete": true
+      },
+      "more": false
+    }
+  },
+  {
+    "operation": "get_project",
+    "arguments": {"proj_id": "shop"},
+    "requests": [{"method": "GET", "path": "/v2/projects/shop"}],
+    "answer": {
+      "key": "shop",
+      "urn_namespace": "shop",
+      "id": "10000000-0000-4000-8000-000000000001",
+      "organization_id": "99999999-0000-4000-8000-000000000001",
+      "created_at": "2026-01-02T03:04:05Z",
+      "updated_at": "2026-02-03T04:05:06Z",
+      "name": "Shop",
+      "description": "Reports of the shop",
+      "settings": {"theme": "planted-theme"},
+      "active_policy_repo_id": "11000000-0000-4000-8000-000000000001"
+    },
+    "result": {
+      "data": {
+        "key": "shop",
+        "urn_namespace": "shop",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-02-03T04:05:06Z",
+        "name": "Shop",
+        "description": "Reports of the shop",
+        "active_policy_repo_id": "11000000-0000-4000-8000-000000000001"
+      },
+      "more": false
+    }
+  },
+  {
+    "operation": "list_environments",
+    "arguments": {"proj_id": "shop", "page": 2, "per_page": 7},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/envs",
+        "query": {"page": ["2"], "per_page": ["7"]}
+      }
+    ],
+    "answer": [
+      {
+        "key": "prod",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "organization_id": "99999999-0000-4000-8000-000000000001",
+        "project_id": "99999999-0000-4000-8000-000000000002",
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-02-03T04:05:06Z",
+        "avp_policy_store_id": "planted-avp-policy-store-id",
+        "name": "Production",
+        "description": "Reports of the shop",
+        "custom_branch_name": "production",
+        "jwks": {
+          "ttl": 600,
+          "url": "https://example.com/jwks.json",
+          "jwks": {"keys": [{"theme": "planted-theme"}]},
+          "issuer": "https://issuer.example.com",
+          "audience": "shop-api",
+          "user_key_claim": "sub"
+        },
+        "settings": {"theme": "planted-theme"},
+        "jwks_unpinned": ["jwks"],
+        "email_configuration": "99999999-0000-4000-8000-000000000003"
+      }
+    ],
+    "result": {
+      "data": [
+        {
+          "key": "prod",
+          "id": "10000000-0000-4000-8000-000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Production",
+          "description": "Reports of the shop",
+          "custom_branch_name": "production",
+          "jwks": {
+            "url": "https://example.com/jwks.json",
+            "issuer": "https://issuer.example.com",
+            "audience": "shop-api",
+            "user_key_claim": "sub"
+          },
+          "jwks_unpinned": ["jwks"]
+        }
+      ],
+      "page": 2,
+      "per_page": 7,
+      "more": false
+    }
+  },
+  {
+    "operation": "list_policy_repos",
+    "arguments": {"proj_id": "shop", "page": 2, "per_page": 7},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/repos",
+        "query": {"page": ["2"], "per_page": ["7"]}
+      }
+    ],
+    "answer": [
+      {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "status": "invalid",
+        "failure_reason": "The branch has no policy",
+        "key": "policies",
+        "url": "git@example.com:shop/policies.git",
+        "main_branch_name": "main",
+        "credentials": {
+          "auth_type": "ssh",
+          "username": "planted-username",
+          "public_key": "planted-public-key",
+          "private_key": "planted-secret"
+        },
+        "activate_when_validated": true,
+        "delete_env_branch_on_env_delete": true,
+        "planted": "planted"
+      }
+    ],
+    "result": {
+      "data": [
+        {
+          "id": "10000000-0000-4000-8000-000000000001",
+          "status": "invalid",
+          "failure_reason": "The branch has no policy",
+          "key": "policies",
+          "url": "git@example.com:shop/policies.git",
+          "main_branch_name": "main",
+          "credentials": {"auth_type": "ssh"},
+          "activate_when_validated": true,
+          "delete_env_branch_on_env_delete": true
+        }
+      ],
+      "page": 2,
+      "per_page": 7,
+      "more": false
+    }
+  },
+  {
+    "operation": "list_projects",
+    "arguments": {"page": 2, "per_page": 7},
+    "requests": [
+      {"method": "GET", "path": "/v2/projects", "query": {"page": ["2"], "per_page": ["7"]}}
+    ],
+    "answer": [
+      {
+        "key": "shop",
+        "urn_namespace": "shop",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "organization_id": "99999999-0000-4000-8000-000000000001",
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-02-03T04:05:06Z",
+        "name": "Shop",
+        "description": "Reports of the shop",
+        "settings": {"theme": "planted-theme"},
+        "active_policy_repo_id": "11000000-0000-4000-8000-000000000001"
+      }
+    ],
+    "result": {
+      "data": [
+        {
+          "key": "shop",
+          "urn_namespace": "shop",
+          "id": "10000000-0000-4000-8000-000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Shop",
+          "description": "Reports of the shop",
+          "active_policy_repo_id": "11000000-0000-4000-8000-000000000001"
+        }
+      ],
+      "page": 2,
+      "per_page": 7,
+      "more": false
+    }
+  },
+  {
+    "operation": "stats_environments",
+    "arguments": {"proj_id": "shop", "env_id": "prod"},
+    "requests": [{"method": "GET", "path": "/v2/projects/shop/envs/prod/stats"}],
+    "answer": {
+      "key": "prod",
+      "id": "10000000-0000-4000-8000-000000000001",
+      "organization_id": "99999999-0000-4000-8000-000000000001",
+      "project_id": "99999999-0000-4000-8000-000000000002",
+      "created_at": "1999-12-31T23:59:59Z",
+      "updated_at": "1999-12-31T23:59:59Z",
+      "avp_policy_store_id": "planted-avp-policy-store-id",
+      "name": "Production",
+      "description": "planted-description",
+      "custom_branch_name": "planted-custom-branch-name",
+      "jwks": {
+        "ttl": 600,
+        "url": "https://planted.example.com",
+        "jwks": {"keys": [{"theme": "planted-theme"}]},
+        "issuer": "planted-issuer",
+        "audience": "planted-audience",
+        "user_key_claim": "planted-user-key-claim"
+      },
+      "settings": {"theme": "planted-theme"},
+      "jwks_unpinned": ["planted-jwks-unpinned"],
+      "pdp_configs": [
+        {
+          "id": "99999999-0000-4000-8000-000000000003",
+          "name": "planted-name",
+          "organization_id": "99999999-0000-4000-8000-000000000004",
+          "project_id": "99999999-0000-4000-8000-000000000005",
+          "environment_id": "99999999-0000-4000-8000-000000000006",
+          "client_secret": "planted-secret",
+          "opal_server_access_token": "planted-secret",
+          "num_shards": 2,
+          "debug_audit_logs": true,
+          "min_pdp_version": "0.0.0-planted"
+        }
+      ],
+      "stats": {
+        "roles": 3,
+        "users": 12,
+        "policies": 9,
+        "resources": 4,
+        "tenants": 50,
+        "has_decision_logs": true,
+        "members": [
+          {
+            "id": "99999999-0000-4000-8000-000000000007",
+            "email": "planted@example.com",
+            "email_verified": true,
+            "name": "planted-name",
+            "given_name": "planted-given-name",
+            "family_name": "planted-family-name",
+            "picture": "planted-picture",
+            "is_superuser": true,
+            "is_onboarding": true,
+            "onboarding_step": "create_organization",
+            "created_at": "1999-12-31T23:59:59Z",
+            "last_login": "1999-12-31T23:59:59Z",
+            "last_ip": "planted-last-ip",
+            "logins_count": 17,
+            "identities": [
+              {
+                "user_id": "planted-user-id",
+                "provider": "planted-provider",
+                "sub": "planted-sub",
+                "email": "planted@example.com",
+                "email_verified": true,
+                "auth0_info": {"theme": "planted-theme"}
+              }
+            ],
+            "invite": {
+              "member_id": "99999999-0000-4000-8000-000000000008",
+              "email": "planted@example.com",
+              "role": "admin",
+              "id": "99999999-0000-4000-8000-000000000009",
+              "organization_id": "99999999-0000-4000-8000-000000000010",
+              "invite_code": "99999999-0000-4000-8000-000000000011",
+              "created_at": "1999-12-31T23:59:59Z",
+              "status": "pending",
+              "failed_reason": "planted-failed-reason"
+            },
+            "settings": {"theme": "planted-theme"},
+            "grants": [
+              {
+                "organization_id": "99999999-0000-4000-8000-000000000012",
+                "project_id": "99999999-0000-4000-8000-000000000013",
+                "environment_id": "99999999-0000-4000-8000-000000000014",
+                "object_type": "org",
+                "access_level": "admin",
+                "organization_key": "planted-organization-key",
+                "project_key": "planted-project-key",
+                "environment_key": "planted-environment-key",
+                "organization_name": "planted-organization-name",
+                "project_name": "planted-project-name",
+                "environment_name": "planted-environment-name"
+              }
+            ]
+          }
+        ],
+        "mau": 5000
+      }
+    },
+    "result": {
+      "data": {
+        "key": "prod",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "name": "Production",
+        "stats": {
+          "roles": 3,
+          "users": 12,
+          "policies": 9,
+          "resources": 4,
+          "tenants": 50,
+          "mau": 5000
+        }
+      },
+      "more": false
+    }
+  }
+]

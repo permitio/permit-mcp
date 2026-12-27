@@ -1,0 +1,102 @@
+[
+  {
+    "operation": "list_activity_events",
+    "arguments": {
+      "actor_id": ["member-1", "member-2"],
+      "actor_display_name": "Dana Lee",
+      "actor_type": ["user", "api_key"],
+      "project_id": ["shop", "web"],
+      "env_id": ["prod", "staging"],
+      "timestamp_from": 1700000000,
+      "timestamp_until": 1700003600,
+      "page": 2,
+      "per_page": 7
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/activity",
+        "query": {
+          "actor_id": ["member-1", "member-2"],
+          "actor_display_name": ["Dana Lee"],
+          "actor_type": ["user", "api_key"],
+          "project_id": ["shop", "web"],
+          "env_id": ["prod", "staging"],
+          "timestamp_from": ["1700000000"],
+          "timestamp_until": ["1700003600"],
+          "page": ["2"],
+          "per_page": ["7"]
+        }
+      }
+    ],
+    "answer": {
+      "data": [
+        {
+          "id": "10000000-0000-4000-8000-000000000001",
+          "timestamp": "2026-04-05T06:07:08Z",
+          "activity_id": "resource.created",
+          "activity_description": "Created a resource",
+          "activity_details": {
+            "resource": {
+              "id": "10000000-0000-4000-8000-000000000001",
+              "key": "document",
+              "kind": "object",
+              "type": "document"
+            },
+            "users": {
+              "kind": "list",
+              "type": "document",
+              "items": [
+                {"id": "10000000-0000-4000-8000-000000000001", "key": "lee", "planted": "planted"}
+              ]
+            }
+          },
+          "client_ip": "planted-client-ip",
+          "actor_type": "user",
+          "actor_id": "10f00000-0000-4000-8000-000000000001",
+          "actor_display_name": "Dana Lee",
+          "org_id": "99999999-0000-4000-8000-000000000001",
+          "project_key": "shop",
+          "project_id": "10200000-0000-4000-8000-000000000001",
+          "env_key": "prod",
+          "env_id": "10300000-0000-4000-8000-000000000001"
+        }
+      ],
+      "total_count": 8,
+      "page_count": 2,
+      "pagination_count": 8
+    },
+    "result": {
+      "data": [
+        {
+          "id": "10000000-0000-4000-8000-000000000001",
+          "timestamp": "2026-04-05T06:07:08Z",
+          "activity_id": "resource.created",
+          "activity_description": "Created a resource",
+          "activity_details": {
+            "resource": {
+              "id": "10000000-0000-4000-8000-000000000001",
+              "key": "document",
+              "type": "document"
+            },
+            "users": {
+              "type": "document",
+              "items": [{"id": "10000000-0000-4000-8000-000000000001", "key": "lee"}]
+            }
+          },
+          "actor_type": "user",
+          "actor_id": "10f00000-0000-4000-8000-000000000001",
+          "actor_display_name": "Dana Lee",
+          "project_key": "shop",
+          "project_id": "10200000-0000-4000-8000-000000000001",
+          "env_key": "prod",
+          "env_id": "10300000-0000-4000-8000-000000000001"
+        }
+      ],
+      "page": 2,
+      "per_page": 7,
+      "total_count": 8,
+      "more": false
+    }
+  }
+]
