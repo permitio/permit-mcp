@@ -29,9 +29,9 @@ const canceledCalls = time.Second
 // returns.
 //
 // A connection comes to its end when ctx or in does, or with a line of in that is not one message.
-// No further message is then taken, and the calls in flight have 10s to be answered. Those that are
-// not are canceled and have another second to return. It returns an error for such a line, and for
-// calls that were not answered in time.
+// No further message is then taken, and the calls in flight have 10s to be answered, or until ctx
+// ends when in was first. Those that are not are canceled and have another second to return. It
+// returns an error for such a line, and for calls that were not answered in time.
 //
 // log writes the records of the calls that are refused before a tool is looked for. It is the one
 // of the tools.
@@ -57,14 +57,18 @@ func ServeStdio(
 	if err != nil {
 		return fmt.Errorf("server: stdio: %w", err)
 	}
-	closed := make(chan error, 1)
-	go func() { closed <- session.Wait() }()
+	var lost error // why the session has ended, to be read once closed is
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		lost = session.Wait()
+	}()
 	var refused error
 	select {
-	case err = <-closed: // The SDK gave the connection up, as it does when out fails.
+	case <-closed: // The SDK gave the connection up, as it does when out fails.
 		close(input.release)
-		if err != nil && ctx.Err() == nil {
-			return fmt.Errorf("server: stdio: %w", err)
+		if lost != nil && ctx.Err() == nil {
+			return fmt.Errorf("server: stdio: %w", lost)
 		}
 		return nil
 	case refused = <-input.ended:
@@ -73,16 +77,23 @@ func ServeStdio(
 
 	drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), stdioDrain)
 	defer cancel()
+	// A client that has closed in ends ctx with a signal when it waits no longer, and soon kills
+	// the process. The calls are canceled before that, so that they leave their audit records.
+	if ctx.Err() == nil {
+		defer context.AfterFunc(ctx, cancel)()
+	}
 	answered, broken := open.wait(drain.Done())
 	// The SDK learns now that there is no more input, and cancels the calls that still run.
 	close(input.release)
 	// Close fails only where closing in or out does, which the wrappers never do.
 	go func() { _ = session.Close() }()
+	// It does not matter what lost is by now: it can be about the answer to a call that its client
+	// has canceled, and nobody waits for that one.
 	select {
-	case err = <-closed:
+	case <-closed:
 	case <-drain.Done():
 		select {
-		case err = <-closed:
+		case <-closed:
 		case <-time.After(canceledCalls):
 			answered = false
 		}
@@ -91,11 +102,9 @@ func ServeStdio(
 	case broken != nil:
 		return fmt.Errorf("server: stdio: %w", broken)
 	case !answered:
-		return fmt.Errorf("server: stdio: calls were still running after %s", stdioDrain)
+		return errors.New("server: stdio: calls were still running and were canceled")
 	case refused != nil:
 		return fmt.Errorf("server: stdio: %w", refused)
-	case err != nil && ctx.Err() == nil:
-		return fmt.Errorf("server: stdio: %w", err)
 	}
 	return nil
 }
@@ -181,12 +190,8 @@ func (c *calls) note(request *jsonrpc.Request) {
 		return
 	}
 	// The SDK sends no answer to some calls that their client cancels, so none is waited for.
-	var params map[string]any
-	if request.Method == "notifications/cancelled" &&
-		json.Unmarshal(request.Params, &params) == nil {
-		if id, err := jsonrpc.MakeID(params["requestId"]); err == nil {
-			c.update(func() { delete(c.open, id) })
-		}
+	if id, ok := audit.CanceledCall(request); ok {
+		c.update(func() { delete(c.open, id) })
 	}
 }
 

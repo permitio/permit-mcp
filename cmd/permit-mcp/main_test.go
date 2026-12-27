@@ -3,6 +3,10 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,17 +14,27 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/permitio/permit-mcp/v2/internal/config"
 )
 
-// TestBinary builds the command and runs it as a user does, so that the exit codes and the
-// streams are those of the process.
-func TestBinary(t *testing.T) {
-	t.Parallel()
+// build builds the command and returns the path of the binary.
+func build(t *testing.T) string {
+	t.Helper()
 	binary := filepath.Join(t.TempDir(), "permit-mcp")
 	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".").
 		CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
+	return binary
+}
+
+// TestBinary builds the command and runs it as a user does, so that the exit codes and the
+// streams are those of the process.
+func TestBinary(t *testing.T) {
+	t.Parallel()
+	binary := build(t)
 	tests := []struct {
 		name       string
 		args       []string
@@ -72,6 +86,65 @@ func TestBinary(t *testing.T) {
 				t.Errorf("stderr %q does not match %q", stderr.String(), tt.wantStderr)
 			}
 		})
+	}
+}
+
+// TestStdioOutlivesItsClient has a client that is gone before its calls have ended. A write to the
+// real stdout, when nobody reads it, ends a process by SIGPIPE unless it handles that, and calls
+// that still run then leave no audit record.
+func TestStdioOutlivesItsClient(t *testing.T) {
+	t.Parallel()
+	const calls = 3
+	reached, gone := make(chan struct{}, calls), make(chan struct{})
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reached <- struct{}{} // Each call sends one request, as that one is refused.
+		<-gone
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer api.Close()
+
+	cmd := exec.CommandContext(t.Context(), build(t), "stdio")
+	cmd.Env = []string{config.APIKey + "=" + testAPIKey, config.APIURL + "=" + api.URL}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for id := range calls {
+		_, err = fmt.Fprintf(stdin, `{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{`+
+			`"name":"whoami","arguments":{},"_meta":{`+
+			`"io.modelcontextprotocol/protocolVersion":"2026-07-28",`+
+			`"io.modelcontextprotocol/clientCapabilities":{}}}}`+"\n", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range calls {
+		select {
+		case <-reached:
+		case <-time.After(10 * time.Second):
+			t.Fatal("not every call has reached the API")
+		}
+	}
+	for _, pipe := range []io.Closer{stdin, stdout} {
+		if err = pipe.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(gone)
+	err = cmd.Wait()
+	records := strings.Count(stderr.String(), `msg="tool call"`)
+	if cmd.ProcessState.ExitCode() != exitFailed || records != calls {
+		t.Errorf("the command ended with %v and %d records of %d calls: %s",
+			err, records, calls, stderr.String())
 	}
 }
 

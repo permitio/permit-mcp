@@ -165,6 +165,7 @@ type step func(context.Context, *audit.Log, *audit.Pending)
 // it. want has the outcomes that each case records.
 func TestPending(t *testing.T) {
 	one, two := id(t, "1"), id(t, float64(2))
+	large := id(t, json.Number("9007199254740993")) // A float64 cannot hold it.
 	read := func(method string, id jsonrpc.ID, params string) step {
 		return func(ctx context.Context, _ *audit.Log, p *audit.Pending) {
 			p.Read(ctx, request(t, id, method, params))
@@ -194,6 +195,13 @@ func TestPending(t *testing.T) {
 		"without an id":     {[]step{call(jsonrpc.ID{})}, []string{"invalid_input"}},
 		"cancelled before it ran": {
 			[]step{call(one), cancel}, []string{"canceled"},
+		},
+		"cancelled, with a large id": {
+			[]step{
+				call(large),
+				read("notifications/cancelled", jsonrpc.ID{}, `{"requestId":9007199254740993}`),
+			},
+			[]string{"canceled"},
 		},
 		"cancelled as it ran": {
 			[]step{call(one), run(one), cancel}, []string{"ok"},
