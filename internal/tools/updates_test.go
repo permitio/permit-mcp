@@ -688,8 +688,9 @@ func TestPlanOfAResourceTypeIsForOneState(t *testing.T) {
 	}
 }
 
-// TestPlanReplacesAResourceType sees which urn the type gets: one that Permit makes when the body
-// has none, from the project, the organization, whose key is "k" here, and the text in the path.
+// TestPlanReplacesAResourceType sees which urn the type gets. It keeps the one that it has when the
+// body has none. For a null, and for a new type, Permit makes one from the project, the
+// organization, whose key is "k" here, and the text in the path.
 func TestPlanReplacesAResourceType(t *testing.T) {
 	t.Parallel()
 	const (
@@ -703,35 +704,38 @@ func TestPlanReplacesAResourceType(t *testing.T) {
 		answers[projectAt] = project
 		return answers
 	}
-	const body = `{"name": "Document", "actions": {"read": {}, "print": {}}}`
+	const (
+		body  = `{"name": "Document", "actions": {"read": {}, "print": {}}}`
+		noURN = `{"urn": null, "name": "Document", "actions": {"read": {}, "print": {}}}`
+	)
 	for name, tt := range map[string]struct {
 		answers    planned
 		path, body string
 		outcome    outcome
 		changes    string
 	}{
-		"the same urn": {named("prn:k:store:doc"), "doc", body, outcomeUnchanged, `[]`},
-		"null is none": {
-			named("prn:k:store:doc"), "doc", strings.Replace(body, "{", `{"urn": null, `, 1),
-			outcomeUnchanged, `[]`,
+		"a custom urn stays":   {named("urn:custom"), "doc", body, outcomeUnchanged, `[]`},
+		"also by the id of it": {named("urn:custom"), docID, body, outcomeUnchanged, `[]`},
+		"the urn that Permit makes": {
+			named("prn:k:store:doc"), "doc", noURN, outcomeUnchanged, `[]`,
 		},
-		"a custom urn": {
-			named("urn:custom"), "doc", body, outcomeChanged,
+		"in place of a custom urn": {
+			named("urn:custom"), "doc", noURN, outcomeChanged,
 			`[{"path": "urn", "before": "urn:custom", "after": "prn:k:store:doc"}]`,
 		},
-		"a custom urn that is sent": {
-			named("urn:custom"), "doc", strings.Replace(body, "{", `{"urn": "urn:custom", `, 1),
-			outcomeUnchanged, `[]`,
+		"another urn": {
+			named("urn:custom"), "doc", strings.Replace(noURN, "null", `"urn:other"`, 1),
+			outcomeChanged, `[{"path": "urn", "before": "urn:custom", "after": "urn:other"}]`,
 		},
 		"the id in the path": {
-			named("prn:k:store:doc"), docID, body, outcomeChanged,
+			named("prn:k:store:doc"), docID, noURN, outcomeChanged,
 			`[{"path": "urn", "before": "prn:k:store:doc", "after": "prn:k:store:` + docID + `"}]`,
 		},
 		"a namespace of the project": {
 			planned{
 				typeAt:    strings.Replace(aType, "prn:acme:shop:doc", "prn:a:b:doc", 1),
 				projectAt: strings.Replace(project, "null", `":a:b:"`, 1),
-			}, "doc", body, outcomeUnchanged, `[]`,
+			}, "doc", noURN, outcomeUnchanged, `[]`,
 		},
 		"no type": {
 			planned{projectAt: project},

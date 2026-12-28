@@ -200,15 +200,15 @@ func (r reader) among(
 }
 
 // named returns the body of replace_resource with the names that Permit gives the type: the key in
-// the path when there is no such type yet, and a new urn when the body has none, also in place of
-// one that a customer chose.
+// the path when there is no such type yet, and then also a urn when the body has none. A type that
+// is there keeps its urn, but a null makes a new one in place of it.
 func (r reader) named(ctx context.Context, before, body map[string]any) (map[string]any, error) {
 	key := text(r.arguments["resource_id"])
 	named := maps.Clone(body)
 	if before == nil {
 		named["key"] = key
 	}
-	if named["urn"] != nil {
+	if urn, isSent := named["urn"]; urn != nil || before != nil && !isSent {
 		return named, nil
 	}
 	project, err := r.one(ctx, "get_project")

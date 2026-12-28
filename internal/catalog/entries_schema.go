@@ -152,8 +152,8 @@ func schemaRuleChange(kind Kind) *Change {
 }
 
 // schemaResourceChange returns what an update of a resource type does, or its replacement. They
-// differ in the urn that the type gets without one in the body, and a plan of a replacement puts
-// that into the body.
+// differ in what a null urn does: an update leaves the urn as it is, and for a replacement Permit
+// makes one, which a plan puts into the body.
 func schemaResourceChange(kind Kind) *Change {
 	keys := []string{"relations.*"}
 	for _, key := range schemaRoleKeys {
@@ -632,10 +632,9 @@ var schemaEntries = map[string]Entry{
 			"derived role rules, a role with its permissions, assignments and invites and the " +
 			"derived role rules that name it. Relations that it lists get a new description. A " +
 			"relation that gets another resource type keeps its relationships and derived role " +
-			"rules, and the access that they give. " +
-			"Without a urn the type gets the one that Permit makes, also in place of another " +
-			"one. Other fields that the body leaves out stay as they are. When it creates the " +
-			"type, it has the effects of create_resource.",
+			"rules, and the access that they give. Other fields that the body leaves out stay as " +
+			"they are, and a null urn gives the type the one that Permit makes. When it creates " +
+			"the type, it has the effects of create_resource.",
 		Change: schemaResourceChange(KindReplace),
 	},
 	"update_resource": {

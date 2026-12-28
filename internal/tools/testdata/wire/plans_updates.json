@@ -985,7 +985,11 @@
       "proj_id": "shop",
       "env_id": "prod",
       "resource_id": "document",
-      "body": {"name": "Paper", "actions": {"read": {"attributes": {"level": 1}}, "print": {}}}
+      "body": {
+        "name": "Paper",
+        "urn": null,
+        "actions": {"read": {"attributes": {"level": 1}}, "print": {}}
+      }
     },
     "requests": [
       {
@@ -1157,7 +1161,7 @@
           "key": "document",
           "name": "Document",
           "description": null,
-          "urn": "prn:standin:shop:document",
+          "urn": "urn:example:papers",
           "type_attributes": {"color": "blue", "size": 2},
           "actions": {
             "read": {
@@ -1258,32 +1262,6 @@
           "created_at": "2026-01-02T03:04:05Z",
           "updated_at": "2026-02-03T04:05:06Z",
           "v1compat_name": "planted"
-        }
-      },
-      {
-        "method": "GET",
-        "path": "/v2/projects/shop",
-        "answer": {
-          "id": "99999999-0000-4000-8000-000000000006",
-          "key": "shop",
-          "name": "Shop",
-          "urn_namespace": null,
-          "settings": {"theme": "planted"},
-          "organization_id": "99999999-0000-4000-8000-000000000005",
-          "created_at": "2026-01-02T03:04:05Z",
-          "updated_at": "2026-02-03T04:05:06Z"
-        }
-      },
-      {
-        "method": "GET",
-        "path": "/v2/orgs/active/org",
-        "answer": {
-          "id": "99999999-0000-4000-8000-000000000005",
-          "key": "standin",
-          "name": "Stand-in",
-          "is_enterprise": false,
-          "created_at": "2026-01-02T03:04:05Z",
-          "updated_at": "2026-02-03T04:05:06Z"
         }
       }
     ],
