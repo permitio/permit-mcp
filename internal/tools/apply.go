@@ -55,8 +55,9 @@ const (
 	textRefused  = "Permit refused the change." + planAgain
 	textNotSent  = "This server could not send the change to Permit." + planAgain
 	textUnknown  = "Nobody knows whether Permit made the change: it was sent, and no clear answer" +
-		" came back. Do not repeat this call. Look with read at what is there now, as the change" +
-		" may be there, and call plan_change again only if it is not."
+		" came back. Permit may still be working on it, so the change can also come later. Do not" +
+		" repeat this call. Look with read at what is there now. If the change is not there, look" +
+		" again after some minutes, and only then call plan_change again."
 )
 
 // Claims makes a plan usable once.

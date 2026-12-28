@@ -659,6 +659,10 @@ func TestApplyThatTimesOut(t *testing.T) {
 		planned := b.plan("update_role", rename)
 		text, failed := b.call(planned.ApplyWith, applyIn(planned, rename))
 		checkEnded(t, b, text, failed, refusal{textUnknown, audit.Unknown})
+		// It does not stop when its client is gone, so one look right now does not settle it.
+		if !strings.Contains(text, "may still be working on it") {
+			t.Errorf("the answer does not say that the change can come later: %q", text)
+		}
 	})
 	if _, written := p.sent(); !slices.Equal(written, []string{renamed}) || made.count() != 1 {
 		t.Errorf("it wrote %q and claimed %d plans", written, made.count())
