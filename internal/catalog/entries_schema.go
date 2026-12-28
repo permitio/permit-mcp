@@ -466,7 +466,9 @@ var schemaEntries = map[string]Entry{
 		Effects: "The members of the group that is named as type:key get the roles of the group " +
 			"that is named by its key alone, and not the other way round. The first time for a " +
 			"resource type, also creates a relation of the type to itself and a derived role " +
-			"rule that gives its member role over that relation.",
+			"rule that gives its member role over that relation. When a rule gives the member " +
+			"role over another relation of the type to itself already, Permit adds none, and " +
+			"the members do not get the roles by this.",
 		Change: &Change{Kind: KindCreate, Before: schemaGroupLink, Keys: schemaGroupLinkKeys},
 	},
 	"remove_group_from_group": {
@@ -516,7 +518,8 @@ var schemaEntries = map[string]Entry{
 			"with that key; Permit takes an id there for a key too. tenant in the body has no " +
 			"effect. The first time for this role and type of group, also creates a relation " +
 			"between the two resource types and a derived role rule that gives the role to the " +
-			"members over it.",
+			"members over it. When a rule gives members of such groups the role over another " +
+			"relation already, Permit adds none, and the members do not get the role by this.",
 		Change: &Change{
 			Kind: KindCreate, Idempotent: true, Before: schemaGroupRole,
 			Keys: []string{"role", "resource"},

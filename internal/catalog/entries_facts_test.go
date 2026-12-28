@@ -40,7 +40,9 @@ func TestEffectsSayWhatGivesAccess(t *testing.T) {
 	for id, want := range map[string]string{
 		"create_relationship_tuple": tenant, "bulk_create_relationship_tuples": tenant,
 		"update_resource": keeps, "replace_resource": keeps,
-		"assign_user_to_group": "The user gets the roles of the group and those of the groups",
+		"assign_user_to_group":  "The user gets the roles of the group and those of the groups",
+		"assign_role_to_group":  "Permit adds none, and the members do not get the role by this.",
+		"assign_group_to_group": "Permit adds none, and the members do not get the roles by this.",
 		"delete_group": "the member role of the type, with its permissions and the derived role " +
 			"rules that use it.",
 	} {
