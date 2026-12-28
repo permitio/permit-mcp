@@ -207,11 +207,10 @@ for them.
 
 **The server asks you before a change that matters**, with a form that your client shows: a change of
 the policy or of who has access, a delete, and a change of projects, environments, members and policy
-guards. A client that cannot show the form
-[gets no delete and none of the last kind](docs/security-model.md#who-is-asked-to-confirm), and
-changes the rest without that question. So have it ask you before it calls an apply tool. On
-2026-12-27, the documentation of Claude Code, Cursor and VS Code said that they show such forms. That
-of Claude Desktop did not mention it.
+guards. A client that cannot show the form gets no delete, no update of a role and none of the last
+kind, and [changes the rest without that question](docs/security-model.md#who-is-asked-to-confirm).
+So have it ask you before it calls an apply tool. On 2026-12-27, the documentation of Claude Code,
+Cursor and VS Code said that they show such forms. That of Claude Desktop did not mention it.
 
 After an error of an apply tool, do as it says and do not repeat the call: a new plan starts from what
 is there now. An operation on many objects takes up to 50 of them in a call. [The security

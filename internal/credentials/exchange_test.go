@@ -836,7 +836,13 @@ func TestARefusedTokenIsExchangedAgain(t *testing.T) {
 		t.Error("a token that is new was exchanged again, although the next one is no better")
 	}
 	move(start.Add(refusalKept + time.Minute))
-	if !e.Refused(caller, logging.NewSecret(old)) || !requested(t, e, p, caller) {
+	// Two calls sent it, and both hear that it was refused before one asks for the next.
+	for range 2 {
+		if !e.Refused(caller, logging.NewSecret(old)) {
+			t.Error("there is no other token to get")
+		}
+	}
+	if !requested(t, e, p, caller) {
 		t.Error("the refused token was given again")
 	}
 	// Another call sent the old token, and hears only now that it was refused.

@@ -125,6 +125,11 @@ also needs the scope of the operation:
 | `permit:delete` | delete an object, take away an assignment or replace something as a whole | `apply_delete` |
 | `permit:admin` | administer projects, environments, members and policy guards | `apply_admin_change` |
 
+An update of a role, an action group or a resource type needs `permit:delete`, whatever it changes,
+because the permissions or actions that it sends replace all that are there.
+`assign_permissions_to_role` and `assign_permissions_to_resource_role` only add some, so
+`permit:policy:write` is enough for them.
+
 The [tool reference](tools.md) has the scope of every tool and operation. `tools/list` shows a caller
 only the tools whose scope the token grants, so each apply tool appears once the token has its scope.
 `plan_change` is listed with `permit:read`, and a call of it asks for the scope of its operation.
@@ -133,6 +138,7 @@ What a client is told depends on what is wrong with its token:
 
 | Answer | When | What a client does |
 | --- | --- | --- |
+| `400 Bad Request` | The request has more than one `Authorization` header, for example because a proxy adds its own | Reports an error |
 | `401 Unauthorized` | There is no token, or it is not valid | Has its user sign in |
 | `403 Forbidden` with a challenge | The token lacks a scope that the request needs | Asks its user to allow the scopes, and sends the request again with the new token. If the client cannot, the user signs in again and allows them |
 | `503 Service Unavailable` | The keys of the issuer cannot be fetched, so nobody can check the token | Tries again later |
@@ -173,8 +179,8 @@ server and sends their access token along, so a call through it can do what that
 more.
 
 - Reading and [decisions](#decisions) work. Changes need their [scopes](#scopes), and the gateway has
-  to ask for those when a person signs in. It asks for `permit:read`, unless its admin has set other
-  scopes for this server.
+  to ask for those when a person signs in. It asks for `permit:read`, unless its admin set others
+  when [importing this server](https://docs.permit.io/permit-mcp-gateway/guide#3-import-mcp-servers).
 - The gateway also sends a token of its own, in `X-Gateway-Auth`. With `PERMIT_MCP_GATEWAY_JWKS_URL`
   the server checks it and records what it says. It never lets a request in, and a call goes on
   without it, with one that is not valid, and while the keys of the gateway cannot be fetched.
@@ -192,8 +198,9 @@ asking for that long.
 
 A PDP that you run yourself accepts only the key that it was started with, so it answers for one
 environment. For `http`, start it with the key that the Permit API gives for that environment at
-`GET /v2/api-key/{project}/{environment}`. A Nexus PDP does not accept the API key of an
-environment, so it does not work with `http`.
+`GET /v2/api-key/{project}/{environment}`. A Nexus PDP has an API key of its own, and does not accept
+the one of the environment. So it does not work with `http`, and with `stdio` only when
+`PERMIT_API_KEY` is the key of that PDP.
 
 The tools send no attributes and no context. A PDP that evaluates ABAC rules uses the attributes
 that Permit has, so an application that sends its own can get another answer.
@@ -304,7 +311,8 @@ A request over HTTP that is refused before the server knows which tool it calls 
 record. The log has one of these instead:
 
 - `refused an access token`, with the reason, when the token is not valid, cannot be checked or does
-  not grant `permit:read`: up to 60 times a minute for each reason.
+  not grant `permit:read`, and when a request has more than one `Authorization` header: up to 60
+  times a minute for each reason.
 - `refused a request`, with the reason and the `Host`, when that is not the one of `PERMIT_MCP_URL`
   or in `PERMIT_MCP_ALLOWED_HOSTS`, and with the reason alone when the request has an `Origin`: at
   most once a minute for each of the two.

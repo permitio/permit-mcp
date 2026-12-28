@@ -84,9 +84,15 @@ var keepWhatIsThere = []string{
 	"update_implicit_grants_conditions",
 }
 
+// replacesPolicy reports whether a change is an update whose body names parts of the policy.
+func replacesPolicy(change *Change) bool {
+	return change != nil && change.Kind == KindUpdate && len(change.Keys) > 0
+}
+
 // TestOverwritesAreDeletes sees that what replaces an object, and so can take away what the caller
-// left out, needs the scope of a delete. A copy of an environment replaces everything in the other
-// one, which is for administrators.
+// left out, needs the scope of a delete. So does an update with parts of the policy in its body,
+// such as the permissions of a role: they take the place of those that are there. A copy of an
+// environment replaces everything in the other one, which is for administrators.
 func TestOverwritesAreDeletes(t *testing.T) {
 	t.Parallel()
 	c, err := Default()
@@ -104,7 +110,8 @@ func TestOverwritesAreDeletes(t *testing.T) {
 			want = TierAdmin
 			copies++
 		case slices.Contains(keepWhatIsThere, operation.ID):
-		case operation.Method == http.MethodPut, strings.Contains(operation.ID, "replace"):
+		case operation.Method == http.MethodPut, strings.Contains(operation.ID, "replace"),
+			replacesPolicy(operation.Change):
 			want = TierDelete
 		}
 		if operation.Tier != want {

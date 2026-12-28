@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/config"
 	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
@@ -97,23 +98,24 @@ type endpoint struct {
 	hosts map[string]bool
 }
 
-// complete returns cfg with its defaults, and the endpoint that it describes. No error says a
-// value of cfg, as a URL may hold a password.
+// complete returns cfg with its defaults, and the endpoint that it describes. An error about
+// PublicURL or AllowedHosts names the variable that it comes from. None says a value of cfg, as a
+// URL may hold a password.
 func complete(cfg HTTPConfig) (HTTPConfig, endpoint, error) {
 	ep := endpoint{hosts: map[string]bool{}}
 	public, err := url.Parse(cfg.PublicURL)
 	if err != nil || (public.Scheme != "http" && public.Scheme != "https") || !named(public) ||
 		public.User != nil || public.RawQuery != "" || public.ForceQuery || public.Fragment != "" {
-		return cfg, ep, errors.New("server: PublicURL must be an http or https URL with a host," +
-			" and without a user, a query or a fragment")
+		return cfg, ep, errors.New(config.MCPURL + " must be an http or https URL with one host," +
+			" a valid port if it names one, and no user, query or fragment")
 	}
 	if public.EscapedPath() != public.Path {
-		return cfg, ep, errors.New("server: the path of PublicURL must have no characters that a" +
+		return cfg, ep, errors.New(config.MCPURL + " must have a path without characters that a" +
 			" URL escapes")
 	}
 	ep.path = cmp.Or(public.Path, "/")
 	if ep.path == LivenessPath || ep.path == ReadinessPath {
-		return cfg, ep, fmt.Errorf("server: the path of PublicURL is that of a probe, %s", ep.path)
+		return cfg, ep, errors.New(config.MCPURL + " must not have the path of a probe, " + ep.path)
 	}
 	// A client may send the default port of the scheme or leave it out.
 	bare := withoutDefaultPort(public)
@@ -124,7 +126,8 @@ func complete(cfg HTTPConfig) (HTTPConfig, endpoint, error) {
 	}
 	for i, host := range cfg.AllowedHosts {
 		if u, err := url.Parse("//" + host); err != nil || u.Host != host || !named(u) {
-			return cfg, ep, fmt.Errorf("server: AllowedHosts[%d] is not a host or host:port", i)
+			return cfg, ep, fmt.Errorf("%s: entry %d is not a host or host:port",
+				config.AllowedHosts, i+1)
 		}
 		ep.hosts[strings.ToLower(host)] = true
 	}

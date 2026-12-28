@@ -138,7 +138,7 @@ func TestHTTPRefuses(t *testing.T) {
 		{"a user", config.APIURL, "https://user:" + secret + "@api.example.test", "without a user"},
 		{"a query", config.Issuer, "https://issuer.example.test/?" + secret, "without a user"},
 		{"no host", config.JWKSURL, "https:///" + secret, "with a host"},
-		{"another scheme", config.JWKSURL, "file:///" + secret, "http or https"},
+		{"another scheme", config.JWKSURL, "ftp://localhost/" + secret, "http or https"},
 		{"plain http to the gateway", config.GatewayJWKSURL, "http://gw.test", "must use https"},
 		{"a user at it", config.GatewayJWKSURL, "https://" + secret + "@gw.test", "without a user"},
 		{"no URL", config.TokenURL, "https://%zz" + secret, "http or https"},
@@ -160,6 +160,11 @@ func TestHTTPRefuses(t *testing.T) {
 		},
 		{"a list without an entry", config.Algorithms, " , ", "is not set"},
 		{"plan keys without a store", config.PlanKeys, planKey, "needs PERMIT_MCP_VALKEY_URL"},
+		{"a shared secret", config.Algorithms, "RS256,HS256", "has an entry that is not one of"},
+		{
+			"the audience of this server", config.APIAudience, "https://mcp.example.test/mcp",
+			"must differ from " + config.MCPURL,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
