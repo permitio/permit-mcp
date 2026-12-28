@@ -162,6 +162,12 @@ func runAgainst(
 	if err != nil {
 		return 0, err
 	}
+	_ = mcp.Process.Kill()
+	<-ended // The log is complete now.
+	if log.panicked() {
+		// The command sees no more than a failure, which may be one that it expects.
+		return 0, fmt.Errorf("the server panicked during the run:\n%s", log)
+	}
 	if code != 0 {
 		fmt.Fprintf(stderr, "conformancepeers: the command exited %d; the server logged:\n%s", code,
 			log)
@@ -229,6 +235,13 @@ func (l *serverLog) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// panicked reports whether the server wrote that a method or a request panicked.
+func (l *serverLog) panicked() bool {
+	written := l.String()
+	return strings.Contains(written, "a method panicked") ||
+		strings.Contains(written, "panic serving")
+}
+
 func (l *serverLog) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -268,8 +281,9 @@ func (p *peers) token(subject, aud, client string) string {
 	return signed + "." + encode(signature)
 }
 
-// subject is the sub claim of a token, which is not verified: the server has done that.
-func subject(token string) string {
+// subject is the sub claim of a token for aud, or nothing for another one. The token is not
+// verified: the server has done that, or got it from here.
+func subject(token, aud string) string {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return ""
@@ -278,8 +292,8 @@ func subject(token string) string {
 	if err != nil {
 		return ""
 	}
-	var claims struct{ Sub string }
-	if json.Unmarshal(payload, &claims) != nil {
+	var claims struct{ Sub, Aud string }
+	if json.Unmarshal(payload, &claims) != nil || claims.Aud != aud {
 		return ""
 	}
 	return claims.Sub
@@ -302,7 +316,7 @@ func (p *peers) handler() http.Handler {
 		}}})
 	})
 	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
-		member := subject(r.PostFormValue("subject_token"))
+		member := subject(r.PostFormValue("subject_token"), p.endpoint)
 		if member == "" || r.PostFormValue("audience") != audience {
 			http.Error(w, "not a token exchange", http.StatusBadRequest)
 			return
@@ -313,8 +327,20 @@ func (p *peers) handler() http.Handler {
 			"issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
 		})
 	})
-	mux.HandleFunc("GET /v2/members/me", func(w http.ResponseWriter, r *http.Request) {
-		member := subject(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
+	member := func(r *http.Request) string {
+		return subject(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), audience)
+	}
+	api := http.NewServeMux()
+	mux.HandleFunc("/v2/", func(w http.ResponseWriter, r *http.Request) {
+		// The server has to exchange the token of its caller, and not to pass it on.
+		if member(r) == "" {
+			http.Error(w, "no token for the Permit API", http.StatusUnauthorized)
+			return
+		}
+		api.ServeHTTP(w, r)
+	})
+	api.HandleFunc("GET /v2/members/me", func(w http.ResponseWriter, r *http.Request) {
+		member := member(r)
 		number, err := strconv.ParseUint(strings.TrimPrefix(member, "conformance-"), 10, 32)
 		if err != nil {
 			http.Error(w, "no member", http.StatusUnauthorized)
@@ -328,16 +354,16 @@ func (p *peers) handler() http.Handler {
 			}},
 		})
 	})
-	mux.HandleFunc("GET /v2/orgs/active/org", func(w http.ResponseWriter, r *http.Request) {
+	api.HandleFunc("GET /v2/orgs/active/org", func(w http.ResponseWriter, r *http.Request) {
 		answer(w, map[string]string{"id": r.Header.Get("X-Permit-Active-Org-Id")})
 	})
-	mux.HandleFunc("GET /v2/orgs", func(w http.ResponseWriter, _ *http.Request) {
+	api.HandleFunc("GET /v2/orgs", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, []any{named(orgID, "conformance", "Conformance")})
 	})
-	mux.HandleFunc("GET /v2/projects", func(w http.ResponseWriter, _ *http.Request) {
+	api.HandleFunc("GET /v2/projects", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, []any{named(projectID, "shop", "Shop")})
 	})
-	mux.HandleFunc("GET /v2/projects/{project}/envs", func(w http.ResponseWriter, _ *http.Request) {
+	api.HandleFunc("GET /v2/projects/{project}/envs", func(w http.ResponseWriter, _ *http.Request) {
 		answer(w, []any{named(envID, "dev", "Development")})
 	})
 	return mux

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# check-image.sh <image> <commit> checks an image of the server that the local Docker holds:
+# check-image.sh <image> <commit> [release] checks an image of the server in the local Docker:
 #   - it runs as a numeric user that is not root, `permit-mcp http` by default, and sets no setting
 #     but PERMIT_MCP_LISTEN=:8080;
-#   - `version` names <commit>;
+#   - `version` names <commit>, and is <release> when there is one;
 #   - the server is its only program, so it holds no shell;
 #   - with a read-only filesystem and no capabilities, the server answers /livez and /readyz with
 #     200 and /mcp without a token with 401, and SIGTERM ends it with exit code 0.
@@ -21,15 +21,19 @@ finding() {
   exit 1
 }
 
-[[ $# -eq 2 && -n $1 && $2 =~ ^[0-9a-f]{40}$ ]] || fail "usage: check-image.sh <image> <commit>"
+[[ ($# -eq 2 || $# -eq 3) && -n $1 && $2 =~ ^[0-9a-f]{40}$ ]] ||
+  fail "usage: check-image.sh <image> <commit> [release]"
 image=$1
 commit=$2
+release=${3:-}
 root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 guard=$root/.github/scripts/guard.sh
 work=$(mktemp -d "${TMPDIR:-/tmp}/check-image.XXXXXX")
 containers=()
 cleanup() {
-  [[ ${#containers[@]} -eq 0 ]] || docker rm --force --volumes "${containers[@]}" >/dev/null
+  # A container that stays does not change the result of the check.
+  [[ ${#containers[@]} -eq 0 ]] || docker rm --force --volumes "${containers[@]}" >/dev/null ||
+    echo "::warning::A container of the image check was not removed."
   chmod -R u+w "$work"
   rm -rf -- "$work"
 }
@@ -66,6 +70,10 @@ if [[ $stamped != *-${commit:0:12} ]] &&
   "$guard" printf '%s\n' "$printed"
   finding "The version of the image does not name the commit ${commit:0:12}."
 fi
+if [[ -n $release && $stamped != "$release" ]]; then
+  "$guard" printf '%s\n' "$printed"
+  finding "The version of the image is not the release $release."
+fi
 [[ $version == "$stamped" || ${CI:-} != true ]] ||
   finding "The image was built from a changed checkout: its version ends in +dirty."
 
@@ -75,6 +83,8 @@ containers+=("$container")
 docker export "$container" -o "$work/filesystem.tar" || fail "exporting the filesystem failed"
 mkdir "$work/filesystem"
 tar -xf "$work/filesystem.tar" -C "$work/filesystem" || fail "unpacking the filesystem failed"
+# A program that can be run and not read would not be looked at.
+chmod -R u+rwX "$work/filesystem" || fail "reading the filesystem failed"
 : >"$work/programs"
 while IFS= read -r -d '' file; do
   if [[ $(head -c 4 "$file" | od -An -tx1 | tr -d ' \n') == 7f454c46 ]]; then
@@ -87,7 +97,7 @@ if [[ $(cat "$work/programs") != usr/local/bin/permit-mcp ]]; then
 fi
 
 # The server, with fake settings on names that are reserved for tests.
-server=$(docker run -d "${locked[@]}" --publish 127.0.0.1:0:8080 \
+server=$(docker create "${locked[@]}" --publish 127.0.0.1:0:8080 \
   --env PERMIT_API_URL=https://api.example.test \
   --env PERMIT_PDP_URL=https://pdp.example.test \
   --env PERMIT_API_AUDIENCE=https://api.example.test \
@@ -98,8 +108,10 @@ server=$(docker run -d "${locked[@]}" --publish 127.0.0.1:0:8080 \
   --env PERMIT_MCP_TOKEN_URL=https://idp.example.test/token \
   --env PERMIT_MCP_CLIENT_ID=permit-mcp \
   --env PERMIT_MCP_CLIENT_SECRET=FAKE \
-  "$image") || fail "starting the server failed"
+  "$image") || fail "creating the server failed"
+# Before it starts, so that one that does not start is removed too.
 containers+=("$server")
+docker start "$server" >/dev/null || fail "starting the server failed"
 
 logs() {
   "$guard" docker logs "$server" || echo "::warning::The log of the server could not be read."

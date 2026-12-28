@@ -27,12 +27,15 @@ reached, or answers with 429 or a server error, the tools ask it up to three tim
 
 ## Running the server
 
-`permit-mcp stdio` serves the one client that starts it, and acts with a Permit API key.
+`permit-mcp stdio` serves the one client that starts it, and acts with a Permit API key. When the
+client closes stdin, the calls in flight have 10 seconds to end. SIGINT and SIGTERM cancel them at
+once.
+
 `permit-mcp http` serves callers who sign in at an identity provider, and acts as each of them. It
 answers `/livez` and `/readyz` for probes, and expects a proxy in front of it that ends TLS. It does
-not serve web pages: a request with an `Origin` header, which a browser adds, gets `403 Forbidden`.
-After SIGTERM it finishes the calls in flight and sends the last traces, which can take 131 seconds:
-let a container run that long.
+not serve web pages: a request to the MCP endpoint with an `Origin` header, which a browser adds,
+gets `403 Forbidden`. After SIGTERM it finishes the calls in flight and sends the last traces, which
+can take 131 seconds: let a container run that long.
 
 The settings are environment variables. Each is required, unless it has a default or is optional.
 
@@ -42,7 +45,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_PDP_URL` | both | The policy decision point (PDP) that answers [decisions](#decisions). The questions go there with the API key of the environment that they are about. The default is the cloud PDP of Permit, `https://cloudpdp.api.permit.io`, which evaluates no ABAC rules and no custom Rego. It has no default when `PERMIT_API_URL` is not the default, as those keys would go to Permit's cloud |
 | `PERMIT_API_KEY` | `stdio` | The Permit API key. `http` refuses to start when it is set |
 | `PERMIT_API_AUDIENCE` | `http` | The audience of access tokens for the Permit API |
-| `PERMIT_MCP_URL` | `http` | The URL that clients use, such as `https://mcp.example.com/mcp`. It is also the audience of the access tokens that the server accepts |
+| `PERMIT_MCP_URL` | `http` | The URL that clients use, such as `https://mcp.example.com/mcp`. It must have a path, its host in lower case and no default port. It is also the audience of the access tokens that the server accepts |
 | `PERMIT_MCP_LISTEN` | `http` | The address to listen on. The default is `127.0.0.1:8080` |
 | `PERMIT_MCP_ALLOWED_HOSTS` | `http` | Optional: further values of the `Host` header to accept, separated by commas |
 | `PERMIT_MCP_ISSUER` | `http` | The issuer of the access tokens, exactly as in their `iss` claim |
@@ -52,7 +55,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_CLIENT_ID` | `http` | The client that the server is at the issuer |
 | `PERMIT_MCP_CLIENT_SECRET` | `http` | The secret of that client |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` URLs to other machines, for a network that you trust. The default is `false` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. The log shows `[redacted]` in place of the value of a header with `key`, `token`, `secret` or `auth` in its name, and in place of any other value, or segment of the path of the URL, of 16 characters or more. Without a collector no trace leaves the server |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. The log shows `[redacted]` in place of the value of a header with `key`, `token`, `secret` or `auth` in its name, if it has 8 characters or more, and in place of any other value, or segment of the path of the URL, of 16 characters or more. Without a collector no trace leaves the server |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | both | Optional: the proxy for the requests that the server sends to `https` and to `http` URLs, and the hosts that it reaches without one |
 
 ## Decisions
@@ -96,31 +99,34 @@ wait to be read, and the log says how many are missing after them. When the serv
 up to one second for the rest to be read. `http` drops no line: when nothing reads its stderr, its
 calls wait.
 
-Each caller can make 120 calls of tools in a minute, 30 of them at once, and all members of an
-organization together 600, 100 of them at once. A call may take 80 seconds.
+Each caller can make 30 calls of tools at once and then 120 a minute, and all members of an
+organization together 100 at once and then 600 a minute. A call may take 80 seconds.
 
-Over HTTP there is a limit on all requests of a caller too, whatever they ask for: 600 in a minute,
-in bursts of up to 200, and no more than 20 that are being served. The server answers
+Over HTTP there is a limit on all requests of a caller too, whatever they ask for: 200 right after
+one another and then 600 a minute, and no more than 20 that are being served. The server answers
 `429 Too Many Requests` to the others before it reads them. Every replica counts for itself. The
-headers of a request can have 64 KiB, and its body as well.
+headers of a request can have 64 KiB, and its body as well. In a body, no more than 32 objects and
+lists can be inside one another.
 
-A request over HTTP that is refused before the server knows which tool it calls has no `tool call`
-record. The log has one of these instead:
+A call over HTTP that is refused for a header, such as one that names another tool, has a
+`tool call` record too, with the outcome `invalid_input` and no tool. A request that is refused
+before the server has decoded its body, or that calls no tool, has none. The log has one of these
+for it:
 
 - `refused an access token`, with the reason, when the token is not valid or does not grant
-  `permit:read`, and when a request has more than one `Authorization` header: up to 60 times a
-  minute for each reason.
+  `permit:read`, when the signing keys of its issuer cannot be fetched, and when a request has more
+  than one `Authorization` header: 60 times for each reason and then once a second at most.
 - `refused a request`, with the reason and the `Host`, when that is not the one of `PERMIT_MCP_URL`
   or in `PERMIT_MCP_ALLOWED_HOSTS`, and with the reason alone when the request has an `Origin`: at
   most once a minute for each of the two.
 - `refused a request`, with the reason, the member and the client, when there are too many requests,
-  when the body is too long, does not arrive in full or is not one JSON-RPC message, and when the
-  protocol version is not served or a header does not match the body: at most once a minute for each
-  reason and caller.
+  when the body is too long, does not arrive in full, is nested too deeply or is not one JSON-RPC
+  message, and when the protocol version is not served or a header does not match the body: at most
+  once a minute for each reason and caller.
 
-Other refusals have no line in the log, such as those of an HTTP method, of an `Accept` or
-`Content-Type` header, of a missing `Mcp-Method` header, or of an MCP method that the server does
-not have.
+The log has nothing about other refusals of a request that calls no tool, such as those for its HTTP
+method, its `Accept` or `Content-Type` header, a missing `Mcp-Method` header, or an MCP method that
+the server does not have.
 
 ## Container image
 
@@ -138,12 +144,12 @@ docker build --file Dockerfile --tag permit-mcp bin/image
 ```
 
 `permit-mcp version` in the image names the commit of the checkout. Run the server with the settings
-[above](#running-the-server) in a file, `permit-mcp.env`, of `NAME=value` lines:
+[above](#running-the-server) in a file, `.env.permit-mcp`, of `NAME=value` lines:
 
 ```sh
 docker run --rm permit-mcp version
 docker run --rm --read-only --cap-drop=ALL --stop-timeout 135 \
-  --publish 127.0.0.1:8080:8080 --env-file permit-mcp.env permit-mcp
+  --publish 127.0.0.1:8080:8080 --env-file .env.permit-mcp permit-mcp
 ```
 
 For one local client over stdio, with the API key of your environment:
@@ -179,7 +185,7 @@ go run ./cmd/permit-mcp version
 | `internal/limits` | Bounds how many calls a caller or an organization can make |
 | `internal/permitapi` | The only package that sends requests to Permit. A session checks the member and the organization first |
 | `internal/credentials` | The credential for a call to the Permit API: an API key, or a token that the identity provider gives in exchange for the caller's |
-| `internal/credentials/httpcall` | Sends a request with a span of its own, bounds its answer and keeps the answer out of errors |
+| `internal/credentials/httpcall` | Sends a request, bounds its answer and keeps the answer out of errors. In the trace of a call of a tool the request has a span |
 | `internal/oauth` | Verifies the access token of a request, and gives the tools the signed-in caller and its scopes |
 | `internal/logging` | The loggers of the commands, which redact credentials, and `Secret`, the type that keeps one out of logs |
 | `internal/tracing` | Starts the OpenTelemetry traces and sends them to a collector when there is one |

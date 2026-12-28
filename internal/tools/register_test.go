@@ -496,47 +496,60 @@ func TestAnInvalidResultIsAFailure(t *testing.T) {
 
 // TestACancelledCall has a client that gives up a call that runs.
 func TestACancelledCall(t *testing.T) {
+	for want, fail := range map[string]func(context.Context) error{
+		"canceled": func(ctx context.Context) error {
+			return fmt.Errorf("%w: %w", permitapi.ErrUnavailable, ctx.Err())
+		},
+		// It would have been refused anyway.
+		"limited": func(context.Context) error { return &limitError{"You make", time.Second} },
+	} {
+		t.Run(want, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := newBench(t, false, nil)
+				ctx, giveUp := context.WithCancel(t.Context())
+				defer giveUp()
+				add(b.registry, planted(
+					func(ctx context.Context, _ *call, _ input) (output, error) {
+						giveUp()
+						<-ctx.Done()
+						return output{}, fail(ctx)
+					}))
+				_, err := b.session().CallTool(ctx, &mcp.CallToolParams{Name: "planted"})
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("the error is %v", err)
+				}
+				synctest.Wait() // The client does not wait for the call to end.
+				if records := b.records(); len(records) != 1 || records[0]["outcome"] != want {
+					t.Errorf("the records are %v", records)
+				}
+			})
+		})
+	}
+}
+
+// TestACallHasADeadline has a tool that waits for as long as it may. Its call is to be answered and
+// recorded before the HTTP server stops writing answers, two minutes after a request came. The body
+// can take 30 seconds of those.
+func TestACallHasADeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := newBench(t, false, nil)
-		ctx, giveUp := context.WithCancel(t.Context())
-		defer giveUp()
 		add(b.registry, planted(func(ctx context.Context, _ *call, _ input) (output, error) {
-			giveUp()
 			<-ctx.Done()
 			return output{}, fmt.Errorf("%w: %w", permitapi.ErrUnavailable, ctx.Err())
 		}))
-		_, err := b.session().CallTool(ctx, &mcp.CallToolParams{Name: "planted"})
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("the error is %v", err)
+		begun := time.Now()
+		text, failed := b.call("planted", input{})
+		if took := time.Since(begun); took <= time.Minute || took > 90*time.Second {
+			t.Errorf("the call took %s", took)
 		}
-		synctest.Wait() // The client does not wait for the call to end.
-		if records := b.records(); len(records) != 1 || records[0]["outcome"] != "canceled" {
+		// It says nothing about Permit, which may have answered every request.
+		if !failed || text != "The call took too long and was given up." {
+			t.Errorf("the answer is %q", text)
+		}
+		if records := b.records(); len(records) != 1 || records[0]["outcome"] != "unavailable" {
 			t.Errorf("the records are %v", records)
 		}
 	})
-}
-
-// TestACallHasADeadline has a tool that would wait for as long as it may. Its call is to be
-// answered and recorded before the HTTP server stops writing answers, two minutes after a request
-// came. The body can take 30 seconds of those.
-func TestACallHasADeadline(t *testing.T) {
-	b := newBench(t, false, nil)
-	var left time.Duration
-	add(b.registry, planted(func(ctx context.Context, _ *call, _ input) (output, error) {
-		deadline, _ := ctx.Deadline()
-		left = time.Until(deadline)
-		return output{}, fmt.Errorf("%w: %w", permitapi.ErrUnavailable, context.DeadlineExceeded)
-	}))
-	text, failed := b.call("planted", input{})
-	if left <= time.Minute || left > 90*time.Second {
-		t.Errorf("the call has %s", left)
-	}
-	if !failed || !strings.Contains(text, "Try again") {
-		t.Errorf("the answer is %q", text)
-	}
-	if records := b.records(); len(records) != 1 || records[0]["outcome"] != "unavailable" {
-		t.Errorf("the records are %v", records)
-	}
 }
 
 // TestTheModeIsNotGuessed checks that a call without a caller acts with the API key only where the
@@ -760,6 +773,10 @@ func TestOperatorsSeeWhy(t *testing.T) {
 		"unavailable":        {fmt.Errorf("%w: dial "+host, permitapi.ErrUnavailable), host},
 		"a refused sign-in":  {fmt.Errorf("%w: "+host, permitapi.ErrCredentialRefused), host},
 		"a member with none": {permitapi.ErrSignInFirst, "its audience or issuer is set up wrong"},
+		"a status without a meaning": {
+			fmt.Errorf("planted: %w", &permitapi.StatusError{Code: 409}), "the status 409",
+		},
+		"a limit of the Permit API": {&permitapi.StatusError{Code: 429}, "the status 429"},
 		// Its text could hold what the call was about, so the log has only its type.
 		"a failure that nobody foresaw": {
 			fmt.Errorf("planted: %w", errors.New("planted")), `"reason":"*errors.errorString"`,

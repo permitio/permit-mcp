@@ -104,6 +104,12 @@ func TestEachCallOverHTTPHasOneRecord(t *testing.T) {
 		"a header that names another tool": {
 			versioned(legacy, "Mcp-Name", "planted"), whoami, []string{"invalid_input"},
 		},
+		"a body that is not said to be JSON": {
+			versioned(legacy, "Content-Type", "text/plain"), whoami, []string{"invalid_input"},
+		},
+		"no header that names the method": {
+			versioned(latest), whoami, []string{"invalid_input"},
+		},
 		"another method": {
 			versioned(legacy), `{"jsonrpc":"2.0","id":7,"method":"tools/list"}`, nil,
 		},
@@ -310,6 +316,44 @@ func (f *failing) Write(p []byte) (int, error) {
 		return 0, io.ErrClosedPipe
 	}
 	return len(p), nil
+}
+
+// TestACallThatNeverBeganIsCanceled has a client that reads no more answers while a call runs. The
+// SDK starts none of its further calls then, and their records must not say that they were invalid.
+func TestACallThatNeverBeganIsCanceled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := new(lockedBuffer)
+		logger := slog.New(slog.NewJSONHandler(logs, nil))
+		log := audit.New(logger, nil)
+		deps, asked := slowAPI(t, log)
+		in, client := io.Pipe()
+		defer in.Close()
+		done := make(chan error, 1)
+		go func() {
+			done <- server.ServeStdio(t.Context(), server.New("v1", deps, logger), log, in,
+				new(failing))
+		}()
+		send := func(line string) {
+			if _, err := io.WriteString(client, line+"\n"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		send(initialize(legacy))
+		send(initialized)
+		send(toolCall(`,"params":{"name":"whoami"}`))
+		<-asked
+		// The answer to this one is the first that fails.
+		send(strings.Replace(toolCall(`,"params":{"name":"planted"}`), "7", "8", 1))
+		synctest.Wait()
+		send(strings.Replace(toolCall(`,"params":{"name":"whoami"}`), "7", "9", 1))
+		if err := <-done; err == nil {
+			t.Error("ServeStdio returned no error for an output that fails")
+		}
+		want := []string{"unknown_tool", "canceled", "canceled"}
+		if got := outcomes(t, logs, ""); !slices.Equal(got, want) {
+			t.Errorf("the outcomes are %q, want %q", got, want)
+		}
+	})
 }
 
 // TestALongIDDoesNotFloodTheLog has a client whose request id is as long as a request may be, and

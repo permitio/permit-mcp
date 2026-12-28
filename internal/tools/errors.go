@@ -131,7 +131,10 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 // log writes down why a call failed, when the operator of the server may have to know.
 func (c *call) log(ctx context.Context, outcome audit.Outcome, err error) {
 	reason := err.Error()
+	status, answered := errors.AsType[*permitapi.StatusError](err)
 	switch {
+	case answered && (outcome == audit.Failed || outcome == audit.Limited):
+		reason = status.Error() // It has the status and nothing else.
 	case outcome == audit.Failed:
 		// Nothing is known of such an error, and its text could hold what the call was about.
 		reason = fmt.Sprintf("%T", root(err))
