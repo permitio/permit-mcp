@@ -751,7 +751,7 @@ func TestLocalChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ticket := plan.Ticket{ID: uuid.New(), Expires: time.Now().Add(time.Minute)}
+	ticket := plan.Ticket{ID: uuid.New(), Expires: time.Now().Add(plan.Lifetime)}
 	token := one.Plans.Sign(plan.PurposePlan, plan.Binding{}, ticket)
 	if _, err = one.Plans.Verify(plan.PurposePlan, plan.Binding{}, token, time.Now()); err != nil {
 		t.Errorf("a process does not take its own plan: %v", err)

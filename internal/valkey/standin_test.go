@@ -31,7 +31,9 @@ const (
 type standin struct {
 	t        *testing.T
 	listener net.Listener
-	serving  sync.WaitGroup
+	// dial connects to a stand-in in memory.
+	dial    func(context.Context, *net.Dialer, string) (net.Conn, error)
+	serving sync.WaitGroup
 
 	mu       sync.Mutex
 	conns    []net.Conn
@@ -46,12 +48,17 @@ type standin struct {
 	values  map[string]string
 }
 
+// newStandin starts a stand-in on a network in memory.
 func newStandin(t *testing.T) *standin {
 	t.Helper()
-	return listenAt(t, "127.0.0.1:0", nil)
+	network := &pipes{arriving: make(chan net.Conn), closed: make(chan struct{})}
+	network.close = sync.OnceFunc(func() { close(network.closed) })
+	s := serveAt(t, network)
+	s.dial = network.dial
+	return s
 }
 
-// listenAt starts a stand-in at address, with TLS when config is not nil.
+// listenAt starts a stand-in at address on the real network, with TLS when config is not nil.
 func listenAt(t *testing.T, address string, config *tls.Config) *standin {
 	t.Helper()
 	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", address)
@@ -76,8 +83,8 @@ func serveAt(t *testing.T, listener net.Listener) *standin {
 	return s
 }
 
-// pipes is a network in memory. A test in fake time needs it: time does not go on while a
-// goroutine waits for a real one.
+// pipes is a network in memory. Fake time goes on while everything waits for it, unlike for a real
+// one, so an answer that never comes ends in a timeout at once.
 type pipes struct {
 	arriving chan net.Conn
 	closed   chan struct{}
@@ -87,15 +94,19 @@ type pipes struct {
 // inMemory returns a stand-in and a Store that reaches it in memory. parameters end the URL.
 func inMemory(t *testing.T, parameters string) (*standin, *Store) {
 	t.Helper()
-	network := &pipes{arriving: make(chan net.Conn), closed: make(chan struct{})}
-	network.close = sync.OnceFunc(func() { close(network.closed) })
-	server := serveAt(t, network)
-	store, err := openOver(logging.NewSecret(server.url()+parameters), network.dial)
+	server := newStandin(t)
+	return server, server.open(server.url() + parameters)
+}
+
+// open returns one more Store that reaches the stand-in in memory.
+func (s *standin) open(url string) *Store {
+	s.t.Helper()
+	store, err := openOver(logging.NewSecret(url), s.dial)
 	if err != nil {
-		t.Fatal(err)
+		s.t.Fatal(err)
 	}
-	t.Cleanup(store.Close)
-	return server, store
+	s.t.Cleanup(store.Close)
+	return store
 }
 
 func (p *pipes) dial(ctx context.Context, _ *net.Dialer, _ string) (net.Conn, error) {
