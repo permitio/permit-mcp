@@ -201,7 +201,12 @@ func TestPlanFindsTheInvite(t *testing.T) {
 			[]string{invite("1", lee, otherShown)}, "null", "",
 		},
 		"of an address that ends like it": {[]string{invite("1", "x"+lee, "null")}, "null", ""},
-		"none":                            {[]string{}, "null", ""},
+		// Nobody can accept it again, so it is no reason against another one.
+		"approved": {
+			[]string{strings.Replace(invite("1", lee, "null"), "pending", "approved", 1)},
+			"null", "",
+		},
+		"none": {[]string{}, "null", ""},
 		"several": {
 			[]string{invite("1", lee, "null"), invite("2", lee, "null")}, "null", errManyMatch,
 		},

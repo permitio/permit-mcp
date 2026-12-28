@@ -759,6 +759,8 @@ var factsEntries = map[string]Entry{
 				},
 				Match: map[string]From{
 					"email": "body.email", "resource_instance_id": "body.resource_instance_id",
+					// Nobody can accept one that is approved already.
+					"status": "body.status",
 				},
 				Exact: []string{"resource_instance_id"},
 			},
