@@ -70,6 +70,22 @@ const (
 
 	// environmentAt is there unless a test says otherwise.
 	environmentAt = "/v2/projects/shop/envs/prod"
+
+	// shopID and prodID are the ids of this project and this environment.
+	shopID = "99999999-0000-4000-8000-000000000002"
+	prodID = "99999999-0000-4000-8000-000000000003"
+	// anEnvironment is the environment as Permit shows it.
+	anEnvironment = `{"id": "` + prodID + `", "project_id": "` + shopID + `",
+		"organization_id": "` + orgA + `", "key": "prod", "name": "Production"}`
+)
+
+// byIDs has the ids of the project and the environment in a path where it has their keys, and
+// byKeys the other way round. Permit takes either.
+var (
+	byIDs = strings.NewReplacer("/projects/shop", "/projects/"+shopID,
+		"/envs/prod", "/envs/"+prodID, "/shop/prod", "/"+shopID+"/"+prodID)
+	byKeys = strings.NewReplacer("/projects/"+shopID, "/projects/shop",
+		"/envs/"+prodID, "/envs/prod", "/"+shopID+"/"+prodID, "/shop/prod")
 )
 
 // planBench returns a bench with the tools of a server that writes, over the real catalog, and a
@@ -97,7 +113,7 @@ func planBench(t *testing.T, apiKey bool, answers planned) (*bench, func() []str
 				api(w, r)
 				return
 			case environmentAt:
-				answer = `{"key": "prod"}`
+				answer = anEnvironment
 			default:
 				answer = "404"
 			}

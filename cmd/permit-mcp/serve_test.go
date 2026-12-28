@@ -164,7 +164,13 @@ func newUserAPI(t *testing.T) (string, func() []string) {
 	var mu sync.Mutex
 	var writes []string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v2/facts/shop/dev/users/dana" {
+		switch r.URL.Path {
+		case "/v2/projects/shop/envs/dev":
+			_, _ = fmt.Fprintf(w, `{"id": %q, "project_id": %q, "key": "dev"}`, orgA, projectA)
+			return
+		case "/v2/facts/shop/dev/users/dana",
+			"/v2/facts/" + projectA + "/" + orgA + "/users/dana": // An apply goes by the ids.
+		default:
 			others.ServeHTTP(w, r)
 			return
 		}

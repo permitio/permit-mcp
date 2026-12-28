@@ -145,7 +145,8 @@ A change takes two calls: a plan, which shows what would change, and an apply, w
    server keeps no plan: the id is signed, and is valid once, for five minutes, for this caller,
    these arguments and the state that was read. The tool reads the state again and refuses when it
    is no longer that of the plan. Then it sends the write once, never again, and shows what a read
-   says afterwards.
+   says afterwards. It looks up the ids of the project and the environment and sends the write to
+   those, because another organization of the member can have the same keys.
 
 Before a change of the policy, a delete, or a change of data that gives or takes access, the server
 asks the person at the client to confirm, through MCP elicitation. It writes the question itself,
@@ -204,7 +205,9 @@ times, each time with the next of these values:
 
 The server logs to stderr: `http` in JSON, and `stdio` as text. Each call of a tool has one record,
 `tool call`, with the time, organization, member, client, tool, operation, target ids, tier, outcome,
-confirmation and trace id, and nothing of its input or result. The outcome is `ok`, `unknown_tool`,
+confirmation and trace id, and nothing of its input or result. When a call names things by their
+keys, the record has no ids of them, except that of an apply tool: it has those of the project, the
+environment and the objects that the change finds there. The outcome is `ok`, `unknown_tool`,
 `invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled`, `failed` or
 `unknown`, for a write of which nobody knows whether Permit carried it out, or that Permit carried
 out in another organization of the member. The operation in the record of `read`,

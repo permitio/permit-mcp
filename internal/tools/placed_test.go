@@ -189,7 +189,9 @@ func TestApplyOfTheConditionLeftOut(t *testing.T) {
 	sameJSON(t, encoded(t, out.Changes),
 		`[{"path": "granted_to.when.no_direct_roles_on_object", "before": true, "after": false}]`)
 	if _, writes := p.sent(); out.NotConfirmed != nil || out.NotCompared != nil ||
-		!slices.Equal(writes, []string{"PUT " + roleAt + "/implicit_grants/conditions {}"}) {
+		!slices.Equal(writes, []string{
+			"PUT " + byIDs.Replace(roleAt) + "/implicit_grants/conditions {}",
+		}) {
 		t.Errorf("after %q the result is %+v", writes, out)
 	}
 }

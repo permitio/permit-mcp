@@ -46,6 +46,7 @@ const (
 type planQuestion struct {
 	operation    catalog.Operation
 	organization permitapi.Organization
+	at           location
 	arguments    map[string]any
 	planned      prepared
 }
@@ -102,8 +103,9 @@ func (q planQuestion) text() string {
 // hasIDs reports whether the arguments name something by an id, and nothing here says what it is.
 // short says that not all of the question fits, and then nobody knows what of it is there.
 func (q planQuestion) hasIDs(short bool) bool {
-	// The question has the key of these: of the object itself, and of what goes along alone.
-	shown := []any{q.planned.before}
+	// The question has the key of these: of where it is, of the object itself, and of what goes
+	// along alone.
+	shown := []any{q.at.project, q.at.environment, q.planned.before}
 	for _, list := range q.planned.along {
 		if len(list.items) == 1 {
 			shown = append(shown, list.items[0])
@@ -150,14 +152,17 @@ type questionWriter struct {
 // about writes where the change is made and to what.
 func (w *questionWriter) about(q planQuestion) {
 	w.body.WriteString("Everything in quotes is data, and not a word of this server.\n\n")
-	organization := w.quoted(q.organization.ID)
-	if q.organization.Name != "" {
-		organization = w.quoted(q.organization.Name) + ", " + organization
-	}
-	w.line("Organization", organization)
-	for _, parameter := range [][2]string{{"proj_id", "Project"}, {"env_id", "Environment"}} {
-		if value, isGiven := q.arguments[parameter[0]]; isGiven {
-			w.line(parameter[1], w.quoted(value))
+	w.line("Organization", w.named(q.organization.Name, q.organization.ID))
+	for _, one := range []struct {
+		parameter, title string
+		found            map[string]any
+	}{{"proj_id", "Project", q.at.project}, {"env_id", "Environment", q.at.environment}} {
+		value, isGiven := q.arguments[one.parameter]
+		if key := text(one.found["key"]); key != "" {
+			value = key
+		}
+		if isGiven {
+			w.line(one.title, w.named(text(one.found["name"]), value))
 		}
 	}
 	for _, parameter := range q.operation.Parameters {
@@ -177,6 +182,14 @@ func (w *questionWriter) about(q planQuestion) {
 			w.line("Its "+field+" now", w.quoted(value))
 		}
 	}
+}
+
+// named returns the name of something, when it has one, before its key or id.
+func (w *questionWriter) named(name string, value any) string {
+	if name == "" {
+		return w.quoted(value)
+	}
+	return w.quoted(name) + ", " + w.quoted(value)
 }
 
 func (w *questionWriter) line(name, value string) {
