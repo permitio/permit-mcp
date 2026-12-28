@@ -110,7 +110,8 @@ func ServeStdio(
 		// The last answer can have been on its way out when the time was over.
 		answered, broken = open.state()
 	}
-	if broken != nil || !answered {
+	// A call can come at the moment of the signal, too late to be waited for.
+	if !answered || ctx.Err() != nil {
 		hangUp()
 	}
 	switch {
@@ -222,7 +223,7 @@ func (c *calls) note(ctx context.Context, request *jsonrpc.Request) {
 func (c *calls) state() (answered bool, broken error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.open) == 0 && c.writing == 0, c.broken
+	return len(c.open) == 0 && c.writing == 0 && c.broken == nil, c.broken
 }
 
 // wait waits until the answer to every call is out, until none can be sent any more, or until done

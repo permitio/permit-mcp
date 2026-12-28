@@ -641,6 +641,11 @@ func TestOpenRefusesAnOrganizationThatTheBackendSwaps(t *testing.T) {
 	client := serve(t, api, bySubject{})
 	session, err := client.Open(t.Context(), callerNamed("dana"), orgB.String())
 	checkRefused(t, session, err, ErrOrganizationNotGranted)
+
+	// One who has no other grant need not name it, so that error would not help them.
+	api = member(me("dana", notSuperuser, grant(orgB, "admin")), orgA)
+	session, err = serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+	checkRefused(t, session, err, ErrOrganizationNotActive)
 }
 
 // TestOpenNeedsTheIDOfAnOrganization has answers without one, which must not match each other.
@@ -674,7 +679,7 @@ func TestOpenByStatus(t *testing.T) {
 		{memberPath, dana, http.StatusInternalServerError, ErrUnavailable},
 		{memberPath, dana, http.StatusNotFound, ErrUnavailable},
 		{orgPath, dana, http.StatusUnauthorized, ErrCredentialRefused},
-		{orgPath, dana, http.StatusForbidden, ErrOrganizationNotGranted},
+		{orgPath, dana, http.StatusForbidden, ErrOrganizationNotActive},
 		{orgPath, dana, http.StatusNotFound, ErrNoOrganization},
 		{orgPath, dana, http.StatusBadGateway, ErrUnavailable},
 		{keyPath, nil, http.StatusUnauthorized, ErrCredentialRefused},
@@ -1040,24 +1045,33 @@ func TestErrorCode(t *testing.T) {
 
 // TestRetryAfter checks that an answer of 429 says when to try again, if the Permit API does.
 func TestRetryAfter(t *testing.T) {
-	inAMinute := time.Now().Add(time.Minute).UTC().Format(http.TimeFormat)
-	inTwoDays := time.Now().Add(48 * time.Hour).UTC().Format(http.TimeFormat)
-	for header, want := range map[string]time.Duration{
-		"": 0, "7": 7 * time.Second, inAMinute: time.Minute, "0": 0, "-1": 0, "soon": 0,
-		"Thu, 01 Jan 2026 00:00:00 GMT": 0,
-		// Nobody waits for longer than a day. The last one is 6 seconds once it has overflowed.
-		"86401": 0, "18446744080": 0, inTwoDays: 0,
-	} {
-		api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
-		api.status = map[string]int{"/v2/later": http.StatusTooManyRequests}
-		api.retryAfter = header
-		err := opened(t, api).Get(t.Context(), &struct{}{}, nil, "v2", "later")
-		status, ok := errors.AsType[*StatusError](err)
-		if !ok || !errors.Is(err, ErrUnavailable) || status.RetryAfter > want ||
-			status.RetryAfter < want-5*time.Second {
-			t.Errorf("Retry-After %q gave %+v, want %s", header, status, want)
+	synctest.Test(t, func(t *testing.T) {
+		in := func(wait time.Duration) string {
+			return time.Now().Add(wait).UTC().Format(http.TimeFormat)
 		}
-	}
+		for header, want := range map[string]time.Duration{
+			"": 0, "7": 7 * time.Second, in(time.Minute): time.Minute, "0": 0, "-1": 0, "soon": 0,
+			in(-time.Minute): 0,
+			// Nobody waits for longer than a day. The last one is 6 seconds once it has
+			// overflowed.
+			"86401": 0, "18446744080": 0, in(48 * time.Hour): 0,
+		} {
+			api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
+			api.status = map[string]int{"/v2/later": http.StatusTooManyRequests}
+			api.retryAfter = header
+			client := newClientWith(t, "http://api.test", bySubject{},
+				httptest.NewTestServer(t, api).Client())
+			session, err := client.Open(t.Context(), callerNamed("dana"), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = session.Get(t.Context(), &struct{}{}, nil, "v2", "later")
+			status, ok := errors.AsType[*StatusError](err)
+			if !ok || !errors.Is(err, ErrUnavailable) || status.RetryAfter != want {
+				t.Errorf("Retry-After %q gave %+v, want %s", header, status, want)
+			}
+		}
+	})
 }
 
 // TestSpans checks that each request has a span in the trace of its call, which says how it went

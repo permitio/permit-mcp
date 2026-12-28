@@ -330,10 +330,11 @@ func TestReadAcceptsPlainHTTP(t *testing.T) {
 	const plain, key = "http://collector.test:4318", "api-key=planted-secret"
 	for name, vars := range map[string]map[string]string{
 		"no key":       {endpoint: plain},
+		"a path":       {endpoint: plain + "/insert/otlp"},
 		"this machine": {endpoint: "http://localhost:4318", headers: key},
 		"allowed":      {endpoint: plain, headers: key, config.AllowPlainHTTP: "true"},
 		"not that of the traces": {
-			endpoint: plain, headers: key,
+			endpoint: plain + "/planted-secret-key", headers: key,
 			"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "https://collector.test",
 		},
 	} {
@@ -358,6 +359,9 @@ func TestReadRefuses(t *testing.T) {
 		"the traces' own": {"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "planted-secret"},
 		"a key over plain http": {
 			endpoint: "http://planted-secret.test", headers: "api-key=planted-secret",
+		},
+		"a key in the path over plain http": {
+			endpoint: "http://collector.test/planted-secret-key",
 		},
 		"a key of the traces over plain http": {
 			endpoint: "http://planted-secret.test", config.AllowPlainHTTP: "false",

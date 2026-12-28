@@ -866,6 +866,17 @@ func TestHTTPWaitsForTheReaderOfItsLog(t *testing.T) {
 	})
 }
 
+// firstWrite is a text that calls a function before anything is written to it.
+type firstWrite struct {
+	strings.Builder
+	then func()
+}
+
+func (w *firstWrite) Write(p []byte) (int, error) {
+	w.then()
+	return w.Builder.Write(p)
+}
+
 func TestServeRefusesItsSettings(t *testing.T) {
 	provider := newIssuer(t)
 	taken, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -941,10 +952,11 @@ func TestServeRefusesItsSettings(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// A server that accepts the settings would serve until its context ends.
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			// A server that accepts the settings logs that it serves, and does until ctx ends.
+			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			var stdout, stderr strings.Builder
+			var stdout strings.Builder
+			stderr := firstWrite{then: cancel}
 			code := run(ctx, []string{tt.command}, getenv(tt.vars),
 				strings.NewReader(""), &stdout, &stderr)
 			if code != exitFailed || !strings.Contains(stderr.String(), tt.want) {
