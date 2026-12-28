@@ -66,11 +66,12 @@ func Open(path string, logger *slog.Logger) (*File, error) {
 	return f, nil
 }
 
-// Close ends the reading, and returns when it has ended. The last switches still hold. A File is
-// closed once.
+// Close ends the reading, and returns when it has ended. After that everything is off, as nobody
+// could turn it off any more. A File is closed once.
 func (f *File) Close() {
 	close(f.stop)
 	<-f.ended
+	f.now.Store(new(state))
 }
 
 // Changes reports whether changes may be planned and applied.

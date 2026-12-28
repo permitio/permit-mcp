@@ -507,10 +507,10 @@ func TestClose(t *testing.T) {
 		if !strings.Contains(logs.take(), "WARN") {
 			t.Error("Close does not wait until the reading has ended")
 		}
-		// The last calls of a server still get the answers that they got before.
-		put(t, path, `{"changes": false, "organizations": []}`)
+		// Nobody could turn anything off any more.
+		put(t, path, onlyA)
 		readAgain()
-		want(t, file, true, true, false)
+		want(t, file, false, false, false)
 	})
 }
 

@@ -97,7 +97,9 @@ type Info struct {
 	needs func(arguments []byte) (scope string, targets []uuid.UUID)
 }
 
-// Needs returns the scope that a call with these arguments needs, and the ids of what it is about.
+// Needs returns the scope that a call with these arguments needs now, and the ids of what it is
+// about. While changes are turned off, a call that would change something needs no more than one
+// that reads: it is refused whatever its caller granted, so nobody is asked to grant more.
 // The arguments are the JSON that the client sent, or empty when it sent none.
 func (i Info) Needs(arguments []byte) (scope string, targets []uuid.UUID) {
 	return i.needs(arguments)
@@ -214,7 +216,13 @@ func newRegistry(s *mcp.Server, deps Deps) *registry {
 func add[In, Out any](r *registry, d definition[In, Out]) {
 	info := Info{
 		Name: d.name, Scope: d.scope, Operation: d.operation, Tier: d.tier,
-		needs: d.needs,
+		needs: func(arguments []byte) (string, []uuid.UUID) {
+			scope, targets := d.needs(arguments)
+			if r.changesAreOff() {
+				scope = oauth.ScopeRead
+			}
+			return scope, targets
+		},
 	}
 	if _, taken := r.byName[d.name]; taken {
 		panic(fmt.Sprintf("tools: there are two tools named %q", d.name))

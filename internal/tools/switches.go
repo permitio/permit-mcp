@@ -60,8 +60,13 @@ func (r *registry) mayChange(session *permitapi.Session) error {
 	if err := r.serves(session); err != nil {
 		return err
 	}
-	if switches := r.deps.Switches; switches != nil && !switches.Changes() {
+	if r.changesAreOff() {
 		return errChangesOff
 	}
 	return nil
+}
+
+// changesAreOff reports whether changes are turned off now.
+func (r *registry) changesAreOff() bool {
+	return r.deps.Switches != nil && !r.deps.Switches.Changes()
 }

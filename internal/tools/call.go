@@ -25,7 +25,8 @@ type call struct {
 	reply  reply
 }
 
-// authorize finds out who makes the call, and refuses it unless they granted scope. The
+// authorize finds out who makes the call, and refuses it unless they granted scope. While changes
+// are turned off, it does not tell a caller to grant a scope that no call can use. The
 // configuration alone says whether there has to be a caller. An API key has no scopes: what it may
 // do is up to the Permit API.
 func (c *call) authorize(req *mcp.CallToolRequest, scope string) error {
@@ -37,7 +38,11 @@ func (c *call) authorize(req *mcp.CallToolRequest, scope string) error {
 		return err
 	}
 	c.caller = caller
-	return caller.RequireScope(scope)
+	err = caller.RequireScope(scope)
+	if err != nil && scope != oauth.ScopeRead && c.registry.changesAreOff() {
+		return errChangesOff
+	}
+	return err
 }
 
 // open opens a session in the organization with that id, which may be empty for a member of only

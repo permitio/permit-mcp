@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"maps"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/limits"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 	files "github.com/permitio/permit-mcp/v2/internal/switches"
 )
@@ -202,6 +204,44 @@ func TestSwitchedOff(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestNoScopeIsNeededWhileChangesAreOff has a caller who may only read. Nobody is asked to grant a
+// scope that no call can use, and nobody gets around one when changes are turned on.
+func TestNoScopeIsNeededWhileChangesAreOff(t *testing.T) {
+	t.Parallel()
+	for _, tool := range append(slices.Collect(maps.Keys(tierWrites)), toolPlan) {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			s := newSwitched(t)
+			in := s.input(tool)
+			arguments, err := json.Marshal(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.caller = member("dana", oauth.ScopeRead)
+			usual, targets := s.registry.byName[tool].Needs(arguments)
+			if usual == oauth.ScopeRead || len(targets) == 0 {
+				t.Fatalf("it needs %q for %v", usual, targets)
+			}
+			wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+				refusal{usual, audit.MissingScope}, false)
+
+			s.turn(turned{false, []string{orgA}})
+			got, same := s.registry.byName[tool].Needs(arguments)
+			if got != oauth.ScopeRead || !slices.Equal(same, targets) {
+				t.Errorf("while changes are off it needs %q for %v", got, same)
+			}
+			wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+				refusal{textChangesOff, audit.Refused}, false)
+		})
+	}
+	// The scope to read is needed all the same.
+	s := newSwitched(t)
+	s.turn(turned{false, []string{orgA}})
+	s.caller = member("dana", oauth.ScopeAdmin)
+	wantRefusal(t, s.bench, s.permit, s.made, toolRead, s.input(toolRead),
+		refusal{oauth.ScopeRead, audit.MissingScope}, false)
 }
 
 // TestReadingGoesOnWithoutChanges has every tool that only reads.

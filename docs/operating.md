@@ -289,8 +289,9 @@ reads it again every 10 seconds. When the file is missing or wrong then, the las
 ### What a caller sees
 
 - **Changes are off.** `plan_change` and the apply tools refuse, also for a plan that was made before,
-  and nobody is asked to confirm it. The plan is not used up: it works if changes are on again before
-  it expires. The list of tools stays the same, and reading goes on.
+  and nobody is asked to confirm it or to grant a [scope](#scopes) for it. The plan is not used up: it
+  works if changes are on again before it expires. The list of tools stays the same, and reading goes
+  on.
 - **The organization is not listed.** Every tool that works in an organization refuses, and says that
   the server is not open to this one. It does not say which ones are listed. `whoami` still shows the
   caller's organizations with their ids, so that they can ask you for access, but no projects.

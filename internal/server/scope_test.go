@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -199,6 +200,43 @@ func TestAPlanIsChallengedForItsOperation(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// changesOff are switches with which every organization is served and nothing can be changed.
+type changesOff struct{}
+
+func (changesOff) Changes() bool         { return false }
+func (changesOff) Serves(uuid.UUID) bool { return true }
+
+// TestNoChallengeWhileChangesAreOff has a member who may only read call the tools that change
+// something. The client must not ask its user for a scope that no call can use.
+func TestNoChallengeWhileChangesAreOff(t *testing.T) {
+	for _, version := range []string{latest, legacy} {
+		for _, tool := range newWritingServer().Tools {
+			if tool.Scope == oauth.ScopeRead {
+				continue
+			}
+			t.Run(version+" "+tool.Name, func(t *testing.T) {
+				t.Parallel()
+				logs := new(lockedBuffer)
+				logger := slog.New(slog.NewJSONHandler(logs, nil))
+				deps := writing
+				deps.Audit, deps.Switches = audit.New(logger, nil), changesOff{}
+				r := callOf(version, tool.Name)
+				r.body = strings.Replace(r.body, `{}`,
+					`{"operation":"delete_role","arguments":{},"plan_id":"a-plan"}`, 1)
+				res := sendTo(t, server.New("v9.9.9", deps, logger), deps.Audit,
+					signInWith(oauth.ScopeRead), r)
+				if got := res.header.Values("WWW-Authenticate"); res.status != http.StatusOK ||
+					len(got) > 0 || !strings.Contains(res.body, "has turned changes off") {
+					t.Errorf("status %d, challenge %q: %s", res.status, got, res.body)
+				}
+				if got := outcomes(t, logs, "dana"); !slices.Equal(got, []string{"refused"}) {
+					t.Errorf("the outcomes are %q", got)
+				}
+			})
 		}
 	}
 }
