@@ -93,9 +93,9 @@ Removed (2):
 - "attributes.level" had 1.50
 
 Added (3):
-- "description" gets "Writes"
 - "permissions" gets "doc:own"
 - "permissions" gets "doc:share"
+- "description" gets "Writes"
 
 Changed (1):
 - "name" was "Editor", will be "Writer"
@@ -147,6 +147,57 @@ What else it does: ` + effectsOf(t, "delete_role"),
 			got := asks(t, tt.operation, tt.arguments, prepared{part: tt.planned})
 			if got != tt.want {
 				t.Errorf("the question is\n%s\n\nwant\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestQuestionStartsWithWhatMatters has more changes than fit. First comes what the object is
+// called, as a delete can name it by its id alone, then who can do what, and then the rest.
+func TestQuestionStartsWithWhatMatters(t *testing.T) {
+	t.Parallel()
+	var goes, users []change.Difference
+	var objects []item
+	for i := range 200 {
+		goes = append(goes, change.Difference{
+			Path: fmt.Sprintf("actions.a%d.name", i), Before: "Action",
+		})
+	}
+	goes = append(goes, change.Difference{Path: "key", Before: "document"},
+		change.Difference{Path: "name", Before: "Document"},
+		change.Difference{Path: "relations.parent.resource", Before: "folder"},
+		change.Difference{Path: "roles.viewer.permissions", Removed: []any{"read"}})
+	for i := range maxItems {
+		objects = append(objects, item{
+			outcome: outcomeCreated, names: map[string]any{"key": fmt.Sprintf("user-%d", i)},
+		})
+		users = append(users,
+			change.Difference{Path: fmt.Sprintf("%d.email", i), After: strings.Repeat("x", 100)},
+			change.Difference{Path: fmt.Sprintf("%d.role_assignments", i), After: []any{"editor"}})
+	}
+	for operation, tt := range map[string]struct {
+		planned prepared
+		want    string
+	}{
+		"delete_resource": {
+			prepared{outcome: outcomeRemoved, changes: goes}, `not shown here):
+- "key" had "document"
+- "name" had "Document"
+- "relations.parent.resource" had "folder"
+- "roles.viewer.permissions" had "read"
+- "actions.a0.name" had "Action"
+`,
+		},
+		"bulk_create_users": {
+			prepared{outcome: outcomeCreated, changes: users, items: objects},
+			"\n- \"49.role_assignments\" gets [\"editor\"]\n- \"0.email\" gets ",
+		},
+	} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			got := asks(t, operation, `{"resource_id": "`+roleID+`"}`, tt.planned)
+			if !strings.Contains(got, tt.want) {
+				t.Errorf("the question is\n%s\n\nwant in it\n%s", got, tt.want)
 			}
 		})
 	}

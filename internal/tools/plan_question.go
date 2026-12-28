@@ -212,7 +212,8 @@ func (w *questionWriter) changes(planned prepared, free bool) [3][]string {
 			}
 		}
 	}
-	for _, difference := range planned.changes {
+	byRank := func(a, b change.Difference) int { return rank(a) - rank(b) }
+	for _, difference := range slices.SortedStableFunc(slices.Values(planned.changes), byRank) {
 		if difference.Free != free || isNamed(difference, names) {
 			continue
 		}
@@ -244,6 +245,27 @@ func (w *questionWriter) changes(planned prepared, free bool) [3][]string {
 		}
 	}
 	return [3][]string{removed, added, changed}
+}
+
+// accessFields are those that say who can do what.
+var accessFields = []string{
+	"associated_tenants", "extends", "granted_to", "permissions", "relations", "role_assignments",
+	"roles",
+}
+
+// rank returns when a difference comes in a question, as not all of them have to fit: first what
+// the object is called, then who can do what, and then the rest.
+func rank(difference change.Difference) int {
+	// The path of one object of many begins with its place in the list.
+	path := strings.TrimLeft(difference.Path, "0123456789.")
+	field, _, _ := strings.Cut(path, ".")
+	switch {
+	case difference.Path == "key", difference.Path == "name":
+		return 0
+	case slices.Contains(accessFields, field):
+		return 1
+	}
+	return 2
 }
 
 // isLongList reports whether a value is a list that nobody reads as one value.
