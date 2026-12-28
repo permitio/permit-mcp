@@ -631,6 +631,31 @@ func TestPlanIsForOneState(t *testing.T) {
 	}
 }
 
+// TestPlanOfAConditionSetIsForOneState has a set, of which only what is shown matters, and whose
+// conditions are data with an order.
+func TestPlanOfAConditionSetIsForOneState(t *testing.T) {
+	t.Parallel()
+	const (
+		at        = schemaAt + "/condition_sets/adults"
+		arguments = `{"condition_set_id": "adults", "body": {"name": "B"}}`
+		set       = `{"id": "c1", "key": "adults", "name": "A", "type": "userset",
+			"updated_at": "1", "render_issue": null, "resource": {"key": "r", "updated_at": "1"},
+			"conditions": {"allOf": [{"a": 1}, {"b": 2}]}}`
+	)
+	state := func(set string) plan.Digest {
+		b, _ := planBench(t, false, planned{at: set, at + "/descendants": `[]`})
+		return b.ticket(b.plan("update_condition_set", arguments), arguments).State
+	}
+	first := state(set)
+	if first != state(strings.ReplaceAll(set, `"updated_at": "1"`, `"updated_at": "2"`)) ||
+		first != state(strings.Replace(set, `null`, `{"code": "x"}`, 1)) {
+		t.Error("what moves by itself changes the state")
+	}
+	if first == state(strings.Replace(set, `{"a": 1}, {"b": 2}`, `{"b": 2}, {"a": 1}`, 1)) {
+		t.Error("the state is the same with another order in data")
+	}
+}
+
 func TestPlanSaysHowMuchGoesAlong(t *testing.T) {
 	t.Parallel()
 	list := func(n int, total string) string {
