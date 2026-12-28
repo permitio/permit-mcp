@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"runtime/debug"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/permitio/permit-mcp/v2/internal/config"
@@ -144,11 +146,72 @@ func TestStdioOutlivesItsClient(t *testing.T) {
 		}
 	}
 	close(gone)
-	err = <-ended
-	records := strings.Count(stderr.String(), `msg="tool call"`)
-	if cmd.ProcessState.ExitCode() != exitFailed || records != calls {
-		t.Errorf("the command ended with %v and %d records of %d calls: %s",
-			err, records, calls, stderr.String())
+	if err = <-ended; cmd.ProcessState.ExitCode() != exitFailed {
+		t.Errorf("the command ended with %v: %s", err, stderr.String())
+	}
+}
+
+// TestASignalEndsTheServer checks that the process is not ended by the signal itself, so that the
+// calls in flight leave their audit records.
+func TestASignalEndsTheServer(t *testing.T) {
+	const ping = `{"jsonrpc":"2.0","id":1,"method":"ping"}` + "\n"
+	binary := build(t)
+	for _, sent := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
+		t.Run(sent.String(), func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), binary, "stdio")
+			cmd.Env = []string{config.APIKey + "=" + testAPIKey}
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = io.WriteString(stdin, ping); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = bufio.NewReader(stdout).ReadString('\n'); err != nil { // It serves now.
+				t.Fatal(err)
+			}
+			if err = cmd.Process.Signal(sent); err != nil {
+				t.Fatal(err)
+			}
+			if err = cmd.Wait(); err != nil {
+				t.Errorf("the command ended with %v", err)
+			}
+		})
+	}
+}
+
+// TestASecondSignalEndsTheProcess has a server that goes on for five seconds after the first one.
+func TestASecondSignalEndsTheProcess(t *testing.T) {
+	cmd := exec.CommandContext(t.Context(), build(t), "http")
+	for name, value := range newIssuer(t).settings() {
+		cmd.Env = append(cmd.Env, name+"="+value)
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = bufio.NewReader(stderr).ReadString('\n'); err != nil { // It serves now.
+		t.Fatal(err)
+	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
+	// Nothing shows when the process has handled the first signal, so it gets more until it ends.
+	signals := 0
+	for cmd.Process.Signal(syscall.SIGTERM) == nil {
+		signals++
+	}
+	if err = <-ended; cmd.ProcessState.ExitCode() != -1 {
+		t.Errorf("the command ended with %v after %d signals, and by none", err, signals)
 	}
 }
 

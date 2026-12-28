@@ -110,7 +110,7 @@ func ServeStdio(
 	case broken != nil:
 		return fmt.Errorf("server: stdio: %w", broken)
 	case !answered || !returned:
-		return errors.New("server: stdio: calls were still running and were canceled")
+		return errors.New("server: stdio: calls were not finished in time")
 	case refused != nil:
 		return fmt.Errorf("server: stdio: %w", refused)
 	}
