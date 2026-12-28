@@ -193,7 +193,7 @@ func runApply(
 	if err = session.Write(ctx, operation.Method, body, query, segments...); err != nil {
 		return applyOutput{}, writeError(err, c.registry.deps.APIKey)
 	}
-	r := reader{c.registry.deps.Catalog, session, operation, in.Arguments}
+	r := newReader(c, session, operation, in.Arguments)
 	out := r.readBack(ctx, planned)
 	out.Operation, out.OrganizationID = operation.ID, session.Organization().ID.String()
 	return out, nil

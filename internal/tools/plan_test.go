@@ -771,6 +771,34 @@ func TestPlanCountsAWholeList(t *testing.T) {
 	}
 }
 
+// TestPlanLimitsItsAnswersTogether has answers that a plan can take one of, and not two. Decoded,
+// each takes many times its size, and the lists of a plan come at once. The clock is a fake one, so
+// no plan runs out of time however slow the machine is.
+func TestPlanLimitsItsAnswersTogether(t *testing.T) {
+	t.Parallel()
+	const invites = factsAt + "/user_invites"
+	long := `"planted": [` + strings.Repeat("{},", 200_000) + `{}]`
+	p := &permit{
+		t:   t,
+		now: roleAnswers(`{"id": "` + roleID + `", "key": "editor", ` + long + `}`),
+	}
+	p.now[invites] = `{"data": [{"id": "1", ` + long + `}], "total_count": 1}`
+	b, _ := applyBench(t, p)
+	synctest.Test(t, func(t *testing.T) {
+		b.t = t
+		b.through(subjects{}, inProcess{p})
+		deleteRole := planIn("delete_role", `{"role_id": "editor"}`)
+		if text, failed := b.call(toolPlan, deleteRole); !failed || text != string(errLongAnswer) {
+			t.Errorf("a plan with two long answers ends with %.200q", text)
+		}
+		// The next plan has room of its own.
+		p.now[invites] = noItems
+		if text, failed := b.call(toolPlan, deleteRole); failed {
+			t.Errorf("a plan with one long answer ends with %q", text)
+		}
+	})
+}
+
 // TestPlanRefusesPolicyByItsID names parts of the policy by an id, which would be in the plan as it
 // is, or hide what goes: Permit shows their keys.
 func TestPlanRefusesPolicyByItsID(t *testing.T) {
