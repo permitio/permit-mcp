@@ -6,6 +6,8 @@
   "registrationAllowed": false,
   "defaultSignatureAlgorithm": "RS256",
   "accessTokenLifespan": 300,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
   "clientScopes": [
     {
       "name": "basic",

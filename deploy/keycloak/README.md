@@ -15,8 +15,10 @@ Scripts tested this on Keycloak 26.8.4:
 - The file was imported into a new Keycloak. The commands below also added its scopes and clients to a
   realm that existed, with `docker exec` instead of `kubectl exec`.
 - In both realms, a member signed in, and their token was exchanged the way the MCP server does it.
-- Keycloak refused a sign-in without PKCE or to another address, the device flow, self-registration, and
-  an exchange with a wrong secret or for another audience.
+- Keycloak refused a sign-in at `mcp-client` without PKCE or to another address, the device flow,
+  self-registration, and an exchange with a wrong secret or for another audience.
+- A refresh token worked only once, also one of `offline_access`. In the realm that existed, it worked
+  twice until **Revoke Refresh Token** was on.
 - Ways around the server were tested on the realm that this one is made from.
 
 This was not tested yet:
@@ -48,7 +50,8 @@ and with these client scopes:
 
 Keycloak adds `offline_access` to the realm itself. `mcp-client` may ask for it, because some MCP
 clients always do, and their sign-in would fail without it. A client that gets it stays signed in after
-the browser session has ended, until the member or you take it back.
+the browser session has ended. That ends when it was not used for 30 days, which is Keycloak's default,
+or when you take it back: in the admin console, under **Consents** of the member.
 
 All MCP clients share `mcp-client`, so Keycloak asks a member once for each scope, not for each app.
 After they allowed `permit:admin` in one app, another program on their computer can get it without a
@@ -95,6 +98,8 @@ kubectl exec -it -n permit-platform deploy/keycloak -- /opt/keycloak/bin/kcadm.s
 ```sh
 REALM=permit-platform
 kcadm() {
+  # Otherwise it would read the lines that you paste after it.
+  if [ -t 0 ]; then kcadm "$@" < /dev/null; return; fi
   kubectl exec -i -n permit-platform deploy/keycloak -- \
     /opt/keycloak/bin/kcadm.sh "$@" --config /tmp/kcadm.config
 }
@@ -152,28 +157,33 @@ in the admin console what was added, which is at most the two clients and the si
 step again. Without a scope that it needs, a client would be made all the same. Deleting them also undoes
 the step.
 
-**5. Check the realm.** The first command has to show `external` or `all`, and `RS256`. The second has to
-show `null` or nothing, and the third no role:
+**5. Check the realm.** The first command has to show `external` or `all`, and `RS256`. If it shows
+`false` for `revokeRefreshToken`, see the [rules](#rules-that-keep-it-safe). The second has to show
+`null` or nothing, and the third no role:
 
 ```sh
-kcadm get "realms/$REALM" --fields sslRequired,defaultSignatureAlgorithm
+kcadm get "realms/$REALM" --fields sslRequired,defaultSignatureAlgorithm,revokeRefreshToken
 kcadm get "realms/$REALM" | jq .attributes.allowedProtocolMapperTypesForClientAdministrators
 kcadm get-roles -r "$REALM" --cclientid "$API_CLIENT"
 ```
 
-Then look at the three clients:
+Then look at the two new clients, and at every client whose tokens the Permit API accepts:
 
 ```sh
-for client in "$MCP_URL" mcp-client "$API_CLIENT"; do
-  kcadm get clients -r "$REALM" -q clientId="$client" --fields \
-    clientId,redirectUris,directAccessGrantsEnabled,implicitFlowEnabled,defaultClientScopes,optionalClientScopes
-done
+kcadm get clients -r "$REALM" | jq --arg url "$MCP_URL" --arg api "$API_CLIENT" '.[]
+  | select((.clientId | IN($url, "mcp-client", $api)) or any(.protocolMappers[]?.config;
+      .["claim.name"] == "aud" or
+      ([.["included.client.audience"], .["included.custom.audience"]] | index($api))))
+  | {clientId, redirectUris, directAccessGrantsEnabled, implicitFlowEnabled,
+     deviceFlow: (.attributes["oauth2.device.authorization.grant.enabled"] // "false"),
+     defaultClientScopes, optionalClientScopes}'
 ```
 
-- The first two have to have the scopes that they have in the file.
-- The client of the Permit API has to have `false` for `directAccessGrantsEnabled` and
-  `implicitFlowEnabled`, and only https URLs of the dashboard. If not, correct that first: a program
-  could get a token for the Permit API there without the MCP server, such as with a member's password.
+- The client of the MCP server and `mcp-client` have to have the scopes that they have in the file.
+- The others, such as the dashboard's, have to have `false` for `directAccessGrantsEnabled`,
+  `implicitFlowEnabled` and `deviceFlow`, and only https URLs of the dashboard. If not, correct that
+  first: a program could get a token for the Permit API there without the MCP server, such as with a
+  member's password.
 
 Then [get the secret](#the-secret-of-the-mcp-server).
 
@@ -276,8 +286,13 @@ the settings of the realm decide who can get one without the MCP server.
 - **The client of the Permit API has no roles of its own.** Keycloak's scope `roles` puts a client into
   the audience of every member who has a role of it, at any client with **Full scope allowed**.
 - **The dashboard's client has only https URLs of the dashboard as redirect URIs**: no `localhost`, no
-  wildcard. **Direct access grants** and **Implicit flow** are off. Any program could use its public
-  client id otherwise.
+  wildcard. **Direct access grants**, **Implicit flow** and **OAuth 2.0 Device Authorization Grant** are
+  off. Any program could use its public client id otherwise.
+- **A refresh token works only once.** The file sets that. In a realm that existed before, turn on
+  **Revoke Refresh Token** in **Realm settings** > **Tokens**, with 0 for **Refresh Token Max Reuse**.
+  Otherwise, whoever copies the refresh token of an MCP client can use it unnoticed, beside the client.
+  The setting holds for every client of the realm, so check on a test system that the dashboard still
+  keeps people signed in.
 - **Pin the hostname of Keycloak** (`KC_HOSTNAME`) to its public URL. Otherwise the issuer changes with
   the address that a request came to, and the exchange fails.
 - **Sign with RS256**: leave the default algorithm of the realm there. The MCP server accepts no HS512.
@@ -308,7 +323,9 @@ To open it, in the admin console:
 2. **Allowed Client Scopes** there: add `openid`, which some clients ask for. Add no other scope.
 3. **Client scopes**, in a realm that existed before: set the assigned type of `permit-mcp-audience` and
    `permit:read` to **Default**, and of the other `permit:` scopes to **Optional**. Every client that is
-   made after that gets them.
+   made after that gets the default ones. It gets the optional ones too, unless it names scopes when it
+   registers: then it has only those, and Keycloak answers `invalid_scope` when it asks for more. Add the
+   missing scopes to that client yourself.
 4. At the proxy in front of Keycloak, let only `clients-registrations/openid-connect` of the realm
    through, and refuse the other paths under `clients-registrations/`. On `default`, a client can choose
    how long its tokens last. This was not tested.

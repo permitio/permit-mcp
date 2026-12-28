@@ -18,6 +18,9 @@
       }
     ],
     "result": {
+      "warnings": [
+        "The project gets only the environments that are listed under initial_environments. When none are, it has none."
+      ],
       "outcome": "created",
       "changes": [
         {"path": "description", "after": "Invoices"},
@@ -324,7 +327,7 @@
     ],
     "result": {
       "warnings": [
-        "This does not list what is copied: the resources, roles, user sets, resource sets and custom policies of the source that scope selects, with what links them and what else Permit keeps with a resource, which can switch on what the source has switched on. Without scope, all of them are copied."
+        "This does not list what is copied: the resources, roles, user sets, resource sets and custom policies of the source that scope selects, with what links them and what else Permit keeps with a resource, which can switch on what the source has switched on. Without scope, all of them are copied, and an empty include selects all of its kind."
       ],
       "outcome": "created",
       "changes": [

@@ -352,6 +352,38 @@ func TestGatewayKeysHang(t *testing.T) {
 	})
 }
 
+// TestGatewayKeysHangForAnotherToken has a caller make up a key ID, for which the keys are fetched
+// again. Good tokens stay valid in the meantime, and wait for nothing.
+func TestGatewayKeysHangForAnotherToken(t *testing.T) {
+	for name, age := range map[string]time.Duration{
+		"fresh keys": refreshEvery, "keys that are only usable": keysFreshFor + time.Second,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g := newGateway(t, testResource)
+				g.check(t, goodGateway, "Bearer "+g.goodToken().sign(t))
+				time.Sleep(age)
+				g.published.set(func() { g.published.hang = true })
+				madeUp, good := g.goodToken(), "Bearer "+g.goodToken().sign(t)
+				madeUp.header["kid"] = "made-up"
+				value := "Bearer " + madeUp.sign(t)
+				var other sync.WaitGroup
+				other.Go(func() { g.check(t, Gateway{State: GatewayUnchecked}, value) })
+				synctest.Wait()
+				start := time.Now()
+				g.check(t, goodGateway, good)
+				if waited := time.Since(start); waited != 0 {
+					t.Errorf("a good token waited %v for the keys of another", waited)
+				}
+				other.Wait()
+				if got := g.published.requests(); got != 2 {
+					t.Errorf("there were %d requests for keys, want 2", got)
+				}
+			})
+		})
+	}
+}
+
 // TestGatewayTokenIsNoAccessToken sends the token of a gateway in place of the one of the person.
 func TestGatewayTokenIsNoAccessToken(t *testing.T) {
 	env := newEnvironment(t, testConfig())

@@ -848,7 +848,7 @@ func TestPublishNeverMovesAVersion(t *testing.T) {
 			"signed by another workflow",
 			[]string{
 				"PUBLISHED=" + digest, "REJECT_ALL=1",
-				"REASON=no matching signatures: none of the expected identities matched",
+				"REASON=no matching attestations: failed to verify certificate identity",
 			},
 			1, "is not signed by this workflow",
 		},
@@ -857,7 +857,7 @@ func TestPublishNeverMovesAVersion(t *testing.T) {
 			[]string{
 				"PUBLISHED=" + digest,
 				"REJECT_ALL=1",
-				"REASON=no matching signatures: expected GitHub Workflow SHA not found",
+				"REASON=no matching signatures: expected GithubWorkflowSHA to be another",
 			},
 			1,
 			"is not signed by this workflow",

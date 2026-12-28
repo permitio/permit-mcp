@@ -78,10 +78,13 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | both | Optional: the proxy for the requests that the server sends to `https` and to `http` URLs, and the hosts that it reaches without one |
 
 This is what a server that only reads needs. Put it into a file, `.env.permit-mcp`, and replace
-every value that is not that of your provider. The file holds a secret: let nobody else read it.
-Git ignores it in a checkout of this repository.
+every value that is not that of your provider. Without the first two lines the server uses Permit's
+cloud, and starts all the same. The file holds a secret: let nobody else read it. Git ignores it in
+a checkout of this repository.
 
 ```sh
+PERMIT_API_URL=https://permit.example.com
+PERMIT_PDP_URL=https://pdp.example.com
 PERMIT_API_AUDIENCE=permit-api
 PERMIT_MCP_URL=https://mcp.example.com/mcp
 PERMIT_MCP_ISSUER=https://auth.example.com
@@ -117,7 +120,7 @@ also needs the scope of the operation:
 | `permit:data:write` | change data | `apply_data_change` |
 | `permit:policy:write` | change the policy | `apply_policy_change` |
 | `permit:delete` | delete an object, take away an assignment or replace something as a whole | `apply_delete` |
-| `permit:admin` | administer projects, environments, members and policy guards | `apply_admin_change` |
+| `permit:admin` | administer projects, environments, members and policy guards, and delete them | `apply_admin_change` |
 
 An update of a role, an action group or a resource type needs `permit:delete`, whatever it changes,
 because the permissions or actions that it sends replace all that are there.
@@ -292,9 +295,9 @@ Three more outcomes are about [the question to a person](security-model.md#who-i
 `asked` for a call that ended with the question, `declined` when they said no, and `dismissed` when
 they closed it or gave no answer that counts. The answer comes with a call and a record of its own.
 Over stdio with the version 2025-11-25 of the protocol, the question, the answer and the write are
-one call. The confirmation is `person` when they confirmed the change, `asked` when the server asked
-and no yes came that counts, `cannot_ask` when they should have confirmed it and the client cannot
-ask them, and empty for all other calls.
+one call. The confirmation is `person` when the client answered that they confirmed the change,
+`asked` when the server asked and no yes came that counts, `cannot_ask` when they should have
+confirmed it and the client cannot ask them, and empty for all other calls.
 
 - The member is the `sub` of the access token. Over stdio there is no member and no client.
 - The target ids are the organization, and what the call named in the path of the operation, such as

@@ -44,6 +44,8 @@ type (
 		RegistrationAllowed         *bool    `json:"registrationAllowed"`
 		DefaultSignatureAlgorithm   string   `json:"defaultSignatureAlgorithm"`
 		AccessTokenLifespan         int      `json:"accessTokenLifespan"`
+		RevokeRefreshToken          bool     `json:"revokeRefreshToken"`
+		RefreshTokenMaxReuse        int      `json:"refreshTokenMaxReuse"`
 		ClientScopes                []scope  `json:"clientScopes"`
 		DefaultDefaultClientScopes  []string `json:"defaultDefaultClientScopes"`
 		DefaultOptionalClientScopes []string `json:"defaultOptionalClientScopes"`
@@ -119,6 +121,9 @@ func checkRealm(f *findings, r realm) {
 		r.DefaultSignatureAlgorithm)
 	f.unless(r.AccessTokenLifespan > 0 && r.AccessTokenLifespan <= 300,
 		"realm: access tokens last %d seconds", r.AccessTokenLifespan)
+	// MCP requires it for public clients. Keycloak leaves it off when the file does not say so.
+	f.unless(r.RevokeRefreshToken && r.RefreshTokenMaxReuse == 0,
+		"realm: a refresh token works more than once")
 }
 
 // checkScopes checks that each scope of the server can be granted, and that only the one for
@@ -230,7 +235,9 @@ func checkClients(f *findings, r realm, scopes []string) {
 				"access.token.signed.response.alg": "RS256",
 			},
 			// A program on the computer of a user could receive a token at any other kind.
-			redirect: func(u *url.URL) bool { return u.Scheme == "https" },
+			redirect: func(u *url.URL) bool {
+				return u.Scheme == "https" && !isLoopback(u.Hostname())
+			},
 		},
 	}
 	known := []string{"offline_access"}
@@ -355,6 +362,7 @@ func TestCheckFindsMistakes(t *testing.T) {
 		read    = `"name": "permit:read"`
 		server  = `"clientId": "` + mcpURL + `"`
 		mcp     = `"clientId": "` + mcpClient + `"`
+		api     = `"clientId": "` + permitAPI + `"`
 		mappers = `"protocolMappers": [`
 		forged  = mappers + `{"name": "x", "protocolMapper": "oidc-usermodel-attribute-mapper",` +
 			` "config": {"claim.name": "sub"}},`
@@ -378,6 +386,9 @@ func TestCheckFindsMistakes(t *testing.T) {
 		},
 		"any path":         {after(mcp, "/callback", "/*"), "redirect URI"},
 		"another computer": {after(mcp, "127.0.0.1/", "app.example.com/"), "redirect URI"},
+		"dashboard on any computer": {
+			after(api, "permit.example.com/", "localhost/"), "permit-api: redirect URI",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			found := check([]byte(broken.export), scopes)
