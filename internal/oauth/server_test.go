@@ -152,6 +152,21 @@ func TestProviderDown(t *testing.T) {
 	env.checkSecrecy(t, token, answer)
 }
 
+// TestAClientThatHangsUpIsNoOutage has one that leaves while it waits for the keys that another
+// request fetches. Nothing has failed, so the log must not say that the keys cannot be had.
+func TestAClientThatHangsUpIsNoOutage(t *testing.T) {
+	env := newEnvironment(t, testConfig())
+	env.server.issuers[testIssuer].keys.refreshing <- struct{}{} // What the other request does.
+	ctx, hangUp := context.WithCancel(t.Context())
+	hangUp()
+	request := httptest.NewRequestWithContext(ctx, http.MethodPost, testResource, nil)
+	request.Header.Set("Authorization", "Bearer "+env.goodToken().sign(t))
+	env.server.Protect(http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), request)
+	if env.log.Len() != 0 {
+		t.Errorf("the log is %s", env.log)
+	}
+}
+
 // TestCaller reads the caller that the endpoint gets, as a tool does.
 func TestCaller(t *testing.T) {
 	env := newEnvironment(t, testConfig())
