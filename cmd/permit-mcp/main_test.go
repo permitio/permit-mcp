@@ -14,7 +14,6 @@ import (
 	"runtime/debug"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/permitio/permit-mcp/v2/internal/config"
 )
@@ -132,11 +131,14 @@ func TestStdioOutlivesItsClient(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	ended := make(chan error, 1)
+	go func() { ended <- cmd.Wait() }()
 	for range calls {
 		select {
 		case <-reached:
-		case <-time.After(10 * time.Second):
-			t.Fatal("not every call has reached the API")
+		case err = <-ended:
+			t.Fatalf("the command ended with %v before each call had reached the API: %s",
+				err, stderr.String())
 		}
 	}
 	for _, pipe := range []io.Closer{stdin, stdout} {
@@ -145,7 +147,7 @@ func TestStdioOutlivesItsClient(t *testing.T) {
 		}
 	}
 	close(gone)
-	err = cmd.Wait()
+	err = <-ended
 	records := strings.Count(stderr.String(), `msg="tool call"`)
 	if cmd.ProcessState.ExitCode() != exitFailed || records != calls {
 		t.Errorf("the command ended with %v and %d records of %d calls: %s",

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"maps"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
+	"github.com/permitio/permit-mcp/v2/internal/change"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 	"github.com/permitio/permit-mcp/v2/internal/plan"
 	"github.com/permitio/permit-mcp/v2/internal/valkey"
@@ -325,6 +327,131 @@ func TestAdminChangeForASuperuser(t *testing.T) {
 	p.change("/v2/projects", `[]`)
 	_, want := explain(permitapi.ErrSuperuser, false)
 	wantRefusal(t, b, p, made, "apply_admin_change", in, refusal{want, audit.Refused}, true)
+}
+
+// TestQuestionNamesTheNewEnvironment has a scope that takes more room than there is.
+func TestQuestionNamesTheNewEnvironment(t *testing.T) {
+	t.Parallel()
+	var patterns []any
+	for i := range 200 {
+		patterns = append(patterns, fmt.Sprintf("a-resource-with-a-long-name-%d", i))
+	}
+	got := asks(t, "copy_environment_async", `{}`, prepared{
+		outcome: outcomeCreated,
+		changes: []change.Difference{
+			{Path: "scope.resources.include", Added: patterns},
+			{Path: "target_env.new.key", After: "staging"},
+		},
+	})
+	want := `- "target_env.new.key" gets "staging"`
+	if !strings.Contains(got, "\n"+textNotAll+"\n") || !strings.Contains(got, want) {
+		t.Errorf("the question is\n%s\n\nwant in it\n%s", got, want)
+	}
+}
+
+// TestAdminQuestionHidesNothing has parts of a body that are easy to lose between it and what a
+// person reads.
+func TestAdminQuestionHidesNothing(t *testing.T) {
+	t.Parallel()
+	const guardID = "10000000-0000-4000-8000-000000000009"
+	for name, tt := range map[string]struct {
+		operation, arguments string
+		want                 []string
+	}{
+		"settings with a null, a dot and a list": {
+			"update_environment", `{"proj_id": "shop", "env_id": "prod", "body": {"settings": {
+				"audit": null, "a": {"b": true}, "a.b": false, "order": ["b", "a", "b"]}}}`,
+			[]string{
+				`- "settings.audit" gets null`, `- "settings.a.b" gets true`,
+				`- "settings.\u0022a.b\u0022" gets false`, `- "settings.order" gets ["b","a","b"]`,
+			},
+		},
+		"settings of a copy": {
+			"copy_environment_async", `{"proj_id": "shop", "env_id": "prod", "body": {
+				"target_env": {"new": {
+					"key": "new", "name": "New", "settings": {"audit": null}}}}}`,
+			[]string{`- "target_env.new.settings.audit" gets null`},
+		},
+		"a project without environments": {
+			"create_project",
+			`{"body": {"key": "new", "name": "New", "initial_environments": []}}`,
+			[]string{"Warning: The project gets only the environments that are listed under" +
+				" initial_environments. When none are, it has none."},
+		},
+		"the sets of a rule": {
+			"create_policy_guard_rule", `{"policy_guard_scope_id": "` + guardID + `", "body": {
+				"is_allowed": true, "resource_key": "document", "action_key": "read",
+				"user_set": {"key": "staff", "attribute": "a", "operator": "equals", "value": "b"},
+				"resource_set": {"key": "all", "attribute": "a", "operator": "equals",
+					"value": "b"}}}`,
+			[]string{
+				"not those in user_set, and the rule is about that set.",
+				"not those in resource_set, and the rule is about that set.",
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const guard = "/v2/policy_guards/scopes/" + guardID
+			b, _ := applyBench(t, &permit{now: planned{
+				projectAt:        aProject,
+				environmentAt:    anEnvironment,
+				guard + "/rules": `[]`,
+				guard: `{"id": "` + guardID + `", "key": "guard",
+					"policy_guard_scope_details": []}`,
+			}})
+			questions := b.asked(agrees)
+			in := inOrg(tt.operation, tt.arguments)
+			out := b.planInOrg(tt.operation, tt.arguments)
+			in["plan_id"] = out.PlanID
+			if text, _ := b.call(out.ApplyWith, in); len(*questions) != 1 {
+				t.Fatalf("the answer is %q after %d questions", text, len(*questions))
+			}
+			for _, want := range tt.want {
+				if question := (*questions)[0].Message; !strings.Contains(question, want+"\n") {
+					t.Errorf("the question does not have %q:\n%s", want, question)
+				}
+			}
+		})
+	}
+}
+
+// TestApplyOfACopyThatIsNotThere has a write of which a read shows no field that was sent. That
+// there is no environment says all the same that nothing of it is there.
+func TestApplyOfACopyThatIsNotThere(t *testing.T) {
+	t.Parallel()
+	const (
+		operation = "copy_environment_async"
+		arguments = `{"proj_id": "shop", "env_id": "prod", "body": {
+			"target_env": {"new": {"key": "new", "name": "New"}}}}`
+	)
+	for status, note := range map[string]string{
+		"success": noteLater + " " + noteNotConfirmed, "processing": noteProcessing,
+	} {
+		t.Run(status, func(t *testing.T) {
+			t.Parallel()
+			b, _ := applyBench(t, &permit{
+				now: planned{projectAt: aProject, environmentAt: anEnvironment},
+				write: func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = io.WriteString(w, `{"task_id": "t-1", "status": "`+status+`"}`)
+				},
+			})
+			b.asked(agrees)
+			in := inOrg(operation, arguments)
+			out := b.planInOrg(operation, arguments)
+			in["plan_id"] = out.PlanID
+			text, failed := b.call(out.ApplyWith, in)
+			var got applyOutput
+			if err := json.Unmarshal([]byte(text), &got); failed || err != nil {
+				t.Fatalf("the answer is %q", text)
+			}
+			missing := []string{"target_env.new.key", "target_env.new.name"}
+			if !slices.Equal(got.NotConfirmed, missing) || got.NotCompared != nil ||
+				got.Note != note {
+				t.Errorf("the answer is %s", text)
+			}
+		})
+	}
 }
 
 // TestApplyOfATask has each way in which Permit answers before a change is done.

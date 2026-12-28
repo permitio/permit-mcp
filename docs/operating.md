@@ -76,7 +76,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_PDP_URL` | both | The policy decision point (PDP) that answers [decisions](#decisions). The questions go there with the API key of the environment that they are about. The default is the cloud PDP of Permit, `https://cloudpdp.api.permit.io`, which evaluates no ABAC rules and no custom Rego. It has no default when `PERMIT_API_URL` is not the default, as those keys would go to Permit's cloud |
 | `PERMIT_API_KEY` | `stdio` | The Permit API key. `http` refuses to start when it is set |
 | `PERMIT_API_AUDIENCE` | `http` | The audience of access tokens for the Permit API |
-| `PERMIT_MCP_URL` | `http` | The URL that clients use, such as `https://mcp.example.com/mcp`. It must have a path, its host in lower case and no default port. It is also the audience of the access tokens that the server accepts |
+| `PERMIT_MCP_URL` | `http` | The URL that clients use, such as `https://mcp.example.com/mcp`. It must have a path and be written as clients send it: the host in lower case, an IP address like `192.0.2.1` or `[2001:db8::1]`, no default port, no zero before a port, and no empty part, `.` or `..` in the path. It is also the audience of the access tokens that the server accepts |
 | `PERMIT_MCP_LISTEN` | `http` | The address to listen on. The default is `127.0.0.1:8080` |
 | `PERMIT_MCP_ALLOWED_HOSTS` | `http` | Optional: further values of the `Host` header to accept, separated by commas |
 | `PERMIT_MCP_ISSUER` | `http` | The issuer of the access tokens, exactly as in their `iss` claim |
@@ -90,15 +90,18 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_PLAN_KEYS` | `http` | Optional: [turns on changes](#turning-on-changes). One or two keys that plans are signed with, of at least 32 characters each, separated by a comma, the current one first. Every replica needs the same ones. They are secrets: make them at random, such as with `openssl rand -base64 32`. `stdio` needs no setting for changes: it can always make them, as far as its API key may |
 | `PERMIT_MCP_SWITCHES_FILE` | `http` | Optional: the path of a JSON file with [switches](#switches) that turn off changes, and say which organizations may use the server, without a restart. Without it changes are not turned off, and every organization may use the server |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. The log shows `[redacted]` in place of the value of a header with `key`, `token`, `secret` or `auth` in its name, if it has 8 characters or more, and in place of any other value, or segment of the path of the URL, of 16 characters or more. Without a collector no trace leaves the server |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. The URL must use https like the others when `OTEL_EXPORTER_OTLP_HEADERS` is set or a segment of its path has 16 characters or more, as either can hold a key. The log shows `[redacted]` in place of the value of a header with `key`, `token`, `secret` or `auth` in its name, if it has 8 characters or more, and in place of any other value, or segment of the path of the URL, of 16 characters or more. Without a collector no trace leaves the server |
 | `GOMEMLIMIT` | both | Optional: how much [memory](#memory) the process should keep to, such as `921MiB` |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | both | Optional: the proxy for the requests that the server sends to `https` and to `http` URLs, and the hosts that it reaches without one |
 
 This is what a server that only reads needs. Put it into a file, `.env.permit-mcp`, and replace
-every value that is not that of your provider. The file holds a secret: let nobody else read it.
-Git ignores it in a checkout of this repository.
+every value that is not that of your provider. Without the first two lines the server uses Permit's
+cloud, and starts all the same. The file holds a secret: let nobody else read it. Git ignores it in
+a checkout of this repository.
 
 ```sh
+PERMIT_API_URL=https://permit.example.com
+PERMIT_PDP_URL=https://pdp.example.com
 PERMIT_API_AUDIENCE=permit-api
 PERMIT_MCP_URL=https://mcp.example.com/mcp
 PERMIT_MCP_ISSUER=https://auth.example.com
@@ -134,7 +137,7 @@ also needs the scope of the operation:
 | `permit:data:write` | change data | `apply_data_change` |
 | `permit:policy:write` | change the policy | `apply_policy_change` |
 | `permit:delete` | delete an object, take away an assignment or replace something as a whole | `apply_delete` |
-| `permit:admin` | administer projects, environments, members and policy guards | `apply_admin_change` |
+| `permit:admin` | administer projects, environments, members and policy guards, and delete them | `apply_admin_change` |
 
 An update of a role, an action group or a resource type needs `permit:delete`, whatever it changes,
 because the permissions or actions that it sends replace all that are there.
@@ -402,9 +405,9 @@ Three more outcomes are about [the question to a person](security-model.md#who-i
 `asked` for a call that ended with the question, `declined` when they said no, and `dismissed` when
 they closed it or gave no answer that counts. The answer comes with a call and a record of its own.
 Over stdio with the version 2025-11-25 of the protocol, the question, the answer and the write are
-one call. The confirmation is `person` when they confirmed the change, `asked` when the server asked
-and no yes came that counts, `cannot_ask` when they should have confirmed it and the client cannot
-ask them, and empty for all other calls.
+one call. The confirmation is `person` when the client answered that they confirmed the change,
+`asked` when the server asked and no yes came that counts, `cannot_ask` when they should have
+confirmed it and the client cannot ask them, and empty for all other calls.
 
 - The member is the `sub` of the access token. Over stdio there is no member and no client.
 - The target ids are the organization, and what the call named in the path of the operation, such as
@@ -419,9 +422,10 @@ ask them, and empty for all other calls.
 
 With `PERMIT_MCP_GATEWAY_JWKS_URL`, the record of a call that came with a gateway's token also has
 the field `gateway`. It is `valid`, `invalid`, or `unchecked` when the server did not have the keys
-of the gateway, because they could not be fetched or were still on their way. Only for a valid token
-are there `gateway_host`, `gateway_person` and `gateway_token_id`: the host of the gateway, the
-person who signed in there, and the id of the token.
+of the gateway, because they could not be fetched or were still on their way. For an invalid one, the
+line `refused the token of a gateway` in the log has the reason. Only for a valid token are there
+`gateway_host`, `gateway_person` and `gateway_token_id`: the host of the gateway, the person who
+signed in there, and the id of the token.
 
 A call over HTTP that is refused for a header, such as one that names another tool, has a
 `tool call` record too, with the outcome `invalid_input` and no tool. A request that is refused

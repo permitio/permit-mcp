@@ -32,9 +32,11 @@ import (
 )
 
 const (
-	orgA   = "aaaaaaaa-0000-4000-8000-00000000000a"
-	orgB   = "bbbbbbbb-0000-4000-8000-00000000000b"
-	secret = "planted-secret"
+	orgA = "aaaaaaaa-0000-4000-8000-00000000000a"
+	// orgASent is orgA as a request to the Permit API has it.
+	orgASent = "aaaaaaaa00004000800000000000000a"
+	orgB     = "bbbbbbbb-0000-4000-8000-00000000000b"
+	secret   = "planted-secret"
 )
 
 // lockedBuffer is a buffer that the goroutines of a server share with the test.
@@ -872,6 +874,7 @@ func TestExplain(t *testing.T) {
 		"a refused key":  {permitapi.ErrCredentialRefused, true, audit.Refused, "PERMIT_API_KEY"},
 		"none granted":   {permitapi.ErrNoOrganization, false, audit.Refused, "to invite you"},
 		"not granted":    {permitapi.ErrOrganizationNotGranted, false, audit.Refused, "whoami"},
+		"not active yet": {permitapi.ErrOrganizationNotActive, false, audit.Refused, "in a minute"},
 		"not of the key": {permitapi.ErrOrganizationNotGranted, true, audit.Refused, "API key"},
 		"several organizations": {
 			&permitapi.ChooseOrganizationError{Organizations: []uuid.UUID{uuid.MustParse(orgA)}},

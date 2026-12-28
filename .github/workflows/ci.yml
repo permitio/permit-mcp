@@ -331,6 +331,8 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      checksums: ${{ steps.build.outputs.checksums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -343,6 +345,7 @@ jobs:
       - name: Install Trivy
         run: .github/scripts/fetch-tool.sh trivy
       - name: Build the files of the release
+        id: build
         run: .github/scripts/release-build.sh "$GITHUB_REF_NAME" dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
@@ -397,7 +400,7 @@ jobs:
   # runs nothing of the server.
   release-publish:
     name: Publish the release
-    needs: release-image
+    needs: [release-build, release-image]
     if: "!cancelled() && needs.release-image.result == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -405,6 +408,9 @@ jobs:
       contents: write  # makes and publishes the release
       id-token: write  # the identity that cosign and the attestation sign with
       attestations: write  # stores the provenance
+    # Every job of the run can replace the artifact, and only release-build its own output.
+    env:
+      BUILT_CHECKSUMS: ${{ needs.release-build.outputs.checksums }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -464,7 +470,7 @@ jobs:
     steps:
       - name: Post the failure
         id: post
-        uses: permitio/actions/slack-notify@6b18f2be28883bd66ee2efdf44cdf98fa789cc4d  # v1.0.0
+        uses: permitio/actions/slack-notify@b38f402c198e473bcacc5c4ab2ed2844cf31f090  # v1.1.0
         with:
           webhook-url: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
           if-no-webhook: warn
@@ -500,7 +506,7 @@ jobs:
     steps:
       - name: Post the failure
         id: post
-        uses: permitio/actions/slack-notify@6b18f2be28883bd66ee2efdf44cdf98fa789cc4d  # v1.0.0
+        uses: permitio/actions/slack-notify@b38f402c198e473bcacc5c4ab2ed2844cf31f090  # v1.1.0
         with:
           webhook-url: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
           if-no-webhook: warn

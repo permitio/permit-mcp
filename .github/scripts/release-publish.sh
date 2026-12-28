@@ -9,8 +9,10 @@
 # A second run of publish goes on with the draft of the first. A release that is public never
 # changes: it passes when its archives are these ones. Nothing is ever deleted.
 #
-# It reads GITHUB_REPOSITORY and GITHUB_SHA. sign needs cosign (.github/scripts/fetch-tool.sh) and a
-# job with id-token: write; publish needs gh, jq and a GH_TOKEN that may write contents.
+# It reads GITHUB_REPOSITORY, GITHUB_SHA and BUILT_CHECKSUMS, the sha256 of checksums.txt that
+# release-build.sh gave: another job of the run can replace the files, and not that hash. sign needs
+# cosign (.github/scripts/fetch-tool.sh) and a job with id-token: write; publish needs gh, jq and a
+# GH_TOKEN that may write contents.
 #
 # Exit codes: 0 when it is done; 1 when the files, the tag or a release on GitHub are not as they
 # have to be; 2 when a step could not run.
@@ -55,7 +57,8 @@ hashes() {
 }
 
 # check_files checks that the directory holds the files of a release and those that the arguments
-# name, and nothing else, and that checksums.txt is that of the archives and the SBOM.
+# name, and nothing else, and that checksums.txt is that of the archives and the SBOM, and the one
+# that release-build.sh wrote.
 check_files() {
   { archives && echo sbom.cdx.json; } | sort >"$work/listed"
   { cat "$work/listed" && printf '%s\n' checksums.txt "$@"; } | sort >"$work/expected"
@@ -66,6 +69,9 @@ check_files() {
   hashes "$work/listed" >"$work/checksums" || fail "hashing the files failed"
   cmp -s "$work/checksums" "$files/checksums.txt" ||
     finding "checksums.txt is not that of the files of the release."
+  [[ $("${sum[@]}" <"$files/checksums.txt") == "${BUILT_CHECKSUMS:-none} "* ]] ||
+    finding "These are not the files that release-build made. Find out which job of the run" \
+      "replaced its artifact."
 }
 
 sign() {
@@ -103,10 +109,8 @@ digests() {
 }
 
 publish() {
-  local releases=repos/$GITHUB_REPOSITORY/releases id prerelease=false latest=true count
-  if [[ $tag == *-* ]]; then
-    prerelease=true latest=false
-  fi
+  local releases=repos/$GITHUB_REPOSITORY/releases id prerelease=false latest=false count
+  [[ $tag != *-* ]] || prerelease=true
   check_files "$bundle"
   hashes "$work/expected" | awk '{ print $2 " sha256:" $1 }' >"$work/ours" ||
     fail "hashing the files failed"
@@ -157,6 +161,14 @@ signed. [Verifying a release](https://github.com/$GITHUB_REPOSITORY/blob/$tag/RE
     "$scripts/guard.sh" cat "$work/differs"
     finding "The draft of $tag does not hold the files of this run alone. Nothing is public. Delete" \
       "the draft and run the failed jobs again."
+  fi
+  if [[ $prerelease == false ]]; then
+    # Another version may have become public since this one was tagged, or a moment ago.
+    github --paginate "$releases?per_page=100" || fail "the releases could not be read"
+    latest=$(jq -rs --arg tag "$tag" 'def parts: ltrimstr("v") | split(".") | map(tonumber);
+      [.[][] | select(.draft == false and .prerelease == false) | .tag_name
+        | select(test("^v2[.][0-9]+[.][0-9]+$"))] | all(parts < ($tag | parts))' \
+      "$work/answer") || fail "the releases could not be read"
   fi
   github -X PATCH "$releases/$id" -F draft=false -F "prerelease=$prerelease" \
     -f "make_latest=$latest" || fail "the draft could not be published. Run the failed jobs again"

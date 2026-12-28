@@ -24,11 +24,18 @@ No tool takes who to act as. The model cannot choose it, and neither can text th
    is good for the Permit API too.
 2. The server has the provider exchange that token for one for the Permit API, with the same member
    in it. The Permit API never gets the first token, and the client never sees the second.
-3. The Permit API says who the member is and which organizations they have access to. Every
-   call that needs Permit asks it again, and a call works in one of those organizations only.
+3. The Permit API says who the member is and which organizations they have access to. Every call
+   that needs Permit asks it again, and a call works in one of those organizations only. The agent
+   chooses which one in each call.
+
+A sign-in cannot be limited to one organization, project or environment. It reaches all that the
+member can reach, production too. To limit that, sign in as a member with less access.
 
 **Over stdio**, there is no sign-in. Every call acts with the API key that the server was started
-with, and can do what that key can.
+with, and can do what that key can. The MCP client has the key too: an agent that can run commands
+or read files on that computer can take it and call Permit without this server. Then nothing else on
+this page holds, and only what the key can do limits the agent. So use the key of one environment,
+and none that you cannot afford to lose.
 
 A **Permit superuser** can only read here, and only in organizations that they have a grant in. With
 a grant of any kind they can read all of such an organization that a tool offers. The server sends no
@@ -40,10 +47,12 @@ Each of these can only take something away from what the member or the API key c
 
 - **Permissions at Permit.** The Permit API decides what a member or an API key may do. This server
   grants nothing. What a superuser may do is decided here, as above.
-- **Scopes.** Over HTTP, a token has to grant the scope of what a call does. Signing in for
-  `permit:read` gives an agent that reads and cannot change anything. The page for whoever runs the
-  server [lists the scopes](operating.md#scopes). An API key has none, so over stdio every tool is
-  there, and only what the key can do narrows them.
+- **Scopes.** Over HTTP, a token has to grant the scope of what a call does. A token with
+  `permit:read` alone cannot change anything. But the client can ask your identity provider for more
+  scopes, and the provider may give those that the member allowed before without asking again, as
+  Keycloak does. To rule a scope out, do not offer it there. The page for whoever runs the server
+  [lists the scopes](operating.md#scopes). An API key has none, so over stdio every tool is there,
+  and only what the key can do narrows them.
 - **Tiers.** Every operation has a tier, which decides the scope that it needs and the tool that
   applies it. So an MCP client that lets a person allow tools one by one can allow one tier and not
   another. The [tool reference](tools.md) has the scope of every operation.
@@ -57,22 +66,26 @@ Each of these can only take something away from what the member or the API key c
 - **Limits.** The calls of each member and of each organization [are counted](operating.md#limits),
   and the memory for the answers of all calls [is limited](operating.md#memory).
 
-The scopes are no line between giving access and taking it away. `permit:data:write` can give a user a
-role, and can replace attributes that decide who gets access. `permit:policy:write` can change the
+The scopes are no line between giving access and taking it away. `permit:data:write` can give a user
+a role, and can replace attributes that decide who gets access. `permit:policy:write` can change the
 conditions of a user set, and so who is in it. `permit:delete` is for operations that delete an
 object, take away an assignment, or replace what is there as a whole, such as the permissions of a
-role.
+role. But `permit:admin` alone is enough to delete a whole project or environment with everything in
+it, to remove a member or a policy guard, and to give any person access to your Permit organization.
 
 ## What no tool offers
 
 An operation is offered only when somebody decided so, and wrote down which fields of the answer are
-shown. The others are listed, each with its reason, in the
-[tool reference](tools.md#what-no-tool-offers). In short, an agent cannot:
+shown. The others are listed, each with its reason, in the [tool
+reference](tools.md#what-no-tool-offers). In short, through this server an agent cannot:
 
 - see an API key, or any other secret that Permit keeps;
 - make, replace or delete an API key by itself. Permit makes one with each new environment, and the
   keys of an environment or a project stop working when it is deleted;
-- change a PDP or its configuration, a repository of policy, or which repository a project uses;
+- change a PDP or its configuration, a repository of policy, or which repository a project uses, by
+  itself. Deleting an environment also deletes its PDP configurations, and its branch in the
+  repository when the repository is set up so. An update of an environment can change which branch
+  has its policy;
 - act as an end user of your application, such as to ask for access or to approve a request;
 - change the settings of an organization, or delete one;
 - start an export of an organization, or read the bodies of past requests, which can hold secrets. It
@@ -108,7 +121,9 @@ A plan does **not** show or notice all that goes along with a change:
 
 - For a change of one object, it looks up some of it, such as the assignments of a role that is
   deleted. It shows up to 20 of most kinds, and how many there are when Permit says so.
-- For a delete of many objects, it looks up nothing of that.
+- For a change of many objects in one call, it looks up nothing of that.
+- What Permit fills in where the arguments leave a field out, such as an id, a time or a default, is
+  only in the result of the tool that applies the plan.
 - `effects` says in words what else the operation does: which kinds of things go, not which ones or
   how many. The server does not notice when those change between the plan and the write.
 
@@ -117,7 +132,11 @@ A plan does **not** show or notice all that goes along with a change:
 Before a change that matters, the server asks the person at the MCP client, with a form that the
 client shows (MCP calls this elicitation). The server writes the question itself, from the plan, and
 not the model: a warning when there is one, the operation, where it applies, what is lost, what else
-changes and what goes along with it. Without a yes nothing is written, and the plan is not used up.
+changes and what goes along with it. Without a yes nothing is written, and the plan is not used up,
+so the agent can ask again after a no.
+
+A long change does not fit into the form. It then says that something is missing and how much, and a
+yes counts for all of it. The result of `plan_change` has every change of the object.
 
 What happens depends on the change and on the client:
 
@@ -128,8 +147,9 @@ What happens depends on the change and on the client:
 | The rest of the policy, and data that gives or takes access | The person confirms | Goes through without a question of the server |
 | Other data | Nobody is asked | Nobody is asked |
 
-For all but the last row, `confirmation` in the result of `plan_change` says beforehand which it will
-be, and the [record](operating.md#logs-and-traces) of the call says whether a person confirmed.
+For all but the last row, `confirmation` in the result of `plan_change` says beforehand which it
+will be, and the [record](operating.md#logs-and-traces) of the call says whether the client answered
+that a person confirmed.
 
 A client cannot show the form when it does not say that it supports elicitation with forms, and:
 
@@ -141,7 +161,7 @@ A client cannot show the form when it does not say that it supports elicitation 
 This is a check of what the model does, and not of the client. A client can answer without showing the
 form to anybody, and the server cannot tell. A question can also name something by an id only, such as
 a project that the member cannot see, and says so. For what goes through without a question of the
-server, its instructions tell the model to show the plan and to wait for a yes, and a model can fail
+server, the plan tells the model to show it to the person and to wait for a yes, and a model can fail
 to do that. So have the client ask before it calls an apply tool, too.
 
 ## Where data and secrets go
@@ -164,6 +184,12 @@ of environments](operating.md#decisions) that the decision tools need. No tool s
 - **Text in the data can mislead a model.** Names, descriptions and attributes were written by
   people, some of whom may be your users. The server marks them as data and tells the model not to
   follow them, which is no guarantee. Give an agent no scope that it does not need.
+- **Nothing here undoes a change.** The server keeps no copy of what it replaced or deleted. One
+  plan can cover 50 objects, or a project with all that is in it. Try an agent in an environment for
+  development first.
+- **Some have to be trusted.** Whoever controls the server can act at Permit as every member who
+  uses it, whatever scopes they signed in with. Whoever controls your identity provider can act as
+  any member. A gateway in front gets the access tokens of its users.
 - **A change by someone else can be overwritten.** The Permit API has no conditional writes. A change
   between the second read and the write is not noticed.
 - **A new project or policy guard, and the removal of a member, can land in another organization**
@@ -189,8 +215,9 @@ of environments](operating.md#decisions) that the decision tools need. No tool s
 - **The log does not say all that a change was about.** It names who, when, in which organization
   and which operation, and has the ids of the objects that the change finds there. It does not have
   what the arguments name by a key, such as the user, the role and the tenant of a new assignment.
-  Over stdio it names nobody. The [page on running the server](operating.md#logs-and-traces) has the
-  details.
+  Over HTTP it names the client id, which several MCP clients can share. Over stdio it names nobody,
+  and is only what the MCP client keeps of it. The [page on running the
+  server](operating.md#logs-and-traces) has the details.
 - **Permit's own API log does not say that an agent made a change.** The entry has the member or the
   API key, the IP address, the method and the path, as for any other request, and no field that names
   this server or the MCP client. The two logs share no id either: compare the time, the organization

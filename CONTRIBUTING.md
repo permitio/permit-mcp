@@ -86,9 +86,11 @@ go test ./internal/server -run '^TestToolReference$' -update
 ```
 
 The tests in `docs` check every Markdown page: that each relative link and anchor leads somewhere,
-that each JSON example parses and gives the server only variables that it reads, and that the server
-accepts each block of settings. They do not know what an MCP client takes, and open no link to
-another site, so look at both yourself. Write links as `[text](target)`: the tests see no others.
+that each JSON example parses, and starts the server with `stdio`, only variables that it reads and
+no key that could be real, and that the server accepts each block of settings. The table of settings
+has to name every `PERMIT_` variable that the server reads. The tests do not know what an MCP client
+takes, and open no link to another site, so look at both yourself. Write links as `[text](target)`:
+the tests see no others.
 
 ### MCP conformance
 
@@ -301,7 +303,7 @@ these jobs, each only when the one before it succeeded:
 | Check the tag | Fails when the tag is not such a version or its commit is not on `main`, when `IMAGE_REPOSITORY` does not name an image in GitHub's registry, and when the environment `release` is missing, asks no reviewer or lets admins go past them |
 | Build the binaries | Builds the archives for Linux, macOS and Windows on amd64 and arm64, an SBOM and the checksums. The run keeps them as the artifact `release`. Fails when a program does not carry the version of the tag, and runs none of them |
 | Publish the image of the release | **Waits for a reviewer** of the environment `release`. Then builds, checks, publishes and signs the image, with the tag as its tag. Fails while only those who sign in can pull it |
-| Publish the release | Signs the checksums, attests where the files were built, puts everything into a draft release, reads it back and publishes it last |
+| Publish the release | Fails when the artifact is not what the build made. Signs the checksums, attests where the files were built, puts everything into a draft release, reads it back and publishes it last, as the latest one when no higher version is public |
 | Check the published release | Downloads the files and pulls the image as a user would, with a token that can only read, and checks all of it |
 
 The first two publish nothing, but a pushed tag is public by itself: `go install` takes the version
@@ -357,8 +359,7 @@ user: [verify it](README.md#verifying-a-release), and run the image by its diges
 
 ### Make a release
 
-1. Wait for `CI` to pass on `main`. Tag the newest commit of `main`: GitHub does not let a workflow
-   make a release of an older commit when a workflow has changed since.
+1. Wait for `CI` to pass on `main`, and tag its newest commit:
 
    ```sh
    git fetch origin main

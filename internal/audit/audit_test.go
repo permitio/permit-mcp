@@ -338,9 +338,9 @@ func TestPending(t *testing.T) {
 			0,
 			[]string{"ok", "ok"},
 		},
-		// The SDK answers the second one without its id.
+		// The SDK does not answer the second one.
 		"an id that is in use": {
-			[]step{call(one), run(one), call(one), answer(jsonrpc.ID{}), answer(one)},
+			[]step{call(one), run(one), call(one), answer(one)},
 			1,
 			[]string{"ok", "invalid_input"},
 		},

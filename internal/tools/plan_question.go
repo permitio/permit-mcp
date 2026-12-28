@@ -93,7 +93,11 @@ func (q planQuestion) text() string {
 		if list.whole {
 			asked, left = list.items, new(maxQuestion)
 		}
-		w.section("Goes along, "+list.what, fitInto(entries(&w, asked), left), total,
+		heading := "Goes along, "
+		if list.what == setsLeft {
+			heading = "Does not go along, "
+		}
+		w.section(heading+list.what, fitInto(entries(&w, asked), left), total,
 			list.more && list.total == nil)
 	}
 	if q.planned.items != nil && q.operation.Change.Kind == catalog.KindDelete {
@@ -290,7 +294,8 @@ var accessFields = []string{
 
 // keyPaths are those that say which object is meant, also when a call names it by its id.
 var keyPaths = []string{
-	"key", "object", "resource_instance.key", "subject", "tenant.key", "user.key",
+	"key", "object", "resource_instance.key", "subject", "target_env.new.key", "tenant.key",
+	"user.key",
 }
 
 // rank returns when a difference comes in a question, as not all of them have to fit: first what
@@ -444,8 +449,9 @@ func (w *questionWriter) quoted(value any) string {
 // text returns the start of a text in quotes, and says how much is missing. Whatever customers
 // wrote in it stays between its quotes. A client can show the question as Markdown, so what would
 // end the quotes there, or begin a tag, a picture, code or a link with a text of its own, is
-// escaped, like what a person could not see and what would change how the rest is read. An address
-// can still become a link there, and then says itself where it leads.
+// escaped, like what a person could not see and what would change how the rest is read. So are the
+// spaces after a space, which could move the rest to a line that looks like one of the server. An
+// address can still become a link there, and then says itself where it leads.
 func (w *questionWriter) text(value string) string {
 	letters, count := []rune(value), 0
 	var shown []rune
@@ -454,6 +460,7 @@ func (w *questionWriter) text(value string) string {
 		case letter == '\n':
 			shown = append(shown, '\\', 'n')
 		case !unicode.IsPrint(letter), strings.ContainsRune("\"\\<>&[]`\u2800", letter),
+			letter == ' ' && count > 0 && letters[count-1] == ' ',
 			unicode.Is(unicode.Other_Default_Ignorable_Code_Point, letter),
 			unicode.Is(unicode.Variation_Selector, letter):
 			for _, unit := range utf16.AppendRune(nil, letter) {
