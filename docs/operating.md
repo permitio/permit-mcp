@@ -161,8 +161,8 @@ server and sends their access token along, so a call through it can do what that
 more.
 
 - Reading and [decisions](#decisions) work. Changes need their [scopes](#scopes), and the gateway has
-  to ask for those when a person signs in. It asks for `permit:read`, unless its admin has set other
-  scopes for this server.
+  to ask for those when a person signs in. It asks for `permit:read`, unless its admin set others
+  when [importing this server](https://docs.permit.io/permit-mcp-gateway/guide#3-import-mcp-servers).
 - The gateway also sends a token of its own, in `X-Gateway-Auth`. With `PERMIT_MCP_GATEWAY_JWKS_URL`
   the server checks it and records what it says. It never lets a request in, and a call goes on
   without it, with one that is not valid, and while the keys of the gateway cannot be fetched.
@@ -180,8 +180,9 @@ asking for that long.
 
 A PDP that you run yourself accepts only the key that it was started with, so it answers for one
 environment. For `http`, start it with the key that the Permit API gives for that environment at
-`GET /v2/api-key/{project}/{environment}`. A Nexus PDP does not accept the API key of an
-environment, so it does not work with `http`.
+`GET /v2/api-key/{project}/{environment}`. A Nexus PDP has an API key of its own, and does not accept
+the one of the environment. So it does not work with `http`, and with `stdio` only when
+`PERMIT_API_KEY` is the key of that PDP.
 
 The tools send no attributes and no context. A PDP that evaluates ABAC rules uses the attributes
 that Permit has, so an application that sends its own can get another answer.

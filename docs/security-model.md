@@ -63,7 +63,9 @@ An operation is offered only when somebody decided so, and wrote down which fiel
 shown. The others are listed, each with its reason, in the
 [tool reference](tools.md#what-no-tool-offers). In short, an agent cannot:
 
-- see, make, replace or delete an API key, or see any other secret that Permit keeps;
+- see an API key, or any other secret that Permit keeps;
+- make, replace or delete an API key by itself. Permit makes one with each new environment, and the
+  keys of an environment or a project stop working when it is deleted;
 - change a PDP or its configuration, a repository of policy, or which repository a project uses;
 - act as an end user of your application, such as to ask for access or to approve a request;
 - change the settings of an organization, or delete one;
