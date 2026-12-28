@@ -18,6 +18,7 @@ const (
 	// many of them one by one, and has the time of one request for all. Each is also looked up
 	// before the write, in stateTime, and after it, in what that leaves of writeTime. This takes up
 	// to four reads one after the other, so they all fit when a read takes a third of a second.
+	// Only an item that has to be looked for on more pages of a list takes more.
 	maxItems = 50
 	// maxReads is how many of the reads for them run at once.
 	maxReads = 8

@@ -98,6 +98,15 @@ func (r reader) object(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	_, more := counted(items, counts)
+	if more && lookup.Exact != nil {
+		// Those that Exact leaves out can fill this page, before the one that is meant.
+		var all bool
+		if items, all, err = r.scan(ctx, read, values); err != nil {
+			return nil, err
+		}
+		more = !all
+	}
 	var found map[string]any
 	for _, item := range items {
 		object, isObject := item.(map[string]any)
@@ -114,7 +123,7 @@ func (r reader) object(ctx context.Context) (map[string]any, error) {
 		found = object
 	}
 	// The one that is meant can also be among those that are not on this page.
-	if _, more := counted(items, counts); more {
+	if more {
 		return nil, errAmbiguous
 	}
 	return found, nil

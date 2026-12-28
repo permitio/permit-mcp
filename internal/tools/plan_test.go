@@ -318,6 +318,38 @@ func TestPlanRefuses(t *testing.T) {
 	}
 }
 
+// TestPlanFindsARoleAmongThoseOnInstances has somebody with the role on so many instances that the
+// one in the tenant is on the second page.
+func TestPlanFindsARoleAmongThoseOnInstances(t *testing.T) {
+	t.Parallel()
+	const (
+		at        = factsAt + "/role_assignments/detailed?"
+		filters   = "per_page=100&role=editor&tenant=acme&user=dana"
+		arguments = `{"body": {"user": "dana", "role": "editor", "tenant": "acme"}}`
+	)
+	first := make([]string, maxPageSize)
+	for i := range first {
+		first[i] = fmt.Sprintf(`{"id": "i%d", "resource_instance": {"id": "3"}}`, i)
+	}
+	page := func(items ...string) string {
+		return `{"data": [` + strings.Join(items, ",") + `], "total_count": 101}`
+	}
+	answers := planned{
+		at + filters: page(first...), at + "page=1&" + filters: page(first...),
+		at + "page=2&" + filters: page(`{"id": "1", "resource_instance": null,
+			"user": {"id": "u1", "key": "dana"}, "role": {"key": "editor"},
+			"tenant": {"id": "t1", "key": "acme"}}`),
+		at + "per_page=100&tenant=t1&user=u1": noItems,
+	}
+	b, _ := planBench(t, false, answers)
+	if got := b.plan("unassign_role", arguments); got.Outcome != outcomeRemoved {
+		t.Errorf("the plan to take it away is %+v", got)
+	}
+	if got := b.plan("assign_role", arguments); got.Outcome != outcomeUnchanged {
+		t.Errorf("the plan to give it again is %+v", got)
+	}
+}
+
 // TestPlanRefusesAKeyThatCannotBeLookedUp has the two keys that the pattern of Permit lets through
 // and that a path cannot have.
 func TestPlanRefusesAKeyThatCannotBeLookedUp(t *testing.T) {
