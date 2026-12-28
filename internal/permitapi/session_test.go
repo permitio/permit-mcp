@@ -632,6 +632,8 @@ func TestOpenByStatus(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("%s %d", tt.path, tt.status), func(t *testing.T) {
+			// Some of these are tried again, which takes a second or two.
+			t.Parallel()
 			api := &backend{
 				accounts: map[string]account{
 					tokenOf("dana"): {
@@ -863,9 +865,9 @@ func TestRetryAfter(t *testing.T) {
 		"86401": 0, "18446744080": 0,
 	} {
 		api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
-		api.status = map[string]int{"/v2/members/me": http.StatusTooManyRequests}
+		api.status = map[string]int{"/v2/later": http.StatusTooManyRequests}
 		api.retryAfter = header
-		_, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+		err := opened(t, api).Get(t.Context(), &struct{}{}, nil, "v2", "later")
 		status, ok := errors.AsType[*StatusError](err)
 		if !ok || !errors.Is(err, ErrUnavailable) || status.RetryAfter > want ||
 			status.RetryAfter < want-5*time.Second {

@@ -945,8 +945,12 @@ func TestExplainDecision(t *testing.T) {
 	}{
 		"no key":         {permitapi.ErrNoKeyAccess, audit.Refused, "write access"},
 		"no environment": {permitapi.ErrEnvironmentNotFound, audit.Refused, "whoami"},
-		// The Permit API can give an answer that is too long too, and that is not the PDP.
+		// The PDP is not the only one that can give an answer that is too long.
 		"a long answer of the Permit API": {
+			fmt.Errorf("%w: %w", permitapi.ErrTooLong, httpcall.ErrTooLong),
+			audit.InvalidInput, "fewer items with per_page",
+		},
+		"a long answer to the token exchange": {
 			fmt.Errorf("%w: %w", permitapi.ErrUnavailable, httpcall.ErrTooLong),
 			audit.Unavailable, "Permit cannot be reached",
 		},

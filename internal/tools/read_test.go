@@ -489,12 +489,15 @@ func TestReadKeepsWhatCustomersWriteInTheData(t *testing.T) {
 // TestReadWhenPermitRefuses has answers of the Permit API that are no success. What they say stays
 // out of the answer and the log.
 func TestReadWhenPermitRefuses(t *testing.T) {
-	for status, outcome := range map[int]string{
-		http.StatusForbidden:           "refused",
-		http.StatusNotFound:            "invalid_input",
-		http.StatusUnprocessableEntity: "invalid_input",
-		http.StatusTooManyRequests:     "limited",
-		http.StatusInternalServerError: "unavailable",
+	for status, want := range map[int]struct {
+		outcome  string
+		requests int
+	}{
+		http.StatusForbidden:           {"refused", 1},
+		http.StatusNotFound:            {"invalid_input", 1},
+		http.StatusUnprocessableEntity: {"invalid_input", 1},
+		http.StatusTooManyRequests:     {"limited", 3},
+		http.StatusInternalServerError: {"unavailable", 3},
 	} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			t.Parallel()
@@ -504,17 +507,32 @@ func TestReadWhenPermitRefuses(t *testing.T) {
 				"read",
 				readInput{Operation: "list_things", OrganizationID: orgA},
 			)
-			if !failed || text == "" || len(a.asked) == 0 {
+			if !failed || text == "" || len(a.asked) != want.requests {
 				t.Errorf("the answer is %s after the requests %q", text, a.asked)
 			}
 			if strings.Contains(text+b.logs.String(), "planted") {
 				t.Errorf("the answer or the log has what Permit said: %s\n%s", text, b.logs)
 			}
 			record := b.records()[0]
-			if record["outcome"] != outcome || record["operation"] != "list_things" {
+			if record["outcome"] != want.outcome || record["operation"] != "list_things" {
 				t.Errorf("the record is %v", record)
 			}
 		})
+	}
+}
+
+// TestReadOfAPageThatIsTooLong has a page over the 4 MiB that are read of an answer. The same
+// request would never work, so the answer says to ask for less, and the record has no outage.
+func TestReadOfAPageThatIsTooLong(t *testing.T) {
+	thing := `{"id": "` + thingID + `", "name": "` + strings.Repeat("x", 5000) + `"}`
+	a := &things{answer: "[" + strings.Repeat(thing+",", 999) + thing + "]"}
+	b := readBench(t, false, a)
+	text, failed := b.call("read", readInput{Operation: "list_things", OrganizationID: orgA})
+	if !failed || !strings.Contains(text, "per_page") || strings.Contains(text, "minute") {
+		t.Errorf("the answer is %s", text)
+	}
+	if record := b.records()[0]; record["outcome"] != "invalid_input" || len(a.asked) != 1 {
+		t.Errorf("the record after %d requests is %v", len(a.asked), record)
 	}
 }
 

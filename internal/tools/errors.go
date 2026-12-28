@@ -97,6 +97,9 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 			" PERMIT_API_KEY to a valid one and start the server again."
 	case errors.Is(err, permitapi.ErrCredentialRefused):
 		return audit.Refused, "Permit does not accept your sign-in. Sign in again."
+	case errors.Is(err, permitapi.ErrTooLong):
+		return audit.InvalidInput, "The answer of Permit is too long to be read. Ask for fewer" +
+			" items with per_page, or narrow the request by the filters of the operation."
 	case errors.Is(err, permitapi.ErrUnavailable):
 		return audit.Unavailable, "Permit cannot be reached at the moment. Try again in a minute."
 	case errors.Is(err, permitapi.ErrSegment):
