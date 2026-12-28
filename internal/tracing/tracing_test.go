@@ -6,12 +6,10 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
-	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -163,53 +161,48 @@ func TestAFailedExportIsLogged(t *testing.T) {
 	}
 }
 
-// exporter is an exporter that does what the function does with every batch.
-type exporter func() error
+// stuck is an exporter whose collector does not answer until the test closes the channel.
+type stuck chan struct{}
 
-func (e exporter) ExportSpans(context.Context, []sdktrace.ReadOnlySpan) error { return e() }
+func (s stuck) ExportSpans(context.Context, []sdktrace.ReadOnlySpan) error {
+	<-s
+	return nil
+}
 
-func (exporter) Shutdown(context.Context) error { return nil }
+func (stuck) Shutdown(context.Context) error { return nil }
 
-// TestStopGivesUp has a collector that never answers, and one that nothing listens for.
+// TestStopGivesUp has a collector that never answers, and one that nothing listens for. The
+// exporter tries that one again for longer than Stop waits, and then logs why it gave up.
 func TestStopGivesUp(t *testing.T) {
 	unset(t)
-	for name, tt := range map[string]struct {
-		export func(release <-chan struct{}) error
-		took   time.Duration
-		says   string
-	}{
-		"no answer": {
-			export: func(release <-chan struct{}) error { <-release; return nil },
-			took:   5 * time.Second,
-			says:   context.DeadlineExceeded.Error(),
-		},
-		"a refused connection": {
-			export: func(<-chan struct{}) error {
-				return &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
-			},
-			says: "connection refused",
-		},
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	for name, tt := range map[string]struct{ url, says string }{
+		"no answer":            {"", context.DeadlineExceeded.Error()},
+		"a refused connection": {closed.URL, "connection refused"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Setenv(endpoint, tt.url)
 			synctest.Test(t, func(t *testing.T) {
-				logs := new(bytes.Buffer)
-				provider, err := tracing.Start(t.Context(), tracing.Settings{}, "v9.9.9",
-					slog.New(slog.NewTextHandler(logs, nil)))
+				provider, logs, err := start(t)
 				if err != nil {
 					t.Fatal(err)
 				}
-				release := make(chan struct{})
-				defer close(release)
-				provider.RegisterSpanProcessor(sdktrace.NewBatchSpanProcessor(
-					exporter(func() error { return tt.export(release) })))
+				answers := make(stuck)
+				if tt.url == "" {
+					provider.RegisterSpanProcessor(sdktrace.NewBatchSpanProcessor(answers))
+				}
 				_, span := provider.Tracer("test").Start(t.Context(), "a span")
 				span.End()
 
 				begun := time.Now()
 				provider.Stop(t.Context())
-				if took := time.Since(begun); took != tt.took {
-					t.Errorf("stopping took %s, not %s", took, tt.took)
+				if took := time.Since(begun); took != 5*time.Second {
+					t.Errorf("stopping took %s", took)
 				}
+				close(answers)
+				time.Sleep(time.Minute) // The exporter has given up too.
+				synctest.Wait()
 				got := logs.String()
 				if !strings.Contains(got, "exporting traces") || !strings.Contains(got, tt.says) {
 					t.Errorf("the log does not say what is wrong: %s", got)
