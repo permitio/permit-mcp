@@ -94,6 +94,14 @@ ref=${!#}
 case "$3 $4" in
 "--format {{.Manifest.Digest}}")
   [[ -z ${REGISTRY_DOWN:-} ]] || { echo "ERROR: dial tcp: connection refused" >&2; exit 1; }
+  # What GitHub's registry answers to somebody who is not signed in, for a private package. With a
+  # configuration that names no registry, buildx asks the credential store of the computer.
+  if [[ -n ${PRIVATE:-} ]] && grep -Eq '"auths": ?\{"' "$DOCKER_CONFIG/config.json" &&
+    ! grep -q registry.example.test "$DOCKER_CONFIG/config.json"; then
+    echo "ERROR: failed to authorize: failed to fetch anonymous token: unexpected status from GET" \
+      "request to https://registry.example.test/token?service=registry: 403 Forbidden" >&2
+    exit 1
+  fi
   [[ -f $STUB/digest ]] || { echo "ERROR: $ref: not found" >&2; exit 1; }
   cat "$STUB/digest"
   ;;
@@ -444,6 +452,10 @@ func TestReleaseVerify(t *testing.T) {
 			env: []string{"REGISTRY_DOWN=1"},
 		},
 		{
+			name: "a private image", code: 2, want: "An admin of the package makes it public",
+			env: []string{"PRIVATE=1"},
+		},
+		{
 			name: "an unsigned image", code: 1, want: "signature of the image",
 			change: file("unsigned", ""),
 		},
@@ -517,6 +529,46 @@ func TestReleaseVerify(t *testing.T) {
 			got.want(t, tt.code, tt.want)
 			if said := strings.Contains(got.output, cannotChange); said != (tt.code == 1) {
 				t.Errorf("says that the version cannot change: %v:\n%s", said, got.output)
+			}
+		})
+	}
+}
+
+// TestReleaseVerifyImage: that anyone can pull the image, which release-image asks while it is
+// signed in and nothing else of the release is there.
+func TestReleaseVerifyImage(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		env  []string
+		code int
+		want string
+	}{
+		{name: "public", want: verifyImage + ":v2.0.0 is there for anyone"},
+		{
+			name: "private", env: []string{"PRIVATE=1"}, code: 2,
+			want: "An admin of the package makes it public",
+		},
+		{name: "missing", code: 2, want: "there is no " + verifyImage + ":v2.0.0"},
+		{name: "unreachable", env: []string{"REGISTRY_DOWN=1"}, code: 2, want: "could not be read"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r, s := verifyPrograms(t)
+			if tt.name != "missing" {
+				s.write("digest", "sha256:"+strings.Repeat("e", 64)+"\n")
+			}
+			signedIn := t.TempDir()
+			write(t, filepath.Join(signedIn, "config.json"),
+				`{"auths": {"registry.example.test": {}}}`, 0o600)
+			env := verifyEnv(s, append([]string{"DOCKER_CONFIG=" + signedIn}, tt.env...)...)
+			got := r.script(env, "release-verify.sh", "image", verifyTag, verifyImage)
+			got.want(t, tt.code, tt.want)
+			if strings.Contains(got.output, cannotChange) {
+				t.Errorf("says that a version is published:\n%s", got.output)
+			}
+			for line := range strings.Lines(s.calls()) {
+				if !strings.HasPrefix(line, "buildx imagetools inspect ") {
+					t.Errorf("called: %s", line)
+				}
 			}
 		})
 	}
@@ -616,6 +668,8 @@ func TestReleaseVerifyNeedsItsInputsAndTools(t *testing.T) {
 	r.script(env, "release-verify.sh", verifyTag).want(t, 2, "usage")
 	r.script(env, "release-verify.sh", "v1.0.0", verifyImage).want(t, 1, "not a version of 2.x")
 	r.script(env, "release-verify.sh", verifyTag, "").want(t, 2, "image repository")
+	r.script(env, "release-verify.sh", "image", verifyTag).want(t, 1, "not a version of 2.x")
+	r.script(env, "release-verify.sh", "image", verifyTag, "").want(t, 2, "image repository")
 	r.script(s.env(), "release-verify.sh", verifyTag, verifyImage).want(t, 2, "GITHUB_")
 	if calls := s.calls(); calls != "" {
 		t.Errorf("something was called:\n%s", calls)

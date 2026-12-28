@@ -3,7 +3,8 @@
 # released:
 #   - it is v2.<minor>.<patch>, or that with a pre-release part, and names the commit checked out;
 #   - that commit is on main;
-#   - IMAGE_REPOSITORY, a variable of the repository, says where the image goes;
+#   - IMAGE_REPOSITORY, a variable of the repository, names an image in GitHub's registry, the only
+#     one that the workflow signs in to;
 #   - the environment release asks a reviewer, and no admin can go past them. GitHub makes an
 #     environment that is missing when a job names it, and that one asks nobody.
 # It reads GITHUB_REF, GITHUB_REPOSITORY, IMAGE_REPOSITORY and origin/main in the checkout, and needs
@@ -48,10 +49,10 @@ git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null || fail "ther
 git merge-base --is-ancestor "$commit" refs/remotes/origin/main ||
   finding "The commit of $tag is not on main."
 
-# The rule of image.sh for a repository.
-[[ ${IMAGE_REPOSITORY:-} =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]] ||
-  finding "The variable IMAGE_REPOSITORY of this repository does not name a registry and a path, so" \
-    "the image of the release has nowhere to go."
+# Stricter than image.sh, which takes any registry.
+[[ ${IMAGE_REPOSITORY:-} =~ ^ghcr\.io(/[a-z0-9._-]+){2,}$ ]] ||
+  finding "The variable IMAGE_REPOSITORY of this repository does not name an image in ghcr.io, the" \
+    "registry that release-image signs in to, so the image of the release has nowhere to go."
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/release-check.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
