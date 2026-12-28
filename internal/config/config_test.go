@@ -80,7 +80,7 @@ func TestHTTP(t *testing.T) {
 	vars := valid()
 	vars[config.Listen] = ":9000"
 	vars[config.AllowedHosts] = " mcp.internal:8080, ,other.test "
-	vars[config.Algorithms] = "RS256,ES256"
+	vars[config.Algorithms] = " RS256, ES256\n"
 	if got, err = config.HTTP(getenv(vars)); err != nil {
 		t.Fatal(err)
 	}
@@ -135,6 +135,22 @@ func TestHTTPRefuses(t *testing.T) {
 		{"another scheme", config.JWKSURL, "file:///" + secret, "http or https"},
 		{"no URL", config.TokenURL, "https://%zz" + secret, "http or https"},
 		{"a switch that is neither", config.AllowPlainHTTP, secret, "must be true or false"},
+		{
+			"a path that is written in two ways", config.MCPURL,
+			"https://mcp.example.test/" + secret + "%20", "must have a path without characters",
+		},
+		{"the end of a line", config.ClientSecret, secret + "\n", "has white space around it"},
+		{"nothing but white space", config.ClientID, " \t", "has white space around it"},
+		{"white space before", config.APIAudience, " " + secret, "has white space around it"},
+		{
+			"white space around a URL", config.MCPURL, " https://mcp.example.test/" + secret,
+			"has white space around it",
+		},
+		{
+			"white space around what has a default", config.Listen, ":8080 ",
+			"has white space around it",
+		},
+		{"a list without an entry", config.Algorithms, " , ", "is not set"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
