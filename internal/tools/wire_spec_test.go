@@ -236,11 +236,12 @@ func (s specification) checkAnswered(e endpoint, cases []wireCase) error {
 }
 
 // offered reports whether a caller can give a parameter of the endpoint. The organization is that
-// of the session, and a user attribute is one of the users' resource, which the caller cannot
-// name.
+// of the session, a user attribute is one of the users' resource, which the caller cannot name, and
+// no request waits.
 func (e endpoint) offered(name, in string) bool {
 	userAttribute := strings.Contains(e.path, "/users/attributes")
-	return name != "org_id" && (!userAttribute || name != "resource_id" || in != "query")
+	return name != "org_id" && name != "wait" &&
+		(!userAttribute || name != "resource_id" || in != "query")
 }
 
 // fill returns the path of the endpoint with each parameter of values in its place.

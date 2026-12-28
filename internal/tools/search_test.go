@@ -95,6 +95,47 @@ func TestSearchRanks(t *testing.T) {
 	}
 }
 
+// TestSearchFindsWhatAQuestionIsAbout has queries of the words that people use, on the catalog of
+// the Permit API.
+func TestSearchFindsWhatAQuestionIsAbout(t *testing.T) {
+	b := newBench(t, false, nil)
+	var err error
+	if b.registry.deps.Catalog, err = catalog.Default(); err != nil {
+		t.Fatal(err)
+	}
+	add(b.registry, searchOperations())
+	for query, tt := range map[string]struct {
+		want   string
+		within int
+	}{
+		"get all users":               {"list_users", 5},
+		"show me the projects":        {"list_projects", 5},
+		"what roles does a user have": {"get_user", 5},
+		// Others match as well as this one, but read does not run them.
+		"show a tenant": {"get_tenant", 1},
+		// The best match comes first, although read does not run it.
+		"how do I delete a user": {"delete_user", 1},
+	} {
+		ids, _ := search(t, b, query)
+		if !slices.Contains(ids[:min(len(ids), tt.within)], tt.want) {
+			t.Errorf("%q finds %q, want %s in the first %d", query, ids, tt.want, tt.within)
+		}
+	}
+}
+
+// TestSearchFindsFillerWhenThereIsNothingElse has queries without a word that says more.
+func TestSearchFindsFillerWhenThereIsNothingElse(t *testing.T) {
+	b := catalogBench(t, nil,
+		shown("list_all", "/a", "Does a thing."), shown("add_role", "/b", "Does a thing."))
+	for query, want := range map[string]string{
+		"get all": "list_all", "all of the roles": "add_role",
+	} {
+		if got, _ := search(t, b, query); !slices.Equal(got, []string{want}) {
+			t.Errorf("%q found %v, want %s", query, got, want)
+		}
+	}
+}
+
 func TestSearchCountsARepeatedWordOnce(t *testing.T) {
 	b := catalogBench(t, nil,
 		shown("list_it", "/a", "Does a thing."), shown("add_role", "/b", "Does a thing."))
