@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -454,6 +455,65 @@ func TestQuestionHasRoomForWhatMatters(t *testing.T) {
 				t.Errorf("the question has %d bytes", len(got))
 			}
 		})
+	}
+}
+
+// TestLongValuesHideNothing has values that take as much room as they can. What comes after them is
+// there all the same.
+func TestLongValuesHideNothing(t *testing.T) {
+	t.Parallel()
+	escaped := strings.Repeat("\U000e0041", maxText) // Each of them is written as 12 characters.
+	long := map[string]any{}
+	for i := range maxText {
+		long[strconv.Itoa(i)] = "something"
+	}
+	for operation, tt := range map[string]struct {
+		changes []change.Difference
+		want    string
+	}{
+		"create_user_invite": {
+			[]change.Difference{
+				{Path: "first_name", After: escaped},
+				{Path: "last_name", After: escaped},
+				{Path: "role_id", After: roleID},
+			},
+			`... (275 more characters)` + "\n" + `- "role_id" gets "` + roleID + `"`,
+		},
+		"update_user": {
+			[]change.Difference{
+				{Path: "attributes.history", After: []any{long, long}, Free: true},
+				{Path: "attributes.level", After: "owner", Free: true},
+			},
+			`- "attributes.level" gets "owner"`,
+		},
+	} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			got := asks(t, operation, `{}`, prepared{
+				outcome: outcomeCreated, changes: tt.changes,
+			})
+			if !strings.Contains(got, "\n"+textNotAll+"\n") || !strings.Contains(got, tt.want) {
+				t.Errorf("the question is\n%s\n\nwant in it\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestQuestionSaysHowMuchIsMissing has a value of many texts, each of which is long. What is shown
+// and the number of what is not are all of it.
+func TestQuestionSaysHowMuchIsMissing(t *testing.T) {
+	t.Parallel()
+	value := slices.Repeat([]any{strings.Repeat("x", maxText)}, 20)
+	value = append(value, strings.Repeat("y", 10*maxText))
+	whole, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := new(questionWriter).quoted(value)
+	shown, _, _ := strings.Cut(got, "...")
+	want := fmt.Sprintf("%s... (%d more characters)", shown, len(whole)-len(shown))
+	if got != want || !strings.HasPrefix(string(whole), shown) || len(shown) < maxValue/2 {
+		t.Errorf("the value is %s\nwant %s", got, want)
 	}
 }
 

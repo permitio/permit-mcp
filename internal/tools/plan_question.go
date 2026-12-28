@@ -26,8 +26,8 @@ const (
 	// place of something else: many attributes not that of a role, and old conditions not that of
 	// the new ones.
 	maxChanges = 5000
-	// maxText is how many characters of a text are there, and maxValue how many bytes of a value
-	// that is made of many.
+	// maxText is how many characters are written of a text, where one that is escaped takes up to
+	// twelve, and maxValue how many bytes of a value that is made of many.
 	maxText  = 300
 	maxValue = 4000
 	// maxAsked is how many items are there of each list of what goes along.
@@ -330,14 +330,17 @@ func entries[T any](w *questionWriter, values []T) []string {
 	return found
 }
 
-// fitting returns the first entries that fit into so many bytes of room, and takes these from it.
+// fitting returns the entries that fit into so many bytes of room, and takes these from it. One
+// that does not fit hides nothing that comes after it.
 func fitting(entries []string, room *int) []string {
-	shown := 0
-	for shown < len(entries) && len(entries[shown]) <= *room {
-		*room -= len(entries[shown])
-		shown++
+	var shown []string
+	for _, entry := range entries {
+		if len(entry) <= *room {
+			*room -= len(entry)
+			shown = append(shown, entry)
+		}
 	}
-	return entries[:shown:shown]
+	return shown
 }
 
 // section writes a heading that says how many entries there are in all, and those that are shown.
@@ -365,9 +368,9 @@ func (w *questionWriter) quoted(value any) string {
 	encoded, _ := json.Marshal(value) // It was read from JSON.
 	var shown strings.Builder
 	missing := 0
-	write := func(piece string) {
+	write := func(piece, whole string) {
 		if missing > 0 || shown.Len()+len(piece) > maxValue {
-			missing += utf8.RuneCountInString(piece)
+			missing += utf8.RuneCountInString(whole)
 			return
 		}
 		shown.WriteString(piece)
@@ -375,7 +378,7 @@ func (w *questionWriter) quoted(value any) string {
 	for rest := string(encoded); rest != ""; {
 		start := strings.IndexByte(rest, '"')
 		if start < 0 {
-			write(rest)
+			write(rest, rest)
 			break
 		}
 		end := start + 1
@@ -387,8 +390,8 @@ func (w *questionWriter) quoted(value any) string {
 		}
 		var text string
 		_ = json.Unmarshal([]byte(rest[start:end+1]), &text) // It is one JSON text.
-		write(rest[:start])
-		write(w.text(text))
+		write(rest[:start], rest[:start])
+		write(w.text(text), rest[start:end+1])
 		rest = rest[end+1:]
 	}
 	if missing == 0 {
@@ -403,25 +406,25 @@ func (w *questionWriter) quoted(value any) string {
 // end the quotes there, or begin a tag, a link, a picture or code, is escaped, like what a person
 // could not see and what would change how the rest is read.
 func (w *questionWriter) text(value string) string {
-	letters := []rune(value)
-	var shown strings.Builder
-	for _, letter := range letters[:min(maxText, len(letters))] {
-		switch {
+	letters, count := []rune(value), 0
+	var shown []rune
+	for ; count < len(letters) && len(shown) < maxText; count++ {
+		switch letter := letters[count]; {
 		case letter == '\n':
-			shown.WriteString(`\n`)
+			shown = append(shown, '\\', 'n')
 		case !unicode.IsPrint(letter), strings.ContainsRune("\"\\<>&[]`\u2800", letter),
 			unicode.Is(unicode.Other_Default_Ignorable_Code_Point, letter),
 			unicode.Is(unicode.Variation_Selector, letter):
 			for _, unit := range utf16.AppendRune(nil, letter) {
-				fmt.Fprintf(&shown, `\u%04x`, unit)
+				shown = append(shown, []rune(fmt.Sprintf(`\u%04x`, unit))...)
 			}
 		default:
-			shown.WriteRune(letter)
+			shown = append(shown, letter)
 		}
 	}
-	if len(letters) <= maxText {
-		return `"` + shown.String() + `"`
+	if count == len(letters) {
+		return `"` + string(shown) + `"`
 	}
 	w.short = true
-	return fmt.Sprintf(`"%s"... (%d more characters)`, shown.String(), len(letters)-maxText)
+	return fmt.Sprintf(`"%s"... (%d more characters)`, string(shown), len(letters)-count)
 }
