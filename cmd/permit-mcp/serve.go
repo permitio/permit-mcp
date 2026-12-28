@@ -192,8 +192,16 @@ func observe(
 // who use it set the deadline of each request.
 func newHTTPClient() *http.Client {
 	return &http.Client{Transport: &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
-		ForceAttemptHTTP2:   true,
+		Proxy: http.ProxyFromEnvironment,
+		// With a limit, a host with several addresses is tried at each of them. Without one, the
+		// first that says nothing takes all the time of the request.
+		DialContext:       (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+		ForceAttemptHTTP2: true,
+		// All requests share one connection over HTTP/2. When it goes silent, without an end, they
+		// would go on using it for many minutes, and so would the one that a breaker lets through.
+		HTTP2: &http.HTTP2Config{
+			SendPingTimeout: 5 * time.Second, PingTimeout: 5 * time.Second,
+		},
 		TLSHandshakeTimeout: 10 * time.Second,
 		IdleConnTimeout:     90 * time.Second,
 		// All requests go to three hosts at most, so the default of 2 would close most connections.
