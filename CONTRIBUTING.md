@@ -151,12 +151,21 @@ Then run `go generate ./internal/catalog` and commit the pin with the catalog th
 fails when a catalog is out of date. If the generator stops at an operation that it cannot read,
 naming its method and path, change the generator in `internal/catalog/gen`.
 
+A test also fails for a new operation of the Permit API until someone has decided about it. Its
+entry goes into `internal/catalog/entries_<section>.go`, by the part of the path after `/v2/`. When
+in doubt, leave it closed: without `Exposed`, and with the `Reason`. The tier goes by the worst that
+the operation can do, not by the HTTP method: `read` changes nothing, `data_write` changes users,
+tenants, role assignments and other data, `policy_write` changes what the policy allows, `delete`
+removes something, also as a side effect, and `admin` is for the organization, its projects,
+environments, members and keys. `Fields` lists what a caller needs of the answer, and never a
+secret. A second person reviews each entry. The operation needs a wire case too, as below.
+
 `spec-drift.yml` compares the published specifications with the pins every Tuesday, or when started
-by hand. It compares what the generator makes of them, so examples and titles do not count, and of
-the PDP the highest version and only the paths of the catalog. It lists the operations added,
-removed or changed in one issue: it updates the open one, or else opens one. It never changes a pin
-or closes the issue. Differences do not fail the run; a specification that cannot be fetched or read
-does.
+by hand. It compares what the generator makes of them, so what that leaves out does not count, such
+as examples, titles and the descriptions of operations, and of the PDP the highest version and only
+the paths of the catalog. It lists the operations added, removed or changed in one issue: it updates
+the open one, or else opens one. It never changes a pin or closes the issue. Differences do not fail
+the run; a specification that cannot be fetched or read does, and the run then posts to Slack.
 
 ## Wire cases
 
