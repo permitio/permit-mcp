@@ -574,6 +574,10 @@ func TestParseKeysSkipsKeysThatCannotBeUsed(t *testing.T) {
 		return b64(new(big.Int).SetBit(big.NewInt(1), bits-1, 1).Bytes())
 	}
 	rsaGood, ecGood := rsaJWK("bad"), ecJWK(t, "bad", p256)
+	// Its coordinates decode to the right length even with a character too many after them.
+	p384 := ecKey(t, elliptic.P384())
+	ec384 := ecJWK(t, "bad", p384)
+	x384, y384 := coordinates(t, p384)
 	exponent := func(e ...byte) jwk { return with(rsaGood, "e", b64(e)) }
 	tests := []struct {
 		name string
@@ -599,8 +603,8 @@ func TestParseKeysSkipsKeysThatCannotBeUsed(t *testing.T) {
 		{"an even exponent", exponent(1, 0, 0)},
 		{"an exponent of five bytes", exponent(0, 0, 1, 0, 1)},
 		{"an exponent over 2^31-1", exponent(0x80, 0, 0, 1)},
-		{"x that is not base64url", with(ecGood, "x", "!")},
-		{"y that is not base64url", with(ecGood, "y", "!")},
+		{"x that is not base64url", with(ec384, "x", b64(x384)+"=")},
+		{"y that is not base64url", with(ec384, "y", b64(y384)+"=")},
 		{"a point off its curve", with(ecGood, "y", b64(offCurve))},
 		{"a short x", with(ecGood, "x", b64(x[1:]))},
 		{"a padded x", with(ecGood, "x", b64(append([]byte{0}, x...)))},
