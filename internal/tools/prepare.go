@@ -42,6 +42,8 @@ const (
 		" create_role, update_role, delete_role, assign_permissions_to_role or" +
 		" remove_permissions_from_role, which show and take their permissions as type:action." +
 		" update_role also changes their derived role rules, in granted_to.")
+	errOnTenant = inputError("A role in a whole tenant takes the tenant alone, so name it in" +
+		" tenant and leave resource_instance out.")
 	errNewKey = inputError(`A key or a value for the path is empty, "." or "..", or has a slash.` +
 		" It cannot be looked up, so this cannot be planned.")
 )
@@ -160,6 +162,9 @@ func (r reader) part(ctx context.Context) (part, error) {
 	if namesPartByID(r.write, r.arguments) {
 		return part{}, errPolicyID
 	}
+	if err := givenOn(write, body); err != nil {
+		return part{}, err
+	}
 	r, named, err := r.resolved(ctx)
 	if err != nil {
 		return part{}, err
@@ -277,6 +282,26 @@ func aboutTenants(write *catalog.Change, before, arguments map[string]any) bool 
 	}
 	return write.Before.Read == "get_resource_role" &&
 		(before["resource"] == tenantType || arguments["resource_id"] == tenantType)
+}
+
+// givenOn returns why a write cannot give a user a role on the resource instance that it names as
+// type:key. A role in a whole tenant takes the tenant alone, so that a question has one way to say
+// where a role counts.
+func givenOn(write *catalog.Change, body map[string]any) error {
+	roles, _ := body["role_assignments"].([]any)
+	if write.Before.Read == "list_role_assignments_detailed" && write.Kind != catalog.KindDelete {
+		roles = []any{body}
+	}
+	for _, role := range roles {
+		given, _ := role.(map[string]any)
+		switch kind, _, isNamed := strings.Cut(text(given["resource_instance"]), ":"); {
+		case isNamed && kind == tenantType:
+			return errOnTenant
+		case isNamed && isID(kind):
+			return errPolicyID
+		}
+	}
+	return nil
 }
 
 // resolved returns the reader with the names in the body as Permit shows them, for the writes that

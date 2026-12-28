@@ -847,6 +847,44 @@ func TestPlanRefusesTheRoleOfAllMembers(t *testing.T) {
 		"tenant-association": {"name": "Members"}}}}`)
 }
 
+// TestPlanRefusesARoleOnATenant has a role on the resource instance that stands for a tenant, and
+// one on an instance whose type has its id.
+func TestPlanRefusesARoleOnATenant(t *testing.T) {
+	t.Parallel()
+	const (
+		assignedAt = factsAt + "/role_assignments/detailed"
+		item       = "Item 0 of the list, counted from 0: "
+		there      = `{"id": "1", "user": {"id": "2", "key": "dana"}, "tenant": {"id": "3"},
+			"resource_instance": {"id": "4", "key": "globex", "resource": "__tenant"}}`
+	)
+	for object, want := range map[string]inputError{
+		"__tenant:globex": errOnTenant, docID + ":globex": errPolicyID,
+	} {
+		role := `{"role": "admin", "tenant": "acme", "resource_instance": "` + object + `"`
+		b, _ := planBench(t, false, planned{assignedAt: noItems})
+		b.refuses("assign_role", `{"body": `+role+`, "user": "dana"}}`, want)
+		b.refuses("assign_role_to_user", `{"user_id": "dana", "body": `+role+`}}`, want)
+		b.refuses("bulk_assign_role", `{"body": [`+role+`, "user": "dana"}]}`, item+want)
+		user := `{"key": "kim", "role_assignments": [
+			{"role": "viewer", "tenant": "acme"}, ` + role + `}]}`
+		b.refuses("create_user", `{"body": `+user+`}`, want)
+		b.refuses("replace_user", `{"user_id": "kim", "body": `+user+`}`, want)
+		b.refuses("add_user_to_tenant", `{"tenant_id": "acme", "body": `+user+`}`, want)
+		for _, bulk := range []string{"bulk_create_users", "bulk_replace_users"} {
+			b.refuses(bulk, `{"body": {"operations": [`+user+`]}}`, item+want)
+		}
+	}
+	// One that is there can go, and another instance can have the key of a tenant.
+	const assigned = `{"body": {"user": "dana", "role": "admin", "tenant": "acme",
+		"resource_instance": "TYPE:globex"}}`
+	b, _ := planBench(t, false, planned{
+		assignedAt: `{"data": [` + there + `], "total_count": 1, "page_count": 1}`,
+	})
+	b.plan("unassign_role", strings.Replace(assigned, "TYPE", "__tenant", 1))
+	b, _ = planBench(t, false, planned{assignedAt: noItems})
+	b.plan("assign_role", strings.Replace(assigned, "TYPE", "doc", 1))
+}
+
 // TestPlanTakesIDsAsKeys has a user, a tenant and an instance whose keys look like an id.
 func TestPlanTakesIDsAsKeys(t *testing.T) {
 	t.Parallel()
