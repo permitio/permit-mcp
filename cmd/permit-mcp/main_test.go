@@ -104,7 +104,10 @@ func TestStdioOutlivesItsClient(t *testing.T) {
 	defer api.Close()
 
 	cmd := exec.CommandContext(t.Context(), build(t), "stdio")
-	cmd.Env = []string{config.APIKey + "=" + testAPIKey, config.APIURL + "=" + api.URL}
+	cmd.Env = []string{
+		config.APIKey + "=" + testAPIKey, config.APIURL + "=" + api.URL,
+		config.PDPURL + "=" + api.URL,
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdin, err := cmd.StdinPipe()

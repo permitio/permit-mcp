@@ -257,6 +257,7 @@ func (i *issuer) settings() map[string]string {
 		config.TokenURL:     i.URL + "/token",
 		config.Algorithms:   "RS256",
 		config.APIURL:       i.URL,
+		config.PDPURL:       i.URL,
 		config.APIAudience:  testAudience,
 		config.ClientID:     testMCPURL,
 		config.ClientSecret: testAPIKey,
@@ -523,7 +524,9 @@ func TestStdioHidesItsKey(t *testing.T) {
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"whoami"}}` + "\n"
 	var stdout, stderr strings.Builder
 	code := run(t.Context(), []string{"stdio"},
-		getenv(map[string]string{config.APIKey: address, config.APIURL: gone.URL}),
+		getenv(map[string]string{
+			config.APIKey: address, config.APIURL: gone.URL, config.PDPURL: gone.URL,
+		}),
 		strings.NewReader(call), &stdout, &stderr)
 	if code != exitOK || !strings.Contains(stderr.String(), "[redacted]") ||
 		strings.Contains(stderr.String()+stdout.String(), address) {

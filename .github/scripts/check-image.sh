@@ -89,6 +89,7 @@ fi
 # The server, with fake settings on names that are reserved for tests.
 server=$(docker run -d "${locked[@]}" --publish 127.0.0.1:0:8080 \
   --env PERMIT_API_URL=https://api.example.test \
+  --env PERMIT_PDP_URL=https://pdp.example.test \
   --env PERMIT_API_AUDIENCE=https://api.example.test \
   --env PERMIT_MCP_URL=https://mcp.example.test/mcp \
   --env PERMIT_MCP_ISSUER=https://idp.example.test \

@@ -38,7 +38,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | Variable | Command | Meaning |
 | --- | --- | --- |
 | `PERMIT_API_URL` | both | The Permit API. The default is `https://api.permit.io` |
-| `PERMIT_PDP_URL` | both | The policy decision point (PDP) that answers [decisions](#decisions). The questions go there with the API key of the environment that they are about. The default is the cloud PDP of Permit, `https://cloud-pdp.api.permit.io`, which evaluates no ABAC rules and no custom Rego |
+| `PERMIT_PDP_URL` | both | The policy decision point (PDP) that answers [decisions](#decisions). The questions go there with the API key of the environment that they are about. The default is the cloud PDP of Permit, `https://cloudpdp.api.permit.io`, which evaluates no ABAC rules and no custom Rego. It has no default when `PERMIT_API_URL` is not the default, as those keys would go to Permit's cloud |
 | `PERMIT_API_KEY` | `stdio` | The Permit API key. `http` refuses to start when it is set |
 | `PERMIT_API_AUDIENCE` | `http` | The audience of access tokens for the Permit API |
 | `PERMIT_MCP_URL` | `http` | The URL that clients use, such as `https://mcp.example.com/mcp`. It is also the audience of the access tokens that the server accepts |
