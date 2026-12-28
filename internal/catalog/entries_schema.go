@@ -448,8 +448,11 @@ var schemaEntries = map[string]Entry{
 			"path as type:key and the one in the body by its key alone. assign_user_to_group " +
 			"adds a single user.",
 		Fields: schemaGroupWriteFields,
-		Effects: "The first time for a resource type, also creates a relation of the type to " +
-			"itself and a derived role rule that gives its member role over that relation.",
+		// A person who is asked sees two names, and not which of them is in the path.
+		Effects: "The members of the group that is named as type:key get the roles of the group " +
+			"that is named by its key alone, and not the other way round. The first time for a " +
+			"resource type, also creates a relation of the type to itself and a derived role " +
+			"rule that gives its member role over that relation.",
 		Change: &Change{Kind: KindCreate, Before: schemaGroupLink, Keys: schemaGroupLinkKeys},
 	},
 	"remove_group_from_group": {
@@ -458,8 +461,8 @@ var schemaEntries = map[string]Entry{
 		Description: "Ends the membership of the group in the path in the group in the body, " +
 			"which assign_group_to_group made. Both groups stay. Name the group in the path as " +
 			"type:key and the one in the body by its key alone.",
-		Effects: "The members of the group in the path lose the roles that they have only " +
-			"through the group in the body.",
+		Effects: "The members of the group that is named as type:key lose the roles that they " +
+			"have only through the group that is named by its key alone.",
 		Change: &Change{Kind: KindDelete, Before: schemaGroupLink, Keys: schemaGroupLinkKeys},
 	},
 	"list_group_children": {

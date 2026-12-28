@@ -250,6 +250,25 @@ func TestPlanOfAGroupInAGroupByID(t *testing.T) {
 	}
 }
 
+// TestTheQuestionOfAGroupInAGroupSaysWhoGetsTheRoles has two groups, and the members of only one of
+// them get or lose roles. A person reads how each is named, and not where the arguments have it.
+func TestTheQuestionOfAGroupInAGroupSaysWhoGetsTheRoles(t *testing.T) {
+	t.Parallel()
+	for operation, want := range map[string]string{
+		"assign_group_to_group": "The members of the group that is named as type:key get the" +
+			" roles of the group that is named by its key alone, and not the other way round.",
+		"remove_group_from_group": "The members of the group that is named as type:key lose the" +
+			" roles that they have only through the group that is named by its key alone.",
+	} {
+		got := asks(t, operation, `{"group_instance_key": "group:rnd",
+			"body": {"group_instance_key": "admins", "tenant": "acme"}}`, prepared{})
+		if !strings.Contains(got, `group_instance_key: "group:rnd"`) ||
+			!strings.Contains(got, want) {
+			t.Errorf("the question of %s does not say %q:\n%s", operation, want, got)
+		}
+	}
+}
+
 // usersOf is the list of the users of the group "group:rnd", and groupUser one of them.
 const usersOf = schemaAt + "/groups/group:rnd/users"
 
