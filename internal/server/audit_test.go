@@ -25,12 +25,14 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/tools"
 )
 
-// audited returns a server with its audit log, and the log that both write to.
+// audited returns a server that has every tool, its audit log, and the log that both write to.
 func audited() (*server.Server, *audit.Log, *lockedBuffer) {
 	logs := new(lockedBuffer)
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	log := audit.New(logger, nil)
-	return server.New("v9.9.9", tools.Deps{Audit: log}, logger), log, logs
+	deps := writing
+	deps.Audit = log
+	return server.New("v9.9.9", deps, logger), log, logs
 }
 
 // outcomes returns how the calls of the audit records ended, and checks who they name.
