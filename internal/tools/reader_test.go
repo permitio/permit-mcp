@@ -25,8 +25,8 @@ func TestWeightCoversWhatDecodingTakes(t *testing.T) {
 		}
 		took := inUse() - before
 		runtime.KeepAlive(value)
-		most := uint64(permitapi.Weight(text)) //nolint:gosec // it is never negative
-		if took > most {
+		// Below zero when memory that earlier tests left behind was freed in the meantime.
+		if most := permitapi.Weight(text); took > most {
 			t.Errorf("a list of %s takes %d bytes, and weighs %d", item, took, most)
 		}
 	}
@@ -37,10 +37,10 @@ func sameItems(item string, count int) json.RawMessage {
 }
 
 // inUse returns how much memory is in use. What a pool holds goes with the second collection.
-func inUse() uint64 {
+func inUse() int64 {
 	runtime.GC()
 	runtime.GC()
 	var stats runtime.MemStats
 	runtime.ReadMemStats(&stats)
-	return stats.HeapAlloc
+	return int64(stats.HeapAlloc) //nolint:gosec // no computer has that much memory
 }
