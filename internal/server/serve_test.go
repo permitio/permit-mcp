@@ -132,52 +132,73 @@ func stillServes(t *testing.T, done <-chan error) {
 	}
 }
 
-// TestSlowClients checks how long the server waits for a client that does not go on, and keeps its
-// connection open.
+// closedAfter returns how long a server with cfg leaves the connection of a client open that sends
+// text and then nothing. The client takes what the server sends if it reads.
+func closedAfter(
+	t *testing.T, cfg server.HTTPConfig, text string, reads bool,
+) (waited time.Duration) {
+	t.Helper()
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := planted()
+		running := serve(t, newHTTPServer(t, s, cfg))
+		conn, err := running.dial(t.Context(), "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = conn.Close() }()
+		if reads {
+			go func() { _, _ = io.Copy(io.Discard, conn) }()
+		}
+		begun := time.Now()
+		if _, err := io.WriteString(conn, text); err != nil {
+			t.Fatal(err)
+		}
+		<-running.dropped
+		// After an answer net/http leaves the client half a second to read it.
+		waited = time.Since(begun).Truncate(time.Second)
+	})
+	return waited
+}
+
+// TestSlowClients checks how long the server waits for a client that does not go on, by default
+// and with other timeouts.
 func TestSlowClients(t *testing.T) {
+	others := server.HTTPConfig{
+		ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 5 * time.Second,
+		WriteTimeout: 7 * time.Second, IdleTimeout: 9 * time.Second,
+	}
 	const head = "POST /mcp HTTP/1.1\r\nHost: " + publicHost + "\r\nAuthorization: " + token +
 		"\r\nAccept: application/json, text/event-stream\r\n" +
 		"Content-Type: application/json\r\nMcp-Protocol-Version: " + legacy + "\r\n"
 	for name, tt := range map[string]struct {
-		send  string
-		reads bool // The client takes what the server sends.
-		waits time.Duration
+		send              string
+		reads             bool
+		byDefault, others time.Duration
 	}{
-		"a header that does not end": {send: head, reads: true, waits: 10 * time.Second},
+		"a header that does not end": {
+			send: head, reads: true, byDefault: 10 * time.Second, others: others.ReadHeaderTimeout,
+		},
 		"a body that does not end": {
-			send: head + "Content-Length: 1000\r\n\r\n{", reads: true, waits: 30 * time.Second,
+			send: head + "Content-Length: 1000\r\n\r\n{", reads: true,
+			byDefault: 30 * time.Second, others: others.ReadTimeout,
 		},
 		"a connection that waits for nothing": {
-			send: "GET /livez HTTP/1.1\r\nHost: probe\r\n\r\n", reads: true, waits: 2 * time.Minute,
+			send: "GET /livez HTTP/1.1\r\nHost: probe\r\n\r\n", reads: true,
+			byDefault: 2 * time.Minute, others: others.IdleTimeout,
 		},
 		"a response that is not read": {
 			send: head + "Content-Length: " + strconv.Itoa(len(call(legacy))) + "\r\n\r\n" +
 				call(legacy),
-			waits: 2 * time.Minute,
+			byDefault: 2 * time.Minute, others: others.WriteTimeout,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				s, _ := planted()
-				running := serve(t, newHTTPServer(t, s, server.HTTPConfig{}))
-				conn, err := running.dial(t.Context(), "", "")
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer func() { _ = conn.Close() }()
-				if tt.reads {
-					go func() { _, _ = io.Copy(io.Discard, conn) }()
-				}
-				begun := time.Now()
-				if _, err := io.WriteString(conn, tt.send); err != nil {
-					t.Fatal(err)
-				}
-				<-running.dropped
-				// After an answer net/http leaves the client half a second to read it.
-				if waited := time.Since(begun); waited.Truncate(time.Second) != tt.waits {
-					t.Errorf("the server closed the connection after %s, not %s", waited, tt.waits)
-				}
-			})
+			if got := closedAfter(t, server.HTTPConfig{}, tt.send, tt.reads); got != tt.byDefault {
+				t.Errorf("by default the connection was closed after %s", got)
+			}
+			if got := closedAfter(t, others, tt.send, tt.reads); got != tt.others {
+				t.Errorf("the connection was closed after %s, not %s", got, tt.others)
+			}
 		})
 	}
 }
@@ -217,12 +238,16 @@ func addHeldTool(s *mcp.Server, release <-chan struct{}) <-chan struct{} {
 // TestShutdown checks the order of a shutdown: readiness fails while requests are still accepted,
 // then the listener closes, and Serve returns only once the call in flight was answered.
 func TestShutdown(t *testing.T) {
-	for _, version := range []string{latest, legacy} {
+	for version, tt := range map[string]struct{ configured, delay time.Duration }{
+		latest: {0, 5 * time.Second},
+		legacy: {3 * time.Second, 3 * time.Second},
+	} {
 		t.Run(version, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s, release := newServer(), make(chan struct{})
 				started := addHeldTool(s, release)
-				running := serve(t, newHTTPServer(t, s, server.HTTPConfig{}))
+				running := serve(t, newHTTPServer(t, s,
+					server.HTTPConfig{ShutdownDelay: tt.configured}))
 				answered := make(chan response, 1)
 				go func() {
 					res, err := running.do(t.Context(),
@@ -251,7 +276,7 @@ func TestShutdown(t *testing.T) {
 					t.Errorf("liveness is %d during the shutdown", got)
 				}
 				<-running.gone
-				if waited := time.Since(stopped); waited != 5*time.Second {
+				if waited := time.Since(stopped); waited != tt.delay {
 					t.Errorf("the listener closed after %s", waited)
 				}
 				stillServes(t, running.done)
