@@ -177,6 +177,9 @@ func TestPlanFindsTheRoleOfAGroup(t *testing.T) {
 		"a group by its id without dashes": {
 			roles: []string{one}, group: noDashes(parentID), want: errGroupID,
 		},
+		"a group by the id of its type": {
+			roles: []string{one}, group: docID + ":rnd", want: errGroupID,
+		},
 		"a key that looks like an id": {
 			roles: []string{one}, group: "group:" + parentID, found: true,
 		},
@@ -256,6 +259,25 @@ func TestPlanOfTheMemberRoleOfAGroup(t *testing.T) {
 			t.Errorf("%s answers %q, want %q", operation, text, errGroupMember)
 		}
 	}
+}
+
+// TestPlanOfAGroupWithoutAType creates a group and leaves its type out, which is group then. A
+// group of another type can have the same key.
+func TestPlanOfAGroupWithoutAType(t *testing.T) {
+	t.Parallel()
+	const arguments = `{"body": {"group_instance_key": "rnd", "group_tenant": "acme"}}`
+	of := func(kind string) planned {
+		return planned{schemaAt + "/groups/direct": `{"data": [{"group_instance_key": "rnd",
+			"group_resource_type_key": "` + kind + `", "group_tenant": "acme", "id": "1"}],
+			"total_count": 1, "page_count": 1}`}
+	}
+	b, _ := planBench(t, false, of("squad"))
+	sameJSON(t, encoded(t, b.plan("create_group", arguments).Changes), `[
+		{"path": "group_instance_key", "after": "rnd"},
+		{"path": "group_resource_type_key", "after": "group"},
+		{"path": "group_tenant", "after": "acme"}]`)
+	b, _ = planBench(t, false, of("group"))
+	b.refuses("create_group", arguments, errExists)
 }
 
 // TestPlanOfAGroupInAGroupByID has each write about what a group is in name the group by its id.

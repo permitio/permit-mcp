@@ -380,7 +380,6 @@ var schemaEntries = map[string]Entry{
 			"type has, also when that is no group.",
 		Change: &Change{
 			Kind: KindCreate, Keys: []string{"group_resource_type_key"},
-			// Without a type this finds a group of any type with that key.
 			Before: Lookup{
 				Read: "list_direct_group",
 				With: map[string]any{"search": From("body.group_instance_key")},

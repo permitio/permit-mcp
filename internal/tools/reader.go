@@ -27,7 +27,7 @@ const errNoInstance = inputError(
 )
 
 const errGroupID = inputError("Name the group in group_instance_key as type:key. Permit lists" +
-	" nothing for the id of a group, so a plan would not see what is there.")
+	" nothing for the id of a group or of its type, so a plan would not see what is there.")
 
 const errManyTenants = inputError("The key of this tenant is a part of the keys and names of so" +
 	" many others that it cannot be found among them, so this cannot be planned.")
@@ -337,8 +337,8 @@ func (r reader) values(lookup catalog.Lookup, things objects) (
 		if value == "" {
 			return read, nil, errEmptyValue
 		}
-		if parameter.Name == "group_instance_key" && read.List != catalog.ListNone &&
-			isID(text(value)) {
+		group, _, _ := strings.Cut(text(value), ":")
+		if parameter.Name == "group_instance_key" && read.List != catalog.ListNone && isID(group) {
 			return read, nil, errGroupID
 		}
 		if value != nil {

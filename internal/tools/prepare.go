@@ -325,6 +325,12 @@ func (r reader) resolved(ctx context.Context) (reader, []alongList, error) {
 			return r, nil, err
 		}
 		return r.forItem(sets), nil, nil
+	case "create_group":
+		if _, isSent := body["group_resource_type_key"]; !isSent {
+			body = maps.Clone(body)
+			body["group_resource_type_key"] = "group"
+		}
+		return r.forItem(body), nil, nil
 	}
 	if text(body["email"]) != "" {
 		return r.forItem(asShown(body)), nil, nil
