@@ -8,7 +8,7 @@
         "readOnlyHint": true,
         "title": "Check a permission"
       },
-      "description": "Asks Permit whether a user may do an action on a resource, or on a type of resource, in a tenant. user is whom the question is about, not who asks. Get project and environment from whoami. It changes nothing. A change to roles or policies takes a while to reach the PDP, which answers.",
+      "description": "Asks Permit whether a user may do an action on a resource, or on a type of resource, in a tenant. user is whom the question is about, not who asks. Get project and environment from whoami. It changes no data and no policy. A change to roles or policies takes a while to reach the PDP, which answers.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -29,7 +29,7 @@
             "type": "string"
           },
           "resource_key": {
-            "description": "The key of one resource. Leave it out to ask about the type as such.",
+            "description": "The key of one resource. Leave it out to ask about every resource of the type. Then only roles in the tenant count, and roles on single resources do not.",
             "type": "string"
           },
           "resource_type": {
@@ -37,7 +37,7 @@
             "type": "string"
           },
           "tenant": {
-            "description": "The key of the tenant. An environment without tenants of its own has one with the key \"default\".",
+            "description": "The key of the tenant that the resource is in. The PDP does not check that, so look it up when you do not know it. An environment without tenants of its own has one with the key \"default\".",
             "type": "string"
           },
           "user": {
@@ -70,7 +70,7 @@
             "type": "string"
           },
           "resource_key": {
-            "description": "The key of one resource. Leave it out to ask about the type as such.",
+            "description": "The key of one resource. Leave it out to ask about every resource of the type. Then only roles in the tenant count, and roles on single resources do not.",
             "type": "string"
           },
           "resource_type": {
@@ -78,7 +78,7 @@
             "type": "string"
           },
           "tenant": {
-            "description": "The key of the tenant. An environment without tenants of its own has one with the key \"default\".",
+            "description": "The key of the tenant that the resource is in. The PDP does not check that, so look it up when you do not know it. An environment without tenants of its own has one with the key \"default\".",
             "type": "string"
           },
           "user": {
@@ -106,7 +106,7 @@
         "readOnlyHint": true,
         "title": "Check many permissions"
       },
-      "description": "Asks Permit up to 100 questions like those of check at once, and answers them in the order asked. In each, user is whom the question is about, not who asks. Get project and environment from whoami. It changes nothing. A change to roles or policies takes a while to reach the PDP, which answers.",
+      "description": "Asks Permit up to 100 questions like those of check at once, and answers them in the order asked. In each, user is whom the question is about, not who asks. Get project and environment from whoami. It changes no data and no policy, but Permit counts each user asked about as active in this month, which plans limit. A change to roles or policies takes a while to reach the PDP, which answers.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -132,7 +132,7 @@
                   "type": "string"
                 },
                 "resource_key": {
-                  "description": "The key of one resource. Leave it out to ask about the type as such.",
+                  "description": "The key of one resource. Leave it out to ask about every resource of the type. Then only roles in the tenant count, and roles on single resources do not.",
                   "type": "string"
                 },
                 "resource_type": {
@@ -140,7 +140,7 @@
                   "type": "string"
                 },
                 "tenant": {
-                  "description": "The key of the tenant. An environment without tenants of its own has one with the key \"default\".",
+                  "description": "The key of the tenant that the resource is in. The PDP does not check that, so look it up when you do not know it. An environment without tenants of its own has one with the key \"default\".",
                   "type": "string"
                 },
                 "user": {
@@ -184,7 +184,7 @@
                   "type": "boolean"
                 },
                 "resource_key": {
-                  "description": "The key of one resource. Leave it out to ask about the type as such.",
+                  "description": "The key of one resource. Leave it out to ask about every resource of the type. Then only roles in the tenant count, and roles on single resources do not.",
                   "type": "string"
                 },
                 "resource_type": {
@@ -192,7 +192,7 @@
                   "type": "string"
                 },
                 "tenant": {
-                  "description": "The key of the tenant. An environment without tenants of its own has one with the key \"default\".",
+                  "description": "The key of the tenant that the resource is in. The PDP does not check that, so look it up when you do not know it. An environment without tenants of its own has one with the key \"default\".",
                   "type": "string"
                 },
                 "user": {
@@ -454,7 +454,7 @@
         "readOnlyHint": true,
         "title": "What a user can do"
       },
-      "description": "Lists what a user may do: the tenants and resources where they have permissions, with those and their roles. user is whom the question is about, not who asks. At most 50 of them are listed. Get project and environment from whoami. It changes nothing. A change to roles or policies takes a while to reach the PDP, which answers.",
+      "description": "Lists what a user may do: the tenants and resources where they have permissions, with those and their roles. user is whom the question is about, not who asks. At most 50 of them are listed. Get project and environment from whoami. It changes no data and no policy. A change to roles or policies takes a while to reach the PDP, which answers.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -575,7 +575,7 @@
         "readOnlyHint": true,
         "title": "Who can do it"
       },
-      "description": "Lists the users who may do an action on a resource, or on a type of resource, in a tenant, with the roles that let them. At most 100 users are listed. Get project and environment from whoami. It changes nothing. A change to roles or policies takes a while to reach the PDP, which answers.",
+      "description": "Lists the users who may do an action on a resource, or on a type of resource, in a tenant, with the roles that let them. At most 100 users are listed. Get project and environment from whoami. It changes no data and no policy. A change to roles or policies takes a while to reach the PDP, which answers.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -596,7 +596,7 @@
             "type": "string"
           },
           "resource_key": {
-            "description": "The key of one resource. Leave it out to ask about the type as such.",
+            "description": "The key of one resource. Leave it out to ask about every resource of the type. Then only roles in the tenant count, and roles on single resources do not.",
             "type": "string"
           },
           "resource_type": {
@@ -604,7 +604,7 @@
             "type": "string"
           },
           "tenant": {
-            "description": "The key of the tenant. An environment without tenants of its own has one with the key \"default\".",
+            "description": "The key of the tenant that the resource is in. The PDP does not check that, so look it up when you do not know it. An environment without tenants of its own has one with the key \"default\".",
             "type": "string"
           }
         },
@@ -632,7 +632,7 @@
             "type": "string"
           },
           "resource_key": {
-            "description": "The key of one resource. Leave it out to ask about the type as such.",
+            "description": "The key of one resource. Leave it out to ask about every resource of the type. Then only roles in the tenant count, and roles on single resources do not.",
             "type": "string"
           },
           "resource_type": {
@@ -640,7 +640,7 @@
             "type": "string"
           },
           "tenant": {
-            "description": "The key of the tenant. An environment without tenants of its own has one with the key \"default\".",
+            "description": "The key of the tenant that the resource is in. The PDP does not check that, so look it up when you do not know it. An environment without tenants of its own has one with the key \"default\".",
             "type": "string"
           },
           "total_users": {
@@ -652,7 +652,7 @@
             "items": {
               "properties": {
                 "granted_by": {
-                  "description": "The roles, and the resources that they are on, that let the user",
+                  "description": "The roles, and the resources that they are on, that let the user. A role can come as type#key: __tenant#admin is the role admin in the tenant.",
                   "items": {
                     "properties": {
                       "resource": {
