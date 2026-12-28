@@ -24,9 +24,10 @@ import (
 // maxNameLength is the longest name of a tool that every client takes.
 const maxNameLength = 64
 
-// callTimeout is how long a call may take. The server has two minutes to answer a request, and its
-// body may take 30 seconds of those, so a call that runs into this is still answered and recorded.
-const callTimeout = 80 * time.Second
+// callTimeout is how long a call may take. Many clients and proxies give up after a minute, and the
+// keys for the token can take 5 seconds of that. A call that runs into this is still answered and
+// recorded, so the person hears what went wrong.
+const callTimeout = 50 * time.Second
 
 // The limits of the calls. They are far above what one person or agent needs, and keep one that
 // runs wild from using up what the Permit API allows for all.

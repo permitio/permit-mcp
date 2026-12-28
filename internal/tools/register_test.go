@@ -527,8 +527,8 @@ func TestACancelledCall(t *testing.T) {
 }
 
 // TestACallHasADeadline has a tool that waits for as long as it may. Its call is to be answered and
-// recorded before the HTTP server stops writing answers, two minutes after a request came. The body
-// can take 30 seconds of those.
+// recorded before those who wait for it give up, which many clients and proxies do after a minute.
+// The keys for the token can take 5 seconds of that.
 func TestACallHasADeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := newBench(t, false, nil)
@@ -538,7 +538,7 @@ func TestACallHasADeadline(t *testing.T) {
 		}))
 		begun := time.Now()
 		text, failed := b.call("planted", input{})
-		if took := time.Since(begun); took <= time.Minute || took > 90*time.Second {
+		if took := time.Since(begun); took < 45*time.Second || took >= 55*time.Second {
 			t.Errorf("the call took %s", took)
 		}
 		// It says nothing about Permit, which may have answered every request.

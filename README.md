@@ -55,7 +55,8 @@ up to one second for the rest to be read. `http` drops no line: when nothing rea
 calls wait.
 
 Each caller can make 30 calls of tools at once and then 120 a minute, and all members of an
-organization together 100 at once and then 600 a minute. A call may take 80 seconds.
+organization together 100 at once and then 600 a minute. A call may take 50 seconds, as many
+clients and proxies wait no longer than a minute.
 
 Over HTTP there is a limit on all requests of a caller too, whatever they ask for: 200 right after
 one another and then 600 a minute, and no more than 20 that are being served. The server answers

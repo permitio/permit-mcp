@@ -426,7 +426,7 @@ func TestCallAndItsRequest(t *testing.T) {
 			gone <- err
 		}()
 		<-started
-		time.Sleep(time.Minute) // A client has 30 seconds to send a request.
+		time.Sleep(40 * time.Second) // A client has 30 seconds to send a request, and a call 50.
 		synctest.Wait()
 		select {
 		case err := <-ended:
