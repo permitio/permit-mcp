@@ -47,12 +47,20 @@ type Settings struct {
 }
 
 // hide adds what can be a key in text, which has at least shortest bytes: all of it, and each of
-// its parts, as "Bearer key" has one.
+// its parts, as "Bearer key" has one. It adds them as they are written, which is how an error of
+// the exporter has them, and without the escapes, which is how the collector gets them.
 func (s *Settings) hide(text string, shortest int) {
-	parts := strings.FieldsFunc(text, func(r rune) bool { return r == ' ' || r == '/' })
-	for _, part := range append(parts, text) {
-		if len(part) >= shortest {
-			s.Secrets = append(s.Secrets, logging.NewSecret(part))
+	forms := []string{text}
+	if decoded, err := url.PathUnescape(text); err == nil {
+		forms = append(forms, decoded)
+	}
+	for _, form := range forms {
+		form = strings.TrimSpace(form)
+		parts := strings.FieldsFunc(form, func(r rune) bool { return r == ' ' || r == '/' })
+		for _, part := range append(parts, form) {
+			if len(part) >= shortest {
+				s.Secrets = append(s.Secrets, logging.NewSecret(part))
+			}
 		}
 	}
 }
@@ -80,7 +88,7 @@ func Read(getenv func(string) string) (Settings, error) {
 			}
 		}
 		settings.Export = true
-		for segment := range strings.SplitSeq(u.Path, "/") {
+		for segment := range strings.SplitSeq(u.EscapedPath(), "/") {
 			settings.hide(segment, keyLength)
 		}
 	}
@@ -98,10 +106,7 @@ func Read(getenv func(string) string) (Settings, error) {
 			if forKey.MatchString(key) {
 				shortest = 0
 			}
-			settings.hide(strings.TrimSpace(value), shortest)
-			if decoded, err := url.PathUnescape(value); err == nil {
-				settings.hide(strings.TrimSpace(decoded), shortest)
-			}
+			settings.hide(value, shortest)
 		}
 	}
 	return settings, nil

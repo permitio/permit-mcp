@@ -265,6 +265,9 @@ func TestOnlyKeysOfTheCollectorAreHidden(t *testing.T) {
 		// The name of this one does not say that it is for a key, which it is.
 		"a long value":     {headers: "x-honeycomb-team=" + long, text: long, hidden: true},
 		"a long segment":   {path: "/ingest/" + long + "/otlp", text: long, hidden: true},
+		"an escaped slash": {path: "/planted%2F" + short, text: "planted%2F" + short, hidden: true},
+		"as it is written": {path: "/a%2D" + long, text: "a%2D" + long, hidden: true},
+		"as it is meant":   {path: "/a%2D" + long, text: "a-" + long, hidden: true},
 		"an ID":            {headers: "x-scope-orgid=1", text: "1"},
 		"a name":           {headers: "x-dataset=permit-mcp", text: "permit-mcp"},
 		"a name in a path": {path: "/ingest/production", text: "production"},
