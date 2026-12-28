@@ -42,7 +42,8 @@ whether the service is back. A 500 does not count, as it can be about that one r
 
 `permit-mcp stdio` serves the one client that starts it, and acts with a Permit API key. When the
 client closes stdin, the calls in flight have 10 seconds to end. SIGINT and SIGTERM cancel them at
-once.
+once. A call that has begun to [change something](#changing-something) is not canceled, and can take
+22 seconds more. Do not kill the process before that, as nothing would say how the change ended.
 
 `permit-mcp http` serves callers who sign in at an identity provider, and acts as each of them. It
 answers `/livez` and `/readyz` for probes, and expects a proxy in front of it that ends TLS. It does

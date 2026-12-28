@@ -345,6 +345,10 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 		}
 		if err != nil && record.Outcome == audit.Asked {
 			// The SDK asked within the call, and got no answer or one that does not fit the form.
+			if errors.Is(err, mcp.ErrConnectionClosed) {
+				// Nobody could answer any more. The error can come before ctx ends.
+				return c.refuse(ctx, &applyError{audit.Canceled, textCanceled, err}), nil
+			}
 			return c.refuse(ctx, &applyError{audit.Dismissed, textDismissed, err}), nil
 		}
 		return res, err
