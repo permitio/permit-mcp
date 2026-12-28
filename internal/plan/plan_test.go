@@ -49,7 +49,7 @@ func newBinding(t testing.TB) Binding {
 		Caller:       "https://idp.example.test\nmember",
 		Organization: uuid.MustParse("11111111-0000-4000-8000-000000000001"),
 		Operation:    "update_role",
-		Scope:        "permit:policy:write",
+		Scope:        "permit:delete",
 		Arguments:    digest(t, map[string]any{"env_id": "dev", "role_id": "editor"}),
 	}
 }
@@ -88,7 +88,7 @@ func TestVerifyRefusesAnotherBinding(t *testing.T) {
 		"no caller":        func(b *Binding) { b.Caller = "" },
 		"the organization": func(b *Binding) { b.Organization[15]++ },
 		"the operation":    func(b *Binding) { b.Operation = "delete_role" },
-		"the scope":        func(b *Binding) { b.Scope = "permit:delete" },
+		"the scope":        func(b *Binding) { b.Scope = "permit:policy:write" },
 		"the arguments": func(b *Binding) {
 			b.Arguments = digest(t, map[string]any{"env_id": "prod", "role_id": "editor"})
 		},

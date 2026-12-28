@@ -22,7 +22,7 @@ MCP over HTTP and over stdio, with these tools:
 | `plan_change` | Shows what a write would change, without doing it |
 | `apply_data_change` | Applies a plan that changes data, such as one that creates a user or assigns a role |
 | `apply_policy_change` | Applies a plan that changes the policy, such as one that creates a role |
-| `apply_delete` | Applies a plan that deletes or takes away, such as a user's role |
+| `apply_delete` | Applies a plan of an operation that can delete or take away, such as a user's role |
 
 The last four are there when the server can [change something](#changing-something): over stdio
 always, over HTTP only with `PERMIT_MCP_PLAN_KEYS`. Without it, no tool changes anything.
@@ -79,7 +79,12 @@ apply it, the token also needs the scope of the operation:
 | --- | --- | --- |
 | `permit:data:write` | change data | `apply_data_change` |
 | `permit:policy:write` | change the policy | `apply_policy_change` |
-| `permit:delete` | delete or take away | `apply_delete` |
+| `permit:delete` | can delete or take away | `apply_delete` |
+
+An update of a role, an action group or a resource type needs `permit:delete`, whatever it changes,
+because the permissions or actions that it sends replace all that are there.
+`assign_permissions_to_role` and `assign_permissions_to_resource_role` only add some, so
+`permit:policy:write` is enough for them.
 
 `tools/list` shows a caller only the tools whose scope the token grants, so each apply tool appears
 once the token has its scope. `plan_change` is listed with `permit:read`, and a call of it asks for
@@ -148,10 +153,10 @@ from the plan: the operation, where it applies, the differences and what goes al
 is lost first. Without a yes nothing is written, and the plan is not used up. The person has as long
 as the plan is valid. `confirmation` in the result of `plan_change` says beforehand what will happen:
 
-| The client | Policy, and data that gives or takes access | Deletes |
+| The client | What needs `permit:delete` | Other changes of the policy, and of data that gives or takes access |
 | --- | --- | --- |
 | can show a form of the server | after the person confirmed | after the person confirmed |
-| cannot | without a question of the server: the model is told to show the plan and get a yes | refused, and the plan has no id |
+| cannot | refused, and the plan has no id | without a question of the server: the model is told to show the plan and get a yes |
 
 A client cannot when it does not say that it supports elicitation with forms, or when it uses the
 version 2025-11-25 of the protocol over HTTP, where the server has no way to ask it. The server

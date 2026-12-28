@@ -754,7 +754,7 @@ var schemaEntries = map[string]Entry{
 	},
 	"update_resource_action_group": {
 		Exposed:     true,
-		Tier:        TierPolicyWrite,
+		Tier:        TierDelete,
 		Description: "Changes the name, description, attributes or actions of an action group.",
 		Fields:      schemaActionGroupFields,
 		Effects: "actions replaces the whole list. Everyone who has a role with the group gains " +
@@ -927,7 +927,7 @@ var schemaEntries = map[string]Entry{
 	},
 	"update_resource_role": {
 		Exposed: true,
-		Tier:    TierPolicyWrite,
+		Tier:    TierDelete,
 		Description: "Changes a role of a resource type. assign_permissions_to_resource_role and " +
 			"remove_permissions_from_resource_role change single permissions, " +
 			"create_implicit_grant and delete_implicit_grant single derived role rules.",
@@ -1069,7 +1069,7 @@ var schemaEntries = map[string]Entry{
 	},
 	"update_role": {
 		Exposed: true,
-		Tier:    TierPolicyWrite,
+		Tier:    TierDelete,
 		Description: "Changes a role that users have in a whole tenant. " +
 			"assign_permissions_to_role and remove_permissions_from_role change single " +
 			"permissions. update_resource_role changes a role of a resource type.",
