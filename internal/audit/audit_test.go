@@ -177,7 +177,7 @@ func TestTheTraceIsTheServersOwn(t *testing.T) {
 type step func(context.Context, *audit.Log, *audit.Pending)
 
 // TestPending checks that every call that a transport reads gets one record, whatever becomes of
-// it. want has the outcomes that each case records.
+// it, and that a call with an answer has it by then. want has the outcomes that each case records.
 func TestPending(t *testing.T) {
 	one, two := id(t, "1"), id(t, float64(2))
 	large := id(t, json.Number("9007199254740993")) // A float64 cannot hold it.
@@ -201,41 +201,60 @@ func TestPending(t *testing.T) {
 
 	for name, tt := range map[string]struct {
 		steps []step
-		want  []string
+		// open is how many calls still wait for their record when the connection ends.
+		open int
+		want []string
 	}{
-		"served":            {[]step{call(one), run(one), answer(one)}, []string{"ok"}},
-		"served, no answer": {[]step{call(one), run(one)}, []string{"ok"}},
-		"refused":           {[]step{call(one), answer(one)}, []string{"invalid_input"}},
-		"never answered":    {[]step{call(one)}, []string{"invalid_input"}},
-		"without an id":     {[]step{call(jsonrpc.ID{})}, []string{"invalid_input"}},
+		"served":            {[]step{call(one), run(one), answer(one)}, 0, []string{"ok"}},
+		"served, no answer": {[]step{call(one), run(one)}, 0, []string{"ok"}},
+		"refused":           {[]step{call(one), answer(one)}, 0, []string{"invalid_input"}},
+		"never answered":    {[]step{call(one)}, 1, []string{"invalid_input"}},
+		"without an id":     {[]step{call(jsonrpc.ID{})}, 0, []string{"invalid_input"}},
 		"cancelled before it ran": {
-			[]step{call(one), cancel}, []string{"canceled"},
+			[]step{call(one), cancel}, 1, []string{"canceled"},
+		},
+		"refused after a notification that cancels nothing": {
+			[]step{
+				call(one), read("notifications/progress", jsonrpc.ID{}, `{"requestId":"1"}`),
+				answer(one),
+			},
+			0,
+			[]string{"invalid_input"},
+		},
+		"refused with the id of a cancelled one": {
+			[]step{call(one), cancel, answer(one), call(one), answer(one)},
+			0,
+			[]string{"canceled", "invalid_input"},
 		},
 		"cancelled, with a large id": {
 			[]step{
 				call(large),
 				read("notifications/cancelled", jsonrpc.ID{}, `{"requestId":9007199254740993}`),
 			},
+			1,
 			[]string{"canceled"},
 		},
 		"cancelled as it ran": {
-			[]step{call(one), run(one), cancel}, []string{"ok"},
+			[]step{call(one), run(one), cancel}, 0, []string{"ok"},
 		},
 		"two at once": {
 			[]step{call(one), call(two), run(two), run(one), answer(one), answer(two)},
+			0,
 			[]string{"ok", "ok"},
 		},
 		"one after the other with one id": {
 			[]step{call(one), run(one), answer(one), call(one), run(one), answer(one)},
+			0,
 			[]string{"ok", "ok"},
 		},
 		// The SDK answers the second one without its id.
 		"an id that is in use": {
 			[]step{call(one), run(one), call(one), answer(jsonrpc.ID{}), answer(one)},
+			1,
 			[]string{"ok", "invalid_input"},
 		},
 		"not a call of a tool": {
-			[]step{read("tools/list", one, `{}`), answer(one), cancel}, nil,
+			[]step{read("tools/list", one, `{}`), answer(one), cancel}, 0, nil,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -243,6 +262,9 @@ func TestPending(t *testing.T) {
 			ctx, pending := log.Follow(t.Context(), caller)
 			for _, do := range tt.steps {
 				do(ctx, log, pending)
+			}
+			if got := len(tt.want) - len(records()); got != tt.open {
+				t.Errorf("%d calls wait for their record, want %d", got, tt.open)
 			}
 			pending.Close(ctx)
 			pending.Close(ctx) // It has nothing left to record.
