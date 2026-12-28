@@ -243,7 +243,7 @@ func (e *env) url(name, fallback string) string {
 		e.problem(name, "must be an http or https URL with a host, and without a user, a query"+
 			" or a fragment")
 	case !ValidPort(u):
-		e.problem(name, "must have a port from 1 to 65535, or none")
+		e.problem(name, badPort)
 	default:
 		if err := RequireHTTPS(u, e.get); err != nil {
 			e.problem(name, err.Error())
@@ -266,6 +266,8 @@ func (e *env) valkeyURL() logging.Secret {
 		!databases.MatchString(u.Path) || strings.ContainsAny(text, "?#"):
 		e.problem(ValkeyURL, "must be a valkey, valkeys, redis or rediss URL with a host, and"+
 			" without a query, a fragment or a path other than the number of a database")
+	case !ValidPort(u):
+		e.problem(ValkeyURL, badPort)
 	case u.Scheme != "valkeys" && u.Scheme != "rediss" && !trusted(u, e.get):
 		e.problem(ValkeyURL, "must use valkeys or rediss, unless its host is this machine or "+
 			AllowPlainHTTP+" is true")
@@ -298,6 +300,8 @@ func (e *env) planKeys() []logging.Secret {
 	}
 	return secrets
 }
+
+const badPort = "must have a port from 1 to 65535, or none"
 
 // ValidPort reports whether u names a port that there is, or none.
 func ValidPort(u *url.URL) bool {

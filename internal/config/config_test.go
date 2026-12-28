@@ -191,15 +191,19 @@ func TestHTTPRefuses(t *testing.T) {
 func TestValkeyURLIsRefused(t *testing.T) {
 	const secret = "permit_key_FAKEsecret" //nolint:gosec // a fake key
 	const noTLS, noURL = "must use valkeys or rediss", "must be a valkey, valkeys, redis or rediss"
+	const noPort = "must have a port from 1 to 65535, or none"
 	for text, want := range map[string]string{
-		"valkey://:" + secret + "@valkey.test":     noTLS,
-		"redis://:" + secret + "@10.0.0.1":         noTLS,
-		"https://:" + secret + "@valkey.test":      noURL,
-		"valkeys://:" + secret + "@":               noURL,
-		"valkeys://valkey.test?password=" + secret: noURL,
-		"valkeys://valkey.test/" + secret:          noURL,
-		"valkeys://%zz" + secret:                   noURL,
-		"valkeys://:" + secret + "@valkey.test\n":  "has white space around it",
+		"valkey://:" + secret + "@valkey.test":       noTLS,
+		"redis://:" + secret + "@10.0.0.1":           noTLS,
+		"https://:" + secret + "@valkey.test":        noURL,
+		"valkeys://:" + secret + "@":                 noURL,
+		"valkeys://valkey.test?password=" + secret:   noURL,
+		"valkeys://valkey.test/" + secret:            noURL,
+		"valkeys://%zz" + secret:                     noURL,
+		"valkeys://:" + secret + "@valkey.test\n":    "has white space around it",
+		"valkeys://:" + secret + "@valkey.test:0":    noPort,
+		"valkeys://:" + secret + "@valkey.test:":     noPort,
+		"rediss://:" + secret + "@valkey.test:65536": noPort,
 	} {
 		vars := valid()
 		vars[config.ValkeyURL] = text
