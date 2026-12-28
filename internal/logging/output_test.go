@@ -29,6 +29,11 @@ func jwtLike(start string) string {
 	return start + "hbGciOiJIUzI1NiJ9." + claims + ".MARKER-signature_0"
 }
 
+// jwtOf returns a token with the shape of a JWT that has header.
+func jwtOf(header string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(header)) + ".MARKER.MARKER"
+}
+
 // loggers returns the loggers of the package by their format, each with what it wrote.
 func loggers(secrets ...string) map[string]func(func(*slog.Logger)) string {
 	with := func(pick func(*logging.Output) *slog.Logger) func(func(*slog.Logger)) string {
@@ -62,6 +67,7 @@ func TestLoggersRedact(t *testing.T) {
 		"a JWT that starts apart":   jwtLike("eyA"),
 		"a JWT on several lines":    jwtLike("ewo"),
 		"a JWT without a signature": strings.TrimSuffix(jwtLike("eyJ"), "MARKER-signature_0"),
+		"the shortest JWT":          jwtOf(`{"alg":"none"}`),
 	} {
 		for place, log := range map[string]func(*slog.Logger){
 			"the message":  func(l *slog.Logger) { l.Info("a " + secret + " z") },
@@ -108,9 +114,21 @@ func asJSON(text string) string {
 	return string(encoded)
 }
 
-// TestLoggersKeepTheRest checks that what is no secret is logged as it is.
+// TestASecretThatStartsAnother checks that nothing is left of the longer one.
+func TestASecretThatStartsAnother(t *testing.T) {
+	for format, written := range loggers("planted-key", "planted-key-MARKER") {
+		got := written(func(l *slog.Logger) { l.Info("m", "k", "planted-key-MARKER") })
+		if strings.Contains(got, "MARKER") {
+			t.Errorf("%s logged %s", format, got)
+		}
+	}
+}
+
+// TestLoggersKeepTheRest checks that what is no secret is logged as it is. Some of the names have
+// the letters in them that a JWT starts with.
 func TestLoggersKeepTheRest(t *testing.T) {
-	const text = "api.permit.io v2.0.1-rc.1 eyelet.example.com 11111111-0000-4000-8000-000000000001"
+	const text = "api.permit.io v2.0.1-rc.1 eyelet.example.com newokhost.example.com " +
+		"viewkeeper.internal.example 11111111-0000-4000-8000-000000000001"
 	// An empty secret must not match between all letters.
 	for format, written := range loggers("") {
 		got := written(func(l *slog.Logger) { l.Info(text, "k", text) })
