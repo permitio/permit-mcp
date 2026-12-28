@@ -169,7 +169,7 @@ func (s *Session) openMember(ctx context.Context) error {
 	default:
 		s.organization.ID = granted[0]
 	}
-	return s.confirmOrganization(ctx, asked != uuid.Nil())
+	return s.confirmOrganization(ctx)
 }
 
 // granted returns the organizations that grants give access to.
@@ -186,24 +186,17 @@ func granted(grants []Grant) []uuid.UUID {
 
 // confirmOrganization asks the Permit API which organization it uses for this session. It ignores
 // the header for an organization that it knows no grant for, and it remembers the grants of a
-// member for a while, so the list of them does not settle this. asked says whether the caller asked
-// for the organization, or has only this one.
-func (s *Session) confirmOrganization(ctx context.Context, asked bool) error {
+// member for a while, so the list of them does not settle this.
+func (s *Session) confirmOrganization(ctx context.Context) error {
 	var active Organization
 	err := s.Get(ctx, &active, nil, "v2", "orgs", "active", "org")
-	refused := ErrOrganizationNotActive
-	if asked {
-		refused = ErrOrganizationNotGranted
-	}
 	switch {
-	case !asked && hasStatus(err, http.StatusNotFound):
-		return ErrNoOrganization // The only one is not there any more.
 	case hasStatus(err, http.StatusForbidden), hasStatus(err, http.StatusNotFound):
-		return fmt.Errorf("%w: the Permit API does not show it to the member", refused)
+		return fmt.Errorf("%w: it does not show it", ErrOrganizationNotActive)
 	case err != nil:
 		return err
 	case active.ID != s.organization.ID:
-		return fmt.Errorf("%w: the Permit API would use another one", refused)
+		return fmt.Errorf("%w: it would use another one", ErrOrganizationNotActive)
 	}
 	s.organization = active
 	if s.superuser {

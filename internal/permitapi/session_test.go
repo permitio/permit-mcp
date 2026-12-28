@@ -48,8 +48,8 @@ type account struct {
 }
 
 // backend is a stand-in for the Permit API. Like the real one, it ignores an active organization
-// that the account has no grant in and uses another, writes a UUID as 32 hex digits, and sets a
-// cookie that names the organization.
+// that the account has no grant in and uses another, or none when it knows of none. It writes a
+// UUID as 32 hex digits, and sets a cookie that names the organization.
 type backend struct {
 	accounts map[string]account
 	// status, when it is set, is the answer to every request for the path.
@@ -96,7 +96,10 @@ func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnauthorized)
 		return
 	}
-	active := who.orgs[0]
+	var active uuid.UUID
+	if len(who.orgs) > 0 {
+		active = who.orgs[0]
+	}
 	if asked, err := uuid.Parse(r.Header.Get("X-Permit-Active-Org-Id")); err == nil &&
 		slices.Contains(who.orgs, asked) {
 		active = asked
@@ -120,6 +123,8 @@ func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			listed[i] = organization(id)
 		}
 		_, _ = io.WriteString(w, "["+strings.Join(listed, ",")+"]")
+	case r.URL.Path == "/v2/orgs/active/org" && len(who.orgs) == 0:
+		refuse(w, http.StatusNotFound)
 	case r.URL.Path == "/v2/orgs/active/org", r.URL.Path == "/v2/echo":
 		_, _ = io.WriteString(w, organization(active))
 	case strings.HasPrefix(r.URL.Path, "/v2/orgs/"):
@@ -597,18 +602,27 @@ func TestOrganizationsOfASession(t *testing.T) {
 	}
 }
 
-// TestOpenRefusesAnOrganizationThatTheBackendSwaps has a member whose grant in B the backend does
-// not know of yet: it uses A and does not say so.
-func TestOpenRefusesAnOrganizationThatTheBackendSwaps(t *testing.T) {
-	api := member(me("dana", notSuperuser, grant(orgA, "admin"), grant(orgB, "admin")), orgA)
-	client := serve(t, api, bySubject{})
-	session, err := client.Open(t.Context(), callerNamed("dana"), orgB.String())
-	checkRefused(t, session, err, ErrOrganizationNotGranted)
-
-	// One who has no other grant need not name it, so that error would not help them.
-	api = member(me("dana", notSuperuser, grant(orgB, "admin")), orgA)
-	session, err = serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
-	checkRefused(t, session, err, ErrOrganizationNotActive)
+// TestOpenAnOrganizationThatTheBackendDoesNotKnowOfYet has a member whose grant in B is new. The
+// backend uses A and does not say so, or finds none when B is the first one of the member.
+func TestOpenAnOrganizationThatTheBackendDoesNotKnowOfYet(t *testing.T) {
+	inA, inB := grant(orgA, "admin"), grant(orgB, "admin")
+	for _, tt := range []struct {
+		name, asked string
+		grants      []string
+		known       []uuid.UUID
+	}{
+		{"asked for", orgB.String(), []string{inA, inB}, []uuid.UUID{orgA}},
+		{"in place of another", "", []string{inB}, []uuid.UUID{orgA}},
+		{"the first", "", []string{inB}, nil},
+		{"the first, asked for", orgB.String(), []string{inB}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			api := member(me("dana", notSuperuser, tt.grants...), tt.known...)
+			session, err := serve(t, api, bySubject{}).
+				Open(t.Context(), callerNamed("dana"), tt.asked)
+			checkRefused(t, session, err, ErrOrganizationNotActive)
+		})
+	}
 }
 
 // TestOpenNeedsTheIDOfAnOrganization has answers without one, which must not match each other.
@@ -642,7 +656,7 @@ func TestOpenByStatus(t *testing.T) {
 		{memberPath, dana, http.StatusInternalServerError, ErrUnavailable},
 		{orgPath, dana, http.StatusUnauthorized, ErrCredentialRefused},
 		{orgPath, dana, http.StatusForbidden, ErrOrganizationNotActive},
-		{orgPath, dana, http.StatusNotFound, ErrNoOrganization},
+		{orgPath, dana, http.StatusNotFound, ErrOrganizationNotActive},
 		{orgPath, dana, http.StatusBadGateway, ErrUnavailable},
 		{keyPath, nil, http.StatusUnauthorized, ErrCredentialRefused},
 		{keyPath, nil, http.StatusForbidden, ErrCredentialRefused},
@@ -684,7 +698,7 @@ func TestOpenAnOrganizationThatIsGone(t *testing.T) {
 	api.status = map[string]int{"/v2/orgs/active/org": http.StatusNotFound}
 	client := serve(t, api, bySubject{})
 	session, err := client.Open(t.Context(), callerNamed("dana"), orgA.String())
-	checkRefused(t, session, err, ErrOrganizationNotGranted)
+	checkRefused(t, session, err, ErrOrganizationNotActive)
 }
 
 func scope(org uuid.UUID) string {

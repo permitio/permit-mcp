@@ -677,7 +677,8 @@ func TestExplain(t *testing.T) {
 		"none granted":   {permitapi.ErrNoOrganization, false, audit.Refused, "to invite you"},
 		"not granted":    {permitapi.ErrOrganizationNotGranted, false, audit.Refused, "whoami"},
 		"not active yet": {permitapi.ErrOrganizationNotActive, false, audit.Refused, "in a minute"},
-		"not of the key": {permitapi.ErrOrganizationNotGranted, true, audit.Refused, "API key"},
+		// It can be the one of the key too, given by its key or name.
+		"not of the key": {permitapi.ErrOrganizationNotGranted, true, audit.Refused, "not its id"},
 		"several organizations": {
 			&permitapi.ChooseOrganizationError{Organizations: []uuid.UUID{uuid.MustParse(orgA)}},
 			false, audit.InvalidInput, "organization_id",

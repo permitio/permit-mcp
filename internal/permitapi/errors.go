@@ -28,10 +28,11 @@ var (
 		" organizations that they have a grant in")
 	// ErrNoOrganization says that the member has access to no organization at all.
 	ErrNoOrganization = errors.New("the member has access to no organization")
-	// ErrOrganizationNotActive says that the Permit API does not let the member use the only
-	// organization that they have, although it lists a grant in it. It can take a while to go by a
-	// change of the grants.
-	ErrOrganizationNotActive = errors.New("the only organization of the member cannot be used")
+	// ErrOrganizationNotActive says that the Permit API does not let the member use an
+	// organization, although it lists a grant in it. It can take a while to go by a new grant, and
+	// the grant can be in an organization that was deleted.
+	ErrOrganizationNotActive = errors.New("the Permit API does not let the member use the" +
+		" organization that it lists a grant in")
 	// ErrOrganizationNotGranted says that the caller cannot use the organization.
 	ErrOrganizationNotGranted = errors.New("no access to the organization")
 	// ErrCredentialRefused says that the identity provider or the Permit API refused the
