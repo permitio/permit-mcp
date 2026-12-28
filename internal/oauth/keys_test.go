@@ -131,7 +131,8 @@ func (k *keyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if hang {
 		<-r.Context().Done()
-		return
+		// To return would send an empty answer, which can still reach a client that is leaving.
+		panic(http.ErrAbortHandler)
 	}
 	time.Sleep(delay)
 	if status != 0 {
@@ -574,13 +575,13 @@ func TestParseKeysSkipsKeysThatCannotBeUsed(t *testing.T) {
 		return b64(new(big.Int).SetBit(big.NewInt(1), bits-1, 1).Bytes())
 	}
 	rsaGood, ecGood := rsaJWK("bad"), ecJWK(t, "bad", p256)
-	padded := b64(rsaKey().N.Bytes()) + "="
 	exponent := func(e ...byte) jwk { return with(rsaGood, "e", b64(e)) }
 	tests := []struct {
 		name string
 		key  any
 	}{
 		{"for encryption", with(rsaGood, "use", "enc")},
+		{"a use that is a number", with(rsaGood, "use", 5)},
 		{"no kid", with(rsaGood, "kid", nil)},
 		{"a kid that is a number", with(rsaGood, "kid", 5)},
 		{"an entry that is null", nil},
@@ -590,7 +591,7 @@ func TestParseKeysSkipsKeysThatCannotBeUsed(t *testing.T) {
 		{"an unknown key type", with(ecGood, "kty", "OKP")},
 		{"an Ed25519 key", edJWK("bad", edKey(t))},
 		{"an unknown curve", with(ecGood, "crv", "secp256k1")},
-		{"n that is not base64url", with(rsaGood, "n", padded)},
+		{"n that is not base64url", with(rsaGood, "n", modulus(4096)+"=")},
 		{"e that is not base64url", with(rsaGood, "e", "AQAB!")},
 		{"no n", with(rsaGood, "n", nil)},
 		{"a modulus of 2047 bits", with(rsaGood, "n", modulus(2047))},

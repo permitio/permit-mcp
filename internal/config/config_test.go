@@ -138,7 +138,7 @@ func TestHTTPRefuses(t *testing.T) {
 		{"a user", config.APIURL, "https://user:" + secret + "@api.example.test", "without a user"},
 		{"a query", config.Issuer, "https://issuer.example.test/?" + secret, "without a user"},
 		{"no host", config.JWKSURL, "https:///" + secret, "with a host"},
-		{"another scheme", config.JWKSURL, "file:///" + secret, "http or https"},
+		{"another scheme", config.JWKSURL, "ftp://localhost/" + secret, "http or https"},
 		{"plain http to the gateway", config.GatewayJWKSURL, "http://gw.test", "must use https"},
 		{"a user at it", config.GatewayJWKSURL, "https://" + secret + "@gw.test", "without a user"},
 		{"no URL", config.TokenURL, "https://%zz" + secret, "http or https"},

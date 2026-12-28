@@ -34,12 +34,12 @@ const (
 	rolePath   = "/v2/schema/shop/prod/roles/editor"
 )
 
-// oneRole has the Permit API know one role, which writes rename and delete. It returns the methods
-// of the writes so far.
+// oneRole has the Permit API know one role, which writes give a permission and delete. It returns
+// the methods of the writes so far.
 func oneRole(services *standin.Services) func() []string {
 	var mu sync.Mutex
 	var writes []string
-	name := "Editor"
+	role := `{"id": "` + confirmOrg + `", "key": "editor", "name": "Editor", "permissions": []}`
 	services.Otherwise(func(
 		_ standin.Service, method, path string, _ url.Values, _ string,
 	) (standin.Answer, bool) {
@@ -49,19 +49,18 @@ func oneRole(services *standin.Services) func() []string {
 			writes = append(writes, method)
 		}
 		switch {
+		case method == http.MethodPost && path == rolePath+"/permissions":
+			role = strings.Replace(role, "[]", `["doc:read"]`, 1)
 		case path != rolePath: // What hangs on the role.
 			return standin.Answer{Body: `{"data": [], "total_count": 0, "page_count": 0}`},
 				method == http.MethodGet
-		case method == http.MethodPatch:
-			name = "Writer"
 		case method == http.MethodDelete:
-			name = ""
+			role = ""
 			return standin.Answer{Status: http.StatusNoContent}, true
-		case name == "":
+		case role == "":
 			return standin.Answer{Status: http.StatusNotFound, Body: `{}`}, true
 		}
-		return standin.Answer{Body: `{"id": "` + confirmOrg + `", "key": "editor", "name": "` +
-			name + `"}`}, true
+		return standin.Answer{Body: role}, true
 	})
 	return func() []string {
 		mu.Lock()
@@ -187,10 +186,10 @@ func textOf(t *testing.T, result *mcp.CallToolResult) string {
 	return string(text)
 }
 
-// TestChangesAreConfirmed has a client of the SDK rename a role and delete it, over HTTP and stdio
-// and in both versions of the protocol. The person sees each question before anything is written.
-// Over HTTP the server cannot ask in the older version, so it renames the role and deletes nothing.
-// What a call in the older version says of its client does not count.
+// TestChangesAreConfirmed has a client of the SDK give a role a permission and delete the role,
+// over HTTP and stdio and in both versions of the protocol. The person sees each question before
+// anything is written. Over HTTP the server cannot ask in the older version, so it gives the
+// permission and deletes nothing. In that version, what a call says of its client does not count.
 func TestChangesAreConfirmed(t *testing.T) {
 	const (
 		willAsk = "The apply tool asks the person"
@@ -210,28 +209,28 @@ func TestChangesAreConfirmed(t *testing.T) {
 	}{
 		"http " + latest: {
 			true, latest, nil,
-			[]string{"Writer", "Delete"},
-			[]string{"PATCH", "DELETE"},
+			[]string{"doc:read", "Delete"},
+			[]string{"POST", "DELETE"},
 			willAsk, "",
 			[]string{"ok", "asked", "ok", "ok", "asked", "ok"},
 		},
 		"http " + legacy: {
 			true, legacy, says(map[string]any{"elicitation": map[string]any{}}), nil,
-			[]string{"PATCH"},
+			[]string{"POST"},
 			cannot, "Use a client that supports elicitation",
 			[]string{"ok", "ok", "ok", "refused"},
 		},
 		"stdio " + latest: {
 			false, latest, nil,
-			[]string{"Writer", "Delete"},
-			[]string{"PATCH", "DELETE"},
+			[]string{"doc:read", "Delete"},
+			[]string{"POST", "DELETE"},
 			willAsk, "",
 			[]string{"ok", "asked", "ok", "ok", "asked", "ok"},
 		},
 		"stdio " + legacy: {
 			false, legacy, says(map[string]any{}),
-			[]string{"Writer", "Delete"},
-			[]string{"PATCH", "DELETE"},
+			[]string{"doc:read", "Delete"},
+			[]string{"POST", "DELETE"},
 			willAsk, "",
 			[]string{"ok", "ok", "ok", "ok"},
 		},
@@ -275,10 +274,11 @@ func TestChangesAreConfirmed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			said, refusal := changeRole(t, session, tt.meta, "update_role", "apply_policy_change",
-				map[string]any{"name": "Writer"})
+			said, refusal := changeRole(t, session, tt.meta, "assign_permissions_to_role",
+				"apply_policy_change", map[string]any{"permissions": []string{"doc:read"}})
 			if !strings.Contains(said, tt.confirmation) || refusal != "" {
-				t.Errorf("the plan to rename says %q, and the apply ends with %q", said, refusal)
+				t.Errorf("the plan to give a permission says %q, and the apply ends with %q",
+					said, refusal)
 			}
 			said, refusal = changeRole(t, session, tt.meta, "delete_role", "apply_delete", nil)
 			if !strings.Contains(said, tt.confirmation) || (refusal != "") != (tt.refusal != "") ||

@@ -545,14 +545,15 @@ func TestOrganizationsOfASuperuserAreBounded(t *testing.T) {
 
 func TestOrganizationsOfASuperuserFailAsAWhole(t *testing.T) {
 	path := "/v2/orgs/" + orgB.String()
-	for name, api := range map[string]*backend{
-		"a failure":               {status: map[string]int{path: http.StatusBadGateway}},
-		"an answer about another": {answers: map[string]string{path: organization(orgC)}},
+	for want, api := range map[string]*backend{
+		"502":                  {status: map[string]int{path: http.StatusBadGateway}},
+		"another organization": {answers: map[string]string{path: organization(orgC)}},
 	} {
 		api.accounts = superuser(grant(orgA, "admin"), grant(orgB, "read")).accounts
-		if listed, err := opened(t, api).Organizations(t.Context()); listed != nil ||
-			!errors.Is(err, ErrUnavailable) {
-			t.Errorf("%s: got %+v, %v", name, listed, err)
+		listed, err := opened(t, api).Organizations(t.Context())
+		if listed != nil || !errors.Is(err, ErrUnavailable) ||
+			!strings.Contains(err.Error(), want) {
+			t.Errorf("got %+v, %v, want an error that says %q", listed, err, want)
 		}
 	}
 }
@@ -1006,11 +1007,12 @@ func TestErrorCode(t *testing.T) {
 // TestRetryAfter checks that an answer of 429 says when to try again, if the Permit API does.
 func TestRetryAfter(t *testing.T) {
 	inAMinute := time.Now().Add(time.Minute).UTC().Format(http.TimeFormat)
+	inTwoDays := time.Now().Add(48 * time.Hour).UTC().Format(http.TimeFormat)
 	for header, want := range map[string]time.Duration{
 		"": 0, "7": 7 * time.Second, inAMinute: time.Minute, "0": 0, "-1": 0, "soon": 0,
 		"Thu, 01 Jan 2026 00:00:00 GMT": 0,
 		// Nobody waits for longer than a day. The last one is 6 seconds once it has overflowed.
-		"86401": 0, "18446744080": 0,
+		"86401": 0, "18446744080": 0, inTwoDays: 0,
 	} {
 		api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
 		api.status = map[string]int{"/v2/later": http.StatusTooManyRequests}
@@ -1041,21 +1043,26 @@ func TestSpans(t *testing.T) {
 	if err := session.Get(ctx, &struct{}{}, query, "v2", "planted"); err == nil {
 		t.Error("a failed request gave no error")
 	}
-	ended := spans.GetSpans()
-	if len(ended) != 3 {
-		t.Fatalf("%d spans, want one for each of 3 requests", len(ended))
+	gone, leave := context.WithCancel(ctx)
+	leave()
+	if err := session.Get(gone, &struct{}{}, query, "v2", "planted"); err == nil {
+		t.Error("a request without an answer gave no error")
 	}
-	for i, wantStatus := range []int{200, 200, 502} {
+	ended := spans.GetSpans()
+	if len(ended) != 4 {
+		t.Fatalf("%d spans, want one for each of 4 requests", len(ended))
+	}
+	for i, wantStatus := range []int{200, 200, 502, 0} {
 		span := ended[i]
-		want := []attribute.KeyValue{
-			attribute.String("http.request.method", "GET"),
-			attribute.Int("http.response.status_code", wantStatus),
+		want := []attribute.KeyValue{attribute.String("http.request.method", "GET")}
+		if wantStatus != 0 {
+			want = append(want, attribute.Int("http.response.status_code", wantStatus))
 		}
 		if span.Name != "Permit API GET" || !slices.Equal(span.Attributes, want) ||
 			len(span.Events) > 0 || span.Status.Description != "" {
 			t.Errorf("the span is %+v", span)
 		}
-		if failed := span.Status.Code == codes.Error; failed != (wantStatus == 502) {
+		if failed := span.Status.Code == codes.Error; failed != (wantStatus != 200) {
 			t.Errorf("status %d gave a span with %v", wantStatus, span.Status)
 		}
 		if span.SpanContext.TraceID() != call.SpanContext().TraceID() {

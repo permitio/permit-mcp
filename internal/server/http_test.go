@@ -324,6 +324,11 @@ func TestNewHTTPServerRefuses(t *testing.T) {
 			want: "PublicURL",
 		},
 		{
+			name: "a URL with an empty query",
+			cfg:  server.HTTPConfig{PublicURL: "https://a/mcp?"},
+			want: "PublicURL",
+		},
+		{
 			name: "a URL with a fragment",
 			cfg:  server.HTTPConfig{PublicURL: "https://a/mcp#x"},
 			want: "PublicURL",
@@ -337,6 +342,11 @@ func TestNewHTTPServerRefuses(t *testing.T) {
 		{
 			name: "the path of a probe",
 			cfg:  server.HTTPConfig{PublicURL: "https://a/readyz"},
+			want: "path",
+		},
+		{
+			name: "the path of the other probe",
+			cfg:  server.HTTPConfig{PublicURL: "https://a/livez"},
 			want: "path",
 		},
 		{
@@ -377,6 +387,11 @@ func TestNewHTTPServerRefuses(t *testing.T) {
 		{
 			name: "metadata at a probe",
 			auth: server.Auth{Protect: protect, Metadata: map[string]http.Handler{"/livez": ok}},
+			want: "metadata",
+		},
+		{
+			name: "metadata at the other probe",
+			auth: server.Auth{Protect: protect, Metadata: map[string]http.Handler{"/readyz": ok}},
 			want: "metadata",
 		},
 		{
@@ -422,6 +437,16 @@ func TestNewHTTPServerRefuses(t *testing.T) {
 		{
 			name: "a host with a port out of range",
 			cfg:  server.HTTPConfig{AllowedHosts: []string{"a:99999"}},
+			want: "AllowedHosts",
+		},
+		{
+			name: "a host with the port zero",
+			cfg:  server.HTTPConfig{AllowedHosts: []string{"a:0"}},
+			want: "AllowedHosts",
+		},
+		{
+			name: "two hosts in one",
+			cfg:  server.HTTPConfig{AllowedHosts: []string{"a b"}},
 			want: "AllowedHosts",
 		},
 		{

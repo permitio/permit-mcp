@@ -584,12 +584,12 @@ plan. [Tools](#tools) says what each of them does.
   - Scope `permit:policy:write`. Runs with `plan_change`, then [`apply_policy_change`](#apply_policy_change).
   - Side effects: attributes replaces the whole map.
 - `update_resource_action_group`: Changes the name, description, attributes or actions of an action group.
-  - Scope `permit:policy:write`. Runs with `plan_change`, then [`apply_policy_change`](#apply_policy_change).
+  - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: actions replaces the whole list. Everyone who has a role with the group gains the actions that are added and loses the ones that are left out. attributes replaces the whole map.
 - `update_resource_attribute`: Changes the data type or the description of an attribute of a resource type. Its key cannot change, and neither can a built-in attribute.
   - Scope `permit:policy:write`. Runs with `plan_change`, then [`apply_policy_change`](#apply_policy_change).
 - `update_resource_role`: Changes a role of a resource type. assign_permissions_to_resource_role and remove_permissions_from_resource_role change single permissions, create_implicit_grant and delete_implicit_grant single derived role rules.
-  - Scope `permit:policy:write`. Runs with `plan_change`, then [`apply_policy_change`](#apply_policy_change).
+  - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: permissions replaces the whole list, with the permissions through action groups: everyone who has the role, or a role that extends it, loses what the list leaves out. extends replaces all roles that it extends. users_with_role in granted_to replaces all its derived role rules, but a rule that is there already keeps its when. A null granted_to deletes them. attributes replaces the whole map.
 
 ### Schema: roles
@@ -618,7 +618,7 @@ plan. [Tools](#tools) says what each of them does.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: Everyone who has the role, or a role that extends it, loses these permissions, unless they also have them in another way.
 - `update_role`: Changes a role that users have in a whole tenant. assign_permissions_to_role and remove_permissions_from_role change single permissions. update_resource_role changes a role of a resource type.
-  - Scope `permit:policy:write`. Runs with `plan_change`, then [`apply_policy_change`](#apply_policy_change).
+  - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: permissions replaces the whole list, with the permissions through action groups: everyone who has the role, or a role that extends it, loses what the list leaves out. extends replaces all roles that it extends. users_with_role in granted_to replaces all its derived role rules, but a rule that is there already keeps its when. A null granted_to deletes them. attributes replaces the whole map.
 
 ### Schema: users

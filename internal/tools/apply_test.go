@@ -208,6 +208,11 @@ const (
 	rename = `{"role_id": "editor", "body": {"name": "Writer"}}`
 	// renamed is the write that it is.
 	renamed = `PATCH ` + schemaAt + `/roles/editor {"name":"Writer"}`
+	// share gives that role one more permission. It takes nothing away, so it is a change of the
+	// policy, and goes on without a question when the client cannot ask.
+	share = `{"role_id": "editor", "body": {"permissions": ["doc:share"]}}`
+	// shared is the write that it is.
+	shared = `POST ` + schemaAt + `/roles/editor/permissions {"permissions":["doc:share"]}`
 	// newTenant is what create_tenant takes. Nobody has to confirm it, so one call does all of it.
 	// With a question in between, the call with the answer would check first what the test spoils.
 	newTenant = `{"body": {"key": "acme", "name": "Acme"}}`
@@ -277,7 +282,7 @@ func TestApplyRefusesAPlanThatIsNotForTheCall(t *testing.T) {
 		},
 		"a plan for another operation": {
 			permissions, func(_ *bench, in map[string]any) {
-				in["operation"] = "assign_permissions_to_role"
+				in["operation"] = "remove_permissions_from_role"
 			}, invalid,
 		},
 		"a plan for other arguments": {
@@ -336,7 +341,11 @@ func (b *bench) sign(in map[string]any, ticket plan.Ticket) string {
 func TestApplyRunsItsOwnTier(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ tool, operation, arguments, want string }{
-		{"apply_delete", "update_role", rename, "Call the tool apply_policy_change"},
+		{
+			"apply_delete", "assign_permissions_to_role", share,
+			"Call the tool apply_policy_change",
+		},
+		{"apply_policy_change", "update_role", rename, "Call the tool apply_delete"},
 		{
 			"apply_policy_change", "delete_role", `{"role_id": "editor"}`,
 			"Call the tool apply_delete",
@@ -352,7 +361,7 @@ func TestApplyRunsItsOwnTier(t *testing.T) {
 		},
 		{"apply_delete", "planted", `{}`, "There is no operation with this id."},
 		{
-			"apply_policy_change", "update_role", `{"body": {"planted": 1}}`,
+			"apply_delete", "update_role", `{"body": {"planted": 1}}`,
 			"The arguments do not fit the operation. Missing: role_id." +
 				" The value does not fit: body.",
 		},
@@ -847,7 +856,7 @@ func TestApplyWithTooLittleTime(t *testing.T) {
 			t.Parallel()
 			p := &permit{now: roleAnswers(aRole)}
 			b, made := applyBench(t, p)
-			late := apply(catalog.TierPolicyWrite)
+			late := apply(catalog.TierDelete)
 			run := late.run
 			late.name = "apply_late"
 			late.run = func(ctx context.Context, c *call, in applyInput) (applyOutput, error) {

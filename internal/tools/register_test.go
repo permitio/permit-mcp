@@ -361,6 +361,7 @@ func TestAddRefuses(t *testing.T) {
 		"no description": func(d *definition[input, output]) { d.description = "" },
 		"no operation":   func(d *definition[input, output]) { d.operation = "" },
 		"no targets":     func(d *definition[input, output]) { d.targets = nil },
+		"nothing to run": func(d *definition[input, output]) { d.run = nil },
 		"no scope":       func(d *definition[input, output]) { d.scope = "" },
 		"an unknown one": func(d *definition[input, output]) { d.scope = "openid" },
 		"no tier":        func(d *definition[input, output]) { d.tier = "" },
@@ -609,23 +610,26 @@ func TestOneRecordPerCall(t *testing.T) {
 	}
 }
 
-// TestAToolIsCheckedAgainstItsOwnScope has a tool that asks for another scope than all others do.
+// TestAToolIsCheckedAgainstItsOwnScope has tools that ask for another scope than all others do.
 func TestAToolIsCheckedAgainstItsOwnScope(t *testing.T) {
-	writes := planted(answers)
+	writes, deletes := planted(answers), planted(answers)
 	writes.scope, writes.tier = oauth.ScopeDataWrite, catalog.TierDataWrite
-	for outcome, caller := range map[string]*oauth.Caller{
-		"missing_scope": member("dana", oauth.ScopeRead),
-		"ok":            member("dana", oauth.ScopeDataWrite),
-	} {
-		b := newBench(t, false, api)
-		add(b.registry, writes)
-		b.caller = caller
-		text, failed := b.call("planted", input{})
-		if failed != (outcome != "ok") || strings.Contains(text, oauth.ScopeDataWrite) != failed {
-			t.Errorf("with %q the answer is %q", caller.Scopes, text)
-		}
-		if got := b.records(); len(got) != 1 || got[0]["outcome"] != outcome {
-			t.Errorf("with %q the records are %v, want %q", caller.Scopes, got, outcome)
+	deletes.scope, deletes.tier, deletes.destructive = oauth.ScopeDelete, catalog.TierDelete, true
+	for _, tool := range []definition[input, output]{writes, deletes} {
+		for outcome, caller := range map[string]*oauth.Caller{
+			"missing_scope": member("dana", oauth.ScopeRead),
+			"ok":            member("dana", tool.scope),
+		} {
+			b := newBench(t, false, api)
+			add(b.registry, tool)
+			b.caller = caller
+			text, failed := b.call("planted", input{})
+			if failed != (outcome != "ok") || strings.Contains(text, tool.scope) != failed {
+				t.Errorf("with %q the answer is %q", caller.Scopes, text)
+			}
+			if got := b.records(); len(got) != 1 || got[0]["outcome"] != outcome {
+				t.Errorf("with %q the records are %v, want %q", caller.Scopes, got, outcome)
+			}
 		}
 	}
 }
@@ -836,6 +840,10 @@ func TestExplain(t *testing.T) {
 			&permitapi.StatusError{Code: 429, RetryAfter: 1500 * time.Millisecond}, false,
 			audit.Limited, "Permit API allows no more requests now. Try again in 2 seconds.",
 		},
+		"429 with a second": {
+			&permitapi.StatusError{Code: 429, RetryAfter: time.Second}, false,
+			audit.Limited, "Try again in 1 second.",
+		},
 		"429 without one": {
 			&permitapi.StatusError{Code: 429}, false, audit.Limited, "Try again in a minute.",
 		},
@@ -854,6 +862,7 @@ func TestExplain(t *testing.T) {
 				" policy guard protects the object, or that the object is built into Permit.",
 		},
 		"404": {&permitapi.StatusError{Code: 404}, false, audit.InvalidInput, "ids and keys"},
+		"409": {&permitapi.StatusError{Code: 409}, false, audit.Failed, "went wrong"},
 		"400": {&permitapi.StatusError{Code: 400}, false, audit.InvalidInput, "input schema"},
 		"422": {&permitapi.StatusError{Code: 422}, false, audit.InvalidInput, "input schema"},
 		"a segment": {
@@ -903,6 +912,10 @@ func TestOperatorsSeeWhy(t *testing.T) {
 		"unavailable":        {fmt.Errorf("%w: dial "+host, permitapi.ErrUnavailable), host},
 		"a refused sign-in":  {fmt.Errorf("%w: "+host, permitapi.ErrCredentialRefused), host},
 		"a member with none": {permitapi.ErrSignInFirst, "its audience or issuer is set up wrong"},
+		// Its text could hold what the call was about, so the log has only its type.
+		"a failure that nobody foresaw": {
+			fmt.Errorf("planted: %w", errors.New("planted")), `"reason":"*errors.errorString"`,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			b := newBench(t, false, nil)

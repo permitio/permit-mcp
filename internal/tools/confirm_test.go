@@ -94,7 +94,7 @@ func TestApplyAsksAPerson(t *testing.T) {
 	)
 	for _, protocol := range protocols {
 		for operation, arguments := range map[string]string{
-			"update_role": rename, "delete_role": remove, "assign_role": assign,
+			"assign_permissions_to_role": share, "delete_role": remove, "assign_role": assign,
 		} {
 			t.Run(protocol+" "+operation, func(t *testing.T) {
 				t.Parallel()
@@ -254,12 +254,12 @@ func TestAClientThatCannotAsk(t *testing.T) {
 				b, made := applyBench(t, p)
 				b.protocol, b.capabilities, b.person = protocol, capabilities, nil
 
-				planned := b.plan("update_role", rename)
+				planned := b.plan("assign_permissions_to_role", share)
 				if planned.Confirmation != noteWillNotAsk {
 					t.Errorf("the plan of a policy change is %+v", planned)
 				}
-				b.apply(planned, rename)
-				if _, written := p.sent(); !slices.Equal(written, []string{renamed}) {
+				b.apply(planned, share)
+				if _, written := p.sent(); !slices.Equal(written, []string{shared}) {
 					t.Errorf("it wrote %q", written)
 				}
 				const user = `{"user_id": "dana", "body": {"attributes": {"level": 1}}}`
@@ -268,24 +268,29 @@ func TestAClientThatCannotAsk(t *testing.T) {
 				}
 				b.apply(planned, user)
 
-				const remove = `{"role_id": "editor"}`
-				planned = b.plan("delete_role", remove)
-				if planned.Confirmation != textCannotAsk || planned.PlanID != "" ||
-					planned.ApplyWith != "" || len(planned.Changes) == 0 {
-					t.Errorf("the plan of a delete is %+v", planned)
-				}
-				in := applyIn(planned, remove)
-				in["plan_id"] = b.sign(in, plan.Ticket{Expires: time.Now().Add(time.Minute)})
-				p.sent()
-				before := made.count()
-				text, failed := b.call("apply_delete", in)
-				if read, written := p.sent(); !failed || text != textCannotAsk || len(read) > 0 ||
-					len(written) != 2 || made.count() != before {
-					t.Errorf("the delete ends with %q, after it read %q and wrote %q",
-						text, read, written)
+				// An update of a role can take permissions away, so it is refused like a delete.
+				for operation, arguments := range map[string]string{
+					"delete_role": `{"role_id": "editor"}`, "update_role": rename,
+				} {
+					planned = b.plan(operation, arguments)
+					if planned.Confirmation != textCannotAsk || planned.PlanID != "" ||
+						planned.ApplyWith != "" || len(planned.Changes) == 0 {
+						t.Errorf("the plan of %s is %+v", operation, planned)
+					}
+					in := applyIn(planned, arguments)
+					in["plan_id"] = b.sign(in, plan.Ticket{Expires: time.Now().Add(time.Minute)})
+					p.sent()
+					before := made.count()
+					text, failed := b.call("apply_delete", in)
+					if read, written := p.sent(); !failed || text != textCannotAsk ||
+						len(read) > 0 || len(written) != 2 || made.count() != before {
+						t.Errorf("%s ends with %q, after it read %q and wrote %q",
+							operation, text, read, written)
+					}
 				}
 				want := []string{
-					"ok", "ok cannot_ask", "ok", "ok cannot_ask", "ok", "refused cannot_ask",
+					"ok", "ok cannot_ask", "ok", "ok cannot_ask",
+					"ok", "refused cannot_ask", "ok", "refused cannot_ask",
 				}
 				if got := b.outcomes(); !slices.Equal(got, want) {
 					t.Errorf("the records are %q, want %q", got, want)
@@ -449,7 +454,7 @@ func TestAnAnswerInTheFirstCall(t *testing.T) {
 }
 
 // TestAClientThatChangesWhatItCanDo plans as a client that can ask and applies as one that cannot,
-// and the other way round.
+// and the other way round. The change is one that would go on without a question.
 func TestAClientThatChangesWhatItCanDo(t *testing.T) {
 	t.Parallel()
 	for name, cannotPlan := range map[string]bool{
@@ -464,12 +469,12 @@ func TestAClientThatChangesWhatItCanDo(t *testing.T) {
 			if cannotPlan {
 				b.person = nil
 			}
-			planned := b.plan("update_role", rename)
+			planned := b.plan("assign_permissions_to_role", share)
 			b.connected, b.person = nil, answers
 			if !cannotPlan {
 				b.person = nil
 			}
-			wantRefusal(t, b, p, made, "apply_policy_change", applyIn(planned, rename),
+			wantRefusal(t, b, p, made, "apply_policy_change", applyIn(planned, share),
 				refusal{string(errPlanInvalid), audit.InvalidInput}, false)
 			if len(*questions) > 0 {
 				t.Errorf("the person got %d questions", len(*questions))
@@ -479,7 +484,7 @@ func TestAClientThatChangesWhatItCanDo(t *testing.T) {
 }
 
 // TestACallThatDeniesItsClient has calls that say of their client that it can do nothing. What it
-// said when it connected counts, so the person is asked.
+// said when it connected counts, so the person is asked about a change that would go on without.
 func TestACallThatDeniesItsClient(t *testing.T) {
 	t.Parallel()
 	for _, protocol := range protocols {
@@ -493,8 +498,8 @@ func TestACallThatDeniesItsClient(t *testing.T) {
 				"io.modelcontextprotocol/clientCapabilities": map[string]any{},
 			}
 		}
-		planned := b.plan("update_role", rename)
-		wantRefusal(t, b, p, made, "apply_policy_change", applyIn(planned, rename),
+		planned := b.plan("assign_permissions_to_role", share)
+		wantRefusal(t, b, p, made, "apply_policy_change", applyIn(planned, share),
 			refusal{textDeclined, audit.Declined}, true)
 		if planned.Confirmation != noteWillAsk || len(*questions) != 1 {
 			t.Errorf("%s: the plan says %q, and the person got %d questions", protocol,

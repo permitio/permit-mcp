@@ -113,6 +113,11 @@ also needs the scope of the operation:
 | `permit:delete` | delete an object, take away an assignment or replace something as a whole | `apply_delete` |
 | `permit:admin` | administer projects, environments, members and policy guards | `apply_admin_change` |
 
+An update of a role, an action group or a resource type needs `permit:delete`, whatever it changes,
+because the permissions or actions that it sends replace all that are there.
+`assign_permissions_to_role` and `assign_permissions_to_resource_role` only add some, so
+`permit:policy:write` is enough for them.
+
 The [tool reference](tools.md) has the scope of every tool and operation. `tools/list` shows a caller
 only the tools whose scope the token grants, so each apply tool appears once the token has its scope.
 `plan_change` is listed with `permit:read`, and a call of it asks for the scope of its operation.

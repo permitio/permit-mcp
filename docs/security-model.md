@@ -53,9 +53,10 @@ Each of these can only take something away from what the member or the API key c
 - **Limits.** The calls of each member and of each organization [are counted](operating.md#limits).
 
 The scopes are no line between giving access and taking it away. `permit:data:write` can give a user a
-role, and can replace attributes that decide who gets access. `permit:policy:write` can empty the
-permissions of a role. `permit:delete` is for operations that delete an object, take away an
-assignment, or replace what is there as a whole.
+role, and can replace attributes that decide who gets access. `permit:policy:write` can change the
+conditions of a user set, and so who is in it. `permit:delete` is for operations that delete an
+object, take away an assignment, or replace what is there as a whole, such as the permissions of a
+role.
 
 ## What no tool offers
 
@@ -116,12 +117,13 @@ What happens depends on the change and on the client:
 
 | The change | The client can show the form | It cannot |
 | --- | --- | --- |
-| Data that gives and takes no access | Nobody is asked | Nobody is asked |
-| Data that gives or takes access, and the policy | The person confirms | Goes through without a question of the server |
-| A delete, and a change of projects, environments, members or policy guards | The person confirms | Refused |
+| What needs [`permit:delete`](operating.md#scopes), such as a delete, taking away an assignment or an update of a role | The person confirms | Refused |
+| Projects, environments, members and policy guards | The person confirms | Refused |
+| The rest of the policy, and data that gives or takes access | The person confirms | Goes through without a question of the server |
+| Other data | Nobody is asked | Nobody is asked |
 
-For the last two rows, `confirmation` in the result of `plan_change` says beforehand which it will be,
-and the [record](operating.md#logs-and-traces) of the call says whether a person confirmed.
+For all but the last row, `confirmation` in the result of `plan_change` says beforehand which it will
+be, and the [record](operating.md#logs-and-traces) of the call says whether a person confirmed.
 
 A client cannot show the form when it does not say that it supports elicitation with forms, and:
 
