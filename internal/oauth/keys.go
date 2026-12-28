@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"maps"
 	"math"
@@ -20,6 +19,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/permitio/permit-mcp/v2/internal/credentials/httpcall"
 )
 
 const (
@@ -170,27 +171,17 @@ func (s *keySet) refresh(ctx context.Context) error {
 func (s *keySet) fetch(ctx context.Context) ([]signingKey, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("request the key set: %w", err)
+		return nil, errors.New("request the key set: the URL is not one")
 	}
 	req.Header.Set("Accept", "application/json")
-	resp, err := s.client.Do(req)
+	answer, err := httpcall.Do(s.client, req, "signing keys", maxKeySetBytes)
 	if err != nil {
 		return nil, fmt.Errorf("request the key set: %w", err)
 	}
-	// Nothing is lost when closing a body that was read fails.
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("request the key set: status %d", resp.StatusCode)
+	if answer.Status != http.StatusOK {
+		return nil, fmt.Errorf("request the key set: status %d", answer.Status)
 	}
-	// One byte more than the limit is read, to tell a longer answer from one of that size.
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxKeySetBytes+1))
-	if err != nil {
-		return nil, fmt.Errorf("read the key set: %w", err)
-	}
-	if len(data) > maxKeySetBytes {
-		return nil, fmt.Errorf("read the key set: longer than %d bytes", maxKeySetBytes)
-	}
-	return parseKeys(data, s.algorithms)
+	return parseKeys(answer.Body, s.algorithms)
 }
 
 // jsonWebKey holds the members of a JWK (RFC 7517 and 7518) that are read.
@@ -208,13 +199,13 @@ type jsonWebKey struct {
 
 // parseKeys reads a JWK set. A key that cannot be used with one of the supported algorithms is
 // skipped, as an issuer may publish keys for other purposes. A set without a usable key is an
-// error, so that it replaces no good keys.
+// error, so that it replaces no good keys. An error has nothing of data.
 func parseKeys(data []byte, supported map[string]string) ([]signingKey, error) {
 	var set struct {
 		Keys []json.RawMessage `json:"keys"`
 	}
-	if err := json.Unmarshal(data, &set); err != nil {
-		return nil, fmt.Errorf("parse the key set: %w", err)
+	if json.Unmarshal(data, &set) != nil {
+		return nil, errors.New("parse the key set: it is no JSON with a list of keys")
 	}
 	kinds := slices.Collect(maps.Values(supported))
 	var keys []signingKey

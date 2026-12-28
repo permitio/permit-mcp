@@ -125,6 +125,9 @@ type Entry struct {
 	// the way stands for each of its items. An Operation does not have them, so that a call with
 	// one is refused as if Permit did not know it.
 	Refused []string
+	// Whole says that the Permit API ignores page and per_page here, and always sends the whole
+	// list.
+	Whole bool
 	// Effects says what else changes, such as what is deleted along with it. It is empty when
 	// nothing does.
 	Effects string

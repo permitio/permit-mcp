@@ -1,6 +1,7 @@
 package audit
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -55,25 +56,34 @@ func (p *Pending) Read(ctx context.Context, message *jsonrpc.Request) {
 		p.record(ctx, false)
 		return
 	}
+	canceled, ok := CanceledCall(message)
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	switch message.Method {
-	case "tools/call":
+	switch {
+	case message.Method == "tools/call":
 		if p.calls[message.ID] == nil {
 			p.calls[message.ID] = new(requests)
 		}
 		p.calls[message.ID].waiting++
-	case "notifications/cancelled":
-		var params struct {
-			RequestID any `json:"requestId"`
-		}
-		if json.Unmarshal(message.Params, &params) != nil {
-			return
-		}
-		if id, err := jsonrpc.MakeID(params.RequestID); err == nil && p.calls[id] != nil {
-			p.calls[id].canceled = true
-		}
+	case ok && p.calls[canceled] != nil:
+		p.calls[canceled].canceled = true
 	}
+}
+
+// CanceledCall returns the id of the call that message cancels, and whether it cancels one. It
+// reads the id as the SDK does.
+func CanceledCall(message *jsonrpc.Request) (jsonrpc.ID, bool) {
+	if message.Method != "notifications/cancelled" {
+		return jsonrpc.ID{}, false
+	}
+	var params map[string]any // The fields of a struct would match names in any case.
+	decoder := json.NewDecoder(bytes.NewReader(message.Params))
+	decoder.UseNumber() // A float64 would round a large id.
+	if decoder.Decode(&params) != nil {
+		return jsonrpc.ID{}, false
+	}
+	id, err := jsonrpc.MakeID(params["requestId"])
+	return id, err == nil && id.IsValid()
 }
 
 // begun takes note that the call has a record of its own.

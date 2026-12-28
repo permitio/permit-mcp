@@ -2,6 +2,7 @@ package permitapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 
@@ -181,6 +183,8 @@ func (bySubject) Token(_ context.Context, caller *oauth.Caller) (logging.Secret,
 	return logging.NewSecret(tokenOf(caller.Subject)), nil
 }
 
+func (bySubject) Refused(*oauth.Caller, logging.Secret) bool { return false }
+
 func tokenOf(subject string) string {
 	return "permit_key_FAKE-" + subject
 }
@@ -309,10 +313,10 @@ func TestOpenRefusesAMember(t *testing.T) {
 		{"a superuser field as text", me("dana", `"is_superuser": "no",`, inA), "", ErrUnavailable},
 		{"an answer that is not JSON", "<html>" + answerMarker, "", ErrUnavailable},
 		{"an answer that is JSON null", "null", "", ErrUnavailable},
-		{"no organization", me("dana", notSuperuser), "", ErrOrganizationNotGranted},
+		{"no organization", me("dana", notSuperuser), "", ErrNoOrganization},
 		{
 			"no access to its organization", me("dana", notSuperuser, grant(orgA, "no_access")), "",
-			ErrOrganizationNotGranted,
+			ErrNoOrganization,
 		},
 		{
 			"no access to the one asked for", me("dana", notSuperuser, grant(orgA, "no_access")),
@@ -368,7 +372,7 @@ func TestASuperuserReadsWhereTheyHaveAGrant(t *testing.T) {
 		}
 	}
 	session, err := serve(t, superuser(), bySubject{}).Open(t.Context(), callerNamed("dana"), "")
-	checkRefused(t, session, err, ErrOrganizationNotGranted)
+	checkRefused(t, session, err, ErrNoOrganization)
 }
 
 // opened returns a session of the member dana in the organization A.
@@ -624,7 +628,7 @@ func TestOpenNeedsTheIDOfAnOrganization(t *testing.T) {
 	api := member(me("dana", notSuperuser, `{"object_type": "org", "access_level": "read"}`), orgA)
 	api.active = `{"key": "key-a", "name": "Org a"}`
 	session, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
-	checkRefused(t, session, err, ErrOrganizationNotGranted)
+	checkRefused(t, session, err, ErrNoOrganization)
 }
 
 // TestOpenByStatus has a backend that refuses one of the requests that open a session.
@@ -660,6 +664,8 @@ func TestOpenByStatus(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("%s %d", tt.path, tt.status), func(t *testing.T) {
+			// Some of these are tried again, which takes a second or two.
+			t.Parallel()
 			api := &backend{
 				accounts: map[string]account{
 					tokenOf("dana"): {
@@ -794,6 +800,8 @@ func (f sourceFunc) Token(context.Context, *oauth.Caller) (logging.Secret, error
 	return f()
 }
 
+func (sourceFunc) Refused(*oauth.Caller, logging.Secret) bool { return false }
+
 // TestGetAsksForTheCredentialEachTime has a sign-in that ends after the session was opened.
 func TestGetAsksForTheCredentialEachTime(t *testing.T) {
 	ended := false
@@ -816,10 +824,121 @@ func TestGetAsksForTheCredentialEachTime(t *testing.T) {
 	}
 }
 
+// TestAnswersOfAnotherOrganization has a member lose the grant in the organization of a session.
+// The Permit API runs the next requests in another organization of theirs and does not say so, but
+// most of its answers name the organization.
+func TestAnswersOfAnotherOrganization(t *testing.T) {
+	const path = "/v2/planted"
+	item := func(id uuid.UUID) string {
+		return fmt.Sprintf(`{"organization_id": %q, "id": 1}`, hex(id))
+	}
+	for answer, refused := range map[string]bool{
+		item(orgA): false,
+		item(orgB): true,
+		"[" + item(orgA) + "," + item(orgA) + "]":             false,
+		"[" + item(orgA) + "," + item(orgB) + "]":             true,
+		`{"data": [` + item(orgA) + `], "total_count": 1}`:    false,
+		`{"data": [` + item(orgA) + "," + item(orgB) + `]}`:   true,
+		fmt.Sprintf(`{"organization_id": %q}`, orgA.String()): false,
+		`{"organization_id": "no id"}`:                        true,
+		// These say nothing of the organization.
+		`{"organization_id": null}`:        false,
+		`{"id": 1, "data": "text"}`:        false,
+		`[1, null, "text"]`:                false,
+		`{"grants": [` + item(orgB) + `]}`: false,
+		`{"parent": ` + item(orgB) + `}`:   false,
+	} {
+		api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
+		api.answers = map[string]string{path: answer}
+		session, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got json.RawMessage
+		err = session.Get(t.Context(), &got, nil, "v2", "planted")
+		if refused && (!errors.Is(err, ErrUnavailable) || got != nil) {
+			t.Errorf("%s gave %s, %v", answer, got, err)
+		}
+		if !refused && (err != nil || string(got) != answer) {
+			t.Errorf("%s gave %s, %v", answer, got, err)
+		}
+	}
+}
+
+// inTurn is a source of credentials that has several for a caller, and gives the next one when one
+// was refused.
+type inTurn struct {
+	names []string
+	// refused is how many tokens the client said were refused.
+	refused int
+}
+
+func (s *inTurn) Token(context.Context, *oauth.Caller) (logging.Secret, error) {
+	return logging.NewSecret(tokenOf(s.names[0])), nil
+}
+
+func (s *inTurn) Refused(_ *oauth.Caller, token logging.Secret) bool {
+	s.refused++
+	if len(s.names) == 1 || token.Reveal() != tokenOf(s.names[0]) {
+		return false
+	}
+	s.names = s.names[1:]
+	return true
+}
+
+// TestARefusedTokenIsReplacedOnce has the Permit API refuse a token that it accepted before, as it
+// does with one that was revoked.
+func TestARefusedTokenIsReplacedOnce(t *testing.T) {
+	for name, tt := range map[string]struct {
+		tokens []string
+		sent   []string
+		want   error
+	}{
+		"by one that is accepted": {
+			[]string{"revoked", "dana"}, []string{"revoked", "dana"}, nil,
+		},
+		"by one that is refused": {
+			[]string{"revoked", "refused", "dana"},
+			[]string{"revoked", "refused"},
+			ErrCredentialRefused,
+		},
+		"by none": {[]string{"revoked"}, []string{"revoked"}, ErrCredentialRefused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
+			api.accounts[tokenOf("revoked")] = api.accounts[tokenOf("dana")]
+			session, err := serve(t, api, &inTurn{names: tt.tokens}).
+				Open(t.Context(), callerNamed("dana"), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			delete(api.accounts, tokenOf("revoked"))
+			before := len(api.received())
+
+			var got Organization
+			err = session.Get(t.Context(), &got, nil, "v2", "echo")
+			if !errors.Is(err, tt.want) || (err == nil) != (got.ID == orgA) {
+				t.Errorf("got %+v, %v", got, err)
+			}
+			var sent []string
+			for _, request := range api.received()[before:] {
+				sent = append(sent, strings.TrimPrefix(request.token, tokenOf("")))
+				if request.org != orgA.String() || request.path != "/v2/echo" {
+					t.Errorf("a request is %+v", request)
+				}
+			}
+			if !slices.Equal(sent, tt.sent) {
+				t.Errorf("the tokens that were sent are %v, want %v", sent, tt.sent)
+			}
+		})
+	}
+}
+
 func TestGetErrors(t *testing.T) {
 	api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
 	api.status = map[string]int{"/v2/gone": 404, "/v2/later": 429, "/v2/out": 401, "/v2/down": 503}
-	session, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+	source := &inTurn{names: []string{"dana"}}
+	session, err := serve(t, api, source).Open(t.Context(), callerNamed("dana"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -835,6 +954,9 @@ func TestGetErrors(t *testing.T) {
 			t.Errorf("%s gave the kind of another error: %v", path, err)
 		}
 		checkText(t, err)
+	}
+	if source.refused != 1 {
+		t.Errorf("%d answers said that the token was refused, not only the 401", source.refused)
 	}
 	if err := session.Get(t.Context(), &struct{}{}, nil, "v2", ".."); !errors.Is(err, ErrSegment) {
 		t.Errorf("a path that leaves its level gave %v", err)
@@ -891,9 +1013,9 @@ func TestRetryAfter(t *testing.T) {
 		"86401": 0, "18446744080": 0,
 	} {
 		api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
-		api.status = map[string]int{"/v2/members/me": http.StatusTooManyRequests}
+		api.status = map[string]int{"/v2/later": http.StatusTooManyRequests}
 		api.retryAfter = header
-		_, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+		err := opened(t, api).Get(t.Context(), &struct{}{}, nil, "v2", "later")
 		status, ok := errors.AsType[*StatusError](err)
 		if !ok || !errors.Is(err, ErrUnavailable) || status.RetryAfter > want ||
 			status.RetryAfter < want-5*time.Second {
@@ -942,7 +1064,23 @@ func TestSpans(t *testing.T) {
 	}
 }
 
-// TestGetIsBounded has servers that do not answer, answer too much or send the client elsewhere.
+// TestARequestHasADeadline has a server that does not answer.
+func TestARequestHasADeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hanging := httptest.NewTestServer(t, http.HandlerFunc(
+			func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+		client := newClientWith(t, "http://api.test", bySubject{}, hanging.Client())
+		begun := time.Now()
+		session, err := client.Open(t.Context(), callerNamed("dana"), "")
+		took := time.Since(begun)
+		checkRefused(t, session, err, ErrUnavailable)
+		if took != 10*time.Second || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("after %s the error is %v", took, err)
+		}
+	})
+}
+
+// TestGetIsBounded has servers that answer too much, send the client elsewhere or are down.
 func TestGetIsBounded(t *testing.T) {
 	elsewhere := make(chan string, 1)
 	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -953,13 +1091,6 @@ func TestGetIsBounded(t *testing.T) {
 	closed.Close()
 
 	for name, handler := range map[string]http.HandlerFunc{
-		// Without a deadline in the client this answers in the end, and the test fails.
-		"slow": func(_ http.ResponseWriter, r *http.Request) {
-			select {
-			case <-r.Context().Done():
-			case <-time.After(5 * time.Second):
-			}
-		},
 		"long": func(w http.ResponseWriter, _ *http.Request) {
 			// It is right in everything but its length.
 			_, _ = io.WriteString(w, me("dana", notSuperuser, grant(orgA, "admin"))+
@@ -976,14 +1107,8 @@ func TestGetIsBounded(t *testing.T) {
 				url = server.URL
 			}
 			client := newClientWith(t, url, bySubject{}, &http.Client{})
-			if name == "slow" {
-				client.timeout = 20 * time.Millisecond
-			}
 			session, err := client.Open(t.Context(), callerNamed("dana"), "")
 			checkRefused(t, session, err, ErrUnavailable)
-			if name == "slow" && !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("the error is %v, want the deadline", err)
-			}
 		})
 	}
 	if len(elsewhere) > 0 {

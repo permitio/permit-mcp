@@ -453,6 +453,8 @@ func TestPublishRefuses(t *testing.T) {
 		"a pull request": {"GITHUB_ACTIONS=true", "GITHUB_EVENT_NAME=pull_request", "GITHUB_REF=x"},
 		"another branch": append([]string{"GITHUB_REF=refs/heads/other"}, actions...),
 		"a tag of 1.x":   append([]string{"GITHUB_REF=refs/tags/v1.2.3"}, actions...),
+		"half a version": append([]string{"GITHUB_REF=refs/tags/v2.0"}, actions...),
+		"no version":     append([]string{"GITHUB_REF=refs/tags/v2.1.0rc1"}, actions...),
 		"a manual run": {
 			"GITHUB_ACTIONS=true", "GITHUB_EVENT_NAME=workflow_dispatch",
 			"GITHUB_REF=refs/heads/main",
@@ -695,7 +697,7 @@ func publishTo(t *testing.T, repository, ref string, env ...string) (result, str
 	r.write("bin/cosign", cosignStub, 0o700)
 	r.write("bin/trivy", trivyStub, 0o700)
 	r.write(".github/scripts/check-image.sh", `#!/usr/bin/env bash
-printf 'check-image.sh %s\n' "${*:2}" >>"$STUB/calls"
+printf 'check-image.sh %s\n' "$*" >>"$STUB/calls"
 `, 0o700)
 	commit := r.commit()
 	s.write("index", `{"manifests":[`+manifest("amd64", "1", "3")+","+manifest("arm64", "2", "4")+
@@ -732,27 +734,30 @@ func inOrder(t *testing.T, calls string, wants ...string) {
 }
 
 // TestPublish keeps that a tag that people use names a signed image only, that both platforms of it
-// are scanned, and that its provenance leaves out the event of the run, which holds the name and
-// the email address of whoever pushed.
+// are scanned and the one of Docker is started, and that its provenance leaves out the event of the
+// run, which holds the name and the email address of whoever pushed.
 func TestPublish(t *testing.T) {
 	const repository = "registry.example.test/permit-mcp"
 	index := "@sha256:" + strings.Repeat("a", 64)
+	amd64 := "127.0.0.1:4711/permit-mcp@sha256:" + strings.Repeat("1", 64)
+	arm64 := "127.0.0.1:4711/permit-mcp@sha256:" + strings.Repeat("2", 64)
 	for ref, tag := range map[string]string{
 		"refs/heads/main": "sha-", "refs/tags/v2.0.0": "v2.0.0",
 	} {
 		t.Run(ref, func(t *testing.T) {
 			got, calls, commit := publish(t, ref)
 			got.want(t, 0, "verified")
-			check := "check-image.sh " + commit + " " + tag + "\n"
+			check := "check-image.sh " + amd64 + " " + commit
 			if tag == "sha-" {
 				tag += commit
-				check = "check-image.sh " + commit + "\n"
+			} else {
+				check += " " + tag
 			}
-			inOrder(t, calls, check)
 			inOrder(t, calls,
 				"provenance-add-gha=false",
-				"docker pull --quiet 127.0.0.1:4711/permit-mcp@sha256:"+strings.Repeat("1", 64),
-				"docker pull --quiet 127.0.0.1:4711/permit-mcp@sha256:"+strings.Repeat("2", 64),
+				"docker pull --quiet "+amd64,
+				check+"\n", "docker save", amd64, "trivy image",
+				"docker pull --quiet "+arm64, "docker save", arm64, "trivy image",
 				"buildx imagetools create --tag "+repository+":sha-"+commit+"-7-2 127.0.0.1:4711",
 				"cosign sign --yes --oidc-provider github-actions "+repository+index,
 				"buildx imagetools create --tag "+repository+":"+tag+" "+repository+index+"\n",

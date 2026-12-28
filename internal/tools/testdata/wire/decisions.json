@@ -3,6 +3,7 @@
     "operation": "Get_User_Permissions_user_permissions_post",
     "tool": "what_can",
     "arguments": {
+      "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
       "project": "shop",
       "environment": "prod",
       "user": "dana",
@@ -56,6 +57,7 @@
     "operation": "authorized_users_authorized_users_post",
     "tool": "who_can",
     "arguments": {
+      "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
       "project": "shop",
       "environment": "prod",
       "action": "read",
@@ -127,6 +129,7 @@
     "operation": "is_allowed_allowed_post",
     "tool": "check",
     "arguments": {
+      "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
       "project": "shop",
       "environment": "prod",
       "user": "dana",
@@ -168,6 +171,7 @@
     "operation": "is_allowed_bulk_allowed_bulk_post",
     "tool": "check_bulk",
     "arguments": {
+      "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
       "project": "shop",
       "environment": "prod",
       "questions": [
@@ -230,7 +234,7 @@
           "tenant": "globex"
         }
       ],
-      "note": "The cloud PDP of Permit evaluates no ABAC rules and no custom Rego. Where a policy has those, a PDP that the organization runs itself can answer otherwise, in both directions. The PDP also denies when the user, action, resource type, resource or tenant does not exist, and when it could not work the answer out. Check the spelling before you rely on a denial."
+      "note": "The cloud PDP of Permit evaluates no ABAC rules and no custom Rego. Where a policy has those, a PDP that the organization runs itself can answer otherwise, in both directions. A denial can also mean that the user, action, resource type or tenant does not exist, that the resource is in another tenant, or that the PDP could not work the answer out. Check the keys before you rely on it. Without a resource_key only roles in the tenant count, and roles on single resources do not."
     }
   }
 ]

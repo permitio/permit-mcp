@@ -13,11 +13,17 @@ import (
 	"uuid"
 
 	"github.com/permitio/permit-mcp/v2/internal/credentials/httpcall"
+	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
 
 // maxAnswerBytes is the size of the longest answer that is read.
 const maxAnswerBytes = 4 << 20
+
+// ErrTooLong says that an answer of the Permit API is longer than the longest that is read. It is
+// an ErrUnavailable too, but the same request never gets another answer. When it is the answer to
+// the token exchange that is too long, the error is not of this kind.
+var ErrTooLong = fmt.Errorf("%w: the request to the Permit API failed", ErrUnavailable)
 
 // noAccess is the access level of a grant that lets the member do nothing. The Permit API gives it
 // to a member who is known to an organization and has no role there yet.
@@ -31,7 +37,9 @@ const maxNamed = 20
 //
 // Open a session for each tool call and do not keep it. When the member loses the grant in the
 // organization, the Permit API runs a request in another organization of theirs and does not say
-// so. Only opening a session finds that out, and Confirm, which a write needs right before it.
+// so. Opening a session finds that out, and Confirm, which a write needs right before it. After
+// that, an answer that names another organization is refused, but a request that changes something
+// has done so by then.
 type Session struct {
 	Account
 
@@ -118,7 +126,8 @@ func (c *Client) Open(
 // openAPIKey takes the organization from the scope of the API key. A key has only one.
 func (s *Session) openAPIKey(ctx context.Context) error {
 	var scope Grant
-	err := s.Get(ctx, &scope, nil, "v2", "api-key", "scope")
+	// The scope names the organization of the key, whichever one was asked for.
+	err := s.readIn(ctx, uuid.Nil(), &scope, nil, "v2", "api-key", "scope")
 	switch {
 	case hasStatus(err, http.StatusForbidden):
 		return fmt.Errorf("%w: it is not an API key", ErrCredentialRefused)
@@ -150,7 +159,7 @@ func (s *Session) openMember(ctx context.Context) error {
 		IsSuperuser *bool   `json:"is_superuser"`
 		Grants      []Grant `json:"grants"`
 	}
-	err := s.Get(ctx, &member, nil, "v2", "members", "me")
+	err := s.Read(ctx, &member, nil, "v2", "members", "me")
 	switch {
 	case hasStatus(err, http.StatusUnauthorized):
 		return ErrSignInFirst
@@ -167,7 +176,7 @@ func (s *Session) openMember(ctx context.Context) error {
 	case asked != uuid.Nil():
 		return fmt.Errorf("%w that was asked for", ErrOrganizationNotGranted)
 	case len(granted) == 0:
-		return fmt.Errorf("%w: the member has none", ErrOrganizationNotGranted)
+		return ErrNoOrganization
 	case len(granted) > 1:
 		return &ChooseOrganizationError{Organizations: granted, Account: &s.Account}
 	default:
@@ -193,7 +202,7 @@ func granted(grants []Grant) []uuid.UUID {
 // member for a while, so the list of them does not settle this.
 func (s *Session) confirmOrganization(ctx context.Context) error {
 	var active Organization
-	err := s.Get(ctx, &active, nil, "v2", "orgs", "active", "org")
+	err := s.Read(ctx, &active, nil, "v2", "orgs", "active", "org")
 	switch {
 	case hasStatus(err, http.StatusForbidden), hasStatus(err, http.StatusNotFound):
 		return fmt.Errorf("%w: the Permit API does not show it to the member",
@@ -226,7 +235,7 @@ func (s *Session) confirmProjects(ctx context.Context) error {
 	var projects []struct {
 		OrganizationID uuid.UUID `json:"organization_id"`
 	}
-	if err := s.Get(ctx, &projects, nil, "v2", "projects"); err != nil {
+	if err := s.Read(ctx, &projects, nil, "v2", "projects"); err != nil {
 		return err
 	}
 	for _, project := range projects {
@@ -348,9 +357,47 @@ func (a *Account) send(
 	if !a.allows(method, segments) {
 		return false, ErrSuperuser
 	}
-	token, err := a.client.credentials.Token(ctx, a.caller)
+	answer, token, sent, err := a.request(ctx, method, organization, body, query, segments)
+	if err == nil && answer.Status == http.StatusUnauthorized && method == http.MethodGet &&
+		a.client.credentials.Refused(a.caller, token) {
+		// The Permit API refuses a token before its end when it was revoked. A write is sent once
+		// all the same: Confirm had an answer with the same token right before it.
+		answer, _, sent, err = a.request(ctx, method, organization, body, query, segments)
+	}
 	if err != nil {
-		return false, err
+		return sent, err
+	}
+	if answer.Status < 200 || answer.Status > 299 {
+		return sent, &StatusError{
+			Code: answer.Status, ErrorCode: errorCode(answer.Body), RetryAfter: answer.RetryAfter,
+		}
+	}
+	if method != http.MethodGet && len(answer.Body) == 0 {
+		return sent, nil
+	}
+	if organization != uuid.Nil() && !isOf(organization, answer.Body) {
+		return sent, errOtherOrganization
+	}
+	if json.Unmarshal(answer.Body, out) != nil {
+		// The error of the decoder can quote the answer.
+		return sent, fmt.Errorf("%w: the answer of the Permit API cannot be read", ErrUnavailable)
+	}
+	return sent, nil
+}
+
+// request sends one request, and returns the answer to it and the credential that it had. sent is
+// what it is for send.
+func (a *Account) request(
+	ctx context.Context,
+	method string,
+	organization uuid.UUID,
+	body json.RawMessage,
+	query url.Values,
+	segments []string,
+) (answer httpcall.Answer, token logging.Secret, sent bool, err error) {
+	token, err = a.client.credentials.Token(ctx, a.caller)
+	if err != nil {
+		return answer, token, false, err
 	}
 	ctx, cancel := httpcall.WithTimeout(ctx, a.client.timeout)
 	defer cancel()
@@ -362,7 +409,7 @@ func (a *Account) send(
 	})
 	req, err := a.client.newRequest(ctx, method, segments, query, body)
 	if err != nil {
-		return false, err
+		return answer, token, false, err
 	}
 	httpClient := a.client.http
 	if method != http.MethodGet {
@@ -376,29 +423,48 @@ func (a *Account) send(
 	if organization != uuid.Nil() {
 		req.Header.Set("X-Permit-Active-Org-Id", organization.String())
 	}
-	answer, err := a.client.breaker.Do(httpClient, req, "Permit API "+req.Method, maxAnswerBytes)
+	answer, err = a.client.breaker.Do(httpClient, req, "Permit API "+req.Method, maxAnswerBytes)
 	// The error does not settle this: one of a handshake can come after the request went out. A
 	// transport that never said that it looks for a connection may have sent the request.
 	sent = !errors.Is(err, httpcall.ErrOpen) && (connected.Load() || !asked.Load())
 	switch {
-	case httpcall.ConnectionFailed(err):
-		return sent, fmt.Errorf("%w: %w", errConnection, err)
+	case httpcall.ConnectionFailed(err), errors.Is(err, httpcall.ErrNoAnswer):
+		err = fmt.Errorf("%w: %w", errConnection, err)
+	case errors.Is(err, httpcall.ErrTooLong):
+		err = fmt.Errorf("%w: %w", ErrTooLong, err)
 	case err != nil:
-		return sent, fmt.Errorf("%w: the request to the Permit API failed: %w", ErrUnavailable, err)
+		err = fmt.Errorf("%w: the request to the Permit API failed: %w", ErrUnavailable, err)
 	}
-	if answer.Status < 200 || answer.Status > 299 {
-		return sent, &StatusError{
-			Code: answer.Status, ErrorCode: errorCode(answer.Body), RetryAfter: answer.RetryAfter,
+	return answer, token, sent, err
+}
+
+// errOtherOrganization says that an answer names another organization than the one of the session,
+// so the Permit API ran the request there.
+var errOtherOrganization = fmt.Errorf("%w: the Permit API answered for another organization than"+
+	" the one of the session", ErrUnavailable)
+
+// isOf reports whether everything that an answer is about is of organization, as far as the answer
+// says: an object, each item of a list, and each item of a page, which has them in data.
+func isOf(organization uuid.UUID, answer []byte) bool {
+	type item struct {
+		OrganizationID *string `json:"organization_id"`
+	}
+	var page struct {
+		item
+		Data []item `json:"data"`
+	}
+	var items []item
+	// An answer is one or the other at most. What has another form names no organization.
+	_ = json.Unmarshal(answer, &page)
+	_ = json.Unmarshal(answer, &items)
+	items = append(append(items, page.Data...), page.item)
+	return !slices.ContainsFunc(items, func(i item) bool {
+		if i.OrganizationID == nil {
+			return false
 		}
-	}
-	if method != http.MethodGet && len(answer.Body) == 0 {
-		return sent, nil
-	}
-	if json.Unmarshal(answer.Body, out) != nil {
-		// The error of the decoder can quote the answer.
-		return sent, fmt.Errorf("%w: the answer of the Permit API cannot be read", ErrUnavailable)
-	}
-	return sent, nil
+		id, err := uuid.Parse(*i.OrganizationID)
+		return err != nil || id != organization
+	})
 }
 
 // hasStatus reports whether err is an answer of the Permit API with that status.

@@ -133,10 +133,11 @@ func fetchKey(
 	case err != nil:
 		return logging.Secret{}, err
 	// When the member loses the grant in the organization, the Permit API runs the request in
-	// another one of theirs, which can have a project and an environment of the same names.
+	// another one of theirs, which can have a project and an environment of the same names. An
+	// answer that names another one is refused already, and here one that names none.
 	case answer.OrganizationID != session.organization.ID:
-		return logging.Secret{}, fmt.Errorf("%w: the Permit API gave a key of another organization",
-			ErrUnavailable)
+		return logging.Secret{}, fmt.Errorf("%w: the Permit API does not say which organization"+
+			" the key is of", ErrUnavailable)
 	case isAnother(project, answer.ProjectID), isAnother(environment, answer.EnvironmentID):
 		return logging.Secret{}, fmt.Errorf("%w: the Permit API gave a key of another environment",
 			ErrUnavailable)

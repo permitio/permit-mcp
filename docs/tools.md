@@ -45,21 +45,21 @@ that these run, and what no tool offers.
 
 ### apply_data_change
 
-- What it does: Applies once a plan whose apply_with names this tool. Send the plan_change input and plan_id. Show the person the plan first. After an error, do as it says.
+- What it does: Applies once a plan whose apply_with names this tool. Send the plan_change input and plan_id. Show the person the plan first.
 - Scope: `permit:data:write`
 - Changes something: yes
 - Listed: over stdio always; over HTTP only when changes are turned on with `PERMIT_MCP_PLAN_KEYS`, to a token that grants `permit:data:write`
 
 ### apply_policy_change
 
-- What it does: Applies once a plan whose apply_with names this tool. Send the plan_change input and plan_id. Show the person the plan first. After an error, do as it says.
+- What it does: Applies once a plan whose apply_with names this tool. Send the plan_change input and plan_id. Show the person the plan first.
 - Scope: `permit:policy:write`
 - Changes something: yes
 - Listed: over stdio always; over HTTP only when changes are turned on with `PERMIT_MCP_PLAN_KEYS`, to a token that grants `permit:policy:write`
 
 ### apply_delete
 
-- What it does: Applies once a plan whose apply_with names this tool. Send the plan_change input and plan_id. Show the person the plan first. After an error, do as it says.
+- What it does: Applies once a plan whose apply_with names this tool. Send the plan_change input and plan_id. Show the person the plan first.
 - Scope: `permit:delete`
 - Changes something: yes
 - Listed: over stdio always; over HTTP only when changes are turned on with `PERMIT_MCP_PLAN_KEYS`, to a token that grants `permit:delete`
@@ -73,28 +73,28 @@ that these run, and what no tool offers.
 
 ### check
 
-- What it does: Asks Permit whether a user may do an action on a resource, or on a type of resource, in a tenant. user is whom the question is about, not who asks. Get project and environment from whoami. It changes nothing. A change to roles or policies takes a while to reach the PDP, which answers.
+- What it does: Asks Permit whether a user may do an action on a resource, or on a type of resource, in a tenant. user is whom the question is about, not who asks. Get project and environment from whoami. It changes no data and no policy. A change to roles or policies takes a while to reach the PDP, which answers.
 - Scope: `permit:read`
 - Changes something: no
 - Listed: over stdio always; over HTTP to a token that grants `permit:read`
 
 ### check_bulk
 
-- What it does: Asks Permit up to 100 questions like those of check at once, and answers them in the order asked. In each, user is whom the question is about, not who asks. Get project and environment from whoami. It changes nothing. A change to roles or policies takes a while to reach the PDP, which answers.
+- What it does: Asks Permit up to 100 questions like those of check at once, and answers them in the order asked. In each, user is whom the question is about, not who asks. Get project and environment from whoami. It changes no data and no policy, but Permit counts each user asked about as active in this month, which plans limit. A change to roles or policies takes a while to reach the PDP, which answers.
 - Scope: `permit:read`
 - Changes something: no
 - Listed: over stdio always; over HTTP to a token that grants `permit:read`
 
 ### who_can
 
-- What it does: Lists the users who may do an action on a resource, or on a type of resource, in a tenant, with the roles that let them. At most 100 users are listed. Get project and environment from whoami. It changes nothing. A change to roles or policies takes a while to reach the PDP, which answers.
+- What it does: Lists the users who may do an action on a resource, or on a type of resource, in a tenant, with the roles that let them. At most 100 users are listed. Get project and environment from whoami. It changes no data and no policy. A change to roles or policies takes a while to reach the PDP, which answers.
 - Scope: `permit:read`
 - Changes something: no
 - Listed: over stdio always; over HTTP to a token that grants `permit:read`
 
 ### what_can
 
-- What it does: Lists what a user may do: the tenants and resources where they have permissions, with those and their roles. user is whom the question is about, not who asks. At most 50 of them are listed. Get project and environment from whoami. It changes nothing. A change to roles or policies takes a while to reach the PDP, which answers.
+- What it does: Lists what a user may do: the tenants and resources where they have permissions, with those and their roles. user is whom the question is about, not who asks. At most 50 of them are listed. Get project and environment from whoami. It changes no data and no policy. A change to roles or policies takes a while to reach the PDP, which answers.
 - Scope: `permit:read`
 - Changes something: no
 - Listed: over stdio always; over HTTP to a token that grants `permit:read`
@@ -131,7 +131,7 @@ plan. [Tools](#tools) says what each of them does.
 
 ### Activity
 
-- `list_activity_events`: Lists what was changed in an organization, newest first, such as a created resource or an assigned role: who did it, to what and when. It needs an admin of the organization; list_api_events_v2_history_get also has failed requests, and list_audit_logs has the access decisions.
+- `list_activity_events`: Lists what was changed in an organization, newest first, such as a created resource or an assigned role: who did it, to what and when. A time range needs both ends; one alone is ignored. It needs an admin of the organization; list_api_events_v2_history_get also has failed requests, and list_audit_logs has the access decisions.
   - Scope `permit:read`. Runs with `read`.
 
 ### Elements
@@ -267,7 +267,7 @@ plan. [Tools](#tools) says what each of them does.
 - `approve_user_invite`: Approves one invite without the person, for the user with the key that is sent. The email has to be that of the invite.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
   - Side effects: Creates the user, with the names in the invite, when there is none with the key, makes them a member of the tenant and assigns the role of the invite. The invite gets the status approved and the key. A user that exists with another email gets that of the invite, and then attributes replaces all of their attributes when it is not empty. For any other user that exists, attributes is ignored. The conditions of user sets use the attributes, so the user can gain or lose access.
-- `create_user_invite`: Stores an invite of a person to a tenant with a role, both by id, for approve_user_invite or for the person to accept in the application. It sends no email.
+- `create_user_invite`: Stores an invite of a person to a tenant with a role, both by id, for approve_user_invite or for the person to accept in the application. Leave the status pending: approve_user_invite refuses an approved invite. It sends no email.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
   - Side effects: The person who accepts it becomes a member of the tenant with the role.
 - `delete_user_invite`: Deletes one invite.
@@ -279,7 +279,7 @@ plan. [Tools](#tools) says what each of them does.
   - Scope `permit:read`. Runs with `read`.
 - `update_user_invite`: Overwrites one invite. Every field is required, so read it with get_user_invite first.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
-  - Side effects: Only a person with the new key can accept the invite from then on, or with the new email when it has no key. The status approved alone neither creates the user nor assigns the role; approve_user_invite does.
+  - Side effects: Only a person with the new key can accept the invite from then on, or with the new email when it has no key. Do not set the status approved: it neither creates the user nor assigns the role, and approve_user_invite then refuses the invite.
 
 ### Facts: users
 
@@ -317,7 +317,7 @@ plan. [Tools](#tools) says what each of them does.
 
 ### History
 
-- `list_api_events_v2_history_get`: Lists the requests to the Permit API that were made in an organization, newest first, failed ones too: who sent each, its path and its status, without the bodies. GET requests and changes to PDPs and policy repositories are not recorded; it needs an admin of the organization, and list_activity_events has the successful changes in words.
+- `list_api_events_v2_history_get`: Lists the requests to the Permit API that were made in an organization, newest first, failed ones too: who sent each, its path and its status, without the bodies. GET requests and changes to PDPs and policy repositories are not recorded. A time range needs both ends; one alone is ignored. It needs an admin of the organization, and list_activity_events has the successful changes in words.
   - Scope `permit:read`. Runs with `read`.
 
 ### Members
@@ -337,37 +337,37 @@ plan. [Tools](#tools) says what each of them does.
   - Scope `permit:read`. Runs with `read`.
 - `get_organization_member`: Shows one member of the active organization by id or email address, with their access. It has only the ids of projects and environments; list_organization_members has their keys and names too.
   - Scope `permit:read`. Runs with `read`.
-- `list_organization_members`: Lists the people who work in Permit itself in the active organization, with their access (grants) to it, its projects and environments; project_id or env_id narrows the list to who has access there. It needs admin access. last_login is the time of creation for a member who never signed in. list_users has the users of an application.
+- `list_organization_members`: Lists the people who work in Permit itself in the active organization, with their access (grants) to it, its projects and environments; project_id or env_id narrows the list to who has access there. project_id alone leaves out who has access to single environments only; env_id has them. It needs admin access. last_login is the time of creation for a member who never signed in. list_users has the users of an application.
   - Scope `permit:read`. Runs with `read`.
 
 ### Orgs
 
-- `get_active_organization`: Shows the organization that the caller works in now, with its plan and limits. It needs no id; get_organization shows another one.
+- `get_active_organization`: Shows the organization that the call runs in, with its plan and limits. get_organization shows the same.
   - Scope `permit:read`. Runs with `read`.
-- `get_organization`: Shows one organization by its id or key, with its plan and limits. stats_organization has what it uses of them.
+- `get_organization`: Shows the organization that the call runs in, with its plan and limits, as get_active_organization does. stats_organization has what it uses of them.
   - Scope `permit:read`. Runs with `read`.
 - `list_organization_invites`: Lists the invites to an organization that nobody has accepted yet. A caller who may not invite members gets an empty list, not an error. list_organization_members has everyone with access, the invited too.
   - Scope `permit:read`. Runs with `read`.
 - `list_organizations`: Lists the organizations that the caller has access to. get_active_organization shows the one that the other operations work in.
   - Scope `permit:read`. Runs with `read`.
-- `stats_organization`: Counts the projects, environments and users of an organization, with its monthly active users (mau) and tenants of the last three months and its limits; the tenants of a month include those of the earlier months shown. It needs write access to the organization. stats_environments has one environment.
+- `stats_organization`: Counts the projects, environments and users of an organization, with its limits and, for each of the last three months, the monthly active users (mau) and all tenants that were created by its end and still exist. It needs write access to the organization. stats_environments has one environment.
   - Scope `permit:read`. Runs with `read`.
 
 ### PDPs
 
 - `get_detailed_audit_log`: Shows one recorded access decision by its id, with the same fields as list_audit_logs. An old one can also have the user, the tenant, the resource type and the action as they were at that time.
   - Scope `permit:read`. Runs with `read`.
-- `list_audit_logs`: Lists the access decisions that were recorded in an environment, newest first: the user, the action, the resource type, the tenant and whether it was allowed, but not why, nor for which resource instance. list_activity_events has the changes that people made in Permit.
+- `list_audit_logs`: Lists the access decisions that were recorded in an environment, newest first: the user, the action, the resource type, the tenant and whether it was allowed, but not why, nor for which resource instance. A time range needs both ends; one alone is ignored. list_activity_events has the changes that people made in Permit.
   - Scope `permit:read`. Runs with `read`.
 - `list_pdp_configs`: Lists the PDP configurations of an environment with their settings, without their keys. Several running PDPs can share one, and it does not say whether any is running.
   - Scope `permit:read`. Runs with `read`.
 
 ### Policy guards
 
-- `associate_policy_guard_scope`: Adds a project to a policy guard scope and applies the rules of the scope to its environments. That can go on after the answer, whose status is then processing; wait gives it some seconds to finish, as its result cannot be asked for later.
+- `associate_policy_guard_scope`: Adds a project to a policy guard scope and applies the rules of the scope to its environments. That can go on after the answer, whose status is then processing. Its result cannot be asked for later.
   - Scope `permit:admin`. Runs with `plan_change`, then [`apply_admin_change`](#apply_admin_change).
   - Side effects: Guards all environments of the project, also those created later. Nobody can change or delete a guarded environment, delete its project, or change its proxy configurations, its OPAL scope or the policy repository that its project uses. In each environment, also creates the resources, actions, roles and condition sets that the rules name and that are missing, grants the permissions that rules allow, and takes from a role each permission that a rule without resource_set denies it. Nobody can change what the rules name any more.
-- `create_policy_guard_rule`: Adds a rule to a policy guard scope, which allows or denies an action on a resource to a role or a user set in all environments of its projects. That can go on after the answer, whose status is then processing; wait gives it some seconds to finish, as its result cannot be asked for later.
+- `create_policy_guard_rule`: Adds a rule to a policy guard scope, which allows or denies an action on a resource to a role or a user set in all environments of its projects. That can go on after the answer, whose status is then processing. Its result cannot be asked for later.
   - Scope `permit:admin`. Runs with `plan_change`, then [`apply_admin_change`](#apply_admin_change).
   - Side effects: Applies all rules of the scope again in every environment of its projects: creates the resources, actions, roles and condition sets that they name and that are missing, grants the permissions that they allow, and takes from a role each permission that a rule without resource_set denies it. Nobody can change the role, resource, action and condition sets that the rule names in these environments any more, nor roles and actions with the same key on other resources.
 - `create_policy_guard_scope`: Creates the policy guard scope of the organization, which protects the environments of the projects in it from changes. An organization has at most one. create_policy_guard_rule adds the rules, associate_policy_guard_scope more projects.
@@ -396,7 +396,7 @@ plan. [Tools](#tools) says what each of them does.
 
 - `copy_environment_async`: Creates a new environment with the policy of another one of the same project (resources, roles, relations, user sets, resource sets, rules and role derivations). It works in the background and answers with a task_id, and get_copy_environment_async_result has the result. It does not copy into an environment that is there.
   - Scope `permit:admin`. Runs with `plan_change`, then [`apply_admin_change`](#apply_admin_change).
-  - Side effects: Creates the new environment as create_environment does, then copies into it what scope selects of the source, and in a project with a policy repository its custom policy files. Users, tenants, role assignments, resource instances, relationship tuples and settings are not copied.
+  - Side effects: Creates the new environment as create_environment does, then copies into it what scope selects of the source, and in a project with a policy repository its custom policy files. Users, tenants, role assignments, resource instances, relationship tuples and settings are not copied, nor are action groups, the permissions that a role has through them and the roles that it extends.
   - Warning: This does not list what is copied: the resources, roles, user sets, resource sets and custom policies of the source that scope selects, with what links them and what else Permit keeps with a resource, which can switch on what the source has switched on. Without scope, all of them are copied.
 - `create_environment`: Creates an empty environment in a project. copy_environment_async creates one with the policy of another.
   - Scope `permit:admin`. Runs with `plan_change`, then [`apply_admin_change`](#apply_admin_change).
@@ -424,7 +424,7 @@ plan. [Tools](#tools) says what each of them does.
   - Scope `permit:read`. Runs with `read`.
 - `list_environments`: Lists the environments of a project. stats_environments counts what is in one.
   - Scope `permit:read`. Runs with `read`.
-- `list_policy_repos`: Lists the git repositories that are connected to a project for its policy, used or not. get_active_policy_repo shows the one in use.
+- `list_policy_repos`: Lists the git repositories that are connected to a project for its policy, used or not. For a caller with access to single environments only the list is empty, even when there are some. get_active_policy_repo shows the one in use.
   - Scope `permit:read`. Runs with `read`.
 - `list_projects`: Lists the projects of the active organization. list_environments has the environments of one.
   - Scope `permit:read`. Runs with `read`.
@@ -643,8 +643,6 @@ plan. [Tools](#tools) says what each of them does.
   - `delete_api_key`
 - API keys are for people to manage: no agent gets to see which there are.
   - `list_api_keys`
-- Agents cannot delete an organization, so they have none to restore.
-  - `restore_organization`
 - All it adds to list_api_events_v2_history_get are the bodies of the request and the response, which can hold secrets.
   - `get_api_event_v2_history__event_id__get`
 - Changes to PDPs are not offered, see PER-22070.
@@ -733,6 +731,8 @@ plan. [Tools](#tools) says what each of them does.
   - `create_elements_config`, `update_elements_config`
 - Needs the session of an end user of Elements, which this server never has.
   - `approve_access_request_v2_elements__proj_id___env_id__config__elements_config_id__access_requests__access_request_id__approve_put`, `approve_operation_approval`, `cancel_access_request_v2_elements__proj_id___env_id__config__elements_config_id__access_requests__access_request_id__cancel_put`, `cancel_operation_approval`, `create_access_request_v2_elements__proj_id___env_id__config__elements_config_id__access_requests_post`, `create_operation_approval`, `deny_access_request_v2_elements__proj_id___env_id__config__elements_config_id__access_requests__access_request_id__deny_put`, `deny_operation_approval`, `elements_assign_role_to_user`, `elements_create_user`, `elements_delete_user`, `elements_list_audit_logs`, `elements_list_roles`, `elements_list_users`, `elements_unassign_role_from_user`, `get_access_request_v2_elements__proj_id___env_id__config__elements_config_id__access_requests__access_request_id__get`, `get_elements_config_runtime`, `get_operation_approval`, `list_access_requests_v2_elements__proj_id___env_id__config__elements_config_id__access_requests_get`, `list_elements_user_invites`, `list_operation_approvals`, `set_config_active`, `update_access_request_reviewer_v2_elements__proj_id___env_id__config__elements_config_id__access_requests__access_request_id__reviewer_patch`, `update_operation_approval_reviewer`
+- Only Permit support can restore an organization.
+  - `restore_organization`
 - Only an API key can call it, and the tool whoami already says what the key is for.
   - `get_api_key_scope`
 - Sends an email with a text of the caller's choice through the customer's email provider.

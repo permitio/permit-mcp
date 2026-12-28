@@ -41,8 +41,9 @@ provider is, it has to do this:
 How to arrange all of this is described for Permit on-prem only. With Permit's cloud, use
 `permit-mcp stdio`, unless Permit told you which issuer and audience to use.
 
-`/livez` and `/readyz` answer probes. After SIGTERM the server finishes the calls in flight and sends
-the last traces, which can take 131 seconds: let a container run that long.
+The server serves no web pages: a request with an `Origin` header, which a browser adds, gets
+`403 Forbidden`. `/livez` and `/readyz` answer probes. After SIGTERM the server finishes the calls in
+flight and sends the last traces, which can take 131 seconds: let a container run that long.
 
 ## Settings
 
@@ -51,7 +52,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | Variable | Command | Meaning |
 | --- | --- | --- |
 | `PERMIT_API_URL` | both | The Permit API. The default is `https://api.permit.io` |
-| `PERMIT_PDP_URL` | both | The policy decision point (PDP) that answers [decisions](#decisions). The questions go there with the API key of the environment that they are about. The default is the cloud PDP of Permit, `https://cloud-pdp.api.permit.io`, which evaluates no ABAC rules and no custom Rego. Set it when `PERMIT_API_URL` is not Permit's cloud: otherwise the questions and that API key go there |
+| `PERMIT_PDP_URL` | both | The policy decision point (PDP) that answers [decisions](#decisions). The questions go there with the API key of the environment that they are about. The default is the cloud PDP of Permit, `https://cloudpdp.api.permit.io`, which evaluates no ABAC rules and no custom Rego. It has no default when `PERMIT_API_URL` is not the default, as those keys would go to Permit's cloud |
 | `PERMIT_API_KEY` | `stdio` | The Permit API key. `http` refuses to start when it is set |
 | `PERMIT_API_AUDIENCE` | `http` | The audience of access tokens for the Permit API |
 | `PERMIT_MCP_URL` | `http` | The URL that clients use, such as `https://mcp.example.com/mcp`. It is also the audience of the access tokens that the server accepts |
@@ -67,7 +68,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_GATEWAY_JWKS_URL` | `http` | Optional: where a [Permit MCP Gateway](#through-the-permit-mcp-gateway) publishes its signing keys, such as `https://example.agent.security/.well-known/gateway-jwks.json`. With it, the [record](#logs-and-traces) of a call says which gateway it came through. Without it, the token of a gateway is dropped and nothing is recorded of it |
 | `PERMIT_MCP_PLAN_KEYS` | `http` | Optional: [turns on changes](#turning-on-changes). One or two keys that plans are signed with, of at least 32 characters each, separated by a comma, the current one first. Every replica needs the same ones. They are secrets: make them at random, such as with `openssl rand -base64 32`. `stdio` needs no setting for changes: it can always make them, as far as its API key may |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. Without a collector no trace leaves the server |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. The log shows `[redacted]` in place of the value of a header with `key`, `token`, `secret` or `auth` in its name, and in place of any other value, or segment of the path of the URL, of 16 characters or more. Without a collector no trace leaves the server |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | both | Optional: the proxy for the requests that the server sends to `https` and to `http` URLs, and the hosts that it reaches without one |
 
 This is what a server that only reads needs. Put it into a file, `permit-mcp.env`, and replace every
@@ -174,8 +175,20 @@ key only to a member with write access to the environment, and in some older env
 with admin access. Reading is not enough. A server whose own API key is one of that very environment
 uses it, and gets none.
 
-A key that the server got is kept in memory for 5 minutes, so a member who loses the access can go
-on asking for up to that long.
+A key that the server got is used for up to 5 minutes, so a member who loses the access can go on
+asking for that long.
+
+A PDP that you run yourself accepts only the key that it was started with, so it answers for one
+environment. For `http`, start it with the key that the Permit API gives for that environment at
+`GET /v2/api-key/{project}/{environment}`. A Nexus PDP does not accept the API key of an
+environment, so it does not work with `http`.
+
+The tools send no attributes and no context. A PDP that evaluates ABAC rules uses the attributes
+that Permit has, so an application that sends its own can get another answer.
+
+Permit shows the decisions in its audit log, and counts the users that they are about as
+[monthly active users](https://docs.permit.io/manage-your-account/workspace-usage/), which plans
+limit.
 
 The cloud PDP [limits the requests](https://docs.permit.io/concepts/pdp/cloud-pdp-capabilities/) from
 one IP address in a minute. All callers of one server share those limits.
@@ -225,9 +238,8 @@ as the plan is valid.
 
 `read` lists 30 items at a time unless it is asked for more, and up to 100, or 1000 where the Permit
 API allows it. A result has at most 64 KiB of data. The result says when something is left out, and
-how to get the rest. When the request for the data does not reach the Permit API, or gets a 429 or a
-server error, `read` sends it up to three times. The requests before it, which check who the caller
-is and their organization, are sent once.
+how to get the rest. When the Permit API cannot be reached, or answers with 429 or a server error,
+`read` tries up to three times, and so does a plan. A write is sent once.
 
 When 10 requests in a row to the Permit API, the PDP or the token endpoint fail, because there is no
 connection, no answer in time or one with a status from 502 up, the server sends that service
@@ -242,8 +254,8 @@ the counts under hashes of the caller and the organization, and nothing else of 
 
 Over HTTP there is a limit on all requests of a caller too, whatever they ask for: 600 in a minute,
 in bursts of up to 200, and no more than 20 that are being served. The server answers
-`429 Too Many Requests` to the others before it reads them. A request body can have 64 KiB. Every
-replica counts these for itself.
+`429 Too Many Requests` to the others before it reads them. Every replica counts these for itself.
+The headers of a request can have 64 KiB, and its body as well.
 
 ## Logs and traces
 
@@ -251,10 +263,11 @@ The server logs to stderr: `http` in JSON, and `stdio` as text. Each call of a t
 `tool call`, with the time, organization, member, client, tool, operation, target ids, tier, outcome,
 confirmation and trace id, and nothing of its input or result. The outcome is `ok`, `unknown_tool`,
 `invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled`, `failed` or
-`unknown`, for a write of which nobody knows whether Permit carried it out. The operation in the
-record of `read`, `describe_operation`, `plan_change` and the apply tools is the one that the call
-names, once it is known to exist. A call with `missing_scope` ends before that, and its record has
-the operation of the tool, such as `catalog.plan`.
+`unknown`, for a write of which nobody knows whether Permit carried it out, or that Permit carried
+out in another organization of the member. The operation in the record of `read`,
+`describe_operation`, `plan_change` and the apply tools is the one that the call names, once it is
+known to exist. A call with `missing_scope` ends before that, and its record has the operation of
+the tool, such as `catalog.plan`.
 
 Three more outcomes are about [the question to a person](security-model.md#who-is-asked-to-confirm):
 `asked` for a call that ended with the question, `declined` when they said no, and `dismissed` when
@@ -275,17 +288,31 @@ of the gateway, because they could not be fetched or were still on their way. On
 are there `gateway_host`, `gateway_person` and `gateway_token_id`: the host of the gateway, the
 person who signed in there, and the id of the token.
 
-A request that is refused before it is read has no record. The log has a line for two kinds of them:
+A request over HTTP that is refused before the server knows which tool it calls has no `tool call`
+record. The log has one of these instead:
 
 - `refused an access token`, with the reason, when the token is not valid, cannot be checked or does
-  not grant `permit:read`;
-- `too many requests`, with the member and the client, at most once a minute for each caller.
+  not grant `permit:read`: up to 60 times a minute for each reason.
+- `refused a request`, with the reason and the `Host`, when that is not the one of `PERMIT_MCP_URL`
+  or in `PERMIT_MCP_ALLOWED_HOSTS`, and with the reason alone when the request has an `Origin`: at
+  most once a minute for each of the two.
+- `refused a request`, with the reason, the member and the client, when there are too many requests,
+  when the body is too long, does not arrive in full or is not one JSON-RPC message, and when the
+  protocol version is not served or a header does not match the body: at most once a minute for each
+  reason and caller.
 
-It has none for a missing token, and a `Host` or `Origin` that is not allowed.
+Other refusals have no line in the log, such as those of a request without a token, of an HTTP
+method, of an `Accept` or `Content-Type` header, of a missing `Mcp-Method` header, or of an MCP
+method that the server does not have.
 
 `a tool call failed` has the reason of a failure that the caller is told less about. API keys, tokens
 and the secrets of the settings, if they have at least 8 characters, are taken out of everything that
 the server writes there.
+
+A client of `stdio` does not have to read stderr: its calls go on without that. Up to 1024 lines
+wait to be read, and the log says how many are missing after them. When the server ends, it waits
+up to one second for the rest to be read. `http` drops no line: when nothing reads its stderr, its
+calls wait.
 
 Each call has a trace, whose id is in its record. The traces leave the server only when
 `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` names a collector.

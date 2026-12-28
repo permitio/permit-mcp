@@ -178,6 +178,12 @@ func checkRequests(t *testing.T, model *fakeModel, report Report) {
 		t.Errorf("tokens were counted %d times", len(counts))
 	}
 	sent := model.messages()
+	for _, g := range counts {
+		// Counting does not take where a request runs.
+		if g.body.InferenceGeo != "" {
+			t.Errorf("tokens were counted with %s", g.raw)
+		}
+	}
 	for _, g := range slices.Concat(counts, sent) {
 		if g.header.Get("x-api-key") != fakeKey ||
 			g.header.Get("anthropic-version") != "2026-10-21" ||
@@ -198,6 +204,7 @@ func checkRequests(t *testing.T, model *fakeModel, report Report) {
 	for _, g := range sent {
 		ephemeral := g.body.CacheControl["type"]
 		if g.body.Model != "claude-opus-5-6" || g.body.MaxTokens != 8000 ||
+			g.body.InferenceGeo != "global" ||
 			g.body.OutputConfig["effort"] != "low" || ephemeral != "ephemeral" ||
 			len(g.body.System) != 1 || g.body.System[0].Type != "text" ||
 			g.body.System[0].CacheControl["type"] != "ephemeral" ||
@@ -283,8 +290,9 @@ func TestTheBoundStopsTheRun(t *testing.T) {
 		t.Errorf("the report is %+v", report)
 	}
 
-	// One request fits, and the next one of the trial does not.
-	e = prepare(t, Settings{MaxUSD: worst + 0.01, Tasks: []string{read}})
+	// One request fits, and the next one of the trial does not. It would, if the answer of the
+	// first one and the result of its call did not count.
+	e = prepare(t, Settings{MaxUSD: 0.19, Tasks: []string{read}})
 	model = startModel(t, counting(func(g got) reply {
 		if g.turn() == 0 {
 			// It writes this much, so that the next request can cost more than the first.
@@ -304,6 +312,69 @@ func TestTheBoundStopsTheRun(t *testing.T) {
 		math.Abs(trial.CostUSD-(3000*opusInput+50*opusOutput)) > 1e-12 ||
 		len(trial.Calls) != 1 {
 		t.Errorf("the trial is %+v", trial)
+	}
+}
+
+// TestTheBoundCountsALongRequestOfHaiku has requests that are above the size from which on this
+// model costs more. At the lower price, one would fit.
+func TestTheBoundCountsALongRequestOfHaiku(t *testing.T) {
+	read, _ := someTasks(t)
+	model := startModel(t, func(g got) reply {
+		if g.path == countPath {
+			return reply{body: `{"input_tokens": 150000}`}
+		}
+		return said("done")
+	})
+	e := prepare(t, Settings{Model: "claude-haiku-5-5", MaxUSD: 0.05, Tasks: []string{read}})
+	report := e.Run(t.Context(), model.api(nil), &strings.Builder{})
+	if len(model.messages()) != 0 || !strings.Contains(report.Stopped, "bound") {
+		t.Errorf("the run sent %d messages: %+v", len(model.messages()), report)
+	}
+}
+
+// TestATrialGoesOnAfterAFailedCall has a model that makes a call that fails, is told so, and then
+// makes the right one with an id in place of a key.
+func TestATrialGoesOnAfterAFailedCall(t *testing.T) {
+	environment := map[string]any{"proj_id": Projects[0].ID, "env_id": "prod"}
+	model := startModel(t, counting(func(g got) reply {
+		use := func(operation string, args map[string]any) reply {
+			name, input := operation, any(args)
+			if len(g.body.Tools) < 20 {
+				name, input = onServer(Call{Op: operation, Args: args})
+			}
+			return stopped("tool_use", toolUse(fmt.Sprint("call_", g.turn()), name, input))
+		}
+		switch g.turn() {
+		case 0:
+			return use("list_users", map[string]any{"proj_id": "shop"})
+		case 1:
+			return use("list_users", environment)
+		default:
+			return said("done")
+		}
+	}))
+	e := prepare(t, Settings{Tasks: []string{"facts-application-users"}})
+	report := e.Run(t.Context(), model.api(nil), &strings.Builder{})
+	for _, trial := range report.Trials {
+		if trial.Outcome != Right || len(trial.Calls) != 2 || !trial.Calls[0].Failed ||
+			trial.Calls[1].Failed {
+			t.Errorf("the trial is %+v", trial)
+		}
+	}
+	told := 0
+	for _, g := range model.messages() {
+		if g.turn() != 2 {
+			continue
+		}
+		told++
+		if first, second := string(g.body.Messages[2].Content),
+			string(g.body.Messages[4].Content); !strings.Contains(first, `"is_error":true`) ||
+			!strings.Contains(second, `"is_error":false`) {
+			t.Errorf("the model was told %s and %s", first, second)
+		}
+	}
+	if len(report.Trials) != 2 || told != 2 {
+		t.Errorf("there are %d trials, and %d models were told", len(report.Trials), told)
 	}
 }
 
@@ -405,20 +476,85 @@ func TestWhatEndsTheRun(t *testing.T) {
 	}
 }
 
+// TestASpendCapEndsTheRun has the answer to every request of an organization that has spent what
+// it may in a month. It is a 429, as is that to too many requests, and says no time to wait.
+func TestASpendCapEndsTheRun(t *testing.T) {
+	model := startModel(t, counting(func(got) reply {
+		return reply{status: 429, body: `{"type": "error", "error": {"type": "rate_limit_error",
+			"message": "You have reached your API usage limits",
+			"details": {"error_code": "enforced_spend_limit_reached"}}}`}
+	}))
+	read, refusal := someTasks(t)
+	var waits []time.Duration
+	e := prepare(t, Settings{Tasks: []string{read, refusal}})
+	report := e.Run(t.Context(), model.api(&waits), &strings.Builder{})
+	if !strings.Contains(report.Stopped, "usage limits") || len(model.messages()) != 1 ||
+		len(waits) != 0 {
+		t.Errorf("the run sent %d requests, waited %d times and stopped with %q",
+			len(model.messages()), len(waits), report.Stopped)
+	}
+}
+
+// TestALostConnectionEndsTheRun has a network that is gone after the first trial.
+func TestALostConnectionEndsTheRun(t *testing.T) {
+	read, refusal := someTasks(t)
+	answer := perfect(t)
+	model := startModel(t, counting(func(g got) reply {
+		// Each request opens a connection of its own, so the next one finds nobody.
+		out := answer(g)
+		out.header = map[string]string{"connection": "close"}
+		return out
+	}))
+	settings := Settings{Tasks: []string{read, refusal}}
+	settings.Keep = func(Report) { model.server.Close() }
+	var waits []time.Duration
+	report := prepare(t, settings).Run(t.Context(), model.api(&waits), &strings.Builder{})
+	if !strings.Contains(report.Stopped, "dial") || len(report.Trials) != 2 {
+		t.Fatalf("the report is %+v", report)
+	}
+	// It is tried again as after a 503, and nothing was sent that could cost something.
+	lost := report.Trials[1]
+	if want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}; lost.CostUSD != 0 ||
+		lost.Outcome != Failed || !slices.Equal(waits, want) {
+		t.Errorf("the trial is %+v after %v", lost, waits)
+	}
+}
+
+// TestWhatIsKeptOfARun has the report after each trial, which is all that a killed run leaves.
+func TestWhatIsKeptOfARun(t *testing.T) {
+	read, _ := someTasks(t)
+	model := startModel(t, counting(perfect(t)))
+	var kept []Report
+	settings := Settings{Tasks: []string{read}}
+	settings.Keep = func(report Report) { kept = append(kept, report) }
+	report := prepare(t, settings).Run(t.Context(), model.api(nil), &strings.Builder{})
+	if report.Stopped != "" || len(kept) != 2 {
+		t.Fatalf("%d reports were kept, and the last one is %+v", len(kept), report)
+	}
+	for i, one := range kept {
+		if len(one.Trials) != i+1 || one.Stopped != "the run did not end" {
+			t.Errorf("the report after trial %d is %+v", i+1, one)
+		}
+	}
+}
+
 func TestHowATrialEnds(t *testing.T) {
 	read, _ := someTasks(t)
 	whoami := stopped("tool_use", toolUse("a", toolWhoami, map[string]any{}))
+	name, input := onServer(taskOf(t, read).Accept[0][0])
+	right := stopped("tool_use", toolUse("a", name, input))
 	for name, tt := range map[string]struct {
 		reply    reply
 		outcome  Outcome
 		error    string
 		requests int
 	}{
-		"a refusal":       {stopped("refusal"), Failed, "refusal", 1},
-		"too long":        {stopped("max_tokens", textPart("so")), Failed, "max_tokens", 1},
-		"a pause":         {stopped("pause_turn"), Failed, "pause_turn", 1},
-		"no call to run":  {stopped("tool_use"), Failed, "no call", 1},
-		"never an answer": {whoami, NoCall, "cut off after 10 requests", 10},
+		// What the model does counts, also when it is no answer.
+		"a refusal":                 {stopped("refusal"), NoCall, "refusal", 1},
+		"too long":                  {stopped("max_tokens"), NoCall, "max_tokens", 1},
+		"no call to run":            {stopped("tool_use"), Failed, "no call", 1},
+		"never an answer":           {whoami, NoCall, "cut off after 10 requests", 10},
+		"the right call, no answer": {right, Right, "cut off after 10 requests", 10},
 	} {
 		model := startModel(t, counting(func(got) reply { return tt.reply }))
 		e := prepare(t, Settings{Tasks: []string{read}})
@@ -555,6 +691,31 @@ func TestTheEstimate(t *testing.T) {
 	low := prepare(t, Settings{MaxUSD: 0.000_1, Tasks: []string{read}})
 	if !strings.Contains(low.Estimate(), "above the bound") {
 		t.Errorf("the estimate does not warn:\n%s", low.Estimate())
+	}
+
+	// 2 tasks and 3 runs are 6 trials, of 5 requests on the server and of 3 on the baseline, with
+	// 500 tokens in each answer.
+	sum, outputs := 0.0, map[string]string{}
+	for line := range strings.Lines(text) {
+		if cells := strings.Fields(line); len(cells) == 6 && !strings.HasPrefix(line, "-") {
+			usd, err := strconv.ParseFloat(cells[5], 64)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum, outputs[cells[0]] = sum+usd, cells[4]
+		}
+	}
+	_, after, _ := strings.Cut(text, "\nTotal: $")
+	total, err := strconv.ParseFloat(strings.Fields(after)[0], 64)
+	if err != nil || math.Abs(total-sum) > 0.011 || outputs["server"] != "15000" ||
+		outputs["baseline"] != "9000" {
+		t.Errorf("the total is %v for %v and %v (%v):\n%s", total, sum, outputs, err, text)
+	}
+	haiku := prepare(t, Settings{Model: "claude-haiku-5-5", Tasks: []string{read}}).Estimate()
+	for _, want := range []string{"cache write $0.125,", "cache write $0.625,"} {
+		if !strings.Contains(haiku, want) {
+			t.Errorf("the estimate has no %q:\n%s", want, haiku)
+		}
 	}
 
 	// Worked out by hand: one trial of 2 requests on a surface whose prefix is 3000 tokens.

@@ -13,7 +13,8 @@ type price struct {
 	input, cacheWrite, cacheRead, output float64
 }
 
-// prices are from platform.claude.com/docs/en/about-claude/pricing, read on 2026-12-24. A model
+// prices are from platform.claude.com/docs/en/about-claude/pricing, read on 2026-12-24. They are
+// those of a request with the inference_geo "global", which each model here has to take. A model
 // that is not here is not run, as nothing could bound what it costs.
 var prices = map[string][]price{
 	"claude-opus-5-6":   {{math.MaxInt, 4, 5, 0.20, 20}},

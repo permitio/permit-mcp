@@ -256,7 +256,7 @@ func TestKeycloakExchangeRefused(t *testing.T) {
 		},
 		{
 			"no such Permit API", http.StatusBadRequest,
-			"invalid_client", "Audience not found", credentials.ErrRefused,
+			"invalid_client", "Audience not found", credentials.ErrUnavailable,
 		},
 		// Only the status of this one was recorded, so its body is made up.
 		{
@@ -268,7 +268,7 @@ func TestKeycloakExchangeRefused(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			body := `{"error":"` + tt.code + `","error_description":"` + tt.description + `"}`
 			exchange, forms := keycloakExchange(t, tt.status, body)
-			keycloakRefuses(t, exchange, tt.want, tt.code, tt.description)
+			keycloakRefuses(t, exchange, tt.want, tt.description)
 			if len(forms) != 1 {
 				t.Error("the request did not reach the token endpoint")
 			}

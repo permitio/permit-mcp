@@ -23,14 +23,14 @@ var orgsEntries = map[string]Entry{
 	},
 	"get_active_organization": {
 		Exposed: true, Tier: TierRead,
-		Description: "Shows the organization that the caller works in now, with its plan and " +
-			"limits. It needs no id; get_organization shows another one.",
+		Description: "Shows the organization that the call runs in, with its plan and limits. " +
+			"get_organization shows the same.",
 		Fields: orgsOrganizationFields,
 	},
 	"get_organization": {
 		Exposed: true, Tier: TierRead,
-		Description: "Shows one organization by its id or key, with its plan and limits. " +
-			"stats_organization has what it uses of them.",
+		Description: "Shows the organization that the call runs in, with its plan and limits, as " +
+			"get_active_organization does. stats_organization has what it uses of them.",
 		Fields: orgsOrganizationFields,
 	},
 	"update_organization": {
@@ -59,15 +59,15 @@ var orgsEntries = map[string]Entry{
 		Tier: TierAdmin,
 	},
 	"restore_organization": {
-		Reason: "Agents cannot delete an organization, so they have none to restore.",
+		Reason: "Only Permit support can restore an organization.",
 		Tier:   TierAdmin,
 	},
 	"stats_organization": {
 		Exposed: true, Tier: TierRead,
 		Description: "Counts the projects, environments and users of an organization, with its " +
-			"monthly active users (mau) and tenants of the last three months and its limits; the " +
-			"tenants of a month include those of the earlier months shown. It needs write access " +
-			"to the organization. stats_environments has one environment.",
+			"limits and, for each of the last three months, the monthly active users (mau) and " +
+			"all tenants that were created by its end and still exist. It needs write access to " +
+			"the organization. stats_environments has one environment.",
 		Fields: slices.Concat(orgsOrganizationFields, []string{
 			"stats.projects", "stats.environments", "stats.users",
 			"historical_usage.current_month.year", "historical_usage.current_month.month",

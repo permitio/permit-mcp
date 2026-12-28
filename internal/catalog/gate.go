@@ -13,9 +13,13 @@ var (
 	// closed are the routes whose changes are not offered, see PER-22070.
 	closed = regexp.MustCompile(`^/v2/(auth|pdps)/|^/v2/projects/[^/]+/repos(/|$)`)
 	// secretName matches a name that a secret has. The code of an invite is one: its holder joins.
+	// Headers and the bodies of recorded requests can hold one.
 	secretName = regexp.MustCompile(
 		`(?i)secret|passw(or)?d|passphrase|token|credential|invite_?code|` +
-			`(private|api|access|signing)_?key`)
+			`(private|api|access|signing)_?key|headers|(request|response)_body`)
+	// shownWhole matches the maps without a schema that a field may show whole: what customers
+	// store about their own users and resources, and the conditions of their sets.
+	shownWhole = regexp.MustCompile(`(^|\.)(attributes|type_attributes|conditions)\.\*$`)
 )
 
 // notSecret are the fields that secretName matches although they hold no secret.
@@ -93,8 +97,12 @@ func checkField(definition Definition, field string, schemas map[string]json.Raw
 	}
 	everything := names[len(names)-1] == "*"
 	for _, s := range at {
-		if s.isObject() && (!everything || !s.isFree()) {
+		switch {
+		case !s.isObject():
+		case !everything || !s.isFree():
 			return errors.New("it ends at an object, whose fields have to be named")
+		case !shownWhole.MatchString(field):
+			return errors.New("it shows a map without a schema, which can hold anything")
 		}
 	}
 	return nil

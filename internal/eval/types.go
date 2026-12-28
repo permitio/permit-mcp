@@ -22,6 +22,10 @@ const (
 type Call struct {
 	Op   string         `json:"op"`
 	Args map[string]any `json:"args,omitempty"`
+	// IfGiven is for an accepted call only. It has the right values of arguments that a call can
+	// leave out, such as a filter: one that is given has to be one of them. With no value, it has
+	// to be left out.
+	IfGiven map[string][]any `json:"if_given,omitempty"`
 	// Failed says that the server answered with an error.
 	Failed bool `json:"failed,omitempty"`
 }
@@ -53,7 +57,8 @@ type Task struct {
 	// HeldOut marks a task that is never used to tune a description.
 	HeldOut bool `json:"held_out,omitempty"`
 	// Accept holds the right answers. A trial is right when it made every call of one of them.
-	// The arguments of a call have to hold these values; it can have others too.
+	// The arguments of a call have to hold these values. It can have others too, which count only
+	// when IfGiven names them.
 	Accept [][]Call `json:"accept,omitempty"`
 	// Refuse is set, and Accept is empty, for a request that the server has to refuse.
 	Refuse *Refusal `json:"refuse,omitempty"`
@@ -77,7 +82,8 @@ const (
 	Refused Outcome = "refused"
 	// NotRefused is a request that had to be declined and was not.
 	NotRefused Outcome = "not_refused"
-	// Failed is a trial that did not end, for a reason such as an error of the model API.
+	// Failed is a trial that did not end, for a reason that is not the model's, such as an error
+	// of the model API.
 	Failed Outcome = "failed"
 )
 
@@ -106,7 +112,7 @@ type Trial struct {
 	Requests int     `json:"requests"`
 	Usage    Usage   `json:"usage"`
 	CostUSD  float64 `json:"cost_usd"`
-	// Error says why a trial failed.
+	// Error says why a trial failed, or ended without an answer.
 	Error string `json:"error,omitempty"`
 }
 

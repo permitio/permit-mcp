@@ -90,8 +90,7 @@ var policyGuardsEntries = map[string]Entry{
 		Tier:    TierAdmin,
 		Description: "Adds a project to a policy guard scope and applies the rules of the scope " +
 			"to its environments. That can go on after the answer, whose status is then " +
-			"processing; wait gives it some seconds to finish, as its result cannot be asked for " +
-			"later.",
+			"processing. Its result cannot be asked for later.",
 		Fields: policyGuardsTaskFields,
 		Effects: "Guards all environments of the project, also those created later. Nobody can " +
 			"change or delete a guarded environment, delete its project, or change its proxy " +
@@ -146,8 +145,8 @@ var policyGuardsEntries = map[string]Entry{
 		Tier:    TierAdmin,
 		Description: "Adds a rule to a policy guard scope, which allows or denies an action on a " +
 			"resource to a role or a user set in all environments of its projects. That can go " +
-			"on after the answer, whose status is then processing; wait gives it some seconds to " +
-			"finish, as its result cannot be asked for later.",
+			"on after the answer, whose status is then processing. Its result cannot be asked " +
+			"for later.",
 		Fields: policyGuardsTaskFields,
 		Effects: "Applies all rules of the scope again in every environment of its projects: " +
 			"creates the resources, actions, roles and condition sets that they name and that " +

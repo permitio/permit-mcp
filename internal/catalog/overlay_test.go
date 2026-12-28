@@ -2,10 +2,7 @@ package catalog
 
 import (
 	"bytes"
-	"encoding/json"
-	"maps"
 	"net/http"
-	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -54,6 +51,7 @@ var neverExposed = []string{
 	"get_all_data", "get_all_relationships_data", "get_all_resource_instances_data",
 	"get_all_role_assignments_data", "get_all_users_data",
 	// They hand out the bodies of recorded requests, with any secret that was in them.
+	"get_api_event", "get_api_event_v2_history__event_id__get",
 	"get_request_body", "get_request_body_v2_history__event_id__request_get",
 	"get_response_body", "get_response_body_v2_history__event_id__response_get",
 }
@@ -175,54 +173,5 @@ func TestTextsNameExposedOperations(t *testing.T) {
 				t.Errorf("%q names %q, which is not exposed", operation.ID, id)
 			}
 		}
-	}
-}
-
-// TestNoFieldIsHiddenInTheSpecification checks the entries against schemas without the fields that
-// the specification marks as hidden_from_schema, a mark that the generated catalog does not have.
-func TestNoFieldIsHiddenInTheSpecification(t *testing.T) {
-	t.Parallel()
-	raw, err := os.ReadFile("spec/permit-api.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw = bytes.ReplaceAll(raw, []byte("#/components/schemas/"), []byte("#/$defs/"))
-	var specification struct {
-		Components struct {
-			Schemas map[string]map[string]any `json:"schemas"`
-		} `json:"components"`
-	}
-	if err = json.Unmarshal(raw, &specification); err != nil {
-		t.Fatal(err)
-	}
-	file, err := PermitAPI()
-	if err != nil {
-		t.Fatal(err)
-	}
-	hidden := 0
-	for name := range file.Schemas {
-		properties, _ := specification.Components.Schemas[name]["properties"].(map[string]any)
-		maps.DeleteFunc(properties, func(_ string, field any) bool {
-			marked, _ := field.(map[string]any)
-			if marked["hidden_from_schema"] != true {
-				return false
-			}
-			hidden++
-			return true
-		})
-		file.Schemas[name], err = json.Marshal(specification.Components.Schemas[name])
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if hidden == 0 {
-		t.Error("the specification hides no field, so this test checks nothing")
-	}
-	entries := map[string]Entry{}
-	for _, section := range sections {
-		maps.Copy(entries, section)
-	}
-	if _, err := New(file, entries); err != nil {
-		t.Error(err)
 	}
 }

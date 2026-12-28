@@ -253,7 +253,7 @@ jobs:
   # A push to main, once CI passed: builds the image from the commit again, checks and scans it, and
   # signs it with the identity of this workflow, which cosign records in a public transparency log.
   # Until the variable IMAGE_REPOSITORY names a repository, it is signed in a registry of the job and
-  # published nowhere.
+  # published nowhere. A registry that wants a login needs a step for it here first.
   image-publish:
     name: Sign and publish the image
     needs: ci

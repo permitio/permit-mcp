@@ -58,14 +58,14 @@ func (q planQuestion) text() string {
 	w.about(q)
 	if items := q.planned.items; items != nil {
 		room := maxQuestion
-		w.section("Objects", fitting(w.objects(items), &room), len(items), false)
+		w.section("Objects", fitInto(w.objects(items), &room), len(items), false)
 	}
 	changes, free := w.changes(q.planned, false), w.changes(q.planned, true)
 	for i, heading := range []string{"Removed", "Added", "Changed"} {
 		if total := len(changes[i]) + len(free[i]); total > 0 {
 			room, roomOfFree := maxChanges, maxChanges
-			shown := fitting(changes[i], &room)
-			shown = append(shown, fitting(free[i], &roomOfFree)...)
+			shown := fitInto(changes[i], &room)
+			shown = append(shown, fitInto(free[i], &roomOfFree)...)
 			w.section(heading, shown, total, false)
 		}
 	}
@@ -80,7 +80,7 @@ func (q planQuestion) text() string {
 			}
 		}
 		w.section("Replaced, and Permit does not show what is there now",
-			fitting(shown, &room), len(unseen), false)
+			fitInto(shown, &room), len(unseen), false)
 	}
 	room := maxQuestion
 	for _, list := range q.planned.along {
@@ -92,7 +92,7 @@ func (q planQuestion) text() string {
 		if list.whole {
 			asked, left = list.items, new(maxQuestion)
 		}
-		w.section("Goes along, "+list.what, fitting(entries(&w, asked), left), total,
+		w.section("Goes along, "+list.what, fitInto(entries(&w, asked), left), total,
 			list.more && list.total == nil)
 	}
 	if q.planned.items != nil && q.operation.Change.Kind == catalog.KindDelete {
@@ -352,9 +352,9 @@ func entries[T any](w *questionWriter, values []T) []string {
 	return found
 }
 
-// fitting returns the entries that fit into so many bytes of room, and takes these from it. One
+// fitInto returns the entries that fit into so many bytes of room, and takes these from it. One
 // that does not fit hides nothing that comes after it.
-func fitting(entries []string, room *int) []string {
+func fitInto(entries []string, room *int) []string {
 	var shown []string
 	for _, entry := range entries {
 		if len(entry) <= *room {

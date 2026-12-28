@@ -93,6 +93,10 @@ func TestSlackLastSteps(t *testing.T) {
 			security, "always()", ":rotating_light: permitio/permit-mcp: the security scan of " +
 				"main has no report.",
 		},
+		"spec-drift.yml compare": {
+			rnd, "failure()", ":rotating_light: permitio/permit-mcp: the weekly comparison of " +
+				"the API specifications did not complete.",
+		},
 		"v1-weekly.yml start": {
 			rnd, "failure()", ":rotating_light: permitio/permit-mcp: the weekly runs of " +
 				"release/v1 did not start.",

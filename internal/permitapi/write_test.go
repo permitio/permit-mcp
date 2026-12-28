@@ -110,15 +110,16 @@ func write(ctx context.Context, session *Session) error {
 	return err
 }
 
-// The four ways in which a write ends.
+// The ways in which a write ends.
 const (
-	done    = "done"
-	refused = "refused"
-	notSent = "not sent"
-	unknown = "unknown"
+	done      = "done"
+	refused   = "refused"
+	notSent   = "not sent"
+	unknown   = "unknown"
+	elsewhere = "elsewhere"
 )
 
-// checkEnd checks which of the four ways err is, and that it is no other one too.
+// checkEnd checks which of these ways err is, and that it is no other one too.
 func checkEnd(t *testing.T, err error, want string) {
 	t.Helper()
 	var is []string
@@ -130,6 +131,9 @@ func checkEnd(t *testing.T, err error, want string) {
 	}
 	if errors.Is(err, ErrOutcomeUnknown) {
 		is = append(is, unknown)
+	}
+	if errors.Is(err, ErrChangedElsewhere) {
+		is = append(is, elsewhere)
 	}
 	if _, ok := errors.AsType[*StatusError](err); ok && len(is) == 0 {
 		is = append(is, refused)
@@ -277,6 +281,39 @@ func TestWriteByAnswer(t *testing.T) {
 	}
 }
 
+// TestWriteInAnotherOrganization has a member who lost the grant in the organization of the session
+// just before the write. The Permit API then makes the change in another one of theirs, and only
+// its answer can tell.
+func TestWriteInAnotherOrganization(t *testing.T) {
+	for status, answers := range map[int]map[string]string{
+		200: {
+			`{"organization_id": "` + orgA.String() + `"}`: done,
+			`{"organization_id": "` + orgB.String() + `"}`: elsewhere,
+		},
+		// Nothing has changed there either.
+		409: {`{"organization_id": "` + orgB.String() + `"}`: refused},
+	} {
+		for answer, want := range answers {
+			api, session := recording(t, replying(status, answer))
+			checkEnd(t, write(t.Context(), session), want)
+			api.checkArrived(t, 1)
+		}
+	}
+}
+
+// TestWriteWithARefusedToken has a source that could give another token. A read is sent again with
+// that one, but a write is sent once.
+func TestWriteWithARefusedToken(t *testing.T) {
+	api, session := recording(t, replying(401, `{}`))
+	source := &inTurn{names: []string{"revoked", "dana"}}
+	session.client.credentials = source
+	checkEnd(t, write(t.Context(), session), refused)
+	api.checkArrived(t, 1)
+	if source.refused != 0 {
+		t.Error("the source was asked for another token")
+	}
+}
+
 // TestDeleteThatFindsNothing has a DELETE that gets a 404. A proxy may send one twice, and then the
 // first one deleted what the second did not find.
 func TestDeleteThatFindsNothing(t *testing.T) {
@@ -420,6 +457,8 @@ type failingSource func(context.Context) error
 func (f failingSource) Token(ctx context.Context, _ *oauth.Caller) (logging.Secret, error) {
 	return logging.Secret{}, f(ctx)
 }
+
+func (failingSource) Refused(*oauth.Caller, logging.Secret) bool { return false }
 
 // TestWriteThatIsNotSent has what keeps a write from the Permit API, which could be reached.
 func TestWriteThatIsNotSent(t *testing.T) {

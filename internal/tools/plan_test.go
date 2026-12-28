@@ -317,6 +317,12 @@ func TestPlanRefuses(t *testing.T) {
 			operation: "unassign_role", arguments: assign,
 			want: "Permit cannot be reached at the moment. Try again in a minute.", asks: true,
 		},
+		"a list that is too long to be read": {
+			answers: planned{
+				factsAt + "/role_assignments/detailed": "[" + strings.Repeat(" ", 4<<20) + "]",
+			},
+			operation: "unassign_role", arguments: assign, want: string(errLongAnswer), asks: true,
+		},
 		"an object that is none": {
 			answers: roleAnswers(`"planted"`), operation: "delete_role",
 			arguments: `{"role_id": "editor"}`,
@@ -572,11 +578,11 @@ func TestPlanKeepsNumbers(t *testing.T) {
 // TestPlanSaysWhatItCannotCompare sends a field that no read shows, even to clear it.
 func TestPlanSaysWhatItCannotCompare(t *testing.T) {
 	t.Parallel()
-	b, _ := planBench(t, false, roleAnswers(aRole))
+	b, _ := planBench(t, false, typeAnswers())
 	for value, changes := range map[string]int{`null`: 0, `{"a": 1}`: 1} {
-		got := b.plan("update_role",
-			`{"role_id": "editor", "body": {"v1compat_settings": `+value+`}}`)
-		if !slices.Equal(got.NotCompared, []string{"v1compat_settings"}) ||
+		got := b.plan("update_resource", `{"resource_id": "doc", "body": {"actions": {
+			"read": {"attributes": `+value+`}, "print": {}}}}`)
+		if !slices.Equal(got.NotCompared, []string{"actions.read.attributes"}) ||
 			got.PlanID == "" || got.Note != noteUnseen || len(got.Changes) != changes {
 			t.Errorf("the plan for %s is %+v", value, got)
 		}
@@ -773,6 +779,23 @@ func TestPlanSaysHowMuchGoesAlong(t *testing.T) {
 				t.Errorf("%d of %v are shown, more: %t", len(invites.Items), total, invites.More)
 			}
 		})
+	}
+}
+
+// TestPlanCountsAWholeList has a list that Permit sends as a whole for any page, with as many items
+// as a page has: there are no more than these.
+func TestPlanCountsAWholeList(t *testing.T) {
+	t.Parallel()
+	const at = schemaAt + "/condition_sets/staff"
+	below := strings.Repeat(`{"id": "1"},`, maxPageSize)
+	b, _ := planBench(t, false, planned{
+		at:                  `{"id": "2", "key": "staff", "type": "userset"}`,
+		at + "/descendants": "[" + strings.TrimSuffix(below, ",") + "]",
+	})
+	got := b.plan("update_condition_set",
+		`{"condition_set_id": "staff", "body": {"name": "Staff"}}`).GoesAlong
+	if len(got) != 1 || got[0].TotalCount == nil || *got[0].TotalCount != maxPageSize {
+		t.Errorf("what goes along is %+v", got)
 	}
 }
 

@@ -3,6 +3,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -40,7 +41,7 @@ const (
 
 const (
 	defaultAPIURL = "https://api.permit.io"
-	defaultPDPURL = "https://cloud-pdp.api.permit.io"
+	defaultPDPURL = "https://cloudpdp.api.permit.io"
 	defaultListen = "127.0.0.1:8080"
 )
 
@@ -102,7 +103,7 @@ func Stdio(getenv func(string) string) (StdioSettings, error) {
 	e := newEnv(getenv)
 	settings := StdioSettings{
 		APIURL: e.url(APIURL, defaultAPIURL),
-		PDPURL: e.url(PDPURL, defaultPDPURL),
+		PDPURL: e.pdpURL(),
 		APIKey: logging.NewSecret(e.required(APIKey)),
 	}
 	return settings, errors.Join(e.problems...)
@@ -116,11 +117,19 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 		e.problem(APIKey, "is for the stdio mode only, so it must not be set")
 	}
 	mcpURL := e.url(MCPURL, "")
+	if u, err := url.Parse(mcpURL); err == nil && u.EscapedPath() != u.Path {
+		// Clients, proxies and this server would not all write it in the same way.
+		e.problem(MCPURL, "must have a path without characters that a URL escapes")
+	}
 	issuer := e.url(Issuer, "")
 	audience := e.required(APIAudience)
+	algorithms := list(getenv(Algorithms))
+	if len(algorithms) == 0 {
+		e.problem(Algorithms, "is not set")
+	}
 	settings := HTTPSettings{
 		APIURL:       e.url(APIURL, defaultAPIURL),
-		PDPURL:       e.url(PDPURL, defaultPDPURL),
+		PDPURL:       e.pdpURL(),
 		MCPURL:       mcpURL,
 		Listen:       e.optional(Listen, defaultListen),
 		AllowedHosts: list(getenv(AllowedHosts)),
@@ -129,7 +138,7 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 			Issuers: []oauth.Issuer{{
 				URL:            issuer,
 				JWKSURL:        e.url(JWKSURL, ""),
-				Algorithms:     list(e.required(Algorithms)),
+				Algorithms:     algorithms,
 				PermitAudience: audience,
 			}},
 		},
@@ -152,14 +161,16 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 	return settings, errors.Join(e.problems...)
 }
 
-// env reads variables and collects what is wrong with them, so that all of it is said at once.
+// env reads variables and collects what is wrong with them, so that all of it is said at once. It
+// names a variable once, for the first thing that is wrong with it.
 type env struct {
 	get      func(string) string
 	problems []error
+	named    map[string]bool
 }
 
 func newEnv(getenv func(string) string) *env {
-	e := &env{get: getenv}
+	e := &env{get: getenv, named: map[string]bool{}}
 	if text := getenv(AllowPlainHTTP); text != "" {
 		if _, err := strconv.ParseBool(text); err != nil {
 			e.problem(AllowPlainHTTP, "must be true or false")
@@ -169,22 +180,43 @@ func newEnv(getenv func(string) string) *env {
 }
 
 func (e *env) problem(name, what string) {
-	e.problems = append(e.problems, fmt.Errorf("%s %s", name, what))
+	if !e.named[name] {
+		e.named[name] = true
+		e.problems = append(e.problems, fmt.Errorf("%s %s", name, what))
+	}
+}
+
+// value reads a variable that is used as it is. White space around it, such as the end of a line
+// that comes along from a file, would make it another value than the one that is meant.
+func (e *env) value(name string) string {
+	value := e.get(name)
+	if value != strings.TrimSpace(value) {
+		e.problem(name, "has white space around it")
+	}
+	return value
 }
 
 func (e *env) optional(name, fallback string) string {
-	if value := e.get(name); value != "" {
-		return value
-	}
-	return fallback
+	return cmp.Or(e.value(name), fallback)
 }
 
 func (e *env) required(name string) string {
-	value := e.get(name)
+	value := e.value(name)
 	if value == "" {
 		e.problem(name, "is not set")
 	}
 	return value
+}
+
+// pdpURL reads the URL of the PDP. The API keys of the environments go there, so the cloud PDP of
+// Permit is the default for the Permit API of that cloud only.
+func (e *env) pdpURL() string {
+	if e.get(PDPURL) == "" &&
+		strings.TrimSuffix(e.optional(APIURL, defaultAPIURL), "/") != defaultAPIURL {
+		e.problem(PDPURL, "is not set, and has no default when "+APIURL+" is not "+defaultAPIURL)
+		return ""
+	}
+	return e.url(PDPURL, defaultPDPURL)
 }
 
 // url reads a URL, which is required when there is no fallback. Tokens, keys and what they are
@@ -213,7 +245,7 @@ func (e *env) url(name, fallback string) string {
 // valkeyURL reads the URL of the Valkey, which may be left out. A query is refused, because the
 // client would take options from it, such as one that accepts any certificate.
 func (e *env) valkeyURL() logging.Secret {
-	text := e.get(ValkeyURL)
+	text := e.value(ValkeyURL)
 	if text == "" {
 		return logging.Secret{}
 	}

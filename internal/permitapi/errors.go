@@ -18,15 +18,18 @@ import (
 // an error holds no credential and nothing that the Permit API answered but ids of organizations.
 // It is for the log: that of ErrUnavailable can name a host in the network of the server.
 var (
-	// ErrSignInFirst says that the Permit API did not accept a signed-in member. It does not tell
-	// why, but this is what it answers for one who has no identity there yet.
-	ErrSignInFirst = errors.New("the Permit API does not accept this member: a member who has" +
-		" never signed in to the Permit dashboard has to sign in there once first, and members" +
-		" who sign in there with single sign-on (SSO) are not supported")
+	// ErrSignInFirst says that the Permit API did not accept a signed-in member. It answers this
+	// for one who has no identity there yet, and also for a token that it does not accept, and
+	// does not tell which it is.
+	ErrSignInFirst = errors.New("the Permit API does not accept this member: they have never" +
+		" signed in to the Permit dashboard, or sign in there with single sign-on (SSO), which" +
+		" is not supported, or their token was revoked, or its audience or issuer is set up wrong")
 	// ErrSuperuser says that a request is not one that a superuser may send from here. The Permit
 	// API lets them do everything in every organization, so this package is what limits them.
 	ErrSuperuser = errors.New("a Permit superuser can only read here, and only in the" +
 		" organizations that they have a grant in")
+	// ErrNoOrganization says that the member has access to no organization at all.
+	ErrNoOrganization = errors.New("the member has access to no organization")
 	// ErrOrganizationNotGranted says that the caller cannot use the organization.
 	ErrOrganizationNotGranted = errors.New("no access to the organization")
 	// ErrNoKeyAccess says that the caller does not get the API key of the environment, which

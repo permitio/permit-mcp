@@ -39,9 +39,10 @@ own documentation. [SECURITY.md](../SECURITY.md) says which versions are support
 Set it up as [a new server](../README.md#connect-a-client), and do not carry the configuration of 1.x
 over:
 
-- `PERMIT_API_KEY`, `PERMIT_API_URL` and `PERMIT_PDP_URL` have the same names. In 2.0 the
-  tools can do what the key can, writes included, so use one with no more access than the agent
-  needs. Only `permit-mcp stdio` takes it.
+- `PERMIT_API_KEY`, `PERMIT_API_URL` and `PERMIT_PDP_URL` have the same names. With a
+  `PERMIT_API_URL` of your own, 2.0 does not start without `PERMIT_PDP_URL`: 1.x asked the PDP of
+  Permit's cloud then. In 2.0 the tools can do what the key can, writes included, so use one with no
+  more access than the agent needs. Only `permit-mcp stdio` takes it.
 - 2.0 does not read `PERMIT_MCP_USER`, `PERMIT_MCP_MODE`, `PERMIT_DISCOVERY_API_KEY`,
   `PERMIT_RESOURCE`, `PERMIT_TENANT` and the settings of Elements. It says nothing when they are set.
 - The command needs a word after it: `permit-mcp stdio` or `permit-mcp http`.

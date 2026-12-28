@@ -104,21 +104,28 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 		return audit.Refused, "A Permit superuser can only read here, and only in the" +
 			" organizations that they have a grant in. Call whoami to see them."
 	case errors.Is(err, permitapi.ErrSignInFirst):
-		return audit.Refused, "Permit does not know this member. Sign in to the Permit dashboard" +
-			" once, and then try again. Members who sign in there with single sign-on (SSO) are" +
-			" not supported."
+		return audit.Refused, "Permit does not accept you as a member. If you have never signed" +
+			" in to the Permit dashboard, sign in there once, and then try again. If you have," +
+			" sign in to this server again, because your sign-in may have ended. Members who" +
+			" sign in to the dashboard with single sign-on (SSO) are not supported."
+	case errors.Is(err, permitapi.ErrNoOrganization):
+		return audit.Refused, "You have access to no organization at Permit. Create one in the" +
+			" Permit dashboard, or ask an administrator of an organization to invite you."
 	case errors.Is(err, permitapi.ErrOrganizationNotGranted) && apiKey:
 		return audit.Refused, "The API key of this server is for another organization. Leave" +
 			" organization_id out to use the one of the key."
 	case errors.Is(err, permitapi.ErrOrganizationNotGranted):
-		return audit.Refused, "You have no access to this organization, or to any. Call whoami" +
-			" without organization_id to see the ids of those that you can use. If there are" +
-			" none, ask an administrator of the organization to invite you."
+		return audit.Refused, "You have no access to this organization. Call whoami without" +
+			" organization_id to see the ids of those that you can use, or ask an administrator" +
+			" of the organization to invite you."
 	case errors.Is(err, permitapi.ErrCredentialRefused) && apiKey:
 		return audit.Refused, "Permit does not accept the API key of this server. Set" +
 			" PERMIT_API_KEY to a valid one and start the server again."
 	case errors.Is(err, permitapi.ErrCredentialRefused):
 		return audit.Refused, "Permit does not accept your sign-in. Sign in again."
+	case errors.Is(err, permitapi.ErrTooLong):
+		return audit.InvalidInput, "The answer of Permit is too long to be read. Ask for fewer" +
+			" items with per_page, or narrow the request by the filters of the operation."
 	case errors.Is(err, permitapi.ErrUnavailable):
 		return audit.Unavailable, "Permit cannot be reached at the moment. Try again in a minute."
 	case errors.Is(err, permitapi.ErrSegment):
@@ -154,9 +161,8 @@ func (c *call) log(ctx context.Context, outcome audit.Outcome, err error) {
 	case outcome == audit.Failed:
 		// Nothing is known of such an error, and its text could hold what the call was about.
 		reason = fmt.Sprintf("%T", root(err))
-	case outcome == audit.Unavailable,
-		outcome == audit.Unknown,
-		errors.Is(err, permitapi.ErrCredentialRefused):
+	case outcome == audit.Unavailable, outcome == audit.Unknown,
+		errors.Is(err, permitapi.ErrCredentialRefused), errors.Is(err, permitapi.ErrSignInFirst):
 		// These errors promise to hold no secret and nothing of the account.
 	default:
 		return

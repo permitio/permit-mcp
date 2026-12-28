@@ -32,7 +32,7 @@ func adminCatalog(t *testing.T) *catalog.Catalog {
 			ID: "set_thing", Method: "PATCH", Path: "/v2/things/{thing}",
 			Parameters: append(slices.Clone(at),
 				catalog.Parameter{
-					Name: "wait", In: "query", Schema: json.RawMessage(`{"type":"number"}`),
+					Name: "deep", In: "query", Schema: json.RawMessage(`{"type":"boolean"}`),
 				}),
 			Body: &catalog.Body{Required: true, Schema: object},
 			Response: json.RawMessage(`{"type":"object","properties":{
@@ -52,7 +52,7 @@ func adminCatalog(t *testing.T) *catalog.Catalog {
 					{Text: "Always."},
 					{When: "body.source", Text: "Another source."},
 					{When: "body.parts.size", Text: "Another size."},
-					{When: "wait", Text: "It waits."},
+					{When: "deep", Text: "All of it."},
 				},
 			},
 		},
@@ -131,8 +131,8 @@ func TestPlanWarns(t *testing.T) {
 		},
 		"no such item": {`{"thing": "a", "body": {"parts": [{}]}}`, []string{"Always."}},
 		"a parameter": {
-			`{"thing": "a", "wait": 1, "body": {"name": "two"}}`,
-			[]string{"Always.", "It waits."},
+			`{"thing": "a", "deep": true, "body": {"name": "two"}}`,
+			[]string{"Always.", "All of it."},
 		},
 		"nothing changes": {`{"thing": "a", "body": {"name": "one"}}`, nil},
 	} {
@@ -332,18 +332,5 @@ func TestApplyOfATask(t *testing.T) {
 				t.Errorf("the log repeats the answer: %s", b.logs)
 			}
 		})
-	}
-}
-
-// TestWaitHasALimit has a caller who wants Permit to wait for longer than a request may take.
-func TestWaitHasALimit(t *testing.T) {
-	t.Parallel()
-	p := &permit{now: planned{thingAt: aThing}}
-	b, made := adminBench(t, p)
-	b.planThing(`{"thing": "a", "wait": 5, "body": {"name": "two"}}`)
-	for _, wait := range []string{"5.1", "-1"} {
-		wantRefusal(t, b, p, made, toolPlan,
-			adminIn(`{"thing": "a", "wait": `+wait+`, "body": {"name": "two"}}`),
-			refusal{"The value does not fit: wait.", audit.InvalidInput}, false)
 	}
 }

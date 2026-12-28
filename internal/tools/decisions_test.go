@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -70,7 +71,9 @@ func (s serverSource) Token(
 	return s.subjects.Token(ctx, caller)
 }
 
-func newDecisions(t *testing.T, apiKey bool, timeout time.Duration) *decisions {
+// newDecisions returns a server whose stand-ins are in memory, so that a test can run it in a
+// synctest bubble.
+func newDecisions(t *testing.T, apiKey bool) *decisions {
 	t.Helper()
 	d := &decisions{
 		bench: newBench(t, apiKey, nil), spans: tracetest.NewSpanRecorder(),
@@ -80,16 +83,14 @@ func newDecisions(t *testing.T, apiKey bool, timeout time.Duration) *decisions {
 	if apiKey {
 		d.caller = nil
 	}
-	permit := httptest.NewServer(http.HandlerFunc(d.servePermit))
-	t.Cleanup(permit.Close)
-	d.pdp = httptest.NewServer(http.HandlerFunc(d.servePDP))
-	t.Cleanup(d.pdp.Close)
+	permit := httptest.NewTestServer(t, http.HandlerFunc(d.servePermit))
+	d.pdp = httptest.NewTestServer(t, http.HandlerFunc(d.servePDP))
 
-	client, err := permitapi.New(permit.URL, serverSource{}, permit.Client())
+	client, err := permitapi.New("http://api.permit.test", serverSource{}, permit.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
-	pdp, err := permitapi.NewPDP(d.pdp.URL, &http.Client{Timeout: timeout})
+	pdp, err := permitapi.NewPDP("http://pdp.permit.test", d.pdp.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +340,7 @@ func TestDecisionTools(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			modes := map[string]bool{"a member": false, "the key of the server": true}
 			for mode, apiKey := range modes {
-				d := newDecisions(t, apiKey, 0)
+				d := newDecisions(t, apiKey)
 				result, text := d.use(name, decisionTools()[name])
 				if result == nil {
 					t.Fatalf("%s: %s", mode, text)
@@ -379,7 +380,7 @@ func quoted(text string) string {
 
 // TestTheServerKeyWithIds has ids, which the server compares without asking.
 func TestTheServerKeyWithIds(t *testing.T) {
-	d := newDecisions(t, true, 0)
+	d := newDecisions(t, true)
 	input := decisionTools()["check"]
 	input["project"], input["environment"], input["organization_id"] = projectA, envA, orgA
 	if result, text := d.use("check", input); result == nil {
@@ -395,7 +396,7 @@ func TestTheServerKeyWithIds(t *testing.T) {
 }
 
 func TestCheckDenied(t *testing.T) {
-	d := newDecisions(t, false, 0)
+	d := newDecisions(t, false)
 	d.answer(`{"allow": false}`)
 	result, _ := d.use("check", decisionTools()["check"])
 	expect(t, result, map[string]string{
@@ -406,6 +407,42 @@ func TestCheckDenied(t *testing.T) {
 	}
 }
 
+// TestNoResourceKey asks about a type. Roles on single resources do not count then, which a denial
+// and a list have to say.
+func TestNoResourceKey(t *testing.T) {
+	aboutType := aQuestion()
+	delete(aboutType, "resource_key")
+	for name, tt := range map[string]struct {
+		tool, answer string
+		fields       map[string]any
+		note         string
+	}{
+		"an allow": {"check", `{"allow": true}`, aboutType, noteCloudPDP},
+		"a denial": {
+			"check", `{"allow": false}`, aboutType,
+			noteCloudPDP + " " + noteDenied + " " + noteNoKey,
+		},
+		"a denial with a key beside an allow without": {
+			"check_bulk", `{"allow": [{"allow": false}, {"allow": true}]}`,
+			map[string]any{"questions": []any{aQuestion(), aboutType}},
+			noteCloudPDP + " " + noteDenied,
+		},
+		"a list": {
+			"who_can", `{"users": {"u": []}}`,
+			map[string]any{"action": "read", "resource_type": "doc", "tenant": "default"},
+			noteLeftOut + " " + noteNoKey,
+		},
+	} {
+		d := newDecisions(t, false)
+		d.answer(tt.answer)
+		result, text := d.use(tt.tool, in(tt.fields))
+		if result == nil {
+			t.Fatalf("%s: %s", name, text)
+		}
+		expect(t, result, map[string]string{"note": quoted(tt.note)})
+	}
+}
+
 // TestCheckBulk has as many questions as fit, of which some are denied.
 func TestCheckBulk(t *testing.T) {
 	for _, count := range []int{1, maxQuestions} {
@@ -413,7 +450,7 @@ func TestCheckBulk(t *testing.T) {
 			"all allowed": func(int) bool { return false },
 			"some denied": func(i int) bool { return i%3 == 0 },
 		} {
-			d := newDecisions(t, false, 0)
+			d := newDecisions(t, false)
 			var questions []any
 			var answers, want []string
 			denied := false
@@ -435,7 +472,7 @@ func TestCheckBulk(t *testing.T) {
 			}
 			note := noteCloudPDP
 			if denied {
-				note += " " + noteDenied
+				note += " " + noteDenied + " " + noteNoKey
 			}
 			expect(t, result, map[string]string{
 				"answers": "[" + strings.Join(want, ",") + "]", "note": quoted(note),
@@ -516,7 +553,7 @@ func TestDecisionInput(t *testing.T) {
 	}
 	for name, tt := range inputs {
 		t.Run(name, func(t *testing.T) {
-			d := newDecisions(t, false, 0)
+			d := newDecisions(t, false)
 			result, text := d.use(tt.tool, tt.arguments)
 			if result != nil || !strings.Contains(text, tt.want) {
 				t.Errorf("got %q, want %q", text, tt.want)
@@ -531,7 +568,8 @@ func TestDecisionInput(t *testing.T) {
 	}
 }
 
-// TestNoDecision has a PDP that gives none, which no tool may show as a denial.
+// TestNoDecision has a PDP that gives none, which no tool may show as a denial. It runs on the
+// clock of synctest, which jumps to the deadline when the PDP is slow.
 func TestNoDecision(t *testing.T) {
 	const unknown = "nothing is known"
 	status := func(code int, header http.Header) func(sent) (int, http.Header, string) {
@@ -555,8 +593,8 @@ func TestNoDecision(t *testing.T) {
 		"a redirect": {
 			status(302, http.Header{"Location": {"/planted"}}), "unavailable", unknown,
 		},
-		"401": {status(401, nil), "unavailable", "did not accept the API key"},
-		"403": {status(403, nil), "unavailable", "did not accept the API key"},
+		"401": {status(401, nil), "unavailable", "only the key that it was started with"},
+		"403": {status(403, nil), "unavailable", "only the key that it was started with"},
 		"429 with a time": {
 			status(429, http.Header{"Retry-After": {"7"}}), "limited", "Try again in 7 seconds",
 		},
@@ -567,24 +605,32 @@ func TestNoDecision(t *testing.T) {
 	for name, tt := range failures {
 		for tool, arguments := range decisionTools() {
 			t.Run(tool+"/"+name, func(t *testing.T) {
-				// The others have no such timeout: on a busy machine they could run into it.
-				var timeout time.Duration
-				if name == "slow" {
-					timeout = 100 * time.Millisecond
-				}
-				d := newDecisions(t, false, timeout)
-				d.decide = tt.decide
-				if name == "down" {
-					d.pdp.Close()
-				}
-				result, text := d.use(tool, arguments)
-				if result != nil || !strings.Contains(text, tt.text) ||
-					!strings.Contains(text, "this is not a denial") {
-					t.Errorf("got %q, %v", text, result)
-				}
-				if d.outcome() != tt.outcome {
-					t.Errorf("the outcome is %v, want %s", d.outcome(), tt.outcome)
-				}
+				synctest.Test(t, func(t *testing.T) {
+					d := newDecisions(t, false)
+					d.decide = tt.decide
+					if name == "down" {
+						// A connection in memory would wait. The loopback interface refuses it.
+						gone := httptest.NewServer(nil)
+						gone.Close()
+						pdp, err := permitapi.NewPDP(gone.URL, gone.Client())
+						if err != nil {
+							t.Fatal(err)
+						}
+						d.registry.deps.PDP = pdp
+					}
+					begun := time.Now()
+					result, text := d.use(tool, arguments)
+					if took := time.Since(begun); name == "down" && took != 0 {
+						t.Errorf("the PDP refused no connection: the call took %s", took)
+					}
+					if result != nil || !strings.Contains(text, tt.text) ||
+						!strings.Contains(text, "this is not a denial") {
+						t.Errorf("got %q, %v", text, result)
+					}
+					if d.outcome() != tt.outcome {
+						t.Errorf("the outcome is %v, want %s", d.outcome(), tt.outcome)
+					}
+				})
 			})
 		}
 	}
@@ -593,7 +639,7 @@ func TestNoDecision(t *testing.T) {
 		"too many":    `{"allow": [{"allow": true}, {"allow": true}, {"allow": true}]}`,
 		"one without": `{"allow": [{"allow": true}, {}]}`,
 	} {
-		d := newDecisions(t, false, 0)
+		d := newDecisions(t, false)
 		d.answer(answer)
 		result, text := d.use("check_bulk",
 			in(map[string]any{"questions": []any{aQuestion(), aQuestion()}}))
@@ -610,7 +656,7 @@ func TestNoKey(t *testing.T) {
 		http.StatusNotFound:  {"refused", "Call whoami"},
 	} {
 		for tool, arguments := range decisionTools() {
-			d := newDecisions(t, false, 0)
+			d := newDecisions(t, false)
 			d.keyStatus = status
 			result, text := d.use(tool, arguments)
 			if result != nil || !strings.Contains(text, tt.text) ||
@@ -626,7 +672,7 @@ func TestNoKey(t *testing.T) {
 
 // TestARevokedKey is fetched again by the call after the one that the PDP refused.
 func TestARevokedKey(t *testing.T) {
-	d := newDecisions(t, false, 0)
+	d := newDecisions(t, false)
 	current := "permit_key_FAKE_old"
 	d.keyOf = func(string, string) string { return current }
 	d.decide = func(got sent) (int, http.Header, string) {
@@ -656,7 +702,7 @@ func TestARevokedKey(t *testing.T) {
 // TestMembersAndEnvironments checks that each question goes with the key that its caller got for
 // its environment.
 func TestMembersAndEnvironments(t *testing.T) {
-	d := newDecisions(t, false, 0)
+	d := newDecisions(t, false)
 	d.keyOf = func(member, environment string) string {
 		return "permit_key_FAKE_" + member + "_" + environment
 	}
@@ -725,7 +771,7 @@ func TestWhoCanIsBounded(t *testing.T) {
 				users[user] = grants
 			}
 			answer, _ := json.Marshal(map[string]any{"users": users})
-			d := newDecisions(t, false, 0)
+			d := newDecisions(t, false)
 			d.answer(string(answer))
 			result, text := d.use("who_can", decisionTools()["who_can"])
 			if result == nil {
@@ -767,7 +813,8 @@ func TestWhatCanIsBounded(t *testing.T) {
 		objects, permissions, roles int
 		cut                         bool
 	}{
-		"at the limits":        {maxObjects, maxPermissions, maxRoles, false},
+		"the most objects":     {maxObjects, 1, 1, false},
+		"the most in one":      {1, maxPermissions, maxRoles, false},
 		"too many objects":     {maxObjects + 1, 1, 1, true},
 		"too many permissions": {1, maxPermissions + 1, 1, true},
 		"too many roles":       {1, 1, maxRoles + 1, true},
@@ -779,7 +826,7 @@ func TestWhatCanIsBounded(t *testing.T) {
 				objects[object] = map[string]any{"permissions": permissions, "roles": roles}
 			}
 			answer, _ := json.Marshal(objects)
-			d := newDecisions(t, false, 0)
+			d := newDecisions(t, false)
 			d.answer(string(answer))
 			result, text := d.use("what_can", decisionTools()["what_can"])
 			if result == nil {
@@ -807,6 +854,53 @@ func TestWhatCanIsBounded(t *testing.T) {
 	}
 }
 
+// TestLongListsAreCut has lists within the other bounds whose names make them too long to read.
+func TestLongListsAreCut(t *testing.T) {
+	long := strings.Repeat("x", 200)
+	users, objects := map[string]any{}, map[string]any{}
+	for _, name := range numbered("user", maxUsers) {
+		var grants []permitapi.RoleGrant
+		for _, role := range numbered(long, maxGrants) {
+			grants = append(grants, permitapi.RoleGrant{Role: role, Resource: "doc:1"})
+		}
+		users[name] = grants
+	}
+	for _, name := range numbered("doc:", maxObjects) {
+		objects[name] = map[string]any{"permissions": numbered("doc:"+long, 10)}
+	}
+	for tool, tt := range map[string]struct {
+		answer      any
+		list, total string
+		all         int
+		note        string
+	}{
+		"who_can": {
+			map[string]any{"users": users}, "users", "total_users", maxUsers, noteCutUsers,
+		},
+		"what_can": {objects, "objects", "total_objects", maxObjects, noteCutObjects},
+	} {
+		answer, _ := json.Marshal(tt.answer)
+		d := newDecisions(t, false)
+		d.answer(string(answer))
+		result, text := d.use(tool, decisionTools()[tool])
+		if result == nil {
+			t.Fatal(text)
+		}
+		list, _ := result[tt.list].([]any)
+		encoded, _ := json.Marshal(list)
+		// Each entry is as long as the others, so one more would not have fitted.
+		size, one := len(encoded), len(encoded)/max(len(list), 1)
+		if size > maxDataBytes || size+one <= maxDataBytes {
+			t.Errorf("%s lists %d of %d entries in %d bytes", tool, len(list), tt.all, size)
+		}
+		note, _ := result["note"].(string)
+		if result["cut"] != true || result[tt.total] != float64(tt.all) ||
+			!strings.Contains(note, tt.note) {
+			t.Errorf("%s: cut %v, total %v, %q", tool, result["cut"], result[tt.total], note)
+		}
+	}
+}
+
 // TestEmptyLists has lists that are [] and never null, and a note that they are not certain.
 func TestEmptyLists(t *testing.T) {
 	for name, tt := range map[string]struct{ tool, answer, field, want, note string }{
@@ -825,7 +919,7 @@ func TestEmptyLists(t *testing.T) {
 			`[{"object": "doc:1", "permissions": [], "roles": []}]`, noteLeftOut,
 		},
 	} {
-		d := newDecisions(t, false, 0)
+		d := newDecisions(t, false)
 		d.answer(tt.answer)
 		result, text := d.use(tt.tool, decisionTools()[tt.tool])
 		if result == nil || strings.Contains(text, "null") {
@@ -837,7 +931,7 @@ func TestEmptyLists(t *testing.T) {
 
 // TestWhatCanInTenants asks about the tenants that are given.
 func TestWhatCanInTenants(t *testing.T) {
-	d := newDecisions(t, false, 0)
+	d := newDecisions(t, false)
 	d.use("what_can", in(map[string]any{"user": "asked-user", "tenants": []any{"a", "b"}}))
 	sameJSON(t, d.sent()[0].body, `{"user": {"key": "asked-user"}, "tenants": ["a", "b"]}`)
 }
@@ -851,8 +945,12 @@ func TestExplainDecision(t *testing.T) {
 	}{
 		"no key":         {permitapi.ErrNoKeyAccess, audit.Refused, "write access"},
 		"no environment": {permitapi.ErrEnvironmentNotFound, audit.Refused, "whoami"},
-		// The Permit API can give an answer that is too long too, and that is not the PDP.
+		// The PDP is not the only one that can give an answer that is too long.
 		"a long answer of the Permit API": {
+			fmt.Errorf("%w: %w", permitapi.ErrTooLong, httpcall.ErrTooLong),
+			audit.InvalidInput, "fewer items with per_page",
+		},
+		"a long answer to the token exchange": {
 			fmt.Errorf("%w: %w", permitapi.ErrUnavailable, httpcall.ErrTooLong),
 			audit.Unavailable, "Permit cannot be reached",
 		},

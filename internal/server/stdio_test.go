@@ -176,18 +176,20 @@ func (s stdio) receive(t *testing.T, want string) {
 func TestStdioEnds(t *testing.T) {
 	for _, end := range []string{"the context ends", "the client closes stdin"} {
 		t.Run(end, func(t *testing.T) {
-			s := serveStdio(t, func() string { return "" })
-			// A blank line is not a message and is passed over.
-			s.send(t, "\n"+initialize(legacy)+"\r")
-			s.receive(t, legacy)
-			if end == "the context ends" {
-				s.stop()
-			} else if err := s.in.Close(); err != nil {
-				t.Fatal(err)
-			}
-			if err := await(t, s.done, "ServeStdio to return"); err != nil {
-				t.Errorf("ServeStdio returned %v", err)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				s := serveStdio(t, func() string { return "" })
+				// A blank line is not a message and is passed over.
+				s.send(t, "\n"+initialize(legacy)+"\r")
+				s.receive(t, legacy)
+				if end == "the context ends" {
+					s.stop()
+				} else if err := s.in.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-s.done; err != nil {
+					t.Errorf("ServeStdio returned %v", err)
+				}
+			})
 		})
 	}
 }
@@ -216,38 +218,36 @@ var connectionEnds = []struct {
 func TestStdioAnswersTheCallInFlight(t *testing.T) {
 	for _, tt := range connectionEnds {
 		t.Run(tt.name, func(t *testing.T) {
-			started, release := make(chan struct{}), make(chan struct{})
-			var runs atomic.Int64
-			s := serveStdio(t, func() string {
-				runs.Add(1)
-				started <- struct{}{}
-				<-release
-				return "done"
+			synctest.Test(t, func(t *testing.T) {
+				started, release := make(chan struct{}), make(chan struct{})
+				var runs atomic.Int64
+				s := serveStdio(t, func() string {
+					runs.Add(1)
+					started <- struct{}{}
+					<-release
+					return "done"
+				})
+				s.send(t, initialize(legacy))
+				s.receive(t, legacy)
+				s.send(t, initialized)
+				s.send(t, call(legacy))
+				<-started
+				tt.end(t, s)
+				if tt.name == "the context ends" {
+					// A client that has not learned of the end goes on calling.
+					second := strings.Replace(call(legacy), `"id":1`, `"id":2`, 1)
+					go func() { _, _ = io.WriteString(s.in, second+"\n") }()
+				}
+				stillServes(t, s.done)
+				close(release)
+				s.receive(t, `"text":"done"`)
+				if err := <-s.done; (err != nil) != tt.fails {
+					t.Errorf("ServeStdio returned %v", err)
+				}
+				if got := runs.Load(); got != 1 {
+					t.Errorf("%d calls were started", got)
+				}
 			})
-			s.send(t, initialize(legacy))
-			s.receive(t, legacy)
-			s.send(t, initialized)
-			s.send(t, call(legacy))
-			await(t, started, "the call to start")
-			tt.end(t, s)
-			if tt.name == "the context ends" {
-				// A client that has not learned of the end goes on calling.
-				second := strings.Replace(call(legacy), `"id":1`, `"id":2`, 1)
-				go func() { _, _ = io.WriteString(s.in, second+"\n") }()
-			}
-			select {
-			case err := <-s.done:
-				t.Fatalf("ServeStdio returned with a call in flight: %v", err)
-			case <-time.After(200 * time.Millisecond):
-			}
-			close(release)
-			s.receive(t, `"text":"done"`)
-			if err := await(t, s.done, "ServeStdio to return"); (err != nil) != tt.fails {
-				t.Errorf("ServeStdio returned %v", err)
-			}
-			if got := runs.Load(); got != 1 {
-				t.Errorf("%d calls were started", got)
-			}
 		})
 	}
 }
@@ -285,24 +285,69 @@ func TestStdioGivesUp(t *testing.T) {
 	}
 }
 
+// addEndlessTool adds a tool that runs until its call is canceled, and returns what is closed once
+// it runs.
+func addEndlessTool(s *mcp.Server) <-chan struct{} {
+	started := make(chan struct{})
+	mcp.AddTool(s, &mcp.Tool{Name: "planted"}, func(
+		ctx context.Context, _ *mcp.CallToolRequest, _ struct{},
+	) (*mcp.CallToolResult, any, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, nil, ctx.Err()
+	})
+	return started
+}
+
+// TestStdioStopsForAClientThatWaitsNoLonger ends the server as MCP clients do. They close its
+// stdin, send it a signal when it still runs after some seconds, and kill it a few seconds later.
+// The calls have to be canceled before that, as they would leave no audit record.
+func TestStdioStopsForAClientThatWaitsNoLonger(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := newServer()
+		started := addEndlessTool(srv.Server)
+		s := serveStdioOn(t, srv)
+		s.send(t, initialize(legacy))
+		s.receive(t, legacy)
+		s.send(t, initialized)
+		s.send(t, call(legacy))
+		<-started
+		if err := s.in.Close(); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Second)
+		stillServes(t, s.done)
+		before := time.Now()
+		s.stop()
+		err := <-s.done
+		if waited := time.Since(before); waited != 0 || err == nil ||
+			!strings.Contains(err.Error(), "still running") {
+			t.Errorf("ServeStdio returned %v, %s after the signal", err, waited)
+		}
+	})
+}
+
 // TestStdioForgetsCancelledCalls checks that the server does not wait to answer a call that its
 // client has cancelled. The SDK sends no answer to one of 2026-07-28.
 func TestStdioForgetsCancelledCalls(t *testing.T) {
-	for _, version := range []string{latest, legacy} {
-		t.Run(version, func(t *testing.T) {
+	const large = "9007199254740993" // A float64 cannot hold it.
+	for _, tt := range []struct {
+		name, version, id string
+		leaves            bool // The client closes stdin before the call has ended.
+	}{
+		{name: latest, version: latest, id: "1"},
+		{name: legacy, version: legacy, id: "1"},
+		{name: "a large id", version: latest, id: large},
+		{name: latest + ", and leaves", version: latest, id: "1", leaves: true},
+		{name: legacy + ", and leaves", version: legacy, id: "1", leaves: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				started := make(chan struct{})
 				srv := newServer()
-				mcp.AddTool(srv.Server, &mcp.Tool{Name: "planted"}, func(
-					ctx context.Context, _ *mcp.CallToolRequest, _ struct{},
-				) (*mcp.CallToolResult, any, error) {
-					close(started)
-					<-ctx.Done()
-					return nil, nil, ctx.Err()
-				})
+				started := addEndlessTool(srv.Server)
 				s := serveStdioOn(t, srv)
 				meta := ""
-				if version == legacy {
+				if tt.version == legacy {
 					s.send(t, initialize(legacy))
 					s.receive(t, legacy)
 					s.send(t, initialized)
@@ -310,15 +355,17 @@ func TestStdioForgetsCancelledCalls(t *testing.T) {
 					meta = `,"_meta":{"io.modelcontextprotocol/protocolVersion":"` + latest + `",` +
 						`"io.modelcontextprotocol/clientCapabilities":{}}`
 				}
-				s.send(t, call(version))
+				s.send(t, strings.Replace(call(tt.version), `"id":1`, `"id":`+tt.id, 1))
 				<-started
 				go func() {
 					for s.out.Scan() {
 					}
 				}()
 				s.send(t, `{"jsonrpc":"2.0","method":"notifications/cancelled",`+
-					`"params":{"requestId":1`+meta+`}}`)
-				synctest.Wait()
+					`"params":{"requestId":`+tt.id+meta+`}}`)
+				if !tt.leaves {
+					synctest.Wait()
+				}
 				before := time.Now()
 				if err := s.in.Close(); err != nil {
 					t.Fatal(err)
@@ -350,40 +397,38 @@ func (h *heldOut) Write(p []byte) (int, error) {
 // TestStdioAnswersACallThatReusesAnID checks that the answer to a call is not lost when its client
 // gives it the id of the call before, as soon as it has read that one's answer.
 func TestStdioAnswersACallThatReusesAnID(t *testing.T) {
-	started, release, resume := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	var runs atomic.Int64
-	srv := newServer()
-	addTool(srv, "planted", func() string {
-		if runs.Add(1) == 2 {
-			close(started)
-			<-release
+	synctest.Test(t, func(t *testing.T) {
+		started, release, resume := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		var runs atomic.Int64
+		srv := newServer()
+		addTool(srv, "planted", func() string {
+			if runs.Add(1) == 2 {
+				close(started)
+				<-release
+			}
+			return "done"
+		})
+		s := serveStdioThrough(t, srv, func(out io.Writer) io.Writer {
+			return &heldOut{out: out, resume: resume}
+		})
+		s.send(t, initialize(legacy))
+		s.receive(t, legacy)
+		s.send(t, initialized)
+		s.send(t, call(legacy))
+		s.receive(t, `"text":"done"`)
+		s.send(t, call(legacy))
+		<-started
+		close(resume)
+		if err := s.in.Close(); err != nil {
+			t.Fatal(err)
 		}
-		return "done"
+		stillServes(t, s.done)
+		close(release)
+		s.receive(t, `"text":"done"`)
+		if err := <-s.done; err != nil {
+			t.Errorf("ServeStdio returned %v", err)
+		}
 	})
-	s := serveStdioThrough(t, srv, func(out io.Writer) io.Writer {
-		return &heldOut{out: out, resume: resume}
-	})
-	s.send(t, initialize(legacy))
-	s.receive(t, legacy)
-	s.send(t, initialized)
-	s.send(t, call(legacy))
-	s.receive(t, `"text":"done"`)
-	s.send(t, call(legacy))
-	await(t, started, "the second call to start")
-	close(resume)
-	if err := s.in.Close(); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case err := <-s.done:
-		t.Fatalf("ServeStdio returned with a call in flight: %v", err)
-	case <-time.After(200 * time.Millisecond):
-	}
-	close(release)
-	s.receive(t, `"text":"done"`)
-	if err := await(t, s.done, "ServeStdio to return"); err != nil {
-		t.Errorf("ServeStdio returned %v", err)
-	}
 }
 
 var errBroken = errors.New("planted: the output failed")
@@ -453,16 +498,18 @@ func TestStdioRefuses(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ran := false
-			s := serveStdio(t, func() string { ran = true; return "" })
-			// The server may end the connection before it has read all of the line.
-			go func() { _, _ = io.WriteString(s.in, tt.line+"\n") }()
-			if got, ok := messages(t, s.out); ok {
-				t.Errorf("answered %s", got)
-			}
-			if err := await(t, s.done, "ServeStdio to return"); err == nil || ran {
-				t.Errorf("ServeStdio returned %v; the tool ran: %v", err, ran)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				ran := false
+				s := serveStdio(t, func() string { ran = true; return "" })
+				// The server may end the connection before it has read all of the line.
+				go func() { _, _ = io.WriteString(s.in, tt.line+"\n") }()
+				if got, ok := messages(t, s.out); ok {
+					t.Errorf("answered %s", got)
+				}
+				if err := <-s.done; err == nil || ran {
+					t.Errorf("ServeStdio returned %v; the tool ran: %v", err, ran)
+				}
+			})
 		})
 	}
 }

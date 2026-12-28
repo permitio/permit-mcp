@@ -5,9 +5,10 @@ var activityEntries = map[string]Entry{
 	"list_activity_events": {
 		Exposed: true, Tier: TierRead,
 		Description: "Lists what was changed in an organization, newest first, such as a " +
-			"created resource or an assigned role: who did it, to what and when. It needs an " +
-			"admin of the organization; list_api_events_v2_history_get also has failed requests, " +
-			"and list_audit_logs has the access decisions.",
+			"created resource or an assigned role: who did it, to what and when. A time range " +
+			"needs both ends; one alone is ignored. It needs an admin of the organization; " +
+			"list_api_events_v2_history_get also has failed requests, and list_audit_logs has " +
+			"the access decisions.",
 		Fields: []string{
 			"id", "timestamp", "activity_id", "activity_description", "activity_details.*.type",
 			"activity_details.*.id", "activity_details.*.key", "activity_details.*.items.id",

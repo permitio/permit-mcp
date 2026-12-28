@@ -24,6 +24,10 @@ var ErrRedirect = errors.New("refusing a redirect to another host")
 // ErrTooLong says that an answer is longer than the limit that Do was given.
 var ErrTooLong = errors.New("the answer is too long")
 
+// ErrNoAnswer says that there was no valid HTTP answer, for a reason that Do does not know. Over
+// HTTP/2 it can be that the server closed the connection.
+var ErrNoAnswer = errors.New("no valid HTTP answer")
+
 var errClosed = errors.New("the server closed the connection before the end of the answer")
 
 // Answer is the answer to a request.
@@ -74,7 +78,7 @@ func do(client *http.Client, req *http.Request, limit int64) (Answer, error) {
 		return Answer{}, reason(err)
 	}
 	if int64(len(body)) > limit {
-		return Answer{}, fmt.Errorf("%w: it has more than %d bytes", ErrTooLong, limit)
+		return Answer{}, fmt.Errorf("%w: it is longer than %d bytes", ErrTooLong, limit)
 	}
 	return Answer{
 		Status: resp.StatusCode, Body: body, RetryAfter: retryAfter(resp.Header),
@@ -117,7 +121,7 @@ func reason(err error) error {
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		return errClosed
 	}
-	return errors.New("no valid HTTP answer")
+	return ErrNoAnswer
 }
 
 // ConnectionFailed reports whether err, which Do returned, says that there was no connection, or

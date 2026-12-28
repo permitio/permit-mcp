@@ -6,9 +6,9 @@ var historyEntries = map[string]Entry{
 		Exposed: true, Tier: TierRead,
 		Description: "Lists the requests to the Permit API that were made in an organization, " +
 			"newest first, failed ones too: who sent each, its path and its status, without the " +
-			"bodies. GET requests and changes to PDPs and policy repositories are not recorded; " +
-			"it needs an admin of the organization, and list_activity_events has the successful " +
-			"changes in words.",
+			"bodies. GET requests and changes to PDPs and policy repositories are not recorded. " +
+			"A time range needs both ends; one alone is ignored. It needs an admin of the " +
+			"organization, and list_activity_events has the successful changes in words.",
 		Fields: []string{
 			"id", "timestamp", "method", "path", "status", "actor_type", "actor_id",
 			"actor_display_name", "project_id", "project_key", "env_id", "env_key",

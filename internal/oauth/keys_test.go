@@ -540,6 +540,30 @@ func TestFindKeepsGoodKeysAfterABrokenAnswer(t *testing.T) {
 	}
 }
 
+// failing is a transport that gets no answer.
+type failing struct{ err error }
+
+func (f failing) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
+
+// TestFindQuotesNothing checks that the log says why the keys could not be fetched, and nothing of
+// what the other side sent. The text of an error of net/http or of encoding/json can have that,
+// such as the status text of a proxy.
+func TestFindQuotesNothing(t *testing.T) {
+	garbage := httptest.NewTestServer(t, &keyServer{body: []byte("planted")})
+	for says, transport := range map[string]http.RoundTripper{
+		"request the key set: no valid HTTP answer":            failing{errors.New("planted")},
+		"parse the key set: it is no JSON with a list of keys": garbage.Client().Transport,
+	} {
+		log := new(logs)
+		s := newKeySet(keysURL, &http.Client{Transport: transport},
+			slog.New(slog.NewJSONHandler(log, nil)))
+		refuse(t, s, "one", "RS256", errKeysUnavailable, says)
+		if got := log.String(); !strings.Contains(got, `"error":"`+says+`"`) {
+			t.Errorf("the log is %s", got)
+		}
+	}
+}
+
 // Each case differs from a key that is read in one thing.
 func TestParseKeysSkipsKeysThatCannotBeUsed(t *testing.T) {
 	p256 := ecKey(t, elliptic.P256())

@@ -288,7 +288,7 @@
       {
         "id": "10000000-0000-4000-8000-000000000001",
         "name": "Production PDP",
-        "organization_id": "99999999-0000-4000-8000-000000000001",
+        "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
         "project_id": "99999999-0000-4000-8000-000000000002",
         "environment_id": "99999999-0000-4000-8000-000000000003",
         "client_secret": "planted-secret",

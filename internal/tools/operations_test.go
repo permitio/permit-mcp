@@ -84,6 +84,7 @@ func TestInputSchema(t *testing.T) {
 			{Name: "key", In: "path", Required: true, Schema: text},
 			{Name: "kind", In: "query", Schema: json.RawMessage(`{"$ref": "#/$defs/Kind"}`)},
 			{Name: "resource_id", In: "query", Schema: text},
+			{Name: "wait", In: "query", Schema: text},
 		},
 		Body: &catalog.Body{Required: true, Schema: json.RawMessage(`{"$ref": "#/$defs/New"}`)},
 	})

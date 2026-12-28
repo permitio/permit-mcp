@@ -19,6 +19,7 @@ import (
 
 	"github.com/permitio/permit-mcp/v2/internal/credentials"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
 
 // answer is what comes back for a request.
@@ -101,6 +102,7 @@ func TestReadTriesAgain(t *testing.T) {
 		"a connection that is closed in the answer": {
 			body(200, nil, iotest.ErrReader(io.ErrUnexpectedEOF)), true,
 		},
+		"no HTTP": {failure(errors.New("malformed HTTP response " + answerMarker)), true},
 
 		"400": {refusal(400, ""), false},
 		"401": {refusal(401, ""), false},
@@ -117,7 +119,6 @@ func TestReadTriesAgain(t *testing.T) {
 		"an answer that is no JSON": {
 			body(200, nil, strings.NewReader("<html>"+answerMarker)), false,
 		},
-		"no HTTP": {failure(errors.New("malformed HTTP response " + answerMarker)), false},
 		"a bad certificate": {
 			failure(&tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}), false,
 		},
@@ -293,12 +294,73 @@ func TestReadDoesNotRepeatTheTokenExchange(t *testing.T) {
 	}
 }
 
-func TestOnlyReadTriesAgain(t *testing.T) {
-	for name, send := range map[string]func(context.Context, *Session) error{
-		"Open": func(ctx context.Context, s *Session) error {
-			_, err := s.client.Open(ctx, s.caller, "")
-			return err
+// failingOnce passes each request on to handler, but the first one for a path gets a 503.
+type failingOnce struct {
+	handler http.Handler
+	paths   []string
+}
+
+func (f *failingOnce) RoundTrip(r *http.Request) (*http.Response, error) {
+	first := !slices.Contains(f.paths, r.URL.Path)
+	f.paths = append(f.paths, r.URL.Path)
+	if first {
+		return refusal(503, "")(r)
+	}
+	recorder := httptest.NewRecorder()
+	f.handler.ServeHTTP(recorder, r)
+	return recorder.Result(), nil
+}
+
+// TestOpenTriesAgain has a Permit API that fails once for each request that opens a session.
+func TestOpenTriesAgain(t *testing.T) {
+	const memberPath, orgPath = "/v2/members/me", "/v2/orgs/active/org"
+	apiKey, err := credentials.NewAPIKey(logging.NewSecret(tokenOf("key")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct {
+		api    *backend
+		caller *oauth.Caller
+		source credentials.Source
+		paths  []string
+	}{
+		"a member": {
+			member(me("dana", notSuperuser, grant(orgA, "read")), orgA),
+			callerNamed("dana"),
+			bySubject{},
+			[]string{memberPath, memberPath, orgPath, orgPath},
 		},
+		"a superuser": {
+			superuser(grant(orgA, "read")), callerNamed("dana"),
+			bySubject{},
+			[]string{memberPath, memberPath, orgPath, orgPath, "/v2/projects", "/v2/projects"},
+		},
+		"an API key": {
+			&backend{accounts: map[string]account{
+				tokenOf("key"): {scope: scope(orgA), orgs: []uuid.UUID{orgA}},
+			}},
+			nil, apiKey,
+			[]string{"/v2/api-key/scope", "/v2/api-key/scope"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				transport := &failingOnce{handler: tt.api}
+				client := newClientWith(t, "https://api.permit.test", tt.source,
+					&http.Client{Transport: transport})
+				session, err := client.Open(t.Context(), tt.caller, "")
+				if err != nil || session.Organization().ID != orgA ||
+					!slices.Equal(transport.paths, tt.paths) {
+					t.Errorf("after the requests %q: %v", transport.paths, err)
+				}
+			})
+		})
+	}
+}
+
+// TestOthersDoNotTryAgain has what is neither a tool that reads nor opens a session.
+func TestOthersDoNotTryAgain(t *testing.T) {
+	for name, send := range map[string]func(context.Context, *Session) error{
 		"Get": func(ctx context.Context, s *Session) error {
 			return s.Get(ctx, &struct{}{}, nil, "v2", "users")
 		},
@@ -348,16 +410,29 @@ func TestTheWaitsDiffer(t *testing.T) {
 // TestARealConnectionFails checks that what net/http says of a connection that a server closes is
 // what Read tries again after. It uses Get, as the network does not run with the clock of synctest.
 func TestARealConnectionFails(t *testing.T) {
-	for name, text := range map[string]string{"before the answer": "", "in the answer": "{"} {
+	for name, tt := range map[string]struct {
+		http2 bool
+		text  string
+	}{
+		"before the answer":             {false, ""},
+		"in the answer":                 {false, "{"},
+		"before the answer over HTTP/2": {true, ""},
+		"in the answer over HTTP/2":     {true, "{"},
+	} {
 		t.Run(name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(
-				func(w http.ResponseWriter, _ *http.Request) {
-					if text != "" {
-						_, _ = io.WriteString(w, text)
+			server := httptest.NewUnstartedServer(http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					if (r.ProtoMajor == 2) != tt.http2 {
+						t.Errorf("the request came over %s", r.Proto)
+					}
+					if tt.text != "" {
+						_, _ = io.WriteString(w, tt.text)
 						_ = http.NewResponseController(w).Flush()
 					}
 					panic(http.ErrAbortHandler)
 				}))
+			server.EnableHTTP2 = tt.http2
+			server.StartTLS()
 			t.Cleanup(server.Close)
 			session := sessionOver(t, nil, bySubject{})
 			session.client = newClientWith(t, server.URL, bySubject{}, server.Client())

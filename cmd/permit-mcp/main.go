@@ -58,6 +58,10 @@ func run(
 	case "http":
 		err = serveHTTP(ctx, getenv, out)
 	case "stdio":
+		// The client gets the log over a pipe. When it does not read that, its calls go on.
+		queue := logging.NewQueue(stderr)
+		defer queue.Close()
+		out = logging.NewOutput(queue)
 		err = serveStdio(ctx, getenv, stdin, stdout, out)
 	case "version":
 		_, err = fmt.Fprintf(stdout, "permit-mcp %s\n", version(debug.ReadBuildInfo()))

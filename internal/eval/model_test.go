@@ -31,6 +31,7 @@ type got struct {
 	body   struct {
 		Model        string            `json:"model"`
 		MaxTokens    int               `json:"max_tokens"`
+		InferenceGeo string            `json:"inference_geo"`
 		OutputConfig map[string]string `json:"output_config"`
 		CacheControl map[string]string `json:"cache_control"`
 		System       []struct {

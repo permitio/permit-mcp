@@ -3,10 +3,12 @@ package ci
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -33,6 +35,12 @@ for argument in "$@"; do
   [[ $argument != body=@* ]] || cp "${argument#body=@}" "$STUB/body.md"
 done
 cat "$STUB/$answer"
+`
+
+// brokenCat fails for the files that the script shows.
+const brokenCat = `#!/usr/bin/env bash
+[[ $1 != */report.md && $1 != */errors ]] && exec /bin/cat "$@"
+exit 1
 `
 
 // pinnedSpec returns the text of a pinned specification.
@@ -95,9 +103,10 @@ func TestSpecDrift(t *testing.T) {
 	run(t, root, env, "go", build...).want(t, 0, "")
 
 	const (
-		none    = ""
-		opened  = "--method POST repos/o/r/issues -f title=" + driftTitle + " "
-		updated = "--method PATCH repos/o/r/issues/7 "
+		none   = ""
+		opened = "--method POST repos/o/r/issues -f title=" + driftTitle +
+			" -F body=@body.md --jq .number"
+		updated = "--method PATCH repos/o/r/issues/7 -F body=@body.md --silent"
 	)
 	type published map[string]string
 	for name, test := range map[string]struct {
@@ -177,6 +186,16 @@ func TestSpecDrift(t *testing.T) {
 			served: published{apiPath: refused, pdpPath: pdp}, code: 2,
 			output: "could not be compared",
 		},
+		"a report that cannot be shown": {
+			served: published{apiPath: added, pdpPath: pdp},
+			files:  map[string]string{"cat": brokenCat}, code: 2,
+			output: "the report could not be shown",
+		},
+		"errors that cannot be shown": {
+			served: published{apiPath: refused, pdpPath: pdp},
+			files:  map[string]string{"cat": brokenCat}, code: 2,
+			output: "could not be compared",
+		},
 		"no version": {
 			files: map[string]string{"versions.json": directories()}, code: 2,
 			output: "lists no version",
@@ -228,13 +247,12 @@ func TestSpecDrift(t *testing.T) {
 			defer server.Close()
 			s := newStubs(t)
 			s.write("gh", ghDriftStub)
-			for file, content := range map[string]string{
+			files := map[string]string{
 				"versions.json": directories("v0.9.0", "v0.10.0-rc2"), "issues.json": "[]",
 				"created": "9\n", "updated": "\n",
-			} {
-				if other, ok := test.files[file]; ok {
-					content = other
-				}
+			}
+			maps.Copy(files, test.files)
+			for file, content := range files {
 				if content != none {
 					s.write(file, content)
 				}
@@ -263,23 +281,22 @@ func TestSpecDrift(t *testing.T) {
 }
 
 // checkIssueCalls checks that the script wrote one issue, with that call and with body in its text,
-// or none when write is empty.
+// or none when write is empty. Before it writes one, it has to look for its own open issue.
 func checkIssueCalls(t *testing.T, s stubs, write, body string) {
 	t.Helper()
-	var writes []string
-	for line := range strings.Lines(s.calls()) {
-		if strings.Contains(line, "--method") {
-			writes = append(writes, line)
-		}
-	}
+	calls := s.calls()
 	if write == "" {
-		if len(writes) > 0 {
-			t.Errorf("the script wrote an issue: %q", writes)
+		if strings.Contains(calls, "--method") {
+			t.Errorf("the script wrote an issue:\n%s", calls)
 		}
 		return
 	}
-	if len(writes) != 1 || !strings.Contains(writes[0], write) {
-		t.Errorf("the script wrote with %q, want one call with %q", writes, write)
+	calls = regexp.MustCompile(`@\S+/body\.md`).ReplaceAllString(calls, "@body.md")
+	want := "gh api repos/permitio/PDP/contents/api?ref=gh-pages\n" +
+		"gh api repos/o/r/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" +
+		" --paginate\ngh api " + write + "\n"
+	if calls != want {
+		t.Errorf("the script called\n%s\nwant\n%s", calls, want)
 	}
 	text := read(t, filepath.Join(s.dir, "body.md"))
 	if !strings.Contains(text, body) || strings.Contains(text, "@") {

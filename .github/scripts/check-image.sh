@@ -64,7 +64,7 @@ stamped=${version%+dirty}
 # A version of a commit ends in its short hash; a release is a tag of the commit.
 if [[ $stamped != *-${commit:0:12} ]] &&
   ! { [[ $stamped =~ ^v2\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] &&
-    git -C "$root" tag --points-at "$commit" | grep -Fxq -- "$stamped"; }; then
+    grep -Fxq -- "$stamped" < <(git -C "$root" tag --points-at "$commit"); }; then
   "$guard" printf '%s\n' "$printed"
   finding "The version of the image does not name the commit ${commit:0:12}."
 fi
@@ -96,6 +96,7 @@ fi
 # The server, with fake settings on names that are reserved for tests.
 server=$(docker run -d "${locked[@]}" --publish 127.0.0.1:0:8080 \
   --env PERMIT_API_URL=https://api.example.test \
+  --env PERMIT_PDP_URL=https://pdp.example.test \
   --env PERMIT_API_AUDIENCE=https://api.example.test \
   --env PERMIT_MCP_URL=https://mcp.example.test/mcp \
   --env PERMIT_MCP_ISSUER=https://idp.example.test \

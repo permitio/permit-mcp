@@ -9,6 +9,7 @@ import (
 	"slices"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
@@ -151,6 +152,31 @@ func TestAServerWithAnAPIKey(t *testing.T) {
 				t.Errorf("the requests are %q", got)
 			}
 		})
+	}
+}
+
+// TestAKeyNamesItsEnvironment asks for one with the key of the project and the id of the
+// environment. The server compares the ids that it asks with.
+func TestAKeyNamesItsEnvironment(t *testing.T) {
+	s := start(t)
+	api, _, err := s.APIKeyClients(s.GiveServerKey(orgID, "", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := api.Open(t.Context(), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.GiveEnvironmentKey(orgID, "shop", envID)
+	var answer struct {
+		ProjectID     uuid.UUID `json:"project_id"`
+		EnvironmentID uuid.UUID `json:"environment_id"`
+	}
+	if err := session.Get(t.Context(), &answer, nil, "v2", "api-key", "shop", envID); err != nil {
+		t.Fatal(err)
+	}
+	if answer.ProjectID == uuid.Nil() || answer.EnvironmentID.String() != envID {
+		t.Errorf("the key is one of %+v", answer)
 	}
 }
 

@@ -142,7 +142,7 @@ that. So have the client ask before it calls an apply tool, too.
 - **To Permit.** The server sends requests to the Permit API and to the PDP, and to no other place
   than your identity provider, your Valkey, your collector of traces and the keys of your gateway.
   All but those to the Valkey go through a proxy when one is set. The PDP is [Permit's cloud unless
-  you set another](operating.md#settings), also when the Permit API is your own.
+  you set another](operating.md#settings). With a Permit API of your own you have to set it.
 - **To the log**, which has [neither the input nor the result](operating.md#logs-and-traces) of a
   call.
 
@@ -156,6 +156,10 @@ of environments](operating.md#decisions) that the decision tools need. No tool s
   follow them, which is no guarantee. Give an agent no scope that it does not need.
 - **A change by someone else can be overwritten.** The Permit API has no conditional writes. A change
   between the second read and the write is not noticed.
+- **A change can land in another organization of the member.** That needs them to lose their access to
+  the organization of the plan in the moment before the write, as Permit then uses another one of
+  theirs. The server asks Permit for the organization right before each write. When the answer to the
+  write names another one, the result says so, and the record has the outcome `unknown`.
 - **A key can name another object by then.** A plan that creates something does not notice when a key
   in its arguments, such as that of a role, belongs to an object that was deleted and made again
   since.

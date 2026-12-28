@@ -35,7 +35,8 @@ const (
 	Refused Outcome = "refused"
 	// Unavailable is a call that failed because another service did.
 	Unavailable Outcome = "unavailable"
-	// Unknown is a call that sent a change to Permit, where nobody knows whether Permit made it.
+	// Unknown is a call that sent a change to Permit, where nobody knows whether Permit made it, or
+	// that Permit made in another organization of the member.
 	Unknown Outcome = "unknown"
 	// Canceled is a call that its client gave up.
 	Canceled Outcome = "canceled"
@@ -210,14 +211,14 @@ func gatewayAttrs(gateway oauth.Gateway) []slog.Attr {
 	return said
 }
 
-// TooManyRequests writes that requests of caller are refused before they are read, because there
-// are too many. It is not a record of a call, as nobody knows what they asked for.
-func (l *Log) TooManyRequests(ctx context.Context, caller *oauth.Caller) {
+// RequestRefused writes that a request of caller is refused, and why. It is not a record of a call,
+// as nobody knows whether the request is one. The reason holds nothing that the client sent.
+func (l *Log) RequestRefused(ctx context.Context, caller *oauth.Caller, reason string) {
 	var member, client string
 	if caller != nil {
 		member, client = cut(caller.Subject), cut(caller.ClientID)
 	}
-	l.logger.LogAttrs(ctx, slog.LevelWarn, "too many requests",
+	l.logger.LogAttrs(ctx, slog.LevelWarn, "refused a request", slog.String("reason", reason),
 		slog.String("member", member), slog.String("client", client))
 }
 

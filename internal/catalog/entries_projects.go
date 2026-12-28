@@ -182,7 +182,8 @@ var projectsEntries = map[string]Entry{
 		Effects: "Creates the new environment as create_environment does, then copies into it " +
 			"what scope selects of the source, and in a project with a policy repository its " +
 			"custom policy files. Users, tenants, role assignments, resource instances, " +
-			"relationship tuples and settings are not copied.",
+			"relationship tuples and settings are not copied, nor are action groups, the " +
+			"permissions that a role has through them and the roles that it extends.",
 		Change: &Change{
 			Kind: KindCreate, Task: true,
 			Before: Lookup{
@@ -222,7 +223,8 @@ var projectsEntries = map[string]Entry{
 	"list_policy_repos": {
 		Exposed: true, Tier: TierRead,
 		Description: "Lists the git repositories that are connected to a project for its policy, " +
-			"used or not. get_active_policy_repo shows the one in use.",
+			"used or not. For a caller with access to single environments only the list is " +
+			"empty, even when there are some. get_active_policy_repo shows the one in use.",
 		Fields: projectsRepoFields,
 	},
 	"create_policy_repo": {

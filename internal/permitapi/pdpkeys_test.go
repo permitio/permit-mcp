@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 
@@ -61,6 +62,8 @@ func (byCaller) Token(_ context.Context, caller *oauth.Caller) (logging.Secret, 
 	return logging.NewSecret(callerToken(caller)), nil
 }
 
+func (byCaller) Refused(*oauth.Caller, logging.Secret) bool { return false }
+
 func callerToken(caller *oauth.Caller) string {
 	if caller == nil {
 		return tokenOf("server")
@@ -68,7 +71,8 @@ func callerToken(caller *oauth.Caller) string {
 	return tokenOf(caller.Subject + "@" + caller.Issuer)
 }
 
-// newStage returns a stage whose Permit API knows accounts besides dana, who is in A and B.
+// newStage returns a stage whose Permit API knows accounts besides dana, who is in A and B. Its
+// servers are in memory, so that a test can run it in a synctest bubble.
 func newStage(t *testing.T, source credentials.Source, accounts map[string]account) *stage {
 	t.Helper()
 	s := &stage{
@@ -80,7 +84,9 @@ func newStage(t *testing.T, source credentials.Source, accounts map[string]accou
 		orgs: []uuid.UUID{orgA, orgB},
 	}}}
 	maps.Copy(api.accounts, accounts)
-	permit := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	permit := httptest.NewTestServer(t, http.HandlerFunc(func(
+		w http.ResponseWriter, r *http.Request,
+	) {
 		if !strings.HasPrefix(r.URL.Path, "/v2/projects/") &&
 			(!strings.HasPrefix(r.URL.Path, "/v2/api-key/") || r.URL.Path == "/v2/api-key/scope") {
 			api.ServeHTTP(w, r)
@@ -97,18 +103,19 @@ func newStage(t *testing.T, source credentials.Source, accounts map[string]accou
 		status, body := answer(got)
 		answeringWith(status, body)(w, r)
 	}))
-	t.Cleanup(permit.Close)
-	decide := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	decide := httptest.NewTestServer(t, http.HandlerFunc(func(
+		w http.ResponseWriter, r *http.Request,
+	) {
 		s.mu.Lock()
 		s.used = append(s.used, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 		answer := s.decide
 		s.mu.Unlock()
 		answer(w, r)
 	}))
-	t.Cleanup(decide.Close)
 
-	s.client = newClientWith(t, permit.URL, source, &http.Client{})
-	pdp, err := NewPDP(decide.URL, &http.Client{})
+	// Client sends every request to its server, whatever the host is.
+	s.client = newClientWith(t, "http://api.permit.test", source, permit.Client())
+	pdp, err := NewPDP("http://pdp.permit.test", decide.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,41 +377,30 @@ func accountOrgs(caller *oauth.Caller) []uuid.UUID {
 	return []uuid.UUID{orgA, orgB}
 }
 
-// TestAFetchHoldsUpNoOther has an answer that comes only once another key has been fetched.
+// TestAFetchHoldsUpNoOther has an answer that comes only once another key has been fetched. Were
+// that fetch held up, the request that waits for the answer would run into its deadline.
 func TestAFetchHoldsUpNoOther(t *testing.T) {
 	s := newStage(t, byCaller{}, nil)
 	dana := s.session(t, callerNamed("dana"), orgA)
-	waiting, release := make(chan struct{}), make(chan struct{})
+	waiting, fetched := make(chan struct{}), make(chan struct{})
 	s.permit = func(r received) (int, string) {
 		if r.path == shopProdKey {
 			close(waiting)
-			<-release
+			<-fetched
 		}
 		return answerKey(r)
 	}
 	var group sync.WaitGroup
 	group.Go(func() {
-		if err := s.ask(t, dana, "shop", "prod"); err != nil {
+		defer close(fetched)
+		<-waiting
+		if _, err := s.pdp.Open(t.Context(), dana, "shop", "staging"); err != nil {
 			t.Error(err)
 		}
 	})
-	<-waiting
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	done := make(chan error, 1)
-	go func() {
-		_, err := s.pdp.Open(ctx, dana, "shop", "staging")
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Error(err)
-		}
-	case <-ctx.Done():
-		t.Error("a fetch waits for another one")
+	if err := s.ask(t, dana, "shop", "prod"); err != nil {
+		t.Error(err)
 	}
-	close(release)
 	group.Wait()
 }
 
@@ -566,46 +562,41 @@ func TestTheRefusalOfThePDPDropsAKey(t *testing.T) {
 		"slow": {func(_ http.ResponseWriter, r *http.Request) {
 			// Only once it has read the question does the server see that nobody waits any more.
 			_, _ = io.Copy(io.Discard, r.Body)
-			select {
-			case <-r.Context().Done():
-			case <-time.After(5 * time.Second):
-			}
+			<-r.Context().Done()
 		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := newStage(t, byCaller{}, nil)
-			dana := s.session(t, callerNamed("dana"), orgA)
-			prod, staging := danasKey("shop", "prod"), danasKey("shop", "staging")
-			if err := s.ask(t, dana, "shop", "staging"); err != nil {
-				t.Fatal(err)
-			}
-			s.checkSent(t, []string{"/v2/api-key/shop/staging"}, []string{staging})
-
-			allow := s.decide
-			s.change(func() { s.decide = tt.decide })
-			if name == "slow" {
-				s.pdp.client.timeout = 50 * time.Millisecond
-			}
-			err := s.ask(t, dana, "shop", "prod")
-			if _, failed := errors.AsType[*PDPError](err); failed == (name == "a denial") {
-				t.Errorf("the error is %v", err)
-			}
-			checkText(t, err)
-			// The same call does not try again.
-			s.checkSent(t, []string{shopProdKey}, []string{prod})
-
-			s.change(func() { s.decide = allow })
-			s.pdp.client.timeout = callTimeout
-			for _, environment := range []string{"prod", "staging"} {
-				if err := s.ask(t, dana, "shop", environment); err != nil {
-					t.Error(err)
+			synctest.Test(t, func(t *testing.T) {
+				s := newStage(t, byCaller{}, nil)
+				dana := s.session(t, callerNamed("dana"), orgA)
+				prod, staging := danasKey("shop", "prod"), danasKey("shop", "staging")
+				if err := s.ask(t, dana, "shop", "staging"); err != nil {
+					t.Fatal(err)
 				}
-			}
-			var paths []string
-			if tt.drops {
-				paths = []string{shopProdKey}
-			}
-			s.checkSent(t, paths, []string{prod, staging})
+				s.checkSent(t, []string{"/v2/api-key/shop/staging"}, []string{staging})
+
+				allow := s.decide
+				s.change(func() { s.decide = tt.decide })
+				err := s.ask(t, dana, "shop", "prod")
+				if _, failed := errors.AsType[*PDPError](err); failed == (name == "a denial") {
+					t.Errorf("the error is %v", err)
+				}
+				checkText(t, err)
+				// The same call does not try again.
+				s.checkSent(t, []string{shopProdKey}, []string{prod})
+
+				s.change(func() { s.decide = allow })
+				for _, environment := range []string{"prod", "staging"} {
+					if err := s.ask(t, dana, "shop", environment); err != nil {
+						t.Error(err)
+					}
+				}
+				var paths []string
+				if tt.drops {
+					paths = []string{shopProdKey}
+				}
+				s.checkSent(t, paths, []string{prod, staging})
+			})
 		})
 	}
 }
@@ -743,17 +734,15 @@ func TestTheKeyOfTheServer(t *testing.T) {
 // TestTheKeyOfTheServerNeedsTheIDs has lookups that do not say that it is the environment of the
 // key. The key of the environment is then fetched.
 func TestTheKeyOfTheServerNeedsTheIDs(t *testing.T) {
-	a, b := quoted(orgA), quoted(orgB)
-	project, environment := quoted(shop), quoted(shopProd)
+	a, project, environment := quoted(orgA), quoted(shop), quoted(shopProd)
 	for name, body := range map[string]string{
-		"another organization": environmentAnswer(b, project, environment),
-		"no organization":      environmentAnswer("null", project, environment),
-		"another project":      environmentAnswer(a, quoted(blog), environment),
-		"no project":           environmentAnswer(a, "null", environment),
-		"another environment":  environmentAnswer(a, project, quoted(shopStaging)),
-		"no environment":       environmentAnswer(a, project, "null"),
-		"nothing":              "{}",
-		"null":                 "null",
+		"no organization":     environmentAnswer("null", project, environment),
+		"another project":     environmentAnswer(a, quoted(blog), environment),
+		"no project":          environmentAnswer(a, "null", environment),
+		"another environment": environmentAnswer(a, project, quoted(shopStaging)),
+		"no environment":      environmentAnswer(a, project, "null"),
+		"nothing":             "{}",
+		"null":                "null",
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, server := newServerStage(t, project, environment)
@@ -785,6 +774,9 @@ func TestAFailedLookupUsesNoKey(t *testing.T) {
 		"429":        {429, answerMarker, ErrUnavailable},
 		"500":        {500, answerMarker, ErrUnavailable},
 		"unreadable": {200, "<html>" + answerMarker, ErrUnavailable},
+		"another organization": {
+			200, environmentAnswer(quoted(orgB), quoted(shop), quoted(shopProd)), ErrUnavailable,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, server := newServerStage(t, quoted(shop), quoted(shopProd))

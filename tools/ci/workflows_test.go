@@ -23,11 +23,11 @@ type step struct {
 
 type job struct {
 	RunsOn      string    `yaml:"runs-on"`
+	Environment string    `yaml:"environment"`
 	Timeout     int       `yaml:"timeout-minutes"`
 	Permissions yaml.Node `yaml:"permissions"`
 	If          string    `yaml:"if"`
 	Needs       yaml.Node `yaml:"needs"`
-	Environment string    `yaml:"environment"`
 	Continue    any       `yaml:"continue-on-error"`
 	Steps       []step    `yaml:"steps"`
 	Strategy    struct {
@@ -210,6 +210,37 @@ func TestWorkflowRules(t *testing.T) {
 	}
 }
 
+// TestEvaluation keeps the key of the evaluation behind the rule of its environment, and the
+// report of a run that somebody cancels.
+func TestEvaluation(t *testing.T) {
+	jobs, reports := 0, 0
+	for name, w := range workflows(t) {
+		for id, j := range w.Jobs {
+			keyed := false
+			for _, s := range j.Steps {
+				for _, value := range s.Env {
+					keyed = keyed || strings.Contains(value, "secrets.EVAL_ANTHROPIC_API_KEY")
+				}
+				if s.With["path"] == "eval-report.json" {
+					reports++
+					if s.If != "${{ always() }}" {
+						t.Errorf("%s: %s keeps the report only if %q", name, id, s.If)
+					}
+				}
+			}
+			if keyed {
+				jobs++
+				if j.Environment != "evaluation" {
+					t.Errorf("%s: %s has the key in the environment %q", name, id, j.Environment)
+				}
+			}
+		}
+	}
+	if jobs != 1 || reports != 1 {
+		t.Errorf("%d jobs have the key, and %d steps keep the report", jobs, reports)
+	}
+}
+
 func TestDependabot(t *testing.T) {
 	type update struct {
 		Ecosystem string `yaml:"package-ecosystem"`
@@ -261,10 +292,17 @@ func TestDependabot(t *testing.T) {
 // push to main publishes it without a reviewer, after CI passed.
 func TestImageJobs(t *testing.T) {
 	found := workflows(t)
-	runners := found["ci.yml"].Jobs["image"].runners()
+	image := found["ci.yml"].Jobs["image"]
+	runners := image.runners()
 	slices.Sort(runners)
 	if !slices.Equal(runners, []string{"ubuntu-24.04", "ubuntu-24.04-arm"}) {
 		t.Errorf("the image is checked on %v, want a runner of each architecture", runners)
+	}
+	if !slices.ContainsFunc(image.Steps, func(s step) bool {
+		return s.Run == `.github/scripts/image.sh check "$PLATFORM"` &&
+			s.Env["PLATFORM"] == "linux/${{ matrix.arch }}"
+	}) {
+		t.Error("no step of the image job checks the image for the platform of its runner")
 	}
 
 	// A publish that times out counts as cancelled, not as failed.
@@ -352,8 +390,8 @@ func TestReleaseJobs(t *testing.T) {
 					got[permission] = append(got[permission], name+" "+id)
 				}
 			}
-			if j.Environment != "" && id != "release-image" {
-				t.Errorf("%s: %s has the environment %q", name, id, j.Environment)
+			if j.Environment == "release" && id != "release-image" {
+				t.Errorf("%s: %s waits for an approval of its own", name, id)
 			}
 		}
 	}

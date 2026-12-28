@@ -39,11 +39,6 @@ type HTTPConfig struct {
 	// AllowedHosts are further values of the Host header that the MCP endpoint accepts, such as
 	// "mcp.example:8080". A value matches as a whole: list a port when clients send it.
 	AllowedHosts []string
-	// AllowedOrigins are the origins of the web pages whose requests the MCP endpoint does not
-	// refuse, such as "https://app.example.com". The server sends no CORS headers, so a browser
-	// does not let a page of another origin read its answers. A request without an Origin header
-	// does not come from a web page and is always allowed.
-	AllowedOrigins []string
 	// MaxRequestBodyBytes is the largest body that a request may have. The default is 64 KiB. A
 	// body that is decoded can take more than 50 times its size in memory.
 	MaxRequestBodyBytes int64
@@ -96,20 +91,23 @@ type Auth struct {
 
 // endpoint is what a valid HTTPConfig says about the MCP endpoint.
 type endpoint struct {
-	path    string
-	hosts   map[string]bool
-	origins map[string]bool
+	path  string // the same whether it is escaped or not
+	hosts map[string]bool
 }
 
 // complete returns cfg with its defaults, and the endpoint that it describes. No error says a
 // value of cfg, as a URL may hold a password.
 func complete(cfg HTTPConfig) (HTTPConfig, endpoint, error) {
-	ep := endpoint{hosts: map[string]bool{}, origins: map[string]bool{}}
+	ep := endpoint{hosts: map[string]bool{}}
 	public, err := url.Parse(cfg.PublicURL)
 	if err != nil || (public.Scheme != "http" && public.Scheme != "https") || !named(public) ||
 		public.User != nil || public.RawQuery != "" || public.ForceQuery || public.Fragment != "" {
 		return cfg, ep, errors.New("server: PublicURL must be an http or https URL with a host," +
 			" and without a user, a query or a fragment")
+	}
+	if public.EscapedPath() != public.Path {
+		return cfg, ep, errors.New("server: the path of PublicURL must have no characters that a" +
+			" URL escapes")
 	}
 	ep.path = cmp.Or(public.Path, "/")
 	if ep.path == LivenessPath || ep.path == ReadinessPath {
@@ -127,15 +125,6 @@ func complete(cfg HTTPConfig) (HTTPConfig, endpoint, error) {
 			return cfg, ep, fmt.Errorf("server: AllowedHosts[%d] is not a host or host:port", i)
 		}
 		ep.hosts[strings.ToLower(host)] = true
-	}
-	for i, origin := range cfg.AllowedOrigins {
-		u, err := url.Parse(origin)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !named(u) ||
-			!strings.EqualFold(origin, u.Scheme+"://"+u.Host) {
-			return cfg, ep, fmt.Errorf("server: AllowedOrigins[%d] is not an http or https"+
-				" origin, such as https://app.example.com", i)
-		}
-		ep.origins[strings.ToLower(u.Scheme+"://"+withoutDefaultPort(u))] = true
 	}
 
 	if min(cfg.MaxRequestBodyBytes, int64(cfg.CallerRequests.PerMinute),
@@ -177,7 +166,7 @@ func named(u *url.URL) bool {
 }
 
 // withoutDefaultPort returns the host of u, and its port unless that is the default one of the
-// scheme, which clients leave out of Host and Origin.
+// scheme, which clients leave out of Host.
 func withoutDefaultPort(u *url.URL) string {
 	if port := u.Port(); port == defaultPorts[u.Scheme] {
 		return strings.TrimSuffix(u.Host, ":"+port)

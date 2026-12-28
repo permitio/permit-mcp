@@ -760,8 +760,8 @@ var factsEntries = map[string]Entry{
 		Exposed: true,
 		Tier:    TierDataWrite,
 		Description: "Stores an invite of a person to a tenant with a role, both by id, for " +
-			"approve_user_invite or for the person to accept in the application. It sends no " +
-			"email.",
+			"approve_user_invite or for the person to accept in the application. Leave the " +
+			"status pending: approve_user_invite refuses an approved invite. It sends no email.",
 		Fields:  factsInviteFields,
 		Effects: "The person who accepts it becomes a member of the tenant with the role.",
 		Change: &Change{
@@ -795,8 +795,8 @@ var factsEntries = map[string]Entry{
 			"get_user_invite first.",
 		Fields: factsInviteFields,
 		Effects: "Only a person with the new key can accept the invite from then on, or with the " +
-			"new email when it has no key. The status approved alone neither creates the user " +
-			"nor assigns the role; approve_user_invite does.",
+			"new email when it has no key. Do not set the status approved: it neither creates " +
+			"the user nor assigns the role, and approve_user_invite then refuses the invite.",
 		Change: &Change{Kind: KindUpdate, Access: true, Before: Lookup{Read: "get_user_invite"}},
 	},
 	"delete_user_invite": {

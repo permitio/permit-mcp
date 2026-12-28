@@ -541,11 +541,15 @@ func TestApplyThatPermitDoesNotMake(t *testing.T) {
 			answering(503, `{"error_code": "BUSY", "message": "planted"}`),
 			refusal{textUndone, audit.Unavailable},
 		},
-		"503 of something before it":      {answering(503, "planted"), unknown},
-		"500":                             {answering(500, planted), unknown},
-		"504":                             {answering(504, planted), unknown},
-		"a redirect":                      {answering(307, ""), unknown},
-		"a success that nobody can read":  {answering(200, "planted"), unknown},
+		"503 of something before it":     {answering(503, "planted"), unknown},
+		"500":                            {answering(500, planted), unknown},
+		"504":                            {answering(504, planted), unknown},
+		"a redirect":                     {answering(307, ""), unknown},
+		"a success that nobody can read": {answering(200, "planted"), unknown},
+		"a success in another organization": {
+			answering(200, `{"organization_id": "`+orgB+`", "message": "planted"}`),
+			refusal{textElsewhere, audit.Unknown},
+		},
 		"a connection that ends after it": {hangUp, unknown},
 	} {
 		t.Run(name, func(t *testing.T) {

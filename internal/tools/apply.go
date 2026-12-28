@@ -62,6 +62,9 @@ const (
 	// textTaskFailed is for what Permit does after it took the change, of which a part can stay.
 	textTaskFailed = "Permit took the change and could not finish it, so a part of it may be" +
 		" there. Do not repeat this call. Look with read at what is there now."
+	textElsewhere = "Permit made this change in another organization of yours: you lost your" +
+		" access to the one of the plan just before it. Do not repeat this call. Tell the person," +
+		" call whoami to see your organizations, and look there with read at what has changed."
 )
 
 // Why a change did not happen or did not end, for the log. The answer of Permit does not go there.
@@ -109,7 +112,7 @@ func apply(tier catalog.Tier) definition[applyInput, applyOutput] {
 	description := "Applies once a plan whose apply_with names this tool. Send the plan_change" +
 		" input and plan_id."
 	if tier != catalog.TierAdmin { // Its plans are always shown to the person by the server.
-		description += " Show the person the plan first. After an error, do as it says."
+		description += " Show the person the plan first."
 	}
 	return definition[applyInput, applyOutput]{
 		name: applyTool(tier), title: title, description: description,
@@ -295,6 +298,8 @@ func writeError(err error, apiKey bool) error {
 	switch {
 	case errors.Is(err, permitapi.ErrNotSent):
 		text = textNotSent
+	case errors.Is(err, permitapi.ErrChangedElsewhere):
+		outcome, text = audit.Unknown, textElsewhere
 	case errors.Is(err, permitapi.ErrOutcomeUnknown), !answered:
 		outcome, text = audit.Unknown, textUnknown
 	case status.Code == http.StatusConflict:

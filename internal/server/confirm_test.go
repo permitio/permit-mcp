@@ -134,8 +134,7 @@ func serveStdioFor(t *testing.T, s *server.Server, log *audit.Log) (mcp.Transpor
 		_ = stdout.Close()
 	}()
 	return &mcp.IOTransport{Reader: fromServer, Writer: toServer}, func() {
-		if err := await(t, done, "ServeStdio to return"); err != nil &&
-			!errors.Is(err, io.ErrClosedPipe) {
+		if err := <-done; err != nil && !errors.Is(err, io.ErrClosedPipe) {
 			t.Errorf("ServeStdio returned %v", err)
 		}
 	}

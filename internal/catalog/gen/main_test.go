@@ -145,6 +145,10 @@ func TestWhatIsNotRead(t *testing.T) {
 			paths: answering(ref("A")), schemas: `"A": {"items": ` + ref("Gone") + `}`,
 			want: `the schema "A": the reference #/components/schemas/Gone leads nowhere`,
 		},
+		"a dangling reference in a list of schemas": {
+			paths: answering(anyOf(ref("Gone"), `{"type": "null"}`)),
+			want:  "the reference #/components/schemas/Gone leads nowhere",
+		},
 		"a reference to another file": {
 			paths: answering(`{"$ref": "b.json#/components/schemas/A"}`), schemas: a,
 			want: "b.json#/components/schemas/A leads nowhere",
@@ -167,6 +171,11 @@ func TestWhatIsNotRead(t *testing.T) {
 		"a parameter that is a reference": {
 			paths: get("/a", "a", `, "parameters": [{"$ref": "#/components/parameters/P"}]`),
 			want:  "get /a: a parameter is the reference #/components/parameters/P",
+		},
+		"a required header": {
+			paths: get("/a", "a", `, "parameters": [
+				{"name": "X", "in": "header", "required": true, "schema": {}}]`),
+			want: `get /a: the header "X" is required`,
 		},
 		"a body that is a reference": {
 			paths: body(`{"$ref": "#/components/requestBodies/B"}`),
@@ -340,6 +349,11 @@ func TestHowASchemaIsConverted(t *testing.T) {
 			schema: `{"oneOf": [` + leaf + `], "discriminator": {"propertyName": "kind",
 				"mapping": {"leaf": "#/components/schemas/Leaf"}}}`,
 			want: `{"oneOf":[` + converted + `]}`,
+		},
+		"a hidden property": {
+			schema: `{"properties": {"old": {"type": "string", "hidden_from_schema": true},
+				"new": {"type": "string"}}}`,
+			want: `{"properties":{"new":{"type":"string"}}}`,
 		},
 		"properties named like dropped keywords": {
 			schema: `{"title": "T", "required": ["title"], "properties": {

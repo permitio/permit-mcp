@@ -95,6 +95,75 @@ func TestSearchRanks(t *testing.T) {
 	}
 }
 
+// TestSearchFindsWhatAQuestionIsAbout has queries of the words that people use, on the catalog of
+// the Permit API, of a server that only reads and of one that can write.
+func TestSearchFindsWhatAQuestionIsAbout(t *testing.T) {
+	reads, writes := newBench(t, false, nil), newBench(t, false, nil)
+	c, err := catalog.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range []*bench{reads, writes} {
+		b.registry.deps.Catalog = c
+		add(b.registry, searchOperations())
+	}
+	writes.registry.deps.Changes = &Changes{}
+	for query, tt := range map[string]struct {
+		want   string
+		within int
+	}{
+		"get all users":               {"list_users", 5},
+		"show me the projects":        {"list_projects", 5},
+		"what roles does a user have": {"get_user", 5},
+		// Others match as well as this one, but they change something.
+		"show a tenant": {"get_tenant", 1},
+		// The best match comes first, although read does not run it.
+		"how do I delete a user": {"delete_user", 1},
+	} {
+		for _, b := range []*bench{reads, writes} {
+			ids, _ := search(t, b, query)
+			if !slices.Contains(ids[:min(len(ids), tt.within)], tt.want) {
+				t.Errorf("%q finds %q, want %s in the first %d", query, ids, tt.want, tt.within)
+			}
+		}
+	}
+}
+
+// TestSearchPrefersWhatAToolRuns has three operations that match a query equally well, on a server
+// that can write: one that no tool runs, one that needs a plan and one that reads.
+func TestSearchPrefersWhatAToolRuns(t *testing.T) {
+	stuck := shown("tag", "/a", "Does a thing.")
+	read := shown("tag_other", "/b", "Does a thing.")
+	read.definition.Method, read.entry.Tier = http.MethodGet, catalog.TierRead
+	read.definition.Response = json.RawMessage(
+		`{"type":"object","properties":{"id":{"type":"string"}}}`)
+	read.entry.Fields = []string{"id"}
+	planned := shown("tag_one", "/b", "Does a thing.")
+	planned.definition.Method, planned.entry.Tier = http.MethodDelete, catalog.TierDelete
+	planned.entry.Change = &catalog.Change{
+		Kind: catalog.KindDelete, Before: catalog.Lookup{Read: "tag_other"},
+	}
+	b := catalogBench(t, nil, stuck, planned, read)
+	b.registry.deps.Changes = &Changes{}
+	want := []string{"tag_other", "tag_one", "tag"}
+	if ids, _ := search(t, b, "tag"); !slices.Equal(ids, want) {
+		t.Errorf("found %q, want %q", ids, want)
+	}
+}
+
+// TestSearchFindsFillerWhenThereIsNothingElse has queries without a word that says more.
+func TestSearchFindsFillerWhenThereIsNothingElse(t *testing.T) {
+	b := catalogBench(t, nil,
+		shown("list_all", "/a", "Does a thing."), shown("add_role", "/b", "Does a thing."))
+	for query, want := range map[string]string{
+		"get all": "list_all", "all of the roles": "add_role",
+	} {
+		if got, _ := search(t, b, query); !slices.Equal(got, []string{want}) {
+			t.Errorf("%q found %v, want %s", query, got, want)
+		}
+	}
+}
+
 func TestSearchCountsARepeatedWordOnce(t *testing.T) {
 	b := catalogBench(t, nil,
 		shown("list_it", "/a", "Does a thing."), shown("add_role", "/b", "Does a thing."))

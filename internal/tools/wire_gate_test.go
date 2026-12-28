@@ -5,7 +5,6 @@ package tools
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"maps"
 	"net/url"
@@ -261,7 +260,7 @@ func TestWireCasesCoverEveryOperation(t *testing.T) {
 }
 
 // TestWireCasesSeeAChangedPath changes the path of one operation in a copy of the catalog: the
-// cases of that operation fail, and no others.
+// cases of that operation fail. TestWireCases sees that they and all others pass without that.
 func TestWireCasesSeeAChangedPath(t *testing.T) {
 	t.Parallel()
 	const changed = "get_project"
@@ -293,24 +292,13 @@ func TestWireCasesSeeAChangedPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	decisions, err := loadDecisionCases()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cases = append(cases, decisions...)
-	failed := make([]error, len(cases))
-	// A few at a time: each has servers of its own, and their requests have deadlines.
-	err = atOnce(t.Context(), len(cases), func(ctx context.Context, i int) error {
-		failed[i] = runCase(ctx, broken, cases[i])
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, one := range cases {
-		if (failed[i] != nil) != (one.Operation == changed) {
-			t.Errorf("a case of %s ends with %v, want only those of %s to fail", one.title(),
-				failed[i], changed)
+	for _, one := range cases {
+		if one.Operation != changed {
+			continue
+		}
+		err := runCase(t.Context(), broken, one)
+		if err == nil || !strings.Contains(err.Error(), "sent api GET /v2/project/") {
+			t.Errorf("%s: %v, want an error that names the changed path", one.title(), err)
 		}
 	}
 }

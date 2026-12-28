@@ -14,14 +14,7 @@ const (
 	organizationParameter = "org_id"
 	// bodyInput is what the input of an operation calls the body of its request.
 	bodyInput = "body"
-	// waitParameter is how many seconds Permit waits for a task to end before it answers.
-	waitParameter = "wait"
 )
-
-// waitSchema takes the place of the schema of waitParameter, which allows a minute. A request of
-// this server has 10 seconds, and one that breaks off says nothing of how the task ended.
-const waitSchema = `{"type":"number","minimum":0,"maximum":5,"default":0,"description":"How many` +
-	` seconds to wait for the task to end before the answer. Without it there is no wait."}`
 
 // operation returns the operation with that id. One that is not exposed is answered like one that
 // does not exist.
@@ -80,10 +73,17 @@ func readable(operation catalog.Operation) bool {
 
 // isInput reports whether a caller may give the parameter. Only the operations on the attributes of
 // users have a resource_id in the query. With any other value than its default they would work on
-// the attributes of that resource instead, for which there are operations of their own.
+// the attributes of that resource instead, for which there are operations of their own. A wait lets
+// the Permit API answer up to a minute later, and a request does not last that long. Without it the
+// answer comes at once.
 func isInput(parameter catalog.Parameter) bool {
-	return parameter.Name != organizationParameter &&
-		(parameter.Name != "resource_id" || parameter.In != "query")
+	switch parameter.Name {
+	case organizationParameter:
+		return false
+	case "resource_id", "wait":
+		return parameter.In != "query"
+	}
+	return true
 }
 
 // inputSchema returns the JSON Schema of the arguments of an operation, which allows no others.
@@ -101,9 +101,6 @@ func inputSchema(c *catalog.Catalog, operation catalog.Operation) (json.RawMessa
 		}
 	}
 	for _, parameter := range operation.Parameters {
-		if parameter.Name == waitParameter && parameter.In == "query" {
-			parameter.Schema = json.RawMessage(waitSchema)
-		}
 		if isInput(parameter) {
 			add(parameter.Name, parameter.Schema, parameter.Required)
 		}

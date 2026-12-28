@@ -78,7 +78,7 @@ func TestTheTokenOfAGatewayReachesNoTool(t *testing.T) {
 					if res.status != http.StatusOK {
 						t.Fatalf("status %d: %s", res.status, res.body)
 					}
-					headers := await(t, seen, "the tool to run")
+					headers := <-seen
 					if headers.Get("Mcp-Protocol-Version") != version ||
 						len(headers.Values(oauth.GatewayHeader)) > 0 {
 						t.Errorf("the tool got the headers %v", headers)
@@ -86,7 +86,7 @@ func TestTheTokenOfAGatewayReachesNoTool(t *testing.T) {
 					if !checked {
 						return
 					}
-					if values := await(t, got, "the check"); !slices.Equal(values, sent[:times]) {
+					if values := <-got; !slices.Equal(values, sent[:times]) {
 						t.Errorf("the check got %q, want %q", values, sent[:times])
 					}
 				})
@@ -118,7 +118,7 @@ func TestTheTokenOfAGatewayIsRemovedFromEveryRequest(t *testing.T) {
 			base := listenWith(t, newServer(), server.HTTPConfig{}, server.Auth{Protect: watched})
 			r.header.Set(oauth.GatewayHeader, "Bearer planted")
 			send(t, base, r)
-			if values := await(t, left, "the request to end"); len(values) > 0 {
+			if values := <-left; len(values) > 0 {
 				t.Errorf("the request still has %q", values)
 			}
 		})

@@ -228,7 +228,9 @@ PERMIT_MCP_CLIENT_ID=https://mcp.example.com/mcp
 PERMIT_MCP_CLIENT_SECRET=replace-me
 ```
 
-- Set `PERMIT_API_URL` and `PERMIT_PDP_URL`: without them the server uses Permit's cloud.
+- Set `PERMIT_API_URL` and `PERMIT_PDP_URL`. Without the first the server uses Permit's cloud, and
+  with it alone it does not start. A PDP that you run yourself answers for
+  [one environment](../../docs/operating.md#decisions).
 - `PERMIT_API_AUDIENCE` is the client of the Permit API, `API_CLIENT` above.
 - `PERMIT_MCP_URL` and `PERMIT_MCP_CLIENT_ID` are the same.
 - `PERMIT_MCP_ISSUER` has to be what the realm calls itself, with no slash at the end:
@@ -351,8 +353,9 @@ The server logs why it refused a token as `refused an access token`, and why a c
 | 401, `the token is for the Permit API too` | A client scope carries the audience of the Permit API | Take it out: this is the first of the [rules](#rules-that-keep-it-safe) |
 | 401, `the issuer may not sign with the token's algorithm` | Keycloak did not sign with RS256 | Set the access token signature algorithm of the client to RS256 |
 | 503, and `could not fetch the signing keys` in the log | `PERMIT_MCP_JWKS_URL` is wrong or not reachable, or its certificate is not trusted | Open the URL from where the server runs |
-| "Permit does not accept your sign-in", `the token exchange was answered with status 400` | The hostname is not pinned, the member has signed out, the exchange is off for the server's client, or the audience is not a client or not on the server's client | Read the reason in Keycloak's log |
+| "Permit does not accept your sign-in", `the token exchange was answered with status 400` | The hostname is not pinned, the member has signed out, the exchange is off for the server's client, or the audience is not on the server's client | Read the reason in Keycloak's log |
 | The same, `with status 403` | The server's client is not in the audience of the token | Make its client id the URL of the MCP server |
-| "Permit cannot be reached at the moment", `status 401: the client id or secret was not accepted` | `PERMIT_MCP_CLIENT_ID` or the secret is wrong | [Get the secret](#the-secret-of-the-mcp-server) again |
+| "Permit cannot be reached at the moment", `status 400: invalid_client` | The realm has no client with the id in `PERMIT_API_AUDIENCE` | Correct the setting, or add the client |
+| The same, `status 401: the client id or secret was not accepted` | `PERMIT_MCP_CLIENT_ID` or the secret is wrong | [Get the secret](#the-secret-of-the-mcp-server) again |
 | "Permit does not know this member" | The Permit API answered 401. Mostly, the member never signed in to the dashboard, or signs in there with single sign-on (SSO), which is not supported | Have them sign in there once. If they did, without SSO, check `PERMIT_API_AUDIENCE`, and that the Permit API trusts this realm |
 | The server does not start | A setting is missing or wrong, and the message names it | `must use https` means that an `http` URL goes to another machine: see [above](#settings-of-the-mcp-server) |

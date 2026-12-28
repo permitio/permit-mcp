@@ -14,11 +14,15 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
+	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 )
 
 // errUnavailable is what a client is told when the token cannot be checked.
 var errUnavailable = errors.New("the access token cannot be checked now, try again later")
+
+// refusalsLogged is how many of the tokens that are refused for one reason get into the log.
+var refusalsLogged = limits.Limit{PerMinute: 60, Burst: 60}
 
 // ResourceServer is an OAuth 2.1 resource server: it lets a request through only with an access
 // token that a configured issuer signed for it.
@@ -26,6 +30,7 @@ type ResourceServer struct {
 	resource     string
 	issuers      map[string]*issuer
 	logger       *slog.Logger
+	refusals     *limits.Limiter
 	metadataPath string
 	metadata     *oauthex.ProtectedResourceMetadata
 	challenge    *auth.RequireBearerTokenOptions
@@ -44,6 +49,7 @@ func New(config Config, httpClient *http.Client, logger *slog.Logger) (*Resource
 		resource: config.Resource,
 		issuers:  map[string]*issuer{},
 		logger:   logger,
+		refusals: limits.New(refusalsLogged),
 		metadata: &oauthex.ProtectedResourceMetadata{
 			Resource: config.Resource,
 			// The MCP specification wants the smallest useful set here. A tool that needs more says
@@ -71,7 +77,6 @@ func New(config Config, httpClient *http.Client, logger *slog.Logger) (*Resource
 	s.challenge = &auth.RequireBearerTokenOptions{
 		ResourceMetadataURL: resource.Scheme + "://" + resource.Host + s.metadataPath,
 		Scopes:              []string{ScopeRead},
-		ClockSkew:           clockSkew,
 	}
 	return s, nil
 }
@@ -103,14 +108,13 @@ func (s *ResourceServer) Protect(next http.Handler) http.Handler {
 			if err == nil {
 				if !caller.HasScope(ScopeRead) {
 					// The SDK refuses it, with a challenge that does not name what it grants.
-					s.logger.InfoContext(ctx, "refused an access token",
-						"reason", errNoReadScope.Error())
+					s.logRefusal(ctx, ErrInsufficientScope)
 					answer.challenge = s.challengeFor(caller, ScopeRead)
 				}
 				return caller.tokenInfo(), nil
 			}
 			// The SDK sends the text of the error to the client, so the reason stays in the log.
-			s.logger.InfoContext(ctx, "refused an access token", "reason", err.Error())
+			s.logRefusal(ctx, err)
 			if errors.Is(err, errKeysUnavailable) {
 				answer.unavailable = true
 				return nil, errUnavailable
@@ -149,6 +153,14 @@ func (s *ResourceServer) challengeFor(caller *Caller, scope string) string {
 	// This is the format of auth.RequireBearerToken, which writes the other challenges.
 	return fmt.Sprintf("Bearer error=%q, resource_metadata=%q, scope=%q",
 		"insufficient_scope", s.challenge.ResourceMetadataURL, strings.Join(scopes, " "))
+}
+
+// logRefusal writes down why a token is refused. Anyone can send as many bad ones as they like, so
+// there is a limit for each reason. There are few of those, and their texts are fixed.
+func (s *ResourceServer) logRefusal(ctx context.Context, reason error) {
+	if s.refusals.Take(reason.Error()) == 0 {
+		s.logger.InfoContext(ctx, "refused an access token", "reason", reason.Error())
+	}
 }
 
 // refusal writes the answer to a request that is not let through. The SDK answers 500 when a token

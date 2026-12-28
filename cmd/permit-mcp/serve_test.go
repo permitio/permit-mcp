@@ -7,6 +7,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 
@@ -379,6 +381,7 @@ func (i *issuer) settings() map[string]string {
 		config.TokenURL:     i.URL + "/token",
 		config.Algorithms:   "RS256",
 		config.APIURL:       i.URL,
+		config.PDPURL:       i.URL,
 		config.APIAudience:  testAudience,
 		config.ClientID:     testMCPURL,
 		config.ClientSecret: testAPIKey,
@@ -445,10 +448,22 @@ func connect(t *testing.T, transport mcp.Transport) (*mcp.ClientSession, error) 
 	return client.Connect(t.Context(), transport, nil)
 }
 
+// TestHTTP runs whoami as a member, and has the spans sent to a collector when the server ends.
 func TestHTTP(t *testing.T) {
-	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
+	var spans strings.Builder // Only the handler uses it until the command has ended.
+	collector := httptest.NewServer(http.HandlerFunc(
+		func(_ http.ResponseWriter, r *http.Request) { _, _ = io.Copy(&spans, r.Body) }))
+	defer collector.Close()
 	provider := newIssuer(t)
 	settings := provider.settings()
+	for name, value := range map[string]string{
+		"OTEL_EXPORTER_OTLP_ENDPOINT": collector.URL,
+		"OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+		"OTEL_BSP_SCHEDULE_DELAY":     "3600000", // Nothing is sent before the server ends.
+	} {
+		t.Setenv(name, value) // The exporter reads its variables itself.
+		settings[name] = value
+	}
 	settings[config.APIURL] = newPermitAPI(t)
 	settings[config.PDPURL] = newPDP(t)
 	address, stop := startHTTP(t, settings)
@@ -513,6 +528,10 @@ func TestHTTP(t *testing.T) {
 	}
 
 	code, logs := stop()
+	collector.Close() // It waits for the handler.
+	if !strings.Contains(spans.String(), "tools/call whoami") {
+		t.Errorf("the server ended without sending the last spans: %q", spans.String())
+	}
 	if code != exitOK {
 		t.Errorf("exit code %d after the signal, want %d; the log is %s", code, exitOK, logs)
 	}
@@ -918,21 +937,70 @@ func TestStdioHidesItsKey(t *testing.T) {
 		`"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"whoami"}}` + "\n"
+	// net/http logs what a server sends unasked with the package log, and that can be the key.
+	unasked := readerFunc(func([]byte) (int, error) {
+		log.Printf("unasked: %s", address)
+		return 0, io.EOF
+	})
 	var stdout, stderr strings.Builder
 	code := run(t.Context(), []string{"stdio"},
-		getenv(map[string]string{config.APIKey: address, config.APIURL: gone.URL}),
-		strings.NewReader(call), &stdout, &stderr)
-	if code != exitOK || !strings.Contains(stderr.String(), "[redacted]") ||
+		getenv(map[string]string{
+			config.APIKey: address, config.APIURL: gone.URL, config.PDPURL: gone.URL,
+		}),
+		io.MultiReader(strings.NewReader(call), unasked), &stdout, &stderr)
+	if code != exitOK || !strings.Contains(stderr.String(), "dial tcp [redacted]") ||
+		!strings.Contains(stderr.String(), "unasked: [redacted]") ||
 		strings.Contains(stderr.String()+stdout.String(), address) {
 		t.Errorf("exit code %d, stdout %s, stderr %s", code, stdout.String(), stderr.String())
 	}
+}
 
-	// net/http logs what a server sends unasked with the package log, and that can be the key.
-	stderr.Reset()
-	log.Printf("unasked: %s", address)
-	if !strings.Contains(stderr.String(), "unasked: [redacted]") {
-		t.Errorf("the package log does not write to the same place: %q", stderr.String())
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// TestStdioNeedsNoReaderOfItsLog has a client that does not read stderr, which is a pipe to it.
+func TestStdioNeedsNoReaderOfItsLog(t *testing.T) {
+	api := newPermitAPI(t)
+	vars := map[string]string{
+		config.APIKey: testAPIKey, config.APIURL: api, config.PDPURL: api,
 	}
+	stdin, toServer := io.Pipe()
+	fromServer, stdout := io.Pipe()
+	unread, stderr := io.Pipe()
+	code := make(chan int, 1)
+	go func() {
+		code <- run(t.Context(), []string{"stdio"}, getenv(vars), stdin, stdout, stderr)
+	}()
+	session, err := connect(t, &mcp.IOTransport{Reader: fromServer, Writer: toServer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		callWhoami(t, session, nil)
+	}
+	if err := unread.Close(); err != nil {
+		t.Error(err)
+	}
+	if err := session.Close(); err != nil {
+		t.Error(err)
+	}
+	if got := <-code; got != exitOK {
+		t.Errorf("exit code %d", got)
+	}
+}
+
+// TestStdioEndsWhenNobodyReadsItsLog has a command that fails, and that nobody hears.
+func TestStdioEndsWhenNobodyReadsItsLog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		unread, stderr := io.Pipe()
+		defer unread.Close()
+		begun := time.Now()
+		code := run(t.Context(), []string{"stdio"}, getenv(nil), nil, nil, stderr)
+		if took := time.Since(begun); code != exitFailed || took != time.Second {
+			t.Errorf("exit code %d after %s", code, took)
+		}
+	})
 }
 
 func TestServeRefusesItsSettings(t *testing.T) {
@@ -1023,4 +1091,80 @@ func TestServeRefusesItsSettings(t *testing.T) {
 			}
 		})
 	}
+}
+
+// lossy is a connection that can lose, without an error, all that is written to it. It then acts as
+// one that a load balancer has forgotten.
+type lossy struct {
+	net.Conn
+	lost atomic.Bool
+}
+
+func (c *lossy) Write(p []byte) (int, error) {
+	if c.lost.Load() {
+		return len(p), nil
+	}
+	return c.Conn.Write(p)
+}
+
+// as returns v as a T, which the test knows it to be.
+func as[T any](t *testing.T, v any) T {
+	t.Helper()
+	typed, ok := v.(T)
+	if !ok {
+		t.Fatalf("got a %T", v)
+	}
+	return typed
+}
+
+// TestHTTPClientLeavesALostConnection: HTTP/2 sends every request over one connection, so when that
+// one is lost, all of them fail until the client gives it up.
+func TestHTTPClientLeavesALostConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		upstream := httptest.NewTestServer(t, http.HandlerFunc(
+			func(http.ResponseWriter, *http.Request) {}))
+		upstream.EnableHTTP2 = true
+		network := as[*http.Transport](t, upstream.Client().Transport)
+
+		client := newHTTPClient()
+		transport := as[*http.Transport](t, client.Transport)
+		defer transport.CloseIdleConnections()
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // a test
+		var last *lossy
+		transport.DialContext = func(ctx context.Context, kind, address string) (net.Conn, error) {
+			conn, err := network.DialTLSContext(ctx, kind, address)
+			if err != nil {
+				return nil, err
+			}
+			last = &lossy{Conn: as[*tls.Conn](t, conn).NetConn()}
+			return last, nil
+		}
+		// get returns the version of HTTP that the answer came with.
+		get := func() (int, error) {
+			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, upstream.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.URL.Scheme = "https"
+			resp, err := client.Do(req)
+			if err != nil {
+				return 0, err
+			}
+			return resp.ProtoMajor, resp.Body.Close()
+		}
+
+		if version, err := get(); err != nil || version != 2 {
+			t.Fatalf("the first request used HTTP/%d (%v)", version, err)
+		}
+		last.lost.Store(true)
+		lost := time.Now()
+		for time.Since(lost) < 30*time.Second {
+			if _, err := get(); err == nil {
+				return
+			}
+		}
+		t.Errorf("requests still fail %s after the connection was lost", time.Since(lost))
+	})
 }
