@@ -38,8 +38,13 @@ const (
 	maxAnswer = 16 << 20
 )
 
-// retried are the statuses after which a request is sent again.
+// retried are the statuses after which a request is sent again. An answer with one of them counts
+// as free. No page of Anthropic says so of those from 500 on: if they are billed, a run can cost
+// more than its bound by what they cost.
 var retried = []int{429, 500, 502, 503, 504, 529}
+
+// spendCap is the code of the 429 of an organization that has spent what it may in a month.
+const spendCap = "enforced_spend_limit_reached"
 
 // ModelAPI says where the model API is, and has the key for it.
 type ModelAPI struct {
@@ -79,8 +84,10 @@ type toolResult struct {
 // messagesRequest is what both endpoints take. Counting takes the model, the system text, the
 // tools and the messages only.
 type messagesRequest struct {
-	Model        string            `json:"model"`
-	MaxTokens    int               `json:"max_tokens,omitempty"`
+	Model     string `json:"model"`
+	MaxTokens int    `json:"max_tokens,omitempty"`
+	// InferenceGeo is where the model runs. Without it, the default of the workspace decides.
+	InferenceGeo string            `json:"inference_geo,omitempty"`
 	OutputConfig map[string]string `json:"output_config,omitempty"`
 	CacheControl *cacheControl     `json:"cache_control,omitempty"`
 	System       []textBlock       `json:"system,omitempty"`
@@ -102,7 +109,9 @@ type messagesResponse struct {
 
 // apiError is a refusal of the model API.
 type apiError struct {
-	status  int
+	status int
+	// code tells apart errors of one status. Most have none.
+	code    string
 	message string
 }
 
@@ -119,13 +128,19 @@ func (e lostError) Error() string {
 
 func (e lostError) Unwrap() error { return e.err }
 
+// unreached says that err is a connection that could not be made, so that no request was sent.
+func unreached(err error) bool {
+	op, ok := errors.AsType[*net.OpError](err)
+	return ok && op.Op == "dial"
+}
+
 // endsRun says that err is one that every trial would end with.
 func endsRun(err error) bool {
 	refusal, ok := errors.AsType[*apiError](err)
-	return ok && slices.Contains([]int{
+	return unreached(err) || ok && (refusal.code == spendCap || slices.Contains([]int{
 		http.StatusBadRequest, http.StatusUnauthorized, http.StatusPaymentRequired,
 		http.StatusForbidden, http.StatusNotFound,
-	}, refusal.status)
+	}, refusal.status))
 }
 
 // claude sends requests to the model API.
@@ -158,7 +173,7 @@ func pause(ctx context.Context, d time.Duration) error {
 }
 
 // post sends body to path and reads the answer into into. It sends it again when the API says to
-// try again, and returns how many requests it sent.
+// try again or cannot be reached, and returns how many times it tried.
 func (c *claude) post(ctx context.Context, path string, body, into any) (int, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
@@ -168,14 +183,19 @@ func (c *claude) post(ctx context.Context, path string, body, into any) (int, er
 		status, header, answer, err := c.send(ctx, path, data)
 		switch {
 		case err != nil:
-			return sent, err
+			if sent > retries || !unreached(err) {
+				return sent, err
+			}
 		case status == http.StatusOK:
 			if err := json.Unmarshal(answer, into); err != nil {
 				return sent, lostError{err}
 			}
 			return sent, nil
-		case sent > retries || !slices.Contains(retried, status):
-			return sent, c.refusal(status, answer)
+		default:
+			refusal := c.refusal(status, answer)
+			if sent > retries || !slices.Contains(retried, status) || refusal.code == spendCap {
+				return sent, refusal
+			}
 		}
 		// 1, 2 and 4 seconds, unless the API says how long.
 		delay := time.Second << (sent - 1)
@@ -203,7 +223,7 @@ func (c *claude) send(
 	res, err := c.http.Do(req)
 	if err != nil {
 		// A request that never left cost nothing.
-		if op, ok := errors.AsType[*net.OpError](err); ok && op.Op == "dial" {
+		if unreached(err) {
 			return 0, nil, nil, err
 		}
 		return 0, nil, nil, lostError{err}
@@ -217,11 +237,14 @@ func (c *claude) send(
 }
 
 // refusal is the error of an answer that is no success.
-func (c *claude) refusal(status int, answer []byte) error {
+func (c *claude) refusal(status int, answer []byte) *apiError {
 	var said struct {
 		Error struct {
 			Type    string `json:"type"`
 			Message string `json:"message"`
+			Details struct {
+				Code string `json:"error_code"`
+			} `json:"details"`
 		} `json:"error"`
 	}
 	text := http.StatusText(status)
@@ -232,7 +255,7 @@ func (c *claude) refusal(status int, answer []byte) error {
 	if key := c.api.Key.Reveal(); key != "" {
 		text = strings.ReplaceAll(text, key, "[the API key]")
 	}
-	return &apiError{status, text}
+	return &apiError{status, said.Error.Details.Code, text}
 }
 
 // count returns how many input tokens a request has.

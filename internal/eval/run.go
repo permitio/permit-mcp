@@ -43,7 +43,7 @@ type Settings struct {
 	// Tasks are the ids of the tasks to run, or empty for all of them.
 	Tasks []string
 	// Keep gets the report after each trial, so that a run that is killed leaves what it paid
-	// for. It may be nil.
+	// for. Until Run returns, the report says that the run did not end. It may be nil.
 	Keep func(Report)
 }
 
@@ -170,7 +170,9 @@ func (r *runner) run(
 				if trial.Requests > 0 {
 					report.Trials = append(report.Trials, trial)
 					if r.settings.Keep != nil {
-						r.settings.Keep(*report)
+						kept := *report
+						kept.Stopped = "the run did not end"
+						r.settings.Keep(kept)
 					}
 					fmt.Fprintf(progress, "%s %s run %d/%d: %s, $%.4f so far\n", task.ID, s.name,
 						run, r.settings.Runs, trial.Outcome, r.spent)
@@ -198,9 +200,11 @@ func (r *runner) converse(
 	defer closeSession()
 	request := messagesRequest{
 		Model: r.settings.Model, MaxTokens: maxTokens, CacheControl: &ephemeral,
-		System:   []textBlock{{Type: "text", Text: s.system, CacheControl: &ephemeral}},
-		Tools:    s.tools,
-		Messages: []message{{Role: "user", Content: task.Ask}},
+		// The prices are for this. Where only the US is asked for, each token costs more.
+		InferenceGeo: "global",
+		System:       []textBlock{{Type: "text", Text: s.system, CacheControl: &ephemeral}},
+		Tools:        s.tools,
+		Messages:     []message{{Role: "user", Content: task.Ask}},
 	}
 	if r.settings.Effort != "" {
 		request.OutputConfig = map[string]string{"effort": r.settings.Effort}
@@ -219,7 +223,10 @@ func (r *runner) converse(
 			return nil
 		case stopToolUse:
 		default:
-			return fmt.Errorf("the model stopped with stop_reason %q", response.StopReason)
+			// Such as max_tokens and refusal. That is the doing of the model, so the trial counts.
+			trial.Outcome = Score(task, trial.Calls, "", Aliases())
+			trial.Error = fmt.Sprintf("the model stopped with stop_reason %q", response.StopReason)
+			return nil
 		}
 		results, size, err := useTools(ctx, s, session, response.Content, trial)
 		if err != nil {
