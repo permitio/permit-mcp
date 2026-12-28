@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -566,21 +567,29 @@ func TestExchangeCannotReachTheProvider(t *testing.T) {
 		fails(t, e, p.caller("user-1", time.Hour), ErrUnavailable, p)
 	})
 	t.Run("too slow", func(t *testing.T) {
-		p := newProvider(t, "a")
-		// Without a deadline in the Exchange this answers in the end, and the test fails.
-		p.respond = func(_ http.ResponseWriter, r *http.Request) {
-			select {
-			case <-r.Context().Done():
-			case <-time.After(5 * time.Second):
+		synctest.Test(t, func(t *testing.T) {
+			hanging := httptest.NewTestServer(t, http.HandlerFunc(
+				func(_ http.ResponseWriter, r *http.Request) {
+					// A server learns that its client has left only once it has read the body.
+					_, _ = io.Copy(io.Discard, r.Body)
+					<-r.Context().Done()
+				}))
+			client := hanging.Client() // It gives the server its URL too.
+			p := &provider{
+				t: t, issuer: "https://idp.test", clientID: "mcp-server", secret: fakeSecret,
+				server: hanging,
 			}
-		}
-		e := newExchange(t, p)
-		e.timeout = 50 * time.Millisecond
-		caller := p.caller("user-1", time.Hour)
-		fails(t, e, caller, ErrUnavailable, p)
-		if _, err := e.Token(t.Context(), caller); !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("the cause is not the deadline: %v", err)
-		}
+			e, err := NewExchange(exchangeConfig(p), client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			begun := time.Now()
+			said := fails(t, e, p.caller("user-1", time.Hour), ErrUnavailable, p)
+			if took := time.Since(begun); took != 10*time.Second ||
+				!strings.Contains(said, context.DeadlineExceeded.Error()) {
+				t.Errorf("after %s: %s", took, said)
+			}
+		})
 	})
 	t.Run("an answer that is too long", func(t *testing.T) {
 		p := newProvider(t, "a")

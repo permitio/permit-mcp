@@ -70,7 +70,6 @@ type Exchange struct {
 	mcpURL     string
 	issuers    map[string]Issuer
 	http       *http.Client
-	timeout    time.Duration
 	now        func() time.Time
 	maxEntries int
 
@@ -118,8 +117,8 @@ func NewExchange(config ExchangeConfig, httpClient *http.Client) (*Exchange, err
 	// Cookies would be shared between callers.
 	own.Jar = nil
 	return &Exchange{
-		mcpURL: config.MCPURL, issuers: issuers, http: &own, timeout: exchangeTimeout,
-		now: time.Now, maxEntries: maxEntries, cache: map[key]*entry{},
+		mcpURL: config.MCPURL, issuers: issuers, http: &own, now: time.Now,
+		maxEntries: maxEntries, cache: map[key]*entry{},
 	}, nil
 }
 
@@ -177,7 +176,7 @@ func (e *Exchange) lookup(ctx context.Context, issuer Issuer, caller oauth.Calle
 	added := &entry{done: make(chan struct{}), expires: caller.ExpiresAt}
 	e.cache[k] = added
 	// The exchange is for every call that waits for it, so it does not end when this call does.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), e.timeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), exchangeTimeout)
 	go func() {
 		defer cancel()
 		token, expires, err := e.exchange(ctx, issuer, caller)

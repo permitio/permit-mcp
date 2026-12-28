@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -64,22 +65,27 @@ func TestStopsReadingALongAnswer(t *testing.T) {
 func TestTheDeadlineCoversTheWholeAnswer(t *testing.T) {
 	for name, start := range map[string]string{"before the answer": "", "in the body": "01"} {
 		t.Run(name, func(t *testing.T) {
-			server := answering(t, func(w http.ResponseWriter, r *http.Request) {
-				if start != "" {
-					_, _ = io.WriteString(w, start)
-					_ = http.NewResponseController(w).Flush()
+			synctest.Test(t, func(t *testing.T) {
+				server := httptest.NewTestServer(t, http.HandlerFunc(
+					func(w http.ResponseWriter, r *http.Request) {
+						if start != "" {
+							_, _ = io.WriteString(w, start)
+							_ = http.NewResponseController(w).Flush()
+						}
+						<-r.Context().Done()
+					}))
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				begun := time.Now()
+				_, _, err := call(ctx, t, server.Client(), "http://api.test")
+				if took := time.Since(begun); took != 10*time.Second ||
+					!errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("after %s the error is %v", took, err)
 				}
-				<-r.Context().Done()
+				if strings.Contains(err.Error(), secret) {
+					t.Errorf("the error holds the URL: %v", err)
+				}
 			})
-			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-			defer cancel()
-			_, _, err := call(ctx, t, server.Client(), server.URL)
-			if !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("the error is %v", err)
-			}
-			if strings.Contains(err.Error(), secret) {
-				t.Errorf("the error holds the URL: %v", err)
-			}
 		})
 	}
 }

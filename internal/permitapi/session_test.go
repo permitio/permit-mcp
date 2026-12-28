@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 
@@ -872,7 +873,23 @@ func TestSpans(t *testing.T) {
 	}
 }
 
-// TestGetIsBounded has servers that do not answer, answer too much or send the client elsewhere.
+// TestARequestHasADeadline has a server that does not answer.
+func TestARequestHasADeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hanging := httptest.NewTestServer(t, http.HandlerFunc(
+			func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+		client := newClientWith(t, "http://api.test", bySubject{}, hanging.Client())
+		begun := time.Now()
+		session, err := client.Open(t.Context(), callerNamed("dana"), "")
+		took := time.Since(begun)
+		checkRefused(t, session, err, ErrUnavailable)
+		if took != 10*time.Second || !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("after %s the error is %v", took, err)
+		}
+	})
+}
+
+// TestGetIsBounded has servers that answer too much, send the client elsewhere or are down.
 func TestGetIsBounded(t *testing.T) {
 	elsewhere := make(chan string, 1)
 	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -883,13 +900,6 @@ func TestGetIsBounded(t *testing.T) {
 	closed.Close()
 
 	for name, handler := range map[string]http.HandlerFunc{
-		// Without a deadline in the client this answers in the end, and the test fails.
-		"slow": func(_ http.ResponseWriter, r *http.Request) {
-			select {
-			case <-r.Context().Done():
-			case <-time.After(5 * time.Second):
-			}
-		},
 		"long": func(w http.ResponseWriter, _ *http.Request) {
 			// It is right in everything but its length.
 			_, _ = io.WriteString(w, me("dana", notSuperuser, grant(orgA, "admin"))+
@@ -906,14 +916,8 @@ func TestGetIsBounded(t *testing.T) {
 				url = server.URL
 			}
 			client := newClientWith(t, url, bySubject{}, &http.Client{})
-			if name == "slow" {
-				client.timeout = 20 * time.Millisecond
-			}
 			session, err := client.Open(t.Context(), callerNamed("dana"), "")
 			checkRefused(t, session, err, ErrUnavailable)
-			if name == "slow" && !errors.Is(err, context.DeadlineExceeded) {
-				t.Errorf("the error is %v, want the deadline", err)
-			}
 		})
 	}
 	if len(elsewhere) > 0 {
