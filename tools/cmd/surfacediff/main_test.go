@@ -22,12 +22,14 @@ const base = `{
         "additionalProperties": false,
         "properties": {
           "a": {"type": "string", "description": "A."},
+          "any": true,
           "e": {"type": "string", "enum": ["x", "y"]},
           "f": {"type": "object", "additionalProperties": {"type": ["null", "string"]}},
           "g": {"type": "object"},
           "m": {"type": "string", "maxLength": 9},
           "n": {"type": ["null", "integer"]},
           "q": {"type": "integer", "enum": [1, 2]},
+          "r": {"type": "array"},
           "z": {"type": "string", "default": "d"}
         },
         "required": ["a"]
@@ -41,6 +43,7 @@ const base = `{
           "anys": {"type": "array", "items": true},
           "e": {"type": "string", "enum": ["x", "y"]},
           "f": {"type": "object", "additionalProperties": {"type": "string"}},
+          "l": {"type": "string", "maxLength": 9},
           "list": {"type": "array", "items": {
             "type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]
           }},
@@ -391,6 +394,47 @@ func TestEachKindOfChange(t *testing.T) {
 				"BREAKING      t input.q: no longer accepts 1, 2",
 				`non-breaking  t input.q: accepts "1", "2" too`,
 			},
+		},
+		{
+			name: "a limit of an input changed", edits: []edit{{in + "properties/m/maxLength", 3}},
+			want: []string{"BREAKING      t input.m: maxLength changed"},
+		},
+		{
+			name:  "a limit of an output removed",
+			edits: []edit{{out + "properties/l/maxLength", nil}},
+			want:  []string{"BREAKING      t output.l: maxLength removed"},
+		},
+		{
+			name: "an output no longer limited", edits: []edit{{out + "properties/e/enum", nil}},
+			want: []string{"BREAKING      t output.e: no longer limited to a list of values"},
+		},
+		{
+			name: "a type for an input of any kind", edits: []edit{{in + "properties/any", str}},
+			want: []string{"BREAKING      t input.any: type changed from any to string"},
+		},
+		{
+			name: "the items of an input limited", edits: []edit{{in + "properties/r/items", str}},
+			want: []string{"BREAKING      t input.r: items added"},
+		},
+		{
+			name:  "the items of an output no longer described",
+			edits: []edit{{out + "properties/list/items", nil}},
+			want:  []string{"BREAKING      t output.list: items removed"},
+		},
+		{
+			name:  "a map input that takes nothing now",
+			edits: []edit{{in + "properties/f/additionalProperties", false}},
+			want:  []string{"BREAKING      t input.f: additionalProperties changed"},
+		},
+		{
+			name: "a hint that is not known", edits: []edit{{hints + "newHint", true}},
+			want: []string{
+				"BREAKING      t: newHint changed, which this comparison does not know",
+			},
+		},
+		{
+			name: "a key of the snapshot that is not known", edits: []edit{{"prompts", str}},
+			want: []string{"BREAKING      prompts changed, which this comparison does not know"},
 		},
 		{
 			name:  "a name with a line break",

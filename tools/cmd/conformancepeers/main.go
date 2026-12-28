@@ -153,17 +153,14 @@ func runAgainst(
 	}
 
 	code, err := runCommand(ctx, command, peers.endpoint, stdout, stderr)
-	select {
-	case <-ended:
-		return 0, fmt.Errorf("the server ended during the run (%s):\n%s", mcp.ProcessState, log)
-	default:
-	}
-	if err != nil {
-		return 0, err
-	}
 	_ = mcp.Process.Kill()
 	<-ended // The log is complete now.
-	if log.panicked() {
+	switch {
+	case mcp.ProcessState.Exited(): // By itself: the kill is a signal.
+		return 0, fmt.Errorf("the server ended during the run (%s):\n%s", mcp.ProcessState, log)
+	case err != nil:
+		return 0, err
+	case log.panicked():
 		// The command sees no more than a failure, which may be one that it expects.
 		return 0, fmt.Errorf("the server panicked during the run:\n%s", log)
 	}
