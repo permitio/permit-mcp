@@ -2,6 +2,7 @@ package tracing_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -10,7 +11,10 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/permitio/permit-mcp/v2/internal/config"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
@@ -49,15 +53,21 @@ func collector(t *testing.T, status int) (string, <-chan string) {
 	return server.URL, received
 }
 
-// start starts the traces with the variables of the process, and logs to the returned buffer.
-func start(t *testing.T) (*tracing.Provider, *bytes.Buffer, error) {
-	t.Helper()
+// hiding returns an output that hides the secrets of settings, and what it writes to.
+func hiding(settings tracing.Settings) (*logging.Output, *bytes.Buffer) {
 	logs := new(bytes.Buffer)
 	out := logging.NewOutput(logs)
-	settings, err := tracing.Read(os.Getenv)
 	for _, secret := range settings.Secrets {
 		out.Hide(secret)
 	}
+	return out, logs
+}
+
+// start starts the traces with the variables of the process, and logs to the returned buffer.
+func start(t *testing.T) (*tracing.Provider, *bytes.Buffer, error) {
+	t.Helper()
+	settings, err := tracing.Read(os.Getenv)
+	out, logs := hiding(settings)
 	if err != nil {
 		return nil, logs, err
 	}
@@ -129,35 +139,75 @@ func TestTracesAreExported(t *testing.T) {
 	}
 }
 
-// TestAFailedExportIsLogged has a collector that repeats the secret of a header, and one that
-// cannot be reached.
+// TestAFailedExportIsLogged has a collector that repeats the secret of a header.
 func TestAFailedExportIsLogged(t *testing.T) {
-	refusing, _ := collector(t, http.StatusUnauthorized)
+	unset(t)
+	url, _ := collector(t, http.StatusUnauthorized)
+	t.Setenv(endpoint, url)
+	t.Setenv(headers, "api-key=planted%2Dsecret, broken-planted-secret")
+	provider, logs, err := start(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, span := provider.Tracer("test").Start(t.Context(), "a span")
+	span.End()
+	provider.Stop(t.Context())
+	got := logs.String()
+	if !strings.Contains(got, "exporting traces") || !strings.Contains(got, headers) {
+		t.Errorf("the log does not say what is wrong: %s", got)
+	}
+	if strings.Contains(got, "planted") {
+		t.Errorf("the log has a secret: %s", got)
+	}
+}
+
+// stuck is an exporter whose collector does not answer until the test closes the channel.
+type stuck chan struct{}
+
+func (s stuck) ExportSpans(context.Context, []sdktrace.ReadOnlySpan) error {
+	<-s
+	return nil
+}
+
+func (stuck) Shutdown(context.Context) error { return nil }
+
+// TestStopGivesUp has a collector that never answers, and one that nothing listens for. The
+// exporter tries that one again for longer than Stop waits, and then logs why it gave up.
+func TestStopGivesUp(t *testing.T) {
+	unset(t)
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closed.Close()
-	for name, url := range map[string]string{"refused": refusing, "unreachable": closed.URL} {
+	for name, tt := range map[string]struct{ url, says string }{
+		"no answer":            {"", context.DeadlineExceeded.Error()},
+		"a refused connection": {closed.URL, "connection refused"},
+	} {
 		t.Run(name, func(t *testing.T) {
-			unset(t)
-			t.Setenv(endpoint, url)
-			t.Setenv(headers, "api-key=planted%2Dsecret, broken-planted-secret")
-			provider, logs, err := start(t)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, span := provider.Tracer("test").Start(t.Context(), "a span")
-			span.End()
-			begun := time.Now()
-			provider.Stop(t.Context())
-			if took := time.Since(begun); took > tracing.StopTimeout+time.Second {
-				t.Errorf("stopping took %s", took)
-			}
-			got := logs.String()
-			if !strings.Contains(got, "traces") || !strings.Contains(got, headers) {
-				t.Errorf("the log does not say what is wrong: %s", got)
-			}
-			if strings.Contains(got, "planted") {
-				t.Errorf("the log has a secret: %s", got)
-			}
+			t.Setenv(endpoint, tt.url)
+			synctest.Test(t, func(t *testing.T) {
+				provider, logs, err := start(t)
+				if err != nil {
+					t.Fatal(err)
+				}
+				answers := make(stuck)
+				if tt.url == "" {
+					provider.RegisterSpanProcessor(sdktrace.NewBatchSpanProcessor(answers))
+				}
+				_, span := provider.Tracer("test").Start(t.Context(), "a span")
+				span.End()
+
+				begun := time.Now()
+				provider.Stop(t.Context())
+				if took := time.Since(begun); took != 5*time.Second {
+					t.Errorf("stopping took %s", took)
+				}
+				close(answers)
+				time.Sleep(time.Minute) // The exporter has given up too.
+				synctest.Wait()
+				got := logs.String()
+				if !strings.Contains(got, "exporting traces") || !strings.Contains(got, tt.says) {
+					t.Errorf("the log does not say what is wrong: %s", got)
+				}
+			})
 		})
 	}
 }
@@ -172,7 +222,7 @@ func TestTheKeyOfTheCollectorIsHidden(t *testing.T) {
 	defer server.Close()
 	for name, vars := range map[string][2]string{
 		"a scheme":       {server.URL, "authorization=Bearer%20planted-key"},
-		"in the address": {server.URL + "/ingest/planted-key", ""},
+		"in the address": {server.URL + "/ingest/a-long-planted-key", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			unset(t)
@@ -193,33 +243,54 @@ func TestTheKeyOfTheCollectorIsHidden(t *testing.T) {
 	}
 }
 
-// TestHeadersDoNotDamageTheLog has headers such as a collector asks for to tell its tenants apart,
-// beside one with a key.
-func TestHeadersDoNotDamageTheLog(t *testing.T) {
-	unset(t)
-	url, _ := collector(t, http.StatusOK)
-	t.Setenv(endpoint, url)
-	t.Setenv(headers, "x-scope-orgid=1,x-env=tool,x-empty=,api-key=planted-key")
-	settings, err := tracing.Read(os.Getenv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	logs := new(bytes.Buffer)
-	out := logging.NewOutput(logs)
-	for _, secret := range settings.Secrets {
-		out.Hide(secret)
-	}
-	begun := time.Now().Truncate(0)
-	out.JSON().Info("m", "tool", "whoami", "key", "planted-key")
-	var record struct {
-		Time      time.Time
-		Tool, Key string
-	}
-	if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
-		t.Fatalf("%v: %s", err, logs)
-	}
-	if record.Time.Before(begun) || record.Tool != "whoami" || record.Key != "[redacted]" {
-		t.Errorf("the record is %s", logs)
+// TestOnlyKeysOfTheCollectorAreHidden has settings that hold a key, and ones that tell the data of
+// a collector apart, whose text can be a word of any record.
+func TestOnlyKeysOfTheCollectorAreHidden(t *testing.T) {
+	const short, long = "planted-key", "a-long-planted-key"
+	for name, tt := range map[string]struct {
+		path, headers, text string
+		hidden              bool
+	}{
+		"a key":          {headers: "x-empty=,Api-Key=" + short, text: short, hidden: true},
+		"a token":        {headers: "x-access-token=" + short, text: short, hidden: true},
+		"a secret":       {headers: "client_secret=" + short, text: short, hidden: true},
+		"after a scheme": {headers: "authorization=Basic%20" + short, text: short, hidden: true},
+		// The name of this one does not say that it is for a key, which it is.
+		"a long value":     {headers: "x-honeycomb-team=" + long, text: long, hidden: true},
+		"a long segment":   {path: "/ingest/" + long + "/otlp", text: long, hidden: true},
+		"an escaped slash": {path: "/planted%2F" + short, text: "planted%2F" + short, hidden: true},
+		"as it is written": {path: "/a%2D" + long, text: "a%2D" + long, hidden: true},
+		"as it is meant":   {path: "/a%2D" + long, text: "a-" + long, hidden: true},
+		"an ID":            {headers: "x-scope-orgid=1", text: "1"},
+		"a name":           {headers: "x-dataset=permit-mcp", text: "permit-mcp"},
+		"a name in a path": {path: "/ingest/production", text: "production"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			settings, err := tracing.Read(func(variable string) string {
+				return map[string]string{
+					endpoint: "https://collector.test" + tt.path, headers: tt.headers,
+				}[variable]
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, logs := hiding(settings)
+			out.JSON().Info("m", "text", tt.text)
+			var record struct {
+				Time time.Time
+				Text string
+			}
+			if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
+				t.Fatalf("%v: %s", err, logs)
+			}
+			want := tt.text
+			if tt.hidden {
+				want = "[redacted]"
+			}
+			if record.Text != want {
+				t.Errorf("the log has %q, want %q", record.Text, want)
+			}
+		})
 	}
 }
 

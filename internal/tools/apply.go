@@ -59,6 +59,9 @@ const (
 		" came back. Permit may still be working on it, so the change can also come later. Do not" +
 		" repeat this call. Look with read at what is there now. If the change is not there, look" +
 		" again after some minutes, and only then call plan_change again."
+	textElsewhere = "Permit made this change in another organization of yours: you lost your" +
+		" access to the one of the plan just before it. Do not repeat this call. Tell the person," +
+		" call whoami to see your organizations, and look there with read at what has changed."
 )
 
 // Claims makes a plan usable once.
@@ -247,6 +250,8 @@ func writeError(err error, apiKey bool) error {
 	switch {
 	case errors.Is(err, permitapi.ErrNotSent):
 		text = textNotSent
+	case errors.Is(err, permitapi.ErrChangedElsewhere):
+		outcome, text = audit.Unknown, textElsewhere
 	case errors.Is(err, permitapi.ErrOutcomeUnknown), !answered:
 		outcome, text = audit.Unknown, textUnknown
 	case status.Code == http.StatusConflict:

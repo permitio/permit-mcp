@@ -308,7 +308,10 @@ func TestWhichRequestsAreChallenged(t *testing.T) {
 			nil, false, 0,
 			[]string{"invalid_input"},
 		},
-		"a batch": {func(r *request) { r.body = "[" + r.body + "]" }, nil, false, 0, nil},
+		"a batch": {
+			func(r *request) { r.body = "[" + r.body + "]" },
+			nil, false, jsonrpc.CodeInvalidRequest, nil,
+		},
 		"a call and more": {
 			func(r *request) { r.body += "more" },
 			nil, false, jsonrpc.CodeParseError,

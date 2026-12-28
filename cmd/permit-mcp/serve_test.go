@@ -744,23 +744,70 @@ func TestStdioHidesItsKey(t *testing.T) {
 		`"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"whoami"}}` + "\n"
+	// net/http logs what a server sends unasked with the package log, and that can be the key.
+	unasked := readerFunc(func([]byte) (int, error) {
+		log.Printf("unasked: %s", address)
+		return 0, io.EOF
+	})
 	var stdout, stderr strings.Builder
 	code := run(t.Context(), []string{"stdio"},
 		getenv(map[string]string{
 			config.APIKey: address, config.APIURL: gone.URL, config.PDPURL: gone.URL,
 		}),
-		strings.NewReader(call), &stdout, &stderr)
-	if code != exitOK || !strings.Contains(stderr.String(), "[redacted]") ||
+		io.MultiReader(strings.NewReader(call), unasked), &stdout, &stderr)
+	if code != exitOK || !strings.Contains(stderr.String(), "dial tcp [redacted]") ||
+		!strings.Contains(stderr.String(), "unasked: [redacted]") ||
 		strings.Contains(stderr.String()+stdout.String(), address) {
 		t.Errorf("exit code %d, stdout %s, stderr %s", code, stdout.String(), stderr.String())
 	}
+}
 
-	// net/http logs what a server sends unasked with the package log, and that can be the key.
-	stderr.Reset()
-	log.Printf("unasked: %s", address)
-	if !strings.Contains(stderr.String(), "unasked: [redacted]") {
-		t.Errorf("the package log does not write to the same place: %q", stderr.String())
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+// TestStdioNeedsNoReaderOfItsLog has a client that does not read stderr, which is a pipe to it.
+func TestStdioNeedsNoReaderOfItsLog(t *testing.T) {
+	api := newPermitAPI(t)
+	vars := map[string]string{
+		config.APIKey: testAPIKey, config.APIURL: api, config.PDPURL: api,
 	}
+	stdin, toServer := io.Pipe()
+	fromServer, stdout := io.Pipe()
+	unread, stderr := io.Pipe()
+	code := make(chan int, 1)
+	go func() {
+		code <- run(t.Context(), []string{"stdio"}, getenv(vars), stdin, stdout, stderr)
+	}()
+	session, err := connect(t, &mcp.IOTransport{Reader: fromServer, Writer: toServer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		callWhoami(t, session, nil)
+	}
+	if err := unread.Close(); err != nil {
+		t.Error(err)
+	}
+	if err := session.Close(); err != nil {
+		t.Error(err)
+	}
+	if got := <-code; got != exitOK {
+		t.Errorf("exit code %d", got)
+	}
+}
+
+// TestStdioEndsWhenNobodyReadsItsLog has a command that fails, and that nobody hears.
+func TestStdioEndsWhenNobodyReadsItsLog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		unread, stderr := io.Pipe()
+		defer unread.Close()
+		begun := time.Now()
+		code := run(t.Context(), []string{"stdio"}, getenv(nil), nil, nil, stderr)
+		if took := time.Since(begun); code != exitFailed || took != time.Second {
+			t.Errorf("exit code %d after %s", code, took)
+		}
+	})
 }
 
 func TestServeRefusesItsSettings(t *testing.T) {

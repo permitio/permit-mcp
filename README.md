@@ -41,9 +41,10 @@ whether the service is back. A 500 does not count, as it can be about that one r
 
 `permit-mcp stdio` serves the one client that starts it, and acts with a Permit API key.
 `permit-mcp http` serves callers who sign in at an identity provider, and acts as each of them. It
-answers `/livez` and `/readyz` for probes, and expects a proxy in front of it that ends TLS. After
-SIGTERM it finishes the calls in flight and sends the last traces, which can take 131 seconds: let
-a container run that long.
+answers `/livez` and `/readyz` for probes, and expects a proxy in front of it that ends TLS. It does
+not serve web pages: a request with an `Origin` header, which a browser adds, gets `403 Forbidden`.
+After SIGTERM it finishes the calls in flight and sends the last traces, which can take 131 seconds:
+let a container run that long.
 
 The settings are environment variables. Each is required, unless it has a default or is optional.
 
@@ -65,7 +66,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_VALKEY_URL` | `http` | Optional: the [Valkey](https://valkey.io) that the replicas share, such as `valkeys://valkey.example.com:6379`. It holds the counts of their [limits](#logs-and-limits) and, with `PERMIT_MCP_PLAN_KEYS`, which needs it, the [ids of used plans](#valkey-and-plans). The URL can hold a user and a password, and the number of a database as its path. `valkey` is the scheme without TLS, and `rediss` and `redis` mean the same as the two. It has to be one server, not a cluster |
 | `PERMIT_MCP_PLAN_KEYS` | `http` | Optional: turns on [changes](#changing-something). One or two keys that plans are signed with, of at least 32 characters each, separated by a comma, the current one first. Every replica needs the same ones. They are secrets: make them at random, such as with `openssl rand -base64 32`. `stdio` needs no setting for changes: it can always make them, as far as its API key may |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. Without a collector no trace leaves the server |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. The log shows `[redacted]` in place of the value of a header with `key`, `token`, `secret` or `auth` in its name, and in place of any other value, or segment of the path of the URL, of 16 characters or more. Without a collector no trace leaves the server |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | both | Optional: the proxy for the requests that the server sends to `https` and to `http` URLs, and the hosts that it reaches without one |
 
 ## Scopes
@@ -200,10 +201,11 @@ The server logs to stderr: `http` in JSON, and `stdio` as text. Each call of a t
 `tool call`, with the time, organization, member, client, tool, operation, target ids, tier, outcome,
 confirmation and trace id, and nothing of its input or result. The outcome is `ok`, `unknown_tool`,
 `invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled`, `failed` or
-`unknown`, for a write of which nobody knows whether Permit carried it out. The operation in the
-record of `read`, `describe_operation`, `plan_change` and the apply tools is the one that the call
-names, once it is known to exist. A call with `missing_scope` ends before that, and its record has
-the operation of the tool, such as `catalog.plan`.
+`unknown`, for a write of which nobody knows whether Permit carried it out, or that Permit carried
+out in another organization of the member. The operation in the record of `read`,
+`describe_operation`, `plan_change` and the apply tools is the one that the call names, once it is
+known to exist. A call with `missing_scope` ends before that, and its record has the operation of
+the tool, such as `catalog.plan`.
 
 Three more outcomes are about the question to a person: `asked` for a call that ended with the
 question, `declined` when they said no, and `dismissed` when they closed it or gave no answer that
@@ -212,6 +214,11 @@ counts. The answer comes with a call and a record of its own, but over stdio wit
 `person` when they confirmed the change, `asked` when the server asked and no yes came that counts,
 `cannot_ask` when they should have confirmed it and the client cannot ask them, and empty for all
 other calls.
+
+A client of `stdio` does not have to read stderr: its calls go on without that. Up to 1024 lines
+wait to be read, and the log says how many are missing after them. When the server ends, it waits
+up to one second for the rest to be read. `http` drops no line: when nothing reads its stderr, its
+calls wait.
 
 Each caller can make 120 calls of tools in a minute, 30 of them at once, and all members of an
 organization together 600, 100 of them at once. A call may take 80 seconds, and one that waits for
@@ -225,13 +232,25 @@ under hashes of the caller and the organization, and nothing else of them.
 
 Over HTTP there is a limit on all requests of a caller too, whatever they ask for: 600 in a minute,
 in bursts of up to 200, and no more than 20 that are being served. The server answers
-`429 Too Many Requests` to the others before it reads them, and logs `too many requests` with the
-member and the client at most once a minute. Every replica counts these for itself. The headers of
-a request can have 64 KiB, and its body as well.
+`429 Too Many Requests` to the others before it reads them. Every replica counts these for itself.
+The headers of a request can have 64 KiB, and its body as well.
 
-The server also refuses a request before it reads it when the access token is not valid or does not
-grant `permit:read`. It logs `refused an access token` with the reason, up to 60 times a minute for
-each reason. A request that is refused before it is read has no record.
+A request over HTTP that is refused before the server knows which tool it calls has no `tool call`
+record. The log has one of these instead:
+
+- `refused an access token`, with the reason, when the token is not valid or does not grant
+  `permit:read`: up to 60 times a minute for each reason.
+- `refused a request`, with the reason and the `Host`, when that is not the one of `PERMIT_MCP_URL`
+  or in `PERMIT_MCP_ALLOWED_HOSTS`, and with the reason alone when the request has an `Origin`: at
+  most once a minute for each of the two.
+- `refused a request`, with the reason, the member and the client, when there are too many requests,
+  when the body is too long, does not arrive in full or is not one JSON-RPC message, and when the
+  protocol version is not served or a header does not match the body: at most once a minute for each
+  reason and caller.
+
+Other refusals have no line in the log, such as those of an HTTP method, of an `Accept` or
+`Content-Type` header, of a missing `Mcp-Method` header, or of an MCP method that the server does
+not have.
 
 ## Container image
 

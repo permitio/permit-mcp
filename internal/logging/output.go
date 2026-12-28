@@ -16,9 +16,10 @@ import (
 
 // credentials matches what has the shape of a credential, registered or not: a Permit API key, and
 // a JWT or its first parts. The first part of a JWT is a JSON object in Base64, which starts with
-// "{" and then a quote or white space.
+// "{" and then a quote or white space, and has 19 characters at the least, for {"alg":"none"}. The
+// name of a host can start in the same way, but none of its parts is likely to be that long.
 var credentials = regexp.MustCompile(
-	`permit_key_[0-9A-Za-z_-]+|e(?:y[AJ]|w[0ko])[0-9A-Za-z_-]{4,}(?:\.[0-9A-Za-z_-]*){1,4}`)
+	`permit_key_[0-9A-Za-z_-]+|e(?:y[AJ]|w[0ko])[0-9A-Za-z_-]{16,}(?:\.[0-9A-Za-z_-]*){1,4}`)
 
 // minSecretBytes is the length of the shortest secret that is hidden. A shorter one, such as a 1,
 // is part of times, ids and names, and hiding it would make every record useless.

@@ -9,21 +9,26 @@ import (
 	"net/url"
 )
 
-// How a write ended that the Permit API neither carried out nor refused. The error wraps the
-// reason. In one that is ErrOutcomeUnknown that can be a StatusError, so look for these two first.
+// How a write ended that the Permit API did not refuse, and did not surely carry out in the
+// organization of the session. The first two wrap the reason. In ErrOutcomeUnknown that can be a
+// StatusError, so look for these first.
 var (
 	// ErrNotSent says that surely nothing of a write was sent, so nothing has changed.
 	ErrNotSent = errors.New("the change was not sent to the Permit API")
 	// ErrOutcomeUnknown says that nobody knows whether the Permit API carried a write out.
 	ErrOutcomeUnknown = errors.New("it is unknown whether the Permit API made the change")
+	// ErrChangedElsewhere says that the Permit API made the change in another organization of the
+	// member, as they lost their grant in the one of the session after Confirm.
+	ErrChangedElsewhere = errors.New("the Permit API made the change in another organization")
 )
 
 // Write sends one request that changes something, and sends it once: the Permit API has nothing
 // that would tell a second one from the first. body is sent byte for byte, and may be nil.
 //
 // The error is nil when the Permit API answered with a success. It is ErrNotSent when surely
-// nothing was sent, and ErrOutcomeUnknown when nobody can tell. Any other is a StatusError: the
-// Permit API answered, and changed nothing.
+// nothing was sent, ErrChangedElsewhere when the answer names another organization, and
+// ErrOutcomeUnknown when nobody can tell. Any other is a StatusError: the Permit API answered, and
+// changed nothing.
 func (s *Session) Write(
 	ctx context.Context,
 	method string,
@@ -41,6 +46,9 @@ func (s *Session) Write(
 	}
 	if !sent {
 		return fmt.Errorf("%w: %w", ErrNotSent, err)
+	}
+	if errors.Is(err, errOtherOrganization) {
+		return ErrChangedElsewhere
 	}
 	status, answered := errors.AsType[*StatusError](err)
 	// A proxy may send a DELETE twice, and then the second one finds nothing.

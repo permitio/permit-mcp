@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -233,26 +234,24 @@ func TestVersions(t *testing.T) {
 // TestListenIsRefused checks that a client cannot hold a stream open to be told of changes, which
 // would keep its connection, and a shutdown, for as long as it likes.
 func TestListenIsRefused(t *testing.T) {
-	s, _ := planted()
-	base := listen(t, s, server.HTTPConfig{})
-	header := versioned(latest)
-	header.Set("Mcp-Method", "subscriptions/listen")
-	header.Del("Mcp-Name")
-	ctx, cancel := context.WithTimeout(t.Context(), patience)
-	defer cancel()
-	res, err := do(ctx, base, request{
-		header: header,
-		body: `{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":` +
-			`{"notifications":{"toolsListChanged":true},"_meta":` +
-			`{"io.modelcontextprotocol/protocolVersion":"` + latest + `",` +
-			`"io.modelcontextprotocol/clientCapabilities":{}}}}`,
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := planted()
+		running := serve(t, newHTTPServer(t, s, server.HTTPConfig{}))
+		header := versioned(latest)
+		header.Set("Mcp-Method", "subscriptions/listen")
+		header.Del("Mcp-Name")
+		begun := time.Now()
+		res := running.send(t, request{
+			header: header,
+			body: `{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":` +
+				`{"notifications":{"toolsListChanged":true},"_meta":` +
+				`{"io.modelcontextprotocol/protocolVersion":"` + latest + `",` +
+				`"io.modelcontextprotocol/clientCapabilities":{}}}}`,
+		})
+		if waited := time.Since(begun); waited != 0 || !strings.Contains(res.body, "-32601") {
+			t.Errorf("after %s, status %d: %s", waited, res.status, res.body)
+		}
 	})
-	if err != nil {
-		t.Fatalf("the request was not answered: %v", err)
-	}
-	if !strings.Contains(res.body, "-32601") {
-		t.Errorf("status %d: %s", res.status, res.body)
-	}
 }
 
 // TestDiscover checks what server/discover answers.
@@ -327,85 +326,87 @@ func TestBodyLimit(t *testing.T) {
 // TestProgress checks that the response is a stream only for a call that asks for its progress,
 // and that the progress reaches the client.
 func TestProgress(t *testing.T) {
-	s := newServer()
-	mcp.AddTool(
-		s.Server,
-		&mcp.Tool{Name: "planted"},
-		func(
-			ctx context.Context, req *mcp.CallToolRequest, _ struct{},
-		) (*mcp.CallToolResult, any, error) {
-			progress := req.Params.GetProgressToken()
-			if progress == nil {
-				return &mcp.CallToolResult{}, nil, nil
-			}
-			return &mcp.CallToolResult{}, nil, req.Session.NotifyProgress(ctx,
-				&mcp.ProgressNotificationParams{ProgressToken: progress, Progress: 1})
-		},
-	)
-	base := listen(t, s, server.HTTPConfig{})
 	for _, version := range []string{latest, legacy} {
 		t.Run(version, func(t *testing.T) {
-			told := make(chan float64, 1)
-			client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"},
-				&mcp.ClientOptions{ProgressNotificationHandler: func(
-					_ context.Context, req *mcp.ProgressNotificationClientRequest,
-				) {
-					told <- req.Params.Progress
-				}})
-			types := make(chan string, 20)
-			transport := recordTypes{types: types}
-			session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
-				Endpoint: base + "/mcp", HTTPClient: &http.Client{Transport: transport},
-				// Only the responses to the calls are recorded.
-				DisableStandaloneSSE: true,
-			}, &mcp.ClientSessionOptions{ProtocolVersion: version})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				if closeErr := session.Close(); closeErr != nil {
-					t.Error(closeErr)
+			synctest.Test(t, func(t *testing.T) {
+				s := newServer()
+				mcp.AddTool(s.Server, &mcp.Tool{Name: "planted"}, func(
+					ctx context.Context, req *mcp.CallToolRequest, _ struct{},
+				) (*mcp.CallToolResult, any, error) {
+					progress := req.Params.GetProgressToken()
+					if progress == nil {
+						return &mcp.CallToolResult{}, nil, nil
+					}
+					return &mcp.CallToolResult{}, nil, req.Session.NotifyProgress(ctx,
+						&mcp.ProgressNotificationParams{ProgressToken: progress, Progress: 1})
+				})
+				running := serve(t, newHTTPServer(t, s, server.HTTPConfig{}))
+				told := make(chan float64, 1)
+				client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"},
+					&mcp.ClientOptions{ProgressNotificationHandler: func(
+						_ context.Context, req *mcp.ProgressNotificationClientRequest,
+					) {
+						told <- req.Params.Progress
+					}})
+				types := make(chan string, 20)
+				session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
+					Endpoint: publicURL,
+					HTTPClient: &http.Client{
+						Transport: recordTypes{next: running.client.Transport, types: types},
+					},
+					// Only the responses to the calls are recorded.
+					DisableStandaloneSSE: true,
+				}, &mcp.ClientSessionOptions{ProtocolVersion: version})
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() {
+					if closeErr := session.Close(); closeErr != nil {
+						t.Error(closeErr)
+					}
+				}()
+				for len(types) > 0 {
+					<-types
+				}
+
+				params := &mcp.CallToolParams{Name: "planted"}
+				result, err := session.CallTool(t.Context(), params)
+				if err != nil || result.IsError {
+					t.Fatal(result, err)
+				}
+				if got := <-types; got != "application/json" {
+					t.Errorf("a call without a progress token is answered as %s", got)
+				}
+
+				params.SetProgressToken("p")
+				result, err = session.CallTool(t.Context(), params)
+				if err != nil || result.IsError {
+					t.Fatal(result, err)
+				}
+				if got := <-types; got != "text/event-stream" {
+					t.Errorf("a call with a progress token is answered as %s", got)
+				}
+				synctest.Wait()
+				select {
+				case <-told:
+				default:
+					t.Error("the client was not told of the progress")
 				}
 			})
-			for len(types) > 0 {
-				<-types
-			}
-
-			params := &mcp.CallToolParams{Name: "planted"}
-			result, err := session.CallTool(t.Context(), params)
-			if err != nil || result.IsError {
-				t.Fatal(result, err)
-			}
-			if got := <-types; got != "application/json" {
-				t.Errorf("a call without a progress token is answered as %s", got)
-			}
-
-			params.SetProgressToken("p")
-			result, err = session.CallTool(t.Context(), params)
-			if err != nil || result.IsError {
-				t.Fatal(result, err)
-			}
-			if got := <-types; got != "text/event-stream" {
-				t.Errorf("a call with a progress token is answered as %s", got)
-			}
-			select {
-			case <-told:
-			case <-time.After(10 * time.Second):
-				t.Error("the client was not told of the progress")
-			}
 		})
 	}
 }
 
 // recordTypes sends the token and records the Content-Type of each response.
-type recordTypes struct{ types chan<- string }
+type recordTypes struct {
+	next  http.RoundTripper
+	types chan<- string
+}
 
 func (r recordTypes) RoundTrip(req *http.Request) (*http.Response, error) {
-	// The public host of the tests is not the address that the client dials.
 	req = req.Clone(req.Context())
-	req.Host = publicHost
 	req.Header.Set("Authorization", token)
-	res, err := http.DefaultTransport.RoundTrip(req)
+	res, err := r.next.RoundTrip(req)
 	if err == nil {
 		r.types <- res.Header.Get("Content-Type")
 	}

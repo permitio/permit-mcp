@@ -3,11 +3,15 @@ package server
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync/atomic"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/permitio/permit-mcp/v2/internal/config"
+	"github.com/permitio/permit-mcp/v2/internal/limits"
 )
 
 // The paths of the probes, which need no token and accept any Host, as a probe uses the address of
@@ -56,13 +60,14 @@ func NewHTTPServer(s *Server, cfg HTTPConfig, auth Auth) (*HTTPServer, error) {
 
 	h := &HTTPServer{cfg: cfg}
 	// The body is read only after the caller is known and has a request left.
-	protected := auth.Protect(newCallers(cfg).bound(gate(
-		cfg.MaxRequestBodyBytes, cfg.Audit, newScopes(s.Tools, cfg.Audit, auth.Challenge),
+	refused := newRefusals(cfg.Audit)
+	protected := auth.Protect(newCallers(cfg, refused).bound(gate(
+		cfg.MaxRequestBodyBytes, refused, newScopes(s.Tools, cfg.Audit, auth.Challenge),
 		h.transport(s.Server, true), h.transport(s.Server, false))))
 	if protected == nil {
 		return nil, errors.New("server: Auth.Protect returned no handler")
 	}
-	mcpEndpoint := allow(ep, protected)
+	mcpEndpoint := allow(ep, cfg.Logger, protected)
 	h.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.draining.Load() {
 			// A client that kept the connection could send its next request just as the server
@@ -115,18 +120,34 @@ func (h *HTTPServer) transport(s *mcp.Server, jsonResponse bool) http.Handler {
 		})
 }
 
-// allow passes on the requests for an allowed Host that come from no web page, or from a page of an
-// allowed origin. It keeps a web page from reaching the server under a name of its own, and from
-// calling it from the browser of a user.
-func allow(ep endpoint, next http.Handler) http.Handler {
+// maxHostBytes is how much of a refused Host is logged, as anybody can send one.
+const maxHostBytes = 100
+
+// allow passes on the requests for an allowed Host that come from no web page: it keeps a page from
+// reaching the server under a name of its own, and from calling it from the browser of a user. It
+// logs what it refuses once a minute, as a wrong setting makes it refuse every request, and the
+// probes do not show that.
+func allow(ep endpoint, logger *slog.Logger, next http.Handler) http.Handler {
+	reported := limits.New(onceAMinute)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !ep.hosts[strings.ToLower(r.Host)] {
+			if reported.Take("Host") == 0 {
+				logger.WarnContext(r.Context(), "refused a request", "reason",
+					"the Host header is neither that of "+config.MCPURL+" nor one of "+
+						config.AllowedHosts,
+					"host", r.Host[:min(len(r.Host), maxHostBytes)])
+			}
 			http.Error(w, "forbidden: this Host is not allowed", http.StatusForbidden)
 			return
 		}
-		origins := r.Header.Values("Origin")
-		if len(origins) > 1 || (len(origins) == 1 && !ep.origins[strings.ToLower(origins[0])]) {
-			http.Error(w, "forbidden: this Origin is not allowed", http.StatusForbidden)
+		// A browser adds Origin to what a page sends. The endpoint has no CORS headers, so a page
+		// of another origin could not read its answers.
+		if len(r.Header.Values("Origin")) > 0 {
+			if reported.Take("Origin") == 0 {
+				logger.WarnContext(r.Context(), "refused a request", "reason",
+					"it has an Origin header, so it comes from a web page")
+			}
+			http.Error(w, "forbidden: this server does not serve web pages", http.StatusForbidden)
 			return
 		}
 		next.ServeHTTP(w, r)

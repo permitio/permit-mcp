@@ -78,7 +78,7 @@ func do(client *http.Client, req *http.Request, limit int64) (Answer, error) {
 		return Answer{}, reason(err)
 	}
 	if int64(len(body)) > limit {
-		return Answer{}, fmt.Errorf("%w: it has more than %d bytes", ErrTooLong, limit)
+		return Answer{}, fmt.Errorf("%w: it is longer than %d bytes", ErrTooLong, limit)
 	}
 	return Answer{
 		Status: resp.StatusCode, Body: body, RetryAfter: retryAfter(resp.Header),

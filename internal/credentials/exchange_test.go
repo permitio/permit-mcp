@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -534,14 +535,17 @@ func TestExchangeStatuses(t *testing.T) {
 	}
 }
 
-// TestExchangeNamesAWrongSetup checks that a mistake in how this server is set up at the provider
-// is not blamed on the callers, who would sign in again in vain, and that the log can name it.
-func TestExchangeNamesAWrongSetup(t *testing.T) {
+// TestExchangeNamesTheErrorCode checks that the log can say why an exchange was refused, and that a
+// mistake in how this server is set up at the provider is not blamed on the callers, who would sign
+// in again in vain.
+func TestExchangeNamesTheErrorCode(t *testing.T) {
+	const unknown = "access_denied" // Neither of the two RFCs has it.
 	for code, want := range map[string]error{
 		"invalid_client": ErrUnavailable, "unauthorized_client": ErrUnavailable,
 		"unsupported_grant_type": ErrUnavailable, "invalid_target": ErrUnavailable,
-		// These are about the token of the caller.
-		"invalid_request": ErrRefused, "invalid_grant": ErrRefused, "access_denied": ErrRefused,
+		// These can be about the token of the caller.
+		"invalid_request": ErrRefused, "invalid_grant": ErrRefused, "invalid_scope": ErrRefused,
+		unknown: ErrRefused,
 	} {
 		for _, status := range []int{http.StatusBadRequest, http.StatusForbidden} {
 			t.Run(code+" with "+strconv.Itoa(status), func(t *testing.T) {
@@ -551,7 +555,7 @@ func TestExchangeNamesAWrongSetup(t *testing.T) {
 					_, _ = fmt.Fprintf(w, `{"error":%q,"error_description":%q}`, code, marker)
 				}
 				err := fails(t, newExchange(t, p), p.caller("user-1", time.Hour), want, p)
-				if strings.Contains(err, code) != errors.Is(want, ErrUnavailable) {
+				if strings.Contains(err, code) != (code != unknown) {
 					t.Errorf("the error is %s", err)
 				}
 			})
@@ -567,21 +571,29 @@ func TestExchangeCannotReachTheProvider(t *testing.T) {
 		fails(t, e, p.caller("user-1", time.Hour), ErrUnavailable, p)
 	})
 	t.Run("too slow", func(t *testing.T) {
-		p := newProvider(t, "a")
-		// Without a deadline in the Exchange this answers in the end, and the test fails.
-		p.respond = func(_ http.ResponseWriter, r *http.Request) {
-			select {
-			case <-r.Context().Done():
-			case <-time.After(5 * time.Second):
+		synctest.Test(t, func(t *testing.T) {
+			hanging := httptest.NewTestServer(t, http.HandlerFunc(
+				func(_ http.ResponseWriter, r *http.Request) {
+					// A server learns that its client has left only once it has read the body.
+					_, _ = io.Copy(io.Discard, r.Body)
+					<-r.Context().Done()
+				}))
+			client := hanging.Client() // It gives the server its URL too.
+			p := &provider{
+				t: t, issuer: "https://idp.test", clientID: "mcp-server", secret: fakeSecret,
+				server: hanging,
 			}
-		}
-		e := newExchange(t, p)
-		e.timeout = 50 * time.Millisecond
-		caller := p.caller("user-1", time.Hour)
-		fails(t, e, caller, ErrUnavailable, p)
-		if _, err := e.Token(t.Context(), caller); !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("the cause is not the deadline: %v", err)
-		}
+			e, err := NewExchange(exchangeConfig(p), client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			begun := time.Now()
+			said := fails(t, e, p.caller("user-1", time.Hour), ErrUnavailable, p)
+			if took := time.Since(begun); took != 10*time.Second ||
+				!strings.Contains(said, context.DeadlineExceeded.Error()) {
+				t.Errorf("after %s: %s", took, said)
+			}
+		})
 	})
 	t.Run("an answer that is too long", func(t *testing.T) {
 		p := newProvider(t, "a")
@@ -809,6 +821,57 @@ func TestExchangeKeepsARefusalForAWhile(t *testing.T) {
 	move(start.Add(refusalKept + time.Minute))
 	if !requested(t, e, p, caller) {
 		t.Error("the refusal was kept for good")
+	}
+}
+
+// TestARefusedTokenIsExchangedAgain has the Permit API refuse a token that has not expired, as it
+// does with one that was revoked.
+func TestARefusedTokenIsExchangedAgain(t *testing.T) {
+	p := newProvider(t, "a")
+	e := newExchange(t, p)
+	move := clock(e)
+	caller, start := p.caller("user-1", time.Hour), time.Now()
+	old := exchanged(t, e, caller)
+	if e.Refused(caller, logging.NewSecret(old)) || requested(t, e, p, caller) {
+		t.Error("a token that is new was exchanged again, although the next one is no better")
+	}
+	move(start.Add(refusalKept + time.Minute))
+	if !e.Refused(caller, logging.NewSecret(old)) || !requested(t, e, p, caller) {
+		t.Error("the refused token was given again")
+	}
+	// Another call sent the old token, and hears only now that it was refused.
+	move(start.Add(2 * (refusalKept + time.Minute)))
+	if !e.Refused(caller, logging.NewSecret(old)) || requested(t, e, p, caller) {
+		t.Error("the refusal of the old token removed the new one")
+	}
+}
+
+// TestARefusalLeavesAnExchangeUnderWay has two calls that sent the same token. The second one hears
+// that it was refused when the first one already waits for the next token.
+func TestARefusalLeavesAnExchangeUnderWay(t *testing.T) {
+	p := newProvider(t, "a")
+	e := newExchange(t, p)
+	move := clock(e)
+	caller, start := p.caller("user-1", time.Hour), time.Now()
+	old := exchanged(t, e, caller)
+	move(start.Add(refusalKept + time.Minute))
+	p.hold = make(chan struct{})
+	release := sync.OnceFunc(func() { close(p.hold) })
+	t.Cleanup(release)
+
+	if !e.Refused(caller, logging.NewSecret(old)) {
+		t.Error("the first call is not to try again")
+	}
+	first := askMany(t, e, caller, 1)[0]
+	if !e.Refused(caller, logging.NewSecret(old)) {
+		t.Error("the second call is not to try again")
+	}
+	release()
+	if got := <-first; got.err != nil || got.token == old {
+		t.Errorf("the first call got the old token %t, the error %v", got.token == old, got.err)
+	}
+	if requested(t, e, p, caller) {
+		t.Error("the refusal of the old token removed the exchange that was under way")
 	}
 }
 
@@ -1058,21 +1121,23 @@ func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f
 // TestExchangeStopsAskingAProviderThatNeverAnswers has a provider that takes every request.
 func TestExchangeStopsAskingAProviderThatNeverAnswers(t *testing.T) {
 	silent := newProvider(t, "a")
-	e := newExchange(t, silent)
-	e.timeout = time.Millisecond
-	asked := 0
-	e.http = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
-		asked++
-		<-r.Context().Done()
-		return nil, r.Context().Err()
-	})}
-	caller := silent.caller("user-1", time.Hour)
-	for range 10 {
-		fails(t, e, caller, ErrUnavailable, silent)
-	}
-	if _, err := e.Token(t.Context(), caller); !errors.Is(err, httpcall.ErrOpen) || asked != 10 {
-		t.Errorf("after %d requests the error is %v", asked, err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		e := newExchange(t, silent)
+		asked := 0
+		e.http = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			asked++
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})}
+		caller := silent.caller("user-1", time.Hour)
+		for range 10 {
+			fails(t, e, caller, ErrUnavailable, silent)
+		}
+		_, err := e.Token(t.Context(), caller)
+		if !errors.Is(err, httpcall.ErrOpen) || asked != 10 {
+			t.Errorf("after %d requests the error is %v", asked, err)
+		}
+	})
 }
 
 // TestExchangeStopsAskingAProviderThatIsDown has one provider that keeps failing, and another that
