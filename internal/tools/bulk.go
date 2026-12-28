@@ -40,6 +40,10 @@ const (
 		"The user does not exist, and then Permit assigns none of the roles." +
 			" Create the user first, or say with missing_user_policy what happens to such an item.",
 	)
+	errNoSuchInstance = inputError(
+		"Permit finds no such resource instance in the tenant, and then it refuses the whole" +
+			" call. Leave this item out.",
+	)
 )
 
 // The notes of an item of bulk_assign_role.
@@ -51,6 +55,7 @@ const (
 // The writes on many objects that do something no other one does.
 const (
 	bulkAssign          = "bulk_assign_role"
+	bulkUnassign        = "bulk_unassign_role"
 	bulkDeleteInstances = "bulk_delete_resource_instances"
 	bulkReplaceRoles    = "bulk_create_or_replace_roles"
 )

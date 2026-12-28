@@ -73,6 +73,13 @@ func (r reader) object(ctx context.Context) (map[string]any, error) {
 	status, answered := errors.AsType[*permitapi.StatusError](err)
 	switch {
 	case answered && status.Code == http.StatusNotFound:
+		if r.write.ID == bulkUnassign && values["resource_instance"] != nil {
+			// The write looks for the instance as this list does, and does not skip the item.
+			if _, err = r.one(ctx, readEnvironment); err == nil {
+				err = errNoSuchInstance
+			}
+			return nil, err
+		}
 		return nil, nil
 	case err != nil:
 		return nil, err

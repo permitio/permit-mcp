@@ -446,6 +446,12 @@ func TestPlanRefusesItems(t *testing.T) {
 				{"subject": "doc:a", "relation": "parent", "object": "doc:b"}]}`,
 			"Item 0 of the list, counted from 0: " + errNoInstance, false,
 		},
+		"a role on an instance that does not exist": {
+			planned{assignedAt: "404"},
+			"bulk_unassign_role", `[{"user": "dana", "role": "editor", "tenant": "acme",
+				"resource_instance": "doc:gone"}]`,
+			"Item 0 of the list, counted from 0: " + errNoSuchInstance, false,
+		},
 		"the role of all members": {
 			nil, "bulk_unassign_role",
 			`[{"user": "dana", "role": "tenant-association", "tenant": "acme"}]`,
