@@ -267,6 +267,11 @@ var accessFields = []string{
 	"roles",
 }
 
+// keyPaths are those that say which object is meant, also when a call names it by its id.
+var keyPaths = []string{
+	"key", "object", "resource_instance.key", "subject", "tenant.key", "user.key",
+}
+
 // rank returns when a difference comes in a question, as not all of them have to fit: first what
 // the object is called, then who can do what, and then the rest.
 func rank(difference change.Difference) int {
@@ -274,7 +279,7 @@ func rank(difference change.Difference) int {
 	path := strings.TrimLeft(difference.Path, "0123456789.")
 	field, _, _ := strings.Cut(path, ".")
 	switch {
-	case difference.Path == "key", difference.Path == "name":
+	case slices.Contains(keyPaths, path), difference.Path == "name":
 		return 0
 	case slices.Contains(accessFields, field):
 		return 1
