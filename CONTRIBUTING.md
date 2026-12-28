@@ -86,9 +86,11 @@ go test ./internal/server -run '^TestToolReference$' -update
 ```
 
 The tests in `docs` check every Markdown page: that each relative link and anchor leads somewhere,
-that each JSON example parses and gives the server only variables that it reads, and that the server
-accepts each block of settings. They do not know what an MCP client takes, and open no link to
-another site, so look at both yourself. Write links as `[text](target)`: the tests see no others.
+that each JSON example parses, and starts the server with `stdio`, only variables that it reads and
+no key that could be real, and that the server accepts each block of settings. The table of settings
+has to name every `PERMIT_` variable that the server reads. The tests do not know what an MCP client
+takes, and open no link to another site, so look at both yourself. Write links as `[text](target)`:
+the tests see no others.
 
 ### MCP conformance
 

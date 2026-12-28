@@ -154,7 +154,7 @@ A client cannot show the form when it does not say that it supports elicitation 
 This is a check of what the model does, and not of the client. A client can answer without showing the
 form to anybody, and the server cannot tell. A question can also name something by an id only, such as
 a project that the member cannot see, and says so. For what goes through without a question of the
-server, its instructions tell the model to show the plan and to wait for a yes, and a model can fail
+server, the plan tells the model to show it to the person and to wait for a yes, and a model can fail
 to do that. So have the client ask before it calls an apply tool, too.
 
 ## Where data and secrets go

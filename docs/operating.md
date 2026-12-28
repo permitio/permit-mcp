@@ -308,9 +308,10 @@ confirmed it and the client cannot ask them, and empty for all other calls.
 
 With `PERMIT_MCP_GATEWAY_JWKS_URL`, the record of a call that came with a gateway's token also has
 the field `gateway`. It is `valid`, `invalid`, or `unchecked` when the server did not have the keys
-of the gateway, because they could not be fetched or were still on their way. Only for a valid token
-are there `gateway_host`, `gateway_person` and `gateway_token_id`: the host of the gateway, the
-person who signed in there, and the id of the token.
+of the gateway, because they could not be fetched or were still on their way. For an invalid one, the
+line `refused the token of a gateway` in the log has the reason. Only for a valid token are there
+`gateway_host`, `gateway_person` and `gateway_token_id`: the host of the gateway, the person who
+signed in there, and the id of the token.
 
 A call over HTTP that is refused for a header, such as one that names another tool, has a
 `tool call` record too, with the outcome `invalid_input` and no tool. A request that is refused
