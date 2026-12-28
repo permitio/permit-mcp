@@ -367,7 +367,8 @@ var factsEntries = map[string]Entry{
 		Effects: "Users lose the roles that role derivations gave them through the relationship. " +
 			"This can also take a role away from a group, or a group out of another one, because " +
 			"these are relationships too.",
-		Change: &Change{Kind: KindDelete, Before: factsTuple},
+		// A list has a relationship by the id of its relation too, and Permit deletes none by it.
+		Change: &Change{Kind: KindDelete, Before: factsTuple, Keys: []string{"relation"}},
 	},
 	"bulk_create_relationship_tuples": {
 		Exposed: true,
@@ -393,6 +394,7 @@ var factsEntries = map[string]Entry{
 			"another one, because these are relationships too.",
 		Change: &Change{
 			Kind: KindDelete, Items: "body.idents", Idempotent: true, Before: factsTuple,
+			Keys: []string{"relation"},
 		},
 	},
 	"list_relationship_tuples_detailed": {
@@ -562,7 +564,8 @@ var factsEntries = map[string]Entry{
 		Fields: []string{"assignments_removed"},
 		Effects: "Ends the membership of a tenant for each user who has no role left in it and " +
 			"on its resource instances. The users stay, and lose the roles that role derivations " +
-			"gave them through these.",
+			"gave them through these. Permit refuses the whole call when an item names a " +
+			"resource instance that is not in its tenant.",
 		Change: &Change{
 			Kind: KindDelete, Items: FromBody, Idempotent: true, Before: factsAssignment,
 			Keys: []string{"role"},
