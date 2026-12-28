@@ -108,16 +108,25 @@ type reply struct {
 func replyOf(req *mcp.CallToolRequest) reply {
 	found := reply{state: req.Params.RequestState}
 	found.answer, _ = req.Params.InputResponses[confirmKey].(*mcp.ElicitResult)
-	// What the client said when it connected counts, and not what a call says of it again. Over
-	// HTTP each request of the newer version connects by itself, and one of the older version says
-	// nothing, as the server cannot ask there.
-	client := req.Session.InitializeParams()
-	if client != nil && client.Capabilities != nil && client.Capabilities.Elicitation != nil {
-		can := client.Capabilities.Elicitation
-		// A client that names neither kind of question is older than the other one.
-		found.canAsk = can.Form != nil || can.URL == nil
+	// What the client said when it connected counts, and no call takes it back. Over HTTP one of
+	// the older version says nothing then, as the server cannot ask there.
+	if client := req.Session.InitializeParams(); client != nil {
+		found.canAsk = showsForms(client.Capabilities)
+	}
+	// In the newer version each request says it for itself, and over stdio only the first connects.
+	if req.ProtocolVersion() >= "2026-07-28" && showsForms(req.ClientCapabilities()) {
+		found.canAsk = true
 	}
 	return found
+}
+
+// showsForms reports whether a client says that it can show a form of the server.
+func showsForms(can *mcp.ClientCapabilities) bool {
+	if can == nil || can.Elicitation == nil {
+		return false
+	}
+	// A client that names neither kind of question is older than the other one.
+	return can.Elicitation.Form != nil || can.Elicitation.URL == nil
 }
 
 // askError ends a call whose tool needs the answer of a person before it goes on. The answer comes

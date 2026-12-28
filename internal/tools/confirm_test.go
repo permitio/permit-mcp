@@ -482,6 +482,27 @@ func TestACallThatDeniesItsClient(t *testing.T) {
 	}
 }
 
+// TestACallThatSaysWhatItsClientCan has a client that said nothing of forms when it connected, and
+// says with each call that it can show them. In the newer version each request stands for itself.
+func TestACallThatSaysWhatItsClientCan(t *testing.T) {
+	t.Parallel()
+	p := &permit{now: roleAnswers(aRole)}
+	b, made := applyBench(t, p)
+	b.protocol, b.person = newProtocol, nil
+	b.alter = func(params *mcp.CallToolParamsRaw) {
+		params.Meta["io.modelcontextprotocol/clientCapabilities"] = map[string]any{
+			"elicitation": map[string]any{"form": map[string]any{}},
+		}
+	}
+	planned := b.plan("update_role", rename)
+	b.call(planned.ApplyWith, applyIn(planned, rename))
+	wantNothingWritten(t, p, made)
+	got := b.outcomes()
+	if planned.Confirmation != noteWillAsk || !slices.Equal(got, []string{"ok", "asked asked"}) {
+		t.Errorf("the plan says %q, and the records are %q", planned.Confirmation, got)
+	}
+}
+
 // TestTheStateAfterTheAnswer changes what Permit has while a person reads the question. What they
 // confirm is what they saw.
 func TestTheStateAfterTheAnswer(t *testing.T) {
