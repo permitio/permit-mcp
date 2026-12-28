@@ -3,6 +3,7 @@ package tools
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -17,7 +18,8 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 )
 
-// The bounds of one call, which keep its result small enough for a model to read.
+// The bounds of one call, which keep its result small enough for a model to read. A list ends
+// earlier when it gets longer than maxDataBytes.
 const (
 	maxQuestions   = 100
 	maxUsers       = 100
@@ -326,6 +328,9 @@ func runWhoCan(ctx context.Context, c *call, in whoCanInput) (whoCanOutput, erro
 		out.Users[i] = whoCanUser{user, grants}
 		out.Cut = out.Cut || more
 	}
+	var tooLong bool
+	out.Users, tooLong = fitting(out.Users)
+	out.Cut = out.Cut || tooLong
 	if len(found) == 0 {
 		out.Note += " " + noteNoUsers
 	}
@@ -384,6 +389,9 @@ func runWhatCan(ctx context.Context, c *call, in whatCanInput) (whatCanOutput, e
 		out.Objects[i] = whatCanObject{object, can.Tenant, permissions, roles}
 		out.Cut = out.Cut || morePermissions || moreRoles
 	}
+	var tooLong bool
+	out.Objects, tooLong = fitting(out.Objects)
+	out.Cut = out.Cut || tooLong
 	if len(found) == 0 {
 		out.Note += " " + noteNoObjects
 	}
@@ -403,6 +411,21 @@ func first[T comparable](list []T, most int, compare func(a, b T) int) ([]T, boo
 		return sorted[:most], true
 	}
 	return sorted, false
+}
+
+// fitting returns the entries of list, from the first one on, that fit into maxDataBytes as JSON,
+// and whether some are left out.
+func fitting[T any](list []T) ([]T, bool) {
+	size := len("[")
+	for i, entry := range list {
+		encoded, err := json.Marshal(entry)
+		// A comma or the closing bracket comes after it.
+		size += len(encoded) + 1
+		if err != nil || size > maxDataBytes {
+			return list[:i], true
+		}
+	}
+	return list, false
 }
 
 // explainDecision is explain for the errors that only the decision tools have. None of them is a

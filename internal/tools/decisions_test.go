@@ -765,7 +765,8 @@ func TestWhatCanIsBounded(t *testing.T) {
 		objects, permissions, roles int
 		cut                         bool
 	}{
-		"at the limits":        {maxObjects, maxPermissions, maxRoles, false},
+		"the most objects":     {maxObjects, 1, 1, false},
+		"the most in one":      {1, maxPermissions, maxRoles, false},
 		"too many objects":     {maxObjects + 1, 1, 1, true},
 		"too many permissions": {1, maxPermissions + 1, 1, true},
 		"too many roles":       {1, 1, maxRoles + 1, true},
@@ -802,6 +803,53 @@ func TestWhatCanIsBounded(t *testing.T) {
 					got.Note)
 			}
 		})
+	}
+}
+
+// TestLongListsAreCut has lists within the other bounds whose names make them too long to read.
+func TestLongListsAreCut(t *testing.T) {
+	long := strings.Repeat("x", 200)
+	users, objects := map[string]any{}, map[string]any{}
+	for _, name := range numbered("user", maxUsers) {
+		var grants []permitapi.RoleGrant
+		for _, role := range numbered(long, maxGrants) {
+			grants = append(grants, permitapi.RoleGrant{Role: role, Resource: "doc:1"})
+		}
+		users[name] = grants
+	}
+	for _, name := range numbered("doc:", maxObjects) {
+		objects[name] = map[string]any{"permissions": numbered("doc:"+long, 10)}
+	}
+	for tool, tt := range map[string]struct {
+		answer      any
+		list, total string
+		all         int
+		note        string
+	}{
+		"who_can": {
+			map[string]any{"users": users}, "users", "total_users", maxUsers, noteCutUsers,
+		},
+		"what_can": {objects, "objects", "total_objects", maxObjects, noteCutObjects},
+	} {
+		answer, _ := json.Marshal(tt.answer)
+		d := newDecisions(t, false)
+		d.answer(string(answer))
+		result, text := d.use(tool, decisionTools()[tool])
+		if result == nil {
+			t.Fatal(text)
+		}
+		list, _ := result[tt.list].([]any)
+		encoded, _ := json.Marshal(list)
+		// Each entry is as long as the others, so one more would not have fitted.
+		size, one := len(encoded), len(encoded)/max(len(list), 1)
+		if size > maxDataBytes || size+one <= maxDataBytes {
+			t.Errorf("%s lists %d of %d entries in %d bytes", tool, len(list), tt.all, size)
+		}
+		note, _ := result["note"].(string)
+		if result["cut"] != true || result[tt.total] != float64(tt.all) ||
+			!strings.Contains(note, tt.note) {
+			t.Errorf("%s: cut %v, total %v, %q", tool, result["cut"], result[tt.total], note)
+		}
 	}
 }
 
