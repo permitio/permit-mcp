@@ -388,10 +388,12 @@ func TestApplyNeedsTheScopeOfItsTier(t *testing.T) {
 }
 
 // TestApplyForASuperuser has a plan that is good, as the superuser had it before they became one.
+// Nobody is asked about a change that is refused.
 func TestApplyForASuperuser(t *testing.T) {
 	t.Parallel()
 	p := &permit{now: roleAnswers(aRole)}
 	b, made := applyBench(t, p)
+	questions := b.asked(agrees)
 	planned := b.plan("update_role", rename)
 	p.change("/v2/members/me", `{"id": "`+memberID+`", "is_superuser": true, "grants": [`+
 		grantOf("org", "admin", orgA, "", "")+`]}`)
@@ -400,6 +402,9 @@ func TestApplyForASuperuser(t *testing.T) {
 	// The list of projects is what opens the session of a superuser.
 	wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, rename),
 		refusal{want, audit.Refused}, true)
+	if len(*questions) > 0 {
+		t.Errorf("a person was asked %d times", len(*questions))
+	}
 }
 
 // TestApplyRefusesAnotherState changes what Permit has between the plan and its apply.

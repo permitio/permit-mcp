@@ -741,23 +741,6 @@ func TestAClientThatGivesUpTheQuestion(t *testing.T) {
 	wantNothingWritten(t, p, made)
 }
 
-// TestASuperuserIsNotAsked has a plan of one who became a superuser after it.
-func TestASuperuserIsNotAsked(t *testing.T) {
-	t.Parallel()
-	p := &permit{now: roleAnswers(aRole)}
-	b, made := applyBench(t, p)
-	questions := b.asked(agrees)
-	planned := b.plan("update_role", rename)
-	p.change("/v2/members/me", `{"id": "`+memberID+`", "is_superuser": true, "grants": [`+
-		grantOf("org", "admin", orgA, "", "")+`]}`)
-	p.change("/v2/projects", `[]`)
-	if text, failed := b.call(planned.ApplyWith, applyIn(planned, rename)); !failed ||
-		!strings.Contains(text, "superuser") || len(*questions) > 0 {
-		t.Errorf("the answer is %q, after %d questions", text, len(*questions))
-	}
-	wantNothingWritten(t, p, made)
-}
-
 // TestTheTicketOfAQuestion checks what the state of a request holds, and what it is for: the
 // project and the environment with these ids, and no other that has their keys by the time of the
 // answer.
