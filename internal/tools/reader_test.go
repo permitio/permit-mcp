@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -30,14 +31,19 @@ func TestWeightCoversWhatDecodingTakes(t *testing.T) {
 		`0`, `""`, `[]`, `{}`, `[0]`, `{"a":0}`, `{"a":0,"b":{"c":"d"}}`,
 	} {
 		text := sameItems(item, 2000)
-		before := inUse()
-		value, err := decode(text)
-		if err != nil {
-			t.Fatal(err)
+		// An earlier test can still give memory back. That changes one of these at most.
+		took := make([]int64, 3)
+		for i := range took {
+			before := inUse()
+			value, err := decode(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			took[i] = inUse() - before
+			runtime.KeepAlive(value)
 		}
-		took := inUse() - before
-		runtime.KeepAlive(value)
-		if most := uint64(weight(text)); took > most { //nolint:gosec // it is never negative
+		slices.Sort(took)
+		if most := weight(text); took[1] <= 0 || took[1] > most {
 			t.Errorf("a list of %s takes %d bytes, and weighs %d", item, took, most)
 		}
 	}
@@ -48,10 +54,10 @@ func sameItems(item string, count int) json.RawMessage {
 }
 
 // inUse returns how much memory is in use. What a pool holds goes with the second collection.
-func inUse() uint64 {
+func inUse() int64 {
 	runtime.GC()
 	runtime.GC()
 	var stats runtime.MemStats
 	runtime.ReadMemStats(&stats)
-	return stats.HeapAlloc
+	return int64(stats.HeapAlloc) //nolint:gosec // no test uses so much
 }
