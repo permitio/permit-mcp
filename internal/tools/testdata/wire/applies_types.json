@@ -459,7 +459,7 @@
         {"path": "actions.print.name", "before": "Print"}
       ],
       "not_confirmed": ["roles.editor.permissions"],
-      "note": "Permit made the change. Decisions can still come from the old data for a short time, because the PDP gets a change a little later. What Permit shows now at the paths in not_confirmed is not what was planned. Somebody may have changed it since. Look at it with read."
+      "note": "Permit made the change. Decisions can still come from the old data for a short time, because the PDP gets a change a little later. What Permit shows now at the paths in not_confirmed is not what was planned. Permit may show it a little later, or somebody may have changed it since. Look at it with read."
     }
   },
   {

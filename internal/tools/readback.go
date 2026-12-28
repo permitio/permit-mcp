@@ -17,11 +17,13 @@ const (
 	noteLater = "Permit made the change. Decisions can still come from the old data for a short" +
 		" time, because the PDP gets a change a little later."
 	noteNotConfirmed = "What Permit shows now at the paths in not_confirmed is not what was" +
-		" planned. Somebody may have changed it since. Look at it with read."
+		" planned. Permit may show it a little later, or somebody may have changed it since. Look" +
+		" at it with read."
 	noteNotCompared = "Permit does not show the fields in not_compared, so nobody can tell from" +
 		" here what they have now."
 	noteItemsNotConfirmed = "Permit does not show the items in items_not_confirmed as they were" +
-		" planned, or they could not be read. Look at them with read, and do not repeat this call."
+		" planned, or not yet, or they could not be read. Look at them with read, and do not" +
+		" repeat this call."
 	noteNotReadBack = "What is there now could not be read, so it is not shown here. Look at it" +
 		" with read, and do not repeat this call."
 )
