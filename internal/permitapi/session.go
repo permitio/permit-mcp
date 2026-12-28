@@ -30,7 +30,8 @@ const maxNamed = 20
 //
 // Open a session for each tool call and do not keep it. When the member loses the grant in the
 // organization, the Permit API runs a request in another organization of theirs and does not say
-// so, and only opening a session finds that out.
+// so. Opening a session finds that out. After that, an answer that names another organization is
+// refused, but a request that changes something has done so by then.
 type Session struct {
 	Account
 
@@ -112,7 +113,8 @@ func (c *Client) Open(
 // openAPIKey takes the organization from the scope of the API key. A key has only one.
 func (s *Session) openAPIKey(ctx context.Context) error {
 	var scope Grant
-	err := s.Get(ctx, &scope, nil, "v2", "api-key", "scope")
+	// The scope names the organization of the key, whichever one was asked for.
+	err := s.send(ctx, http.MethodGet, uuid.Nil(), &scope, nil, "v2", "api-key", "scope")
 	switch {
 	case hasStatus(err, http.StatusForbidden):
 		return fmt.Errorf("%w: it is not an API key", ErrCredentialRefused)
@@ -336,6 +338,10 @@ func (a *Account) send(
 	if answer.Status < 200 || answer.Status > 299 {
 		return &StatusError{Code: answer.Status, RetryAfter: answer.RetryAfter}
 	}
+	if organization != uuid.Nil() && !isOf(organization, answer.Body) {
+		return fmt.Errorf("%w: the Permit API answered for another organization than the one of"+
+			" the session", ErrUnavailable)
+	}
 	if json.Unmarshal(answer.Body, out) != nil {
 		// The error of the decoder can quote the answer.
 		return fmt.Errorf("%w: the answer of the Permit API cannot be read", ErrUnavailable)
@@ -371,6 +377,30 @@ func (a *Account) request(
 		err = fmt.Errorf("%w: the request to the Permit API failed: %w", ErrUnavailable, err)
 	}
 	return answer, token, err
+}
+
+// isOf reports whether everything that an answer is about is of organization, as far as the answer
+// says: an object, each item of a list, and each item of a page, which has them in data.
+func isOf(organization uuid.UUID, answer []byte) bool {
+	type item struct {
+		OrganizationID *string `json:"organization_id"`
+	}
+	var page struct {
+		item
+		Data []item `json:"data"`
+	}
+	var items []item
+	// An answer is one or the other at most. What has another form names no organization.
+	_ = json.Unmarshal(answer, &page)
+	_ = json.Unmarshal(answer, &items)
+	items = append(append(items, page.Data...), page.item)
+	return !slices.ContainsFunc(items, func(i item) bool {
+		if i.OrganizationID == nil {
+			return false
+		}
+		id, err := uuid.Parse(*i.OrganizationID)
+		return err != nil || id != organization
+	})
 }
 
 // hasStatus reports whether err is an answer of the Permit API with that status.

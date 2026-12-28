@@ -2,6 +2,7 @@ package permitapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -788,6 +789,47 @@ func TestGetAsksForTheCredentialEachTime(t *testing.T) {
 	err = session.Get(t.Context(), &struct{}{}, nil, "v2", "echo")
 	if !errors.Is(err, ErrCredentialRefused) || len(api.received()) != before {
 		t.Errorf("a request was sent after the sign-in ended: %v", err)
+	}
+}
+
+// TestAnswersOfAnotherOrganization has a member lose the grant in the organization of a session.
+// The Permit API runs the next requests in another organization of theirs and does not say so, but
+// most of its answers name the organization.
+func TestAnswersOfAnotherOrganization(t *testing.T) {
+	const path = "/v2/planted"
+	item := func(id uuid.UUID) string {
+		return fmt.Sprintf(`{"organization_id": %q, "id": 1}`, hex(id))
+	}
+	for answer, refused := range map[string]bool{
+		item(orgA): false,
+		item(orgB): true,
+		"[" + item(orgA) + "," + item(orgA) + "]":             false,
+		"[" + item(orgA) + "," + item(orgB) + "]":             true,
+		`{"data": [` + item(orgA) + `], "total_count": 1}`:    false,
+		`{"data": [` + item(orgA) + "," + item(orgB) + `]}`:   true,
+		fmt.Sprintf(`{"organization_id": %q}`, orgA.String()): false,
+		`{"organization_id": "no id"}`:                        true,
+		// These say nothing of the organization.
+		`{"organization_id": null}`:        false,
+		`{"id": 1, "data": "text"}`:        false,
+		`[1, null, "text"]`:                false,
+		`{"grants": [` + item(orgB) + `]}`: false,
+		`{"parent": ` + item(orgB) + `}`:   false,
+	} {
+		api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
+		api.answers = map[string]string{path: answer}
+		session, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got json.RawMessage
+		err = session.Get(t.Context(), &got, nil, "v2", "planted")
+		if refused && (!errors.Is(err, ErrUnavailable) || got != nil) {
+			t.Errorf("%s gave %s, %v", answer, got, err)
+		}
+		if !refused && (err != nil || string(got) != answer) {
+			t.Errorf("%s gave %s, %v", answer, got, err)
+		}
 	}
 }
 
