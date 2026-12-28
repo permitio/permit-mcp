@@ -213,6 +213,35 @@ func TestACallerHasALimitOfRequests(t *testing.T) {
 	}
 }
 
+// brokenBody is a body that cannot be read without a panic.
+type brokenBody struct{}
+
+func (brokenBody) Read([]byte) (int, error) { panic("planted") }
+
+// TestAPanicEndsItsRequest checks that a request which panics is not counted as served for good.
+func TestAPanicEndsItsRequest(t *testing.T) {
+	s, _ := planted()
+	h, err := server.NewHTTPServer(s, config(server.HTTPConfig{CallerRequestsAtOnce: 1}),
+		server.Auth{Protect: signInByToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(body io.Reader) *httptest.ResponseRecorder {
+		return sendAs(t, h.Handler(), "dana", http.MethodPost, versioned(legacy), body)
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("the request did not panic")
+			}
+		}()
+		send(brokenBody{})
+	}()
+	if got := send(strings.NewReader(ping)); got.Code != http.StatusOK {
+		t.Errorf("the next request gets status %d", got.Code)
+	}
+}
+
 // TestACallerHasALimitOfRequestsAtOnce holds as many calls as one caller may have, because each
 // keeps its input in memory for as long as it runs.
 func TestACallerHasALimitOfRequestsAtOnce(t *testing.T) {
@@ -225,8 +254,11 @@ func TestACallerHasALimitOfRequestsAtOnce(t *testing.T) {
 			<-release
 			return "done"
 		})
-		h, err := server.NewHTTPServer(s, config(server.HTTPConfig{}),
-			server.Auth{Protect: signInByToken})
+		// The burst is for the calls that are held and the one after them, so the one that is
+		// refused is not to use any of it.
+		h, err := server.NewHTTPServer(s, config(server.HTTPConfig{
+			CallerRequests: limits.Limit{PerMinute: 1, Burst: atOnce + 1},
+		}), server.Auth{Protect: signInByToken})
 		if err != nil {
 			t.Fatal(err)
 		}

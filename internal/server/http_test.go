@@ -196,6 +196,11 @@ func TestEndpoint(t *testing.T) {
 			status:  403,
 		},
 		{
+			name:    "another host and no token",
+			request: request{host: "evil.example", header: versioned(legacy, "Authorization", "")},
+			status:  403,
+		},
+		{
 			name:    "the host with a port that is not listed",
 			request: request{host: publicHost + ":9", header: versioned(legacy)},
 			status:  403,
