@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
+	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 )
 
 func TestFields(t *testing.T) {
@@ -67,8 +69,7 @@ func TestFields(t *testing.T) {
 		"a value or an object": {
 			[]string{"a", "a.b"}, `{"a": [1, {"b": 2, "c": "planted"}]}`, `{"a": [1, {"b": 2}]}`,
 		},
-		"no object at all": {[]string{"key"}, `"planted"`, `null`},
-		"no fields":        {nil, `{"key": "planted"}`, `null`},
+		"no fields": {nil, `{"key": "planted"}`, `null`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			operation := catalog.Operation{Fields: tt.fields}
@@ -481,16 +482,37 @@ func TestShapeTakesOnlyObjectsAsItems(t *testing.T) {
 
 // TestShapeTakesAPageOnlyFromAList has an object with a field data that is no page.
 func TestShapeTakesAPageOnlyFromAList(t *testing.T) {
-	for list, answer := range map[catalog.List]string{
-		catalog.ListNone:  `{"data": ["d"], "total_count": 5}`,
-		catalog.ListArray: `{"data": ["d"], "total_count": 5}`,
-		catalog.ListPaged: `{"data": "d", "total_count": 5}`,
+	out := shaped(t, catalog.Operation{Fields: []string{"data"}},
+		url.Values{"per_page": {"10"}}, `{"data": ["d"], "total_count": 5}`)
+	if data, ok := out.Data.(map[string]any); !ok || data["data"] == nil ||
+		out.TotalCount != nil || out.Page != 0 {
+		t.Errorf("an object gives %+v", out)
+	}
+}
+
+// TestShapeRefusesWhatTheOperationDoesNotGive has answers that would be shown as nothing at all,
+// as if there were nothing.
+func TestShapeRefusesWhatTheOperationDoesNotGive(t *testing.T) {
+	for _, tt := range []struct {
+		list   catalog.List
+		answer string
+	}{
+		{catalog.ListNone, `null`},
+		{catalog.ListNone, `"planted"`},
+		{catalog.ListArray, `null`},
+		{catalog.ListArray, `{"data": [{"id": "planted"}], "total_count": 1}`},
+		{catalog.ListPaged, `{"data": "planted", "total_count": 1}`},
+		{catalog.ListPaged, `{"data": null, "total_count": 1}`},
+		{catalog.ListEither, `{"items": [{"id": "planted"}]}`},
 	} {
-		out := shaped(t, catalog.Operation{List: list, Fields: []string{"data"}},
-			url.Values{"per_page": {"10"}}, answer)
-		if data, ok := out.Data.(map[string]any); !ok || data["data"] == nil ||
-			out.TotalCount != nil || out.Page != 0 {
-			t.Errorf("a list that is %q gives %+v", list, out)
+		operation := catalog.Operation{
+			ID: "list_things", List: tt.list, Fields: []string{"id"},
+		}
+		out, err := shape(operation, page{number: 1, size: 10}, json.RawMessage(tt.answer))
+		if !errors.Is(err, permitapi.ErrUnavailable) || out.Data != nil ||
+			!strings.Contains(err.Error(), "list_things") ||
+			strings.Contains(err.Error(), "planted") {
+			t.Errorf("a list that is %q gives %v and %v for %s", tt.list, out.Data, err, tt.answer)
 		}
 	}
 }

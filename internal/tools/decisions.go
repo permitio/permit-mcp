@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
@@ -32,12 +33,12 @@ const (
 // The notes of the decision tools. They are fixed: nothing that a customer wrote has a place in
 // them.
 const (
-	noteCloudPDP = "The cloud PDP of Permit evaluates no ABAC rules and no custom Rego. Where a" +
-		" policy has those, a PDP that the organization runs itself can answer otherwise, in" +
-		" both directions."
-	noteDenied = "A denial can also mean that the user, action, resource type or tenant does not" +
-		" exist, that the resource is in another tenant, or that the PDP could not work the" +
-		" answer out. Check the keys before you rely on it."
+	noteCloudPDP = "When the cloud PDP of Permit answers, it evaluates no ABAC rules and no" +
+		" custom Rego. Where a policy has those, a PDP that the organization runs itself can" +
+		" answer otherwise, in both directions."
+	noteDenied = "A denial can also mean that the user, action, resource type, resource or tenant" +
+		" does not exist, that the resource is in another tenant, or that the PDP could not work" +
+		" the answer out. Check the keys before you rely on it."
 	noteNoKey = "Without a resource_key only roles in the tenant count, and roles on single" +
 		" resources do not."
 	noteLeftOut = "This leaves out what only ABAC rules or custom Rego allow, whichever PDP" +
@@ -48,8 +49,8 @@ const (
 	noteNoObjects = "An empty list is not certain: the PDP answers the same when the user or a" +
 		" tenant does not exist, and when it could not work the answer out. Ask check about one" +
 		" action and resource to compare."
-	noteCutUsers = "Not all is listed. Ask check about one user, or give a resource_key to" +
-		" narrow the question."
+	noteCutUsers = "Not all is listed. Ask check about one user, or read list_role_assignments," +
+		" which has pages, for who has which role."
 	noteCutObjects = "Not all is listed. Give tenants to narrow the question, or ask check about" +
 		" one action and resource."
 )
@@ -113,6 +114,11 @@ func (a about) invalid(prefix string) error {
 	case a.Tenant == "":
 		return inputError(prefix + "tenant is empty. An environment without tenants of its own" +
 			` has one with the key "default".`)
+	case strings.HasPrefix(a.ResourceKey, a.ResourceType+":"):
+		// Permit shows a resource like this in many places. No key has a colon, and the PDP does
+		// not say that there is no such resource.
+		return inputError(prefix + "resource_key has to be the key alone, without the type and" +
+			" the colon before it.")
 	}
 	return nil
 }
@@ -247,12 +253,12 @@ func checkBulkTool() definition[checkBulkInput, checkBulkOutput] {
 	return definition[checkBulkInput, checkBulkOutput]{
 		name:  "check_bulk",
 		title: "Check many permissions",
-		description: "Asks Permit up to 100 questions like those of check at once, and answers" +
-			" them in the order asked. In each, user is whom the question is about, not who" +
-			" asks. Get project and environment from whoami. It changes no data and no policy," +
-			" but Permit counts each user asked about as active in this month, which plans" +
-			" limit. A change to roles or policies takes a while to reach the PDP, which" +
-			" answers.",
+		description: "Asks Permit up to " + strconv.Itoa(maxQuestions) + " questions like those" +
+			" of check at once, and answers them in the order asked. In each, user is whom the" +
+			" question is about, not who asks. Get project and environment from whoami. It" +
+			" changes no data and no policy, but Permit counts each user asked about as active" +
+			" in this month, which plans limit. A change to roles or policies takes a while to" +
+			" reach the PDP, which answers.",
 		scope: oauth.ScopeRead, operation: "decision.check_bulk", tier: catalog.TierDecide,
 		idempotent: true,
 		targets:    func(in checkBulkInput) []string { return in.targets() },
@@ -305,9 +311,10 @@ func whoCanTool() definition[whoCanInput, whoCanOutput] {
 		name:  "who_can",
 		title: "Who can do it",
 		description: "Lists the users who may do an action on a resource, or on a type of" +
-			" resource, in a tenant, with the roles that let them. At most 100 users are" +
-			" listed. Get project and environment from whoami. It changes no data and no policy." +
-			" A change to roles or policies takes a while to reach the PDP, which answers.",
+			" resource, in a tenant, with the roles that let them. At most " +
+			strconv.Itoa(maxUsers) + " users are listed. Get project and environment from" +
+			" whoami. It changes no data and no policy. A change to roles or policies takes a" +
+			" while to reach the PDP, which answers.",
 		scope: oauth.ScopeRead, operation: "decision.who_can", tier: catalog.TierDecide,
 		idempotent: true,
 		targets:    func(in whoCanInput) []string { return in.targets() },
@@ -362,9 +369,9 @@ func whatCanTool() definition[whatCanInput, whatCanOutput] {
 		title: "What a user can do",
 		description: "Lists what a user may do: the tenants and resources where they have" +
 			" permissions, with those and their roles. user is whom the question is about, not" +
-			" who asks. At most 50 of them are listed. Get project and environment from whoami." +
-			" It changes no data and no policy. A change to roles or policies takes a while to" +
-			" reach the PDP, which answers.",
+			" who asks. At most " + strconv.Itoa(maxObjects) + " of them are listed. Get project" +
+			" and environment from whoami. It changes no data and no policy. A change to roles" +
+			" or policies takes a while to reach the PDP, which answers.",
 		scope: oauth.ScopeRead, operation: "decision.what_can", tier: catalog.TierDecide,
 		idempotent: true,
 		targets:    func(in whatCanInput) []string { return in.targets() },
@@ -460,8 +467,8 @@ func explainDecision(err error) (outcome audit.Outcome, text string, ok bool) {
 			" it was started with.", true
 	case decided && errors.Is(err, httpcall.ErrTooLong):
 		return audit.InvalidInput, "The answer of the PDP is too long to be read, so there is" +
-			" no decision: this is not a denial. Ask a narrower question: give a resource_key to" +
-			" who_can or tenants to what_can, or ask check_bulk fewer questions.", true
+			" no decision: this is not a denial. Ask a narrower question: check about one user" +
+			" instead of who_can, what_can with tenants, or check_bulk with fewer questions.", true
 	case decided:
 		return audit.Unavailable, "The PDP gave no decision, so nothing is known: this is not a" +
 			" denial, and it is not an allow either. Try again in a minute.", true

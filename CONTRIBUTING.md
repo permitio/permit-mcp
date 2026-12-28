@@ -166,8 +166,9 @@ reviews each entry. The operation needs a wire case too, as below.
 by hand. It compares what the generator makes of them, so what that leaves out does not count, such
 as examples, titles and the descriptions of operations, and of the PDP the highest version and only
 the paths of the catalog. It lists the operations added, removed or changed in one issue: it updates
-the open one, or else opens one. It never changes a pin or closes the issue. Differences do not fail
-the run; a specification that cannot be fetched or read does, and the run then posts to Slack.
+the open one, with a comment when the list has changed, or else opens one. It never changes a pin or
+closes the issue. Differences do not fail the run; a specification that cannot be fetched or read
+does, and the run then posts to Slack.
 
 ## Wire cases
 
@@ -247,7 +248,7 @@ go run ./internal/eval/run -max-usd 30 -report report.json > report.md
 | `-runs` | `3` | How often each task runs on each surface |
 | `-max-usd` | none | The most that the run may cost. A run that calls a model needs it |
 | `-tasks` | all | The ids of the tasks to run, separated by commas |
-| `-report` | none | A file for the whole report, as JSON, saved after every trial. Until the run ends, it says that the run did not end |
+| `-report` | none | A new file for the whole report, as JSON, saved after every trial. Until the run ends, it says that the run did not end |
 
 `-max-usd` bounds the cost. Before each request, the run counts it at the most that it can cost,
 and stops if that could take the run over the bound. It then writes the report of what ran, says

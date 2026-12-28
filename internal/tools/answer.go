@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
+	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 )
 
 const (
@@ -64,7 +65,9 @@ func pageOf(query url.Values) (page, error) {
 	return page{number: int(number), size: size}, nil
 }
 
-// shape returns the result of read for the answer of Permit to an operation.
+// shape returns the result of read for the answer of Permit to an operation. An answer that is no
+// list where the operation gives one, or no object, is an error: a result without data would say
+// that there is nothing.
 func shape(
 	operation catalog.Operation, asked page, answer json.RawMessage,
 ) (readOutput, error) {
@@ -74,6 +77,10 @@ func shape(
 	value, err := decode(answer)
 	if err != nil {
 		return readOutput{}, fmt.Errorf("the answer to %s: %w", operation.ID, err)
+	}
+	if _, isObject := value.(map[string]any); !isObject || operation.List != catalog.ListNone {
+		return readOutput{}, fmt.Errorf("%w: the answer to %s has another shape than its schema",
+			permitapi.ErrUnavailable, operation.ID)
 	}
 	data, _ := newFields(operation.Fields).pick(value)
 	encoded, err := json.Marshal(data)

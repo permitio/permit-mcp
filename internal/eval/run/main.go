@@ -76,6 +76,10 @@ func run(
 	// Nobody spends money by leaving a flag out.
 	case !*dryRun && !(settings.MaxUSD > 0):
 		return complain(2, "say what the run may cost with -max-usd; -dry-run shows the estimate")
+	// It can be the report of a run that was paid for.
+	case !*dryRun && exists(*reportFile):
+		return complain(2, "%s is there already: move it, or give -report another name",
+			*reportFile)
 	}
 	settings.Tasks = ids(*tasks)
 	save := func(report eval.Report) error { return writeReport(*reportFile, key, report) }
@@ -98,7 +102,7 @@ func run(
 	}
 	// The file is made before the run, so that no money is spent on a report that has no place.
 	if *reportFile != "" {
-		if err := save(eval.Report{}); err != nil {
+		if err := save(eval.Report{Stopped: "the run did not end"}); err != nil {
 			return complain(1, "%v", err)
 		}
 	}
@@ -126,6 +130,12 @@ func run(
 
 // ended says that the trial has an outcome that measures something.
 func ended(trial eval.Trial) bool { return trial.Outcome != eval.Failed }
+
+// exists says that there is a file at path.
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
 
 // writeReport writes the report to path. It replaces the file in one step, so that a process that
 // is killed while it writes leaves the report as it was.

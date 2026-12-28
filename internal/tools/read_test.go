@@ -8,7 +8,10 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
@@ -500,23 +503,22 @@ func TestReadWhenPermitRefuses(t *testing.T) {
 		http.StatusInternalServerError: {"unavailable", 3},
 	} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
-			t.Parallel()
-			a := &things{status: status, answer: `{"detail": "planted"}`}
-			b := readBench(t, false, a)
-			text, failed := b.call(
-				"read",
-				readInput{Operation: "list_things", OrganizationID: orgA},
-			)
-			if !failed || text == "" || len(a.asked) != want.requests {
-				t.Errorf("the answer is %s after the requests %q", text, a.asked)
-			}
-			if strings.Contains(text+b.logs.String(), "planted") {
-				t.Errorf("the answer or the log has what Permit said: %s\n%s", text, b.logs)
-			}
-			record := b.records()[0]
-			if record["outcome"] != want.outcome || record["operation"] != "list_things" {
-				t.Errorf("the record is %v", record)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				a := &things{status: status, answer: `{"detail": "planted"}`}
+				b := readBench(t, false, a)
+				text, failed := b.call("read",
+					readInput{Operation: "list_things", OrganizationID: orgA})
+				if !failed || text == "" || len(a.asked) != want.requests {
+					t.Errorf("the answer is %s after the requests %q", text, a.asked)
+				}
+				if strings.Contains(text+b.logs.String(), "planted") {
+					t.Errorf("the answer or the log has what Permit said: %s\n%s", text, b.logs)
+				}
+				record := b.records()[0]
+				if record["outcome"] != want.outcome || record["operation"] != "list_things" {
+					t.Errorf("the record is %v", record)
+				}
+			})
 		})
 	}
 }
@@ -534,6 +536,32 @@ func TestReadOfAPageThatIsTooLong(t *testing.T) {
 	if record := b.records()[0]; record["outcome"] != "invalid_input" || len(a.asked) != 1 {
 		t.Errorf("the record after %d requests is %v", len(a.asked), record)
 	}
+}
+
+// TestReadOfAPageThatTakesTooLong has a page that takes longer than a request may. It is asked for
+// once, and the answer says what can make it faster.
+func TestReadOfAPageThatTakesTooLong(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var asked atomic.Int32
+		b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.Path, "/things") {
+				api(w, r)
+				return
+			}
+			asked.Add(1)
+			time.Sleep(11 * time.Second)
+		})
+		b.registry.deps.Catalog = thingsCatalog(t)
+		add(b.registry, read())
+		text, failed := b.call("read", readInput{Operation: "list_things", OrganizationID: orgA})
+		if !failed || !strings.Contains(text, "took too long") ||
+			!strings.Contains(text, "per_page") {
+			t.Errorf("the answer is %s", text)
+		}
+		if record := b.records()[0]; record["outcome"] != "unavailable" || asked.Load() != 1 {
+			t.Errorf("the record after %d requests is %v", asked.Load(), record)
+		}
+	})
 }
 
 // TestReadIsRecorded checks that the record names the operation and the ids in its path. Any other

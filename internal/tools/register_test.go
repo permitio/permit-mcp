@@ -854,7 +854,11 @@ func TestExplain(t *testing.T) {
 			&permitapi.ChooseOrganizationError{Organizations: []uuid.UUID{uuid.MustParse(orgA)}},
 			false, audit.InvalidInput, "organization_id",
 		},
-		"unavailable": {unavailable, false, audit.Unavailable, "Try again"},
+		"unavailable": {unavailable, false, audit.Unavailable, "cannot be reached"},
+		"too slow": {
+			fmt.Errorf("%w: %w", unavailable, context.DeadlineExceeded), false,
+			audit.Unavailable, "took too long to answer",
+		},
 		"429 with a time": {
 			&permitapi.StatusError{Code: 429, RetryAfter: 1500 * time.Millisecond}, false,
 			audit.Limited, "Permit API allows no more requests now. Try again in 2 seconds.",
@@ -902,6 +906,21 @@ func TestExplain(t *testing.T) {
 				t.Errorf("the user sees the text of the error: %q", text)
 			}
 		})
+	}
+}
+
+// TestARefusedCredentialNamesTheRemedy checks that a server with an API key tells its user to set
+// another key, and one without to sign in.
+func TestARefusedCredentialNamesTheRemedy(t *testing.T) {
+	for _, apiKey := range []bool{false, true} {
+		b := newBench(t, apiKey, nil)
+		add(b.registry, planted(func(context.Context, *call, input) (output, error) {
+			return output{}, permitapi.ErrCredentialRefused
+		}))
+		text, _ := b.call("planted", input{})
+		if strings.Contains(text, "PERMIT_API_KEY") != apiKey {
+			t.Errorf("with an API key (%t) the user sees %q", apiKey, text)
+		}
 	}
 }
 

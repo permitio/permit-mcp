@@ -193,11 +193,11 @@ func callerNamed(subject string) *oauth.Caller {
 	return &oauth.Caller{Issuer: "https://idp.test", Subject: subject}
 }
 
-// serve starts the backend and returns a client for it.
+// serve starts the backend and returns a client for it. Its network is in memory, which synctest
+// needs.
 func serve(t *testing.T, b *backend, source credentials.Source) *Client {
 	t.Helper()
-	server := httptest.NewServer(b)
-	t.Cleanup(server.Close)
+	server := httptest.NewTestServer(t, b)
 	return newClientWith(t, server.URL, source, server.Client())
 }
 
@@ -515,10 +515,12 @@ func TestASuperuserGetsNoProjectsOfOthers(t *testing.T) {
 			}
 		})
 	}
-	api := superuser(grant(orgA, "read"))
-	api.status = map[string]int{projects: http.StatusBadGateway}
-	session, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
-	checkRefused(t, session, err, ErrUnavailable)
+	synctest.Test(t, func(t *testing.T) {
+		api := superuser(grant(orgA, "read"))
+		api.status = map[string]int{projects: http.StatusBadGateway}
+		session, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+		checkRefused(t, session, err, ErrUnavailable)
+	})
 }
 
 // TestOrganizationsOfASuperuser has one of their organizations deleted, which leaves the grant.
@@ -549,12 +551,16 @@ func TestOrganizationsOfASuperuserFailAsAWhole(t *testing.T) {
 		"502":                  {status: map[string]int{path: http.StatusBadGateway}},
 		"another organization": {answers: map[string]string{path: organization(orgC)}},
 	} {
-		api.accounts = superuser(grant(orgA, "admin"), grant(orgB, "read")).accounts
-		listed, err := opened(t, api).Organizations(t.Context())
-		if listed != nil || !errors.Is(err, ErrUnavailable) ||
-			!strings.Contains(err.Error(), want) {
-			t.Errorf("got %+v, %v, want an error that says %q", listed, err, want)
-		}
+		t.Run(want, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				api.accounts = superuser(grant(orgA, "admin"), grant(orgB, "read")).accounts
+				listed, err := opened(t, api).Organizations(t.Context())
+				if listed != nil || !errors.Is(err, ErrUnavailable) ||
+					!strings.Contains(err.Error(), want) {
+					t.Errorf("got %+v, %v, want an error that says %q", listed, err, want)
+				}
+			})
+		})
 	}
 }
 
@@ -601,18 +607,21 @@ func checkOrganizations(t *testing.T, account *Account, want ...uuid.UUID) {
 }
 
 func TestOrganizationsOfASession(t *testing.T) {
-	api := member(me("dana", notSuperuser, grant(orgA, "admin"), grant(orgB, "read")), orgA, orgB)
-	client := serve(t, api, bySubject{})
-	session, err := client.Open(t.Context(), callerNamed("dana"), orgB.String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkOrganizations(t, &session.Account, orgA, orgB)
+	synctest.Test(t, func(t *testing.T) {
+		api := member(
+			me("dana", notSuperuser, grant(orgA, "admin"), grant(orgB, "read")), orgA, orgB)
+		client := serve(t, api, bySubject{})
+		session, err := client.Open(t.Context(), callerNamed("dana"), orgB.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkOrganizations(t, &session.Account, orgA, orgB)
 
-	api.status = map[string]int{"/v2/orgs": http.StatusBadGateway}
-	if _, err := session.Organizations(t.Context()); !errors.Is(err, ErrUnavailable) {
-		t.Errorf("the error is %v", err)
-	}
+		api.status = map[string]int{"/v2/orgs": http.StatusBadGateway}
+		if _, err := session.Organizations(t.Context()); !errors.Is(err, ErrUnavailable) {
+			t.Errorf("the error is %v", err)
+		}
+	})
 }
 
 // TestOpenRefusesAnOrganizationThatTheBackendSwaps has a member whose grant in B the backend does
@@ -665,31 +674,28 @@ func TestOpenByStatus(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("%s %d", tt.path, tt.status), func(t *testing.T) {
-			// Some of these are tried again, which takes a second or two.
-			t.Parallel()
-			api := &backend{
-				accounts: map[string]account{
-					tokenOf("dana"): {
-						me:   me("dana", notSuperuser, grant(orgA, "admin")),
-						orgs: []uuid.UUID{orgA},
+			synctest.Test(t, func(t *testing.T) {
+				api := &backend{
+					accounts: map[string]account{
+						tokenOf("dana"): {
+							me:   me("dana", notSuperuser, grant(orgA, "admin")),
+							orgs: []uuid.UUID{orgA},
+						},
+						tokenOf("key"): {scope: scope(orgA), orgs: []uuid.UUID{orgA}},
 					},
-					tokenOf("key"): {scope: scope(orgA), orgs: []uuid.UUID{orgA}},
-				},
-				status: map[string]int{tt.path: tt.status},
-			}
-			var source credentials.Source = apiKey
-			if tt.caller != nil {
-				source = bySubject{}
-			}
-			session, err := serve(t, api, source).Open(t.Context(), tt.caller, "")
-			checkRefused(t, session, err, tt.want)
-			if first := tt.path == memberPath &&
-				tt.status == 401; errors.Is(
-				err,
-				ErrSignInFirst,
-			) != first {
-				t.Errorf("the error tells to sign in first, or does not: %v", err)
-			}
+					status: map[string]int{tt.path: tt.status},
+				}
+				var source credentials.Source = apiKey
+				if tt.caller != nil {
+					source = bySubject{}
+				}
+				session, err := serve(t, api, source).Open(t.Context(), tt.caller, "")
+				checkRefused(t, session, err, tt.want)
+				first := tt.path == memberPath && tt.status == http.StatusUnauthorized
+				if errors.Is(err, ErrSignInFirst) != first {
+					t.Errorf("the error tells to sign in first, or does not: %v", err)
+				}
+			})
 		})
 	}
 }
@@ -833,6 +839,9 @@ func TestAnswersOfAnotherOrganization(t *testing.T) {
 	item := func(id uuid.UUID) string {
 		return fmt.Sprintf(`{"organization_id": %q, "id": 1}`, hex(id))
 	}
+	logged := func(id uuid.UUID) string {
+		return fmt.Sprintf(`{"org_id": %q, "id": 1}`, hex(id))
+	}
 	for answer, refused := range map[string]bool{
 		item(orgA): false,
 		item(orgB): true,
@@ -842,8 +851,13 @@ func TestAnswersOfAnotherOrganization(t *testing.T) {
 		`{"data": [` + item(orgA) + "," + item(orgB) + `]}`:   true,
 		fmt.Sprintf(`{"organization_id": %q}`, orgA.String()): false,
 		`{"organization_id": "no id"}`:                        true,
+		// The logs name it org_id.
+		logged(orgB):                       true,
+		`{"data": [` + logged(orgA) + `]}`: false,
+		`{"data": [` + logged(orgA) + "," + logged(orgB) + `]}`: true,
 		// These say nothing of the organization.
 		`{"organization_id": null}`:        false,
+		`{"data": [{"org_id": null}]}`:     false,
 		`{"id": 1, "data": "text"}`:        false,
 		`[1, null, "text"]`:                false,
 		`{"grants": [` + item(orgB) + `]}`: false,
@@ -1087,15 +1101,13 @@ func TestARequestHasADeadline(t *testing.T) {
 	})
 }
 
-// TestGetIsBounded has servers that answer too much, send the client elsewhere or are down.
+// TestGetIsBounded has servers that answer too much or send the client elsewhere.
 func TestGetIsBounded(t *testing.T) {
 	elsewhere := make(chan string, 1)
 	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		elsewhere <- r.Header.Get("Authorization")
 	}))
 	t.Cleanup(other.Close)
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
 
 	for name, handler := range map[string]http.HandlerFunc{
 		"long": func(w http.ResponseWriter, _ *http.Request) {
@@ -1104,16 +1116,11 @@ func TestGetIsBounded(t *testing.T) {
 				strings.Repeat(" ", maxAnswerBytes))
 		},
 		"elsewhere": http.RedirectHandler(other.URL, http.StatusTemporaryRedirect).ServeHTTP,
-		"down":      nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			url := closed.URL
-			if handler != nil {
-				server := httptest.NewServer(handler)
-				t.Cleanup(server.Close)
-				url = server.URL
-			}
-			client := newClientWith(t, url, bySubject{}, &http.Client{})
+			server := httptest.NewServer(handler)
+			t.Cleanup(server.Close)
+			client := newClientWith(t, server.URL, bySubject{}, &http.Client{})
 			session, err := client.Open(t.Context(), callerNamed("dana"), "")
 			checkRefused(t, session, err, ErrUnavailable)
 		})

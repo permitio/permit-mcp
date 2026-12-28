@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # spec-drift.sh compares the published specifications of the Permit API and the PDP with the pinned
 # ones in internal/catalog/spec/, and lists the operations that were added, removed or changed in a
-# GitHub issue: the open one of an earlier run, or else a new one. It never changes the pin.
+# GitHub issue: the open one of an earlier run, or else a new one. A comment on the open one says
+# when its list has changed. It never changes the pin.
 #
 # The PDP publishes a specification for each version, and the highest version counts. The command in
 # internal/catalog/gen compares. It leaves out what no catalog has, such as examples.
@@ -88,8 +89,15 @@ number=$(jq -rs --arg title "$title" '
   [.[][] | select(.title == $title and (has("pull_request") | not)) | .number] | min // empty' \
   "$work/issues.json") || fail "the list of open issues could not be read"
 if [[ -n $number ]]; then
+  jq -r --argjson number "$number" '.[] | select(.number == $number) | .body // ""' \
+    "$work/issues.json" >"$work/before.md" || fail "the text of issue $number could not be read"
   gh api --method PATCH "repos/$repo/issues/$number" -F "body=@$work/body.md" --silent ||
     fail "issue $number could not be updated"
+  # GitHub tells nobody of an edited text. White space does not count: the website changes it.
+  diff -wB "$work/before.md" "$work/body.md" >/dev/null ||
+    gh api --method POST "repos/$repo/issues/$number/comments" \
+      -f "body=The list has changed." --silent ||
+    fail "issue $number was updated, but the comment that says so could not be written"
   outcome="updated issue $number"
 else
   number=$(gh api --method POST "repos/$repo/issues" -f "title=$title" -F "body=@$work/body.md" \
