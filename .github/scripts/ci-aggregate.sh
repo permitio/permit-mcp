@@ -33,8 +33,9 @@ reviewed() {
 failed=''
 while read -r job result; do
   [[ $result != success ]] || continue
-  if [[ "$job $result" == 'dependency-review skipped' ]] && reviewed; then
-    continue
+  if [[ "$job $result" == 'dependency-review skipped' ]]; then
+    ! reviewed || continue
+    result+=' (only main and v2 tags on commits of main can do without it)'
   fi
   failed+=", $job $result"
 done <<<"$results"
