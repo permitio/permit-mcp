@@ -169,7 +169,7 @@ func (s *Session) openMember(ctx context.Context) error {
 	default:
 		s.organization.ID = granted[0]
 	}
-	return s.confirmOrganization(ctx)
+	return s.confirmOrganization(ctx, asked != uuid.Nil())
 }
 
 // granted returns the organizations that grants give access to.
@@ -186,11 +186,14 @@ func granted(grants []Grant) []uuid.UUID {
 
 // confirmOrganization asks the Permit API which organization it uses for this session. It ignores
 // the header for an organization that it knows no grant for, and it remembers the grants of a
-// member for a while, so the list of them does not settle this.
-func (s *Session) confirmOrganization(ctx context.Context) error {
+// member for a while, so the list of them does not settle this. asked says whether the caller asked
+// for the organization, or has only this one.
+func (s *Session) confirmOrganization(ctx context.Context, asked bool) error {
 	var active Organization
 	err := s.Get(ctx, &active, nil, "v2", "orgs", "active", "org")
 	switch {
+	case !asked && hasStatus(err, http.StatusNotFound):
+		return ErrNoOrganization // The only one is not there any more.
 	case hasStatus(err, http.StatusForbidden), hasStatus(err, http.StatusNotFound):
 		return fmt.Errorf("%w: the Permit API does not show it to the member",
 			ErrOrganizationNotGranted)
@@ -246,10 +249,10 @@ func (a *Account) Grants() []Grant {
 }
 
 // Organizations asks the Permit API for the organizations that the account has access to, with
-// their keys and names.
+// their keys and names. One that is not there any more is left out, even with a grant in it.
 //
-// For a superuser these are the first 20 that they have a grant in, because the Permit API would
-// list every organization there is.
+// For a superuser the Permit API would list every organization there is, so it is asked for each
+// that they have a grant in. That is done for the first 20, and the others have an id only.
 func (a *Account) Organizations(ctx context.Context) ([]Organization, error) {
 	var organizations []Organization
 	if a.superuser {
@@ -269,6 +272,9 @@ func (a *Account) Organizations(ctx context.Context) ([]Organization, error) {
 					ErrUnavailable)
 			}
 			organizations = append(organizations, found)
+		}
+		for _, id := range ids[min(len(ids), maxNamed):] {
+			organizations = append(organizations, Organization{ID: id})
 		}
 		return organizations, nil
 	}

@@ -1,5 +1,5 @@
 // Package httpcall sends a request whose answer is bounded, keeps what can hold a secret out of
-// errors, and gives each request a span.
+// errors, and gives the request a span in the trace that it is part of.
 package httpcall
 
 import (
@@ -18,8 +18,13 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-// ErrRedirect is what a rule for redirects returns for one that leaves the host. Do passes it on.
-var ErrRedirect = errors.New("refusing a redirect to another host")
+// The errors that a rule for redirects returns, so that Do passes them on.
+var (
+	// ErrRedirect is for a redirect that leaves the host, or its scheme.
+	ErrRedirect = errors.New("refusing a redirect to another host or scheme")
+	// ErrRedirects is for one more redirect than are followed.
+	ErrRedirects = errors.New("too many redirects")
+)
 
 // Answer is the answer to a request.
 type Answer struct {
@@ -38,8 +43,8 @@ type Answer struct {
 // No error holds the path or the query of the request, or the headers or the body of the answer,
 // because each can hold a secret. An error can name a host and what is in its certificate.
 //
-// The request gets a span called name in the trace of its context. The span has the method and the
-// status, and not the host, the path or an error, for the same reason.
+// The request gets a span called name in the trace of its context, if there is one. The span has
+// the method and the status, and not the host, the path or an error, for the same reason.
 func Do(client *http.Client, req *http.Request, name string, limit int64) (Answer, error) {
 	// The span that is in the context knows where the spans go, so nobody has to pass that along.
 	_, span := trace.SpanFromContext(req.Context()).TracerProvider().
@@ -98,7 +103,9 @@ func retryAfter(header http.Header) time.Duration {
 // reason returns why net/http got no answer. It passes on the errors that are known to say no more
 // than Do allows, and the text of no other.
 func reason(err error) error {
-	for _, known := range []error{context.DeadlineExceeded, context.Canceled, ErrRedirect} {
+	for _, known := range []error{
+		context.DeadlineExceeded, context.Canceled, ErrRedirect, ErrRedirects,
+	} {
 		if errors.Is(err, known) {
 			return known
 		}

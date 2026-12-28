@@ -290,7 +290,7 @@ func TestDoesNotFollowARedirectToAnotherHost(t *testing.T) {
 func TestStopsAfterTooManyRedirects(t *testing.T) {
 	server := redirecting(t, "/again")
 	_, err := follow(t, newClient(t, server.URL, server.Client()))
-	if err == nil || !strings.Contains(err.Error(), "stopped after 10 redirects") {
+	if !errors.Is(err, httpcall.ErrRedirects) {
 		t.Errorf("the error is %v", err)
 	}
 }
