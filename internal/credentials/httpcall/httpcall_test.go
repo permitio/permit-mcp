@@ -45,6 +45,18 @@ func TestReturnsTheStatusAndTheBody(t *testing.T) {
 	}
 }
 
+// TestHalfAnAnswerIsAnError has a server that sends less than it announces. Half of an answer can
+// be valid JSON.
+func TestHalfAnAnswerIsAnError(t *testing.T) {
+	server := answering(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "9")
+		_, _ = io.WriteString(w, "[]")
+	})
+	if _, body, err := call(t.Context(), t, server.Client(), server.URL); err == nil {
+		t.Errorf("got %q and no error", body)
+	}
+}
+
 // TestStopsReadingALongAnswer has a server whose answer does not end, so a client that reads all of
 // it runs into the deadline.
 func TestStopsReadingALongAnswer(t *testing.T) {

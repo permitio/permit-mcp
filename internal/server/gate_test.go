@@ -153,6 +153,10 @@ func TestNesting(t *testing.T) {
 		"as deep as it may be": {nested(32), http.StatusOK},
 		"one level more":       {nested(33), http.StatusBadRequest},
 		"brackets in a text":   {strings.Replace(ping, `"id"`, inText+`"id"`, 1), http.StatusOK},
+		"many side by side": {
+			strings.Replace(nested(4), "[]", "[[]"+strings.Repeat(",[]", 100)+"]", 1),
+			http.StatusOK,
+		},
 	} {
 		if got := send(t, base, request{header: versioned(legacy), body: tt.body}); got.status !=
 			tt.status {
