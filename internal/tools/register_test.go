@@ -542,82 +542,87 @@ func TestTheModeIsNotGuessed(t *testing.T) {
 }
 
 func TestACallerHasALimit(t *testing.T) {
-	b := newBench(t, false, api)
-	b.registry.callers = limits.New(limits.Limit{PerMinute: 1, Burst: 2})
-	ran := 0
-	add(b.registry, planted(func(context.Context, *call, input) (output, error) {
-		ran++
-		return output{}, nil
-	}))
-	b.call("planted", input{})
-	// What the SDK refuses counts too.
-	b.call("no such tool", input{})
-	for _, tool := range []string{"planted", "no such tool"} {
-		text, failed := b.call(tool, input{})
-		if !failed || !strings.Contains(text, "Try again in 60 seconds") {
-			t.Errorf("%s over the limit gave %q", tool, text)
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, false, api)
+		b.registry.callers = limits.New(limits.Limit{PerMinute: 1, Burst: 2})
+		ran := 0
+		add(b.registry, planted(func(context.Context, *call, input) (output, error) {
+			ran++
+			return output{}, nil
+		}))
+		b.call("planted", input{})
+		// What the SDK refuses counts too.
+		b.call("no such tool", input{})
+		for _, tool := range []string{"planted", "no such tool"} {
+			text, failed := b.call(tool, input{})
+			if !failed || !strings.Contains(text, "Try again in 60 seconds") {
+				t.Errorf("%s over the limit gave %q", tool, text)
+			}
 		}
-	}
-	b.caller = member("eve")
-	if text, failed := b.call("planted", input{}); failed {
-		t.Errorf("another caller is limited too: %s", text)
-	}
-	// The same subject at another issuer is another member.
-	b.caller = member("dana")
-	b.caller.Issuer = "https://other.test"
-	if text, failed := b.call("planted", input{}); failed {
-		t.Errorf("the member of another issuer is limited too: %s", text)
-	}
-	if ran != 3 {
-		t.Errorf("the tool ran %d times, want 3", ran)
-	}
-	var outcomes []any
-	for _, record := range b.records() {
-		outcomes = append(outcomes, record["outcome"])
-	}
-	if got := fmt.Sprint(outcomes); got != "[ok unknown_tool limited limited ok ok]" {
-		t.Errorf("the outcomes are %s", got)
-	}
+		b.caller = member("eve")
+		if text, failed := b.call("planted", input{}); failed {
+			t.Errorf("another caller is limited too: %s", text)
+		}
+		// The same subject at another issuer is another member.
+		b.caller = member("dana")
+		b.caller.Issuer = "https://other.test"
+		if text, failed := b.call("planted", input{}); failed {
+			t.Errorf("the member of another issuer is limited too: %s", text)
+		}
+		if ran != 3 {
+			t.Errorf("the tool ran %d times, want 3", ran)
+		}
+		var outcomes []any
+		for _, record := range b.records() {
+			outcomes = append(outcomes, record["outcome"])
+		}
+		if got := fmt.Sprint(outcomes); got != "[ok unknown_tool limited limited ok ok]" {
+			t.Errorf("the outcomes are %s", got)
+		}
+	})
 }
 
 // TestAnOrganizationHasALimit checks that an organization has one limit for all its members, that
 // it takes nothing from another one, and that a caller without access cannot use it up.
 func TestAnOrganizationHasALimit(t *testing.T) {
-	b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") == "Bearer stranger" && r.URL.Path == "/v2/members/me" {
-			_, _ = io.WriteString(w, `{"is_superuser": false, "grants": []}`)
-			return
-		}
-		api(w, r)
-	})
-	b.registry.organizations = limits.New(limits.Limit{PerMinute: 1, Burst: 2})
-	add(b.registry, planted(opens))
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") == "Bearer stranger" &&
+				r.URL.Path == "/v2/members/me" {
+				_, _ = io.WriteString(w, `{"is_superuser": false, "grants": []}`)
+				return
+			}
+			api(w, r)
+		})
+		b.registry.organizations = limits.New(limits.Limit{PerMinute: 1, Burst: 2})
+		add(b.registry, planted(opens))
 
-	b.caller = member("stranger")
-	for range 5 {
-		if text, failed := b.call("planted", input{orgA}); !failed {
-			t.Fatalf("a stranger got %s", text)
+		b.caller = member("stranger")
+		for range 5 {
+			if text, failed := b.call("planted", input{orgA}); !failed {
+				t.Fatalf("a stranger got %s", text)
+			}
 		}
-	}
-	for _, subject := range []string{"dana", "eve"} {
-		b.caller = member(subject)
-		if text, failed := b.call("planted", input{orgA}); failed {
-			t.Errorf("%s got %s", subject, text)
+		for _, subject := range []string{"dana", "eve"} {
+			b.caller = member(subject)
+			if text, failed := b.call("planted", input{orgA}); failed {
+				t.Errorf("%s got %s", subject, text)
+			}
 		}
-	}
-	text, failed := b.call("planted", input{orgA})
-	if !failed || !strings.Contains(text, "organization") ||
-		!strings.Contains(text, "Try again in 60 seconds") {
-		t.Errorf("a call over the limit of the organization gave %q", text)
-	}
-	records := b.records()
-	if last := records[len(records)-1]; last["outcome"] != "limited" ||
-		last["organization"] != orgA {
-		t.Errorf("the record is %v", last)
-	}
-	if text, failed := b.call("planted", input{orgB}); failed {
-		t.Errorf("another organization is limited too: %s", text)
-	}
+		text, failed := b.call("planted", input{orgA})
+		if !failed || !strings.Contains(text, "organization") ||
+			!strings.Contains(text, "Try again in 60 seconds") {
+			t.Errorf("a call over the limit of the organization gave %q", text)
+		}
+		records := b.records()
+		if last := records[len(records)-1]; last["outcome"] != "limited" ||
+			last["organization"] != orgA {
+			t.Errorf("the record is %v", last)
+		}
+		if text, failed := b.call("planted", input{orgB}); failed {
+			t.Errorf("another organization is limited too: %s", text)
+		}
+	})
 }
 
 func TestExplain(t *testing.T) {

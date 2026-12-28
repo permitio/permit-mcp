@@ -191,48 +191,50 @@ func TestRefusalsAreLogged(t *testing.T) {
 // TestACallerHasALimitOfRequests checks that every request of a caller counts, whatever it asks
 // for, and that one over the limit is refused before its body is read.
 func TestACallerHasALimitOfRequests(t *testing.T) {
-	logs := new(lockedBuffer)
-	s, _ := planted()
-	h, err := server.NewHTTPServer(s, config(server.HTTPConfig{
-		CallerRequests: limits.Limit{PerMinute: 1, Burst: 3},
-		Audit:          audit.New(slog.New(slog.NewJSONHandler(logs, nil)), nil),
-	}), server.Auth{Protect: signInByToken})
-	if err != nil {
-		t.Fatal(err)
-	}
-	send := func(member, method string, body io.Reader) *httptest.ResponseRecorder {
-		return sendAs(t, h.Handler(), member, method, versioned(legacy), body)
-	}
-	for _, tt := range []struct {
-		method, body string
-		status       int
-	}{
-		{http.MethodPost, ping, http.StatusOK},
-		{http.MethodGet, "", http.StatusMethodNotAllowed},
-		{http.MethodPost, "not JSON", http.StatusBadRequest},
-	} {
-		if got := send("dana", tt.method, strings.NewReader(tt.body)); got.Code != tt.status {
-			t.Fatalf("status %d, want %d: %s", got.Code, tt.status, got.Body)
+	synctest.Test(t, func(t *testing.T) {
+		logs := new(lockedBuffer)
+		s, _ := planted()
+		h, err := server.NewHTTPServer(s, config(server.HTTPConfig{
+			CallerRequests: limits.Limit{PerMinute: 1, Burst: 3},
+			Audit:          audit.New(slog.New(slog.NewJSONHandler(logs, nil)), nil),
+		}), server.Auth{Protect: signInByToken})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	for range 2 {
-		got := send("dana", http.MethodPost, unread{t})
-		if wait := got.Header().Get("Retry-After"); got.Code != http.StatusTooManyRequests ||
-			wait != "60" {
-			t.Errorf("over the limit: status %d, Retry-After %q", got.Code, wait)
+		send := func(member, method string, body io.Reader) *httptest.ResponseRecorder {
+			return sendAs(t, h.Handler(), member, method, versioned(legacy), body)
 		}
-	}
-	if got := send("eve", http.MethodPost, strings.NewReader(ping)); got.Code != http.StatusOK {
-		t.Errorf("another member is limited too: status %d", got.Code)
-	}
+		for _, tt := range []struct {
+			method, body string
+			status       int
+		}{
+			{http.MethodPost, ping, http.StatusOK},
+			{http.MethodGet, "", http.StatusMethodNotAllowed},
+			{http.MethodPost, "not JSON", http.StatusBadRequest},
+		} {
+			if got := send("dana", tt.method, strings.NewReader(tt.body)); got.Code != tt.status {
+				t.Fatalf("status %d, want %d: %s", got.Code, tt.status, got.Body)
+			}
+		}
+		for range 2 {
+			got := send("dana", http.MethodPost, unread{t})
+			if wait := got.Header().Get("Retry-After"); got.Code != http.StatusTooManyRequests ||
+				wait != "60" {
+				t.Errorf("over the limit: status %d, Retry-After %q", got.Code, wait)
+			}
+		}
+		if got := send("eve", http.MethodPost, strings.NewReader(ping)); got.Code != http.StatusOK {
+			t.Errorf("another member is limited too: status %d", got.Code)
+		}
 
-	want := []refusal{
-		{"WARN", "refused a request", "dana", "the body is not one JSON value"},
-		{"WARN", "refused a request", "dana", "too many requests"},
-	}
-	if got := refusals(t, logs); !slices.Equal(got, want) {
-		t.Errorf("the log has %q, want %q", got, want)
-	}
+		want := []refusal{
+			{"WARN", "refused a request", "dana", "the body is not one JSON value"},
+			{"WARN", "refused a request", "dana", "too many requests"},
+		}
+		if got := refusals(t, logs); !slices.Equal(got, want) {
+			t.Errorf("the log has %q, want %q", got, want)
+		}
+	})
 }
 
 // brokenBody is a body that cannot be read without a panic.
