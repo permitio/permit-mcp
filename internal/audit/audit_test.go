@@ -9,9 +9,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 	"uuid"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -65,36 +68,44 @@ func request(t *testing.T, id jsonrpc.ID, method, params string) *jsonrpc.Reques
 }
 
 func TestRecordOfACall(t *testing.T) {
-	log, records, spans := newLog(t)
-	ctx, call := log.Begin(t.Context(), id(t, "1"), caller, tool)
-	call.Organization = org
-	call.Targets = []uuid.UUID{org}
-	call.Outcome, call.Confirmation = audit.OK, audit.Confirmed
-	call.End(ctx)
+	synctest.Test(t, func(t *testing.T) {
+		log, records, spans := newLog(t)
+		ctx, call := log.Begin(t.Context(), id(t, "1"), caller, tool)
+		call.Organization = org
+		call.Targets = []uuid.UUID{org}
+		call.Outcome, call.Confirmation = audit.OK, audit.Confirmed
+		call.Protocol = "2026-07-28"
+		time.Sleep(1500 * time.Millisecond)
+		call.End(ctx)
 
-	got := records()
-	if len(got) != 1 {
-		t.Fatalf("%d records, want 1", len(got))
-	}
-	span := spans()[0]
-	want := map[string]any{
-		"level": "INFO", "msg": "tool call", "time": got[0]["time"],
-		"organization": org.String(), "member": "dana", "client": "client", "tool": "a_tool",
-		"operation": "thing.read", "target_ids": []any{org.String()}, "tier": "read",
-		"outcome": "ok", "confirmation": "person",
-		"trace_id": span.SpanContext.TraceID().String(),
-	}
-	wantText, gotText := asJSON(t, want), asJSON(t, got[0])
-	if gotText != wantText {
-		t.Errorf("the record is\n%s, want\n%s", gotText, wantText)
-	}
-	if span.Name != "tools/call a_tool" || span.Status.Code == codes.Error {
-		t.Errorf("the span is %q with the status %v", span.Name, span.Status)
-	}
-	if text := asJSON(t, span.Attributes); strings.Contains(text, "dana") ||
-		strings.Contains(text, org.String()) {
-		t.Errorf("the span has the attributes %s", text)
-	}
+		got := records()
+		if len(got) != 1 {
+			t.Fatalf("%d records, want 1", len(got))
+		}
+		span := spans()[0]
+		want := map[string]any{
+			"level": "INFO", "msg": "tool call", "time": got[0]["time"],
+			"organization": org.String(), "member": "dana", "client": "client", "tool": "a_tool",
+			"operation": "thing.read", "target_ids": []any{org.String()}, "tier": "read",
+			"outcome": "ok", "confirmation": "person", "duration": 1_500_000_000,
+			"trace_id": span.SpanContext.TraceID().String(),
+		}
+		wantText, gotText := asJSON(t, want), asJSON(t, got[0])
+		if gotText != wantText {
+			t.Errorf("the record is\n%s, want\n%s", gotText, wantText)
+		}
+		if span.Name != "tools/call a_tool" || span.Status.Code == codes.Error {
+			t.Errorf("the span is %q with the status %v", span.Name, span.Status)
+		}
+		// Nothing says who made the call, or where.
+		if !slices.Equal(span.Attributes, []attribute.KeyValue{
+			attribute.String("mcp.method.name", "tools/call"),
+			attribute.String("gen_ai.tool.name", "a_tool"),
+			attribute.String("mcp.protocol.version", "2026-07-28"),
+		}) {
+			t.Errorf("the span has the attributes %s", asJSON(t, span.Attributes))
+		}
+	})
 }
 
 func asJSON(t *testing.T, value any) string {
@@ -356,7 +367,7 @@ func TestPending(t *testing.T) {
 				if record["member"] != "dana" || record["trace_id"] == "" {
 					t.Errorf("the record is %v", record)
 				}
-				if keys := slices.Sorted(maps.Keys(record)); len(keys) != 13 {
+				if keys := slices.Sorted(maps.Keys(record)); len(keys) != 14 {
 					t.Errorf("the record has the fields %q", keys)
 				}
 				if strings.Contains(asJSON(t, record), "planted") {

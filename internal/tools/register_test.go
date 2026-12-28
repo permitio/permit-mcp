@@ -550,6 +550,12 @@ func TestOneRecordPerCall(t *testing.T) {
 			run: opens, arguments: input{orgB}, outcome: "ok", org: orgB, targets: []any{orgB},
 			text: `{"text":"n"}`,
 		},
+		"a result": {
+			run: func(context.Context, *call, input) (output, error) {
+				return output{Text: secret}, nil
+			},
+			outcome: "ok", text: secret,
+		},
 		"without a scope": {
 			run: opens, caller: member("dana", "permit:admin"), outcome: "missing_scope",
 			text: "permit:read",

@@ -346,6 +346,7 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 		})
 		// A panic passes through here on its way to the guard of the server.
 		defer record.End(ctx)
+		record.Protocol = protocolOf(request)
 
 		c := &call{registry: r, record: record}
 		if wait := r.caller.Take(ctx, caller.Key()); wait > 0 {
@@ -372,6 +373,17 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 		}
 		return res, err
 	}
+}
+
+// protocolOf returns the version of the protocol that a call is served with. A call of 2026-07-28
+// names it, and any other is one of 2025-11-25. ProtocolVersion would return what the client wrote
+// in initialize, which can be any text.
+func protocolOf(request *mcp.CallToolRequest) string {
+	const newest = "2026-07-28"
+	if request.Params.Meta[mcp.MetaKeyProtocolVersion] == newest {
+		return newest
+	}
+	return "2025-11-25"
 }
 
 // callerOf returns the signed-in caller of a request.

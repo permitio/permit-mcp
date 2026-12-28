@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/credentials"
@@ -187,6 +189,71 @@ func TestEachCallOverStdioHasOneRecord(t *testing.T) {
 			}
 			if got := outcomes(t, logs, ""); !slices.Equal(got, tt.want) {
 				t.Errorf("the outcomes are %q, want %q: %s", got, tt.want, logs)
+			}
+		})
+	}
+}
+
+// TestATraceNamesTheProtocol checks which version of the protocol the span of a call names: the one
+// that the call is served with, and never another one that its client wrote.
+func TestATraceNamesTheProtocol(t *testing.T) {
+	type sender func(*testing.T, *server.Server, *audit.Log)
+	overHTTP := func(version, tool string) sender {
+		return func(t *testing.T, s *server.Server, log *audit.Log) {
+			t.Helper()
+			sendTo(t, s, log, signInWith(oauth.ScopeRead), callOf(version, tool))
+		}
+	}
+	overStdio := func(lines ...string) sender {
+		return func(t *testing.T, s *server.Server, log *audit.Log) {
+			t.Helper()
+			in := strings.NewReader(strings.Join(lines, "\n") + "\n")
+			if err := server.ServeStdio(t.Context(), s, log, in, io.Discard); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	older := toolCall(`,"params":{"name":"planted"}`)
+	for name, tt := range map[string]struct {
+		send sender
+		want string
+	}{
+		"http, " + latest: {overHTTP(latest, "planted"), latest},
+		"http, " + legacy: {overHTTP(legacy, "planted"), legacy},
+		// These two are refused before the SDK gets them.
+		"http, no scope, " + latest: {overHTTP(latest, "apply_data_change"), latest},
+		"http, no scope, " + legacy: {overHTTP(legacy, "apply_data_change"), legacy},
+		"http, not served":          {overHTTP("2025-06-18", "planted"), ""},
+		"stdio, " + latest:          {overStdio(call(latest)), latest},
+		"stdio, " + legacy: {
+			overStdio(initialize(legacy), initialized, older), legacy,
+		},
+		// The server answers initialize with the version that it serves.
+		"stdio, not served": {
+			overStdio(initialize("planted"), initialized, older), legacy,
+		},
+		"stdio, " + latest + " has no initialize": {
+			overStdio(initialize(latest), initialized, older), legacy,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spans := tracetest.NewInMemoryExporter()
+			logger := slog.New(slog.DiscardHandler)
+			deps := writing
+			deps.Audit = audit.New(logger, sdktrace.NewTracerProvider(sdktrace.WithSyncer(spans)))
+			tt.send(t, server.New("v9.9.9", deps, logger), deps.Audit)
+			got := spans.GetSpans()
+			if len(got) != 1 {
+				t.Fatalf("%d spans, want 1", len(got))
+			}
+			named := ""
+			for _, attribute := range got[0].Attributes {
+				if attribute.Key == "mcp.protocol.version" {
+					named = attribute.Value.AsString()
+				}
+			}
+			if named != tt.want {
+				t.Errorf("the span names the version %q, want %q", named, tt.want)
 			}
 		})
 	}

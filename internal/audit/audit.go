@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"time"
 	"uuid"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -112,12 +113,16 @@ type Call struct {
 	Outcome Outcome
 	// Confirmation is who agreed to the change of the call.
 	Confirmation Confirmation
+	// Protocol is the version of the protocol that the call is served with, which its span names.
+	// Never set it to what the client wrote.
+	Protocol string
 
 	log            *Log
 	tool           Tool
 	member, client string
 	gateway        oauth.Gateway
 	span           trace.Span
+	begun          time.Time
 }
 
 // Begin starts the record and the trace of a call that caller makes. id is that of its JSON-RPC
@@ -149,7 +154,10 @@ func (l *Log) begin(
 	// of the record.
 	ctx, span := l.tracer.Start(ctx, name, trace.WithNewRoot(),
 		trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(attributes...))
-	call := &Call{Operation: tool.Operation, log: l, tool: tool, gateway: gateway, span: span}
+	call := &Call{
+		Operation: tool.Operation, log: l, tool: tool, gateway: gateway, span: span,
+		begun: time.Now(),
+	}
 	if caller != nil {
 		call.member, call.client = cut(caller.Subject), cut(caller.ClientID)
 	}
@@ -183,10 +191,14 @@ func (c *Call) End(ctx context.Context) {
 		slog.String("tier", c.tool.Tier),
 		slog.String("outcome", string(c.Outcome)),
 		slog.String("confirmation", string(c.Confirmation)),
+		slog.Duration("duration", time.Since(c.begun)),
 		slog.String("trace_id", traceID),
 	}
 	c.log.logger.LogAttrs(ctx, slog.LevelInfo, "tool call",
 		append(record, gatewayAttrs(c.gateway)...)...)
+	if c.Protocol != "" {
+		c.span.SetAttributes(attribute.String("mcp.protocol.version", c.Protocol))
+	}
 	if c.Outcome != OK && c.Outcome != Asked {
 		c.span.SetAttributes(attribute.String("error.type", string(c.Outcome)))
 		c.span.SetStatus(codes.Error, "")

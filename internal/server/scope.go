@@ -63,6 +63,8 @@ func (s *scopes) refuse(w http.ResponseWriter, r *http.Request, call *jsonrpc.Re
 		Name: tool.Name, Operation: tool.Operation, Tier: string(tool.Tier),
 	})
 	record.Outcome, record.Targets = audit.MissingScope, targets
+	// The gate has found it to be one that the server serves.
+	record.Protocol = r.Header.Get("Mcp-Protocol-Version")
 	record.End(ctx)
 	s.challenge(w, caller, scope)
 	return true

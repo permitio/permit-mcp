@@ -375,10 +375,10 @@ take all of that, and then most changes of the others in that organization can b
 
 The server logs to stderr: `http` in JSON, and `stdio` as text. Each call of a tool has one record,
 `tool call`, with the time, organization, member, client, tool, operation, target ids, tier, outcome,
-confirmation and trace id, and nothing of its input or result. The outcome is `ok`, `unknown_tool`,
-`invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled`, `failed` or
-`unknown`, for a write of which nobody knows whether Permit carried it out, or that Permit carried
-out in another organization of the member. The operation in the record of `read`,
+confirmation, duration and trace id, and nothing of its input or result. The outcome is `ok`,
+`unknown_tool`, `invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled`,
+`failed` or `unknown`, for a write of which nobody knows whether Permit carried it out, or that
+Permit carried out in another organization of the member. The operation in the record of `read`,
 `describe_operation`, `plan_change` and the apply tools is the one that the call names, once it is
 known to exist. A call with `missing_scope` ends before that, and its record has the operation of
 the tool, such as `catalog.plan`.
@@ -395,6 +395,9 @@ ask them, and empty for all other calls.
 - The target ids are the organization, and what the call named in the path of the operation, such as a
   project or an environment, by its id (a UUID). What it named by a key is not there, and neither is
   anything in the body of a write, such as the user and the role of an assignment.
+- The duration is how long the call took, in nanoseconds in JSON. It includes the requests to Permit
+  and, when the question to a person is a part of the call, the time until they answered. The access
+  token is checked before the call begins.
 
 With `PERMIT_MCP_GATEWAY_JWKS_URL`, the record of a call that came with a gateway's token also has
 the field `gateway`. It is `valid`, `invalid`, or `unchecked` when the server did not have the keys
@@ -429,8 +432,11 @@ wait to be read, and the log says how many are missing after them. When the serv
 up to one second for the rest to be read. `http` drops no line: when nothing reads its stderr, its
 calls wait.
 
-Each call has a trace, whose id is in its record. The traces leave the server only when
-`OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` names a collector.
+Each call has a trace, whose id is in its record. Its first span has the tool in `gen_ai.tool.name`
+and the version of the protocol that the call is served with in `mcp.protocol.version`, once the
+server knows them, and the outcome in `error.type`, unless that is `ok` or `asked`. The traces leave
+the server only when `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` names a
+collector.
 
 ## Container image
 
