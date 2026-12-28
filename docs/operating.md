@@ -414,7 +414,8 @@ ask them, and empty for all other calls.
   such as the user and the role of a new assignment.
 - The duration is how long the call took, in nanoseconds in JSON. It includes the requests to Permit
   and, when the question to a person is a part of the call, the time until they answered. The access
-  token is checked before the call begins.
+  token is checked before the call begins. A call that never began, such as one that was canceled
+  over stdio while it waited for its turn, has about 0.
 
 With `PERMIT_MCP_GATEWAY_JWKS_URL`, the record of a call that came with a gateway's token also has
 the field `gateway`. It is `valid`, `invalid`, or `unchecked` when the server did not have the keys
