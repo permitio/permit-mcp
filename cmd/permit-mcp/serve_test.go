@@ -241,8 +241,9 @@ func planDelete(t *testing.T, client *http.Client) {
 	if err = response.Body.Close(); err != nil {
 		t.Error(err)
 	}
-	const want = `Bearer error="insufficient_scope", resource_metadata="https://mcp.example.test/` +
-		`.well-known/oauth-protected-resource/mcp", scope="permit:read permit:data:write permit:delete"`
+	const want = `Bearer error="insufficient_scope", ` +
+		`resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource/mcp", ` +
+		`scope="permit:read permit:data:write permit:delete"`
 	got := response.Header.Get("WWW-Authenticate")
 	if response.StatusCode != http.StatusForbidden || got != want {
 		t.Errorf("the plan of a delete is answered with %s and %q", response.Status, got)

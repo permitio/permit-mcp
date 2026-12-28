@@ -357,7 +357,7 @@ func TestApplyFindsByAnotherName(t *testing.T) {
 }
 
 // TestApplyOfAnAddress sends an address to every write of a user that takes one. Permit stores its
-// domain in small letters, which is the change that was planned, and the same address again is none.
+// domain in small letters. That is the change that was planned, and the same address again is none.
 func TestApplyOfAnAddress(t *testing.T) {
 	t.Parallel()
 	const (

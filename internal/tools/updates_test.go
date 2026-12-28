@@ -621,9 +621,11 @@ func TestPlanAsksOnlySoMuch(t *testing.T) {
 func TestPlanLooksUpPartsAtOnce(t *testing.T) {
 	t.Parallel()
 	var roles, want []string
+	assigned := map[string]string{}
 	for i := range maxReads {
 		roles = append(roles, fmt.Sprintf(`"r%d": {"id": "r%d"}`, i, i))
 		want = append(want, fmt.Sprintf(`{"id": "of r%d"}`, i))
+		assigned[fmt.Sprintf("r%d", i)] = `{"data": [` + want[i] + `], "total_count": 1}`
 	}
 	answers := typeAnswers()
 	answers[typeAt] = `{"id": "` + docID + `", "key": "doc", "roles": {` +
@@ -642,8 +644,7 @@ func TestPlanLooksUpPartsAtOnce(t *testing.T) {
 			case <-r.Context().Done():
 				return
 			}
-			_, _ = fmt.Fprintf(w, `{"data": [{"id": "of %s"}], "total_count": 1}`,
-				r.URL.Query().Get("role"))
+			_, _ = io.WriteString(w, assigned[r.URL.Query().Get("role")])
 		case found:
 			_, _ = io.WriteString(w, answer)
 		default:
