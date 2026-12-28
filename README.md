@@ -29,8 +29,9 @@ always, over HTTP only with `PERMIT_MCP_PLAN_KEYS`. Without it, no tool changes 
 
 `read` lists 30 items at a time unless it is asked for more, and up to 100, or 1000 where the Permit
 API allows it. A result has at most 64 KiB of data. The result says when something is left out, and
-how to get the rest. When the Permit API cannot be reached, or answers with 429 or a server error,
-`read` tries up to three times.
+how to get the rest. When the request for the data does not reach the Permit API, or gets a 429 or a
+server error, `read` sends it up to three times. The requests before it, which check who the caller
+is and their organization, are sent once.
 
 When 10 requests in a row to the Permit API, the PDP or the token endpoint fail, because there is no
 connection, no answer in time or one with a status from 502 up, the server sends that service
