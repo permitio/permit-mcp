@@ -126,6 +126,7 @@ What a client is told depends on what is wrong with its token:
 
 | Answer | When | What a client does |
 | --- | --- | --- |
+| `400 Bad Request` | The request has more than one `Authorization` header, for example because a proxy adds its own | Reports an error |
 | `401 Unauthorized` | There is no token, or it is not valid | Has its user sign in |
 | `403 Forbidden` with a challenge | The token lacks a scope that the request needs | Asks its user to allow the scopes, and sends the request again with the new token. If the client cannot, the user signs in again and allows them |
 | `503 Service Unavailable` | The keys of the issuer cannot be fetched, so nobody can check the token | Tries again later |
@@ -298,7 +299,8 @@ A request over HTTP that is refused before the server knows which tool it calls 
 record. The log has one of these instead:
 
 - `refused an access token`, with the reason, when the token is not valid, cannot be checked or does
-  not grant `permit:read`: up to 60 times a minute for each reason.
+  not grant `permit:read`, and when a request has more than one `Authorization` header: up to 60
+  times a minute for each reason.
 - `refused a request`, with the reason and the `Host`, when that is not the one of `PERMIT_MCP_URL`
   or in `PERMIT_MCP_ALLOWED_HOSTS`, and with the reason alone when the request has an `Origin`: at
   most once a minute for each of the two.

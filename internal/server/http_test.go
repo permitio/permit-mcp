@@ -306,63 +306,67 @@ func TestNewHTTPServerRefuses(t *testing.T) {
 	}{
 		{name: "no Protect", auth: server.Auth{Challenge: challenge}, want: "Protect"},
 		{name: "no Challenge", auth: server.Auth{Protect: protect}, want: "Challenge"},
-		{name: "a relative URL", cfg: server.HTTPConfig{PublicURL: "/mcp"}, want: "PublicURL"},
+		{
+			name: "a relative URL",
+			cfg:  server.HTTPConfig{PublicURL: "/mcp"},
+			want: "PERMIT_MCP_URL must be",
+		},
 		{
 			name: "another scheme",
 			cfg:  server.HTTPConfig{PublicURL: "ws://a/mcp"},
-			want: "PublicURL",
+			want: "PERMIT_MCP_URL must be",
 		},
 		{
 			name: "a URL with a password",
 			//nolint:gosec // G101: a fake password, which the error must not say.
 			cfg:  server.HTTPConfig{PublicURL: "https://u:permit_key_FAKE@a/mcp"},
-			want: "PublicURL",
+			want: "PERMIT_MCP_URL must be",
 		},
 		{
 			name: "a URL with a query",
 			cfg:  server.HTTPConfig{PublicURL: "https://a/mcp?x=1"},
-			want: "PublicURL",
+			want: "PERMIT_MCP_URL must be",
 		},
 		{
 			name: "a URL with an empty query",
 			cfg:  server.HTTPConfig{PublicURL: "https://a/mcp?"},
-			want: "PublicURL",
+			want: "PERMIT_MCP_URL must be",
 		},
 		{
 			name: "a URL with a fragment",
 			cfg:  server.HTTPConfig{PublicURL: "https://a/mcp#x"},
-			want: "PublicURL",
+			want: "PERMIT_MCP_URL must be",
 		},
-		{name: "no URL", cfg: server.HTTPConfig{PublicURL: "%"}, want: "PublicURL"},
+		{name: "no URL", cfg: server.HTTPConfig{PublicURL: "%"}, want: "PERMIT_MCP_URL must be"},
 		{
 			name: "a URL with an escaped character",
 			cfg:  server.HTTPConfig{PublicURL: "https://a/m%20cp"},
-			want: "PublicURL",
+			want: "PERMIT_MCP_URL must have a path",
 		},
 		{
 			name: "the path of a probe",
 			cfg:  server.HTTPConfig{PublicURL: "https://a/readyz"},
-			want: "path",
+			want: "PERMIT_MCP_URL must not have the path of a probe",
 		},
 		{
 			name: "the path of the other probe",
 			cfg:  server.HTTPConfig{PublicURL: "https://a/livez"},
-			want: "path",
+			want: "PERMIT_MCP_URL must not have the path of a probe",
 		},
 		{
 			name: "a host with a path",
 			cfg:  server.HTTPConfig{AllowedHosts: []string{"a/b"}},
-			want: "AllowedHosts",
+			want: "PERMIT_MCP_ALLOWED_HOSTS: entry 1",
 		},
 		{
 			name: "a host with a scheme",
 			cfg:  server.HTTPConfig{AllowedHosts: []string{"http://a"}},
-			want: "AllowedHosts",
+			want: "PERMIT_MCP_ALLOWED_HOSTS: entry 1",
 		},
 		{
 			name: "an empty host",
 			cfg:  server.HTTPConfig{AllowedHosts: []string{""}},
-			want: "AllowedHosts",
+			want: "PERMIT_MCP_ALLOWED_HOSTS: entry 1",
 		},
 		{
 			name: "a limit below zero",
@@ -402,52 +406,52 @@ func TestNewHTTPServerRefuses(t *testing.T) {
 		{
 			name: "a URL with a port and no host",
 			cfg:  server.HTTPConfig{PublicURL: "https://:8080/mcp"},
-			want: "PublicURL",
+			want: "PERMIT_MCP_URL must be",
 		},
 		{
 			name: "a URL with an empty port",
 			cfg:  server.HTTPConfig{PublicURL: "https://a:/mcp"},
-			want: "PublicURL",
+			want: "PERMIT_MCP_URL must be",
 		},
 		{
 			name: "a URL with a port out of range",
 			cfg:  server.HTTPConfig{PublicURL: "https://a:99999/mcp"},
-			want: "PublicURL",
+			want: "PERMIT_MCP_URL must be",
 		},
 		{
 			name: "a URL with a pattern for a host",
 			cfg:  server.HTTPConfig{PublicURL: "https://*.example.com/mcp"},
-			want: "PublicURL",
+			want: "PERMIT_MCP_URL must be",
 		},
 		{
 			name: "any host",
 			cfg:  server.HTTPConfig{AllowedHosts: []string{"*"}},
-			want: "AllowedHosts",
+			want: "PERMIT_MCP_ALLOWED_HOSTS: entry 1",
 		},
 		{
 			name: "hosts by a pattern",
 			cfg:  server.HTTPConfig{AllowedHosts: []string{"*.example.com"}},
-			want: "AllowedHosts",
+			want: "PERMIT_MCP_ALLOWED_HOSTS: entry 1",
 		},
 		{
 			name: "a host with an empty port",
 			cfg:  server.HTTPConfig{AllowedHosts: []string{"a:"}},
-			want: "AllowedHosts",
+			want: "PERMIT_MCP_ALLOWED_HOSTS: entry 1",
 		},
 		{
 			name: "a host with a port out of range",
 			cfg:  server.HTTPConfig{AllowedHosts: []string{"a:99999"}},
-			want: "AllowedHosts",
+			want: "PERMIT_MCP_ALLOWED_HOSTS: entry 1",
 		},
 		{
 			name: "a host with the port zero",
 			cfg:  server.HTTPConfig{AllowedHosts: []string{"a:0"}},
-			want: "AllowedHosts",
+			want: "PERMIT_MCP_ALLOWED_HOSTS: entry 1",
 		},
 		{
 			name: "two hosts in one",
 			cfg:  server.HTTPConfig{AllowedHosts: []string{"a b"}},
-			want: "AllowedHosts",
+			want: "PERMIT_MCP_ALLOWED_HOSTS: entry 1",
 		},
 		{
 			name: "a Protect that returns no handler",
