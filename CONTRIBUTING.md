@@ -234,7 +234,7 @@ go run ./internal/eval/run -max-usd 30 -report report.json > report.md
 | `-runs` | `3` | How often each task runs on each surface |
 | `-max-usd` | none | The most that the run may cost. A run that calls a model needs it |
 | `-tasks` | all | The ids of the tasks to run, separated by commas |
-| `-report` | none | A file for the whole report, as JSON, saved after every trial |
+| `-report` | none | A file for the whole report, as JSON, saved after every trial. Until the run ends, it says that the run did not end |
 
 `-max-usd` bounds the cost. Before each request, the run counts it at the most that it can cost,
 and stops if that could take the run over the bound. It then writes the report of what ran, says
@@ -242,9 +242,15 @@ why it stopped and exits with 1, as it does after Ctrl-C. An estimate above the 
 run everything, raise the bound or run fewer runs or tasks. The JSON report has the calls and the
 answers. Read the answers of the refusals: whether an answer declines is guessed from its words.
 
-The `Evaluation` workflow (`eval.yml`) does the same in GitHub Actions, started by hand, with the
-key in the secret `EVAL_ANTHROPIC_API_KEY`. It asks for the bound. The summary of the run is the
-report, and the artifact `eval-report` is the JSON.
+The `Evaluation` workflow (`eval.yml`) does the same in GitHub Actions, started by hand. It asks
+for the bound. The summary of the run is the report, and the artifact `eval-report` is the JSON.
+
+The workflow reads the key from the secret `EVAL_ANTHROPIC_API_KEY` of the GitHub environment
+`evaluation`. An administrator of the repository creates that environment and its rule (only the
+branch `main`, or a reviewer who approves each run) **before** adding the secret. GitHub creates a
+missing environment by itself at the first run, without any rule. Do not store the key as a secret
+of the repository, which a workflow on any branch can read. Use a key of a Claude workspace of its
+own, with a spend limit.
 
 ## Commits and pull requests
 
