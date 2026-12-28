@@ -327,17 +327,26 @@ func (r reader) resolved(ctx context.Context) (reader, []alongList, error) {
 			return r, nil, err
 		}
 		return r.forItem(sets), nil, nil
+	case "create_condition_set":
+		return r.forItem(withDefault(body, "type", "userset")), nil, nil
 	case "create_group":
-		if _, isSent := body["group_resource_type_key"]; !isSent {
-			body = maps.Clone(body)
-			body["group_resource_type_key"] = "group"
-		}
-		return r.forItem(body), nil, nil
+		return r.forItem(withDefault(body, "group_resource_type_key", "group")), nil, nil
 	}
 	if text(body["email"]) != "" {
 		return r.forItem(asShown(body)), nil, nil
 	}
 	return r, nil, nil
+}
+
+// withDefault returns the body with what Permit takes for a field that is left out and that says
+// what is made.
+func withDefault(body map[string]any, field, value string) map[string]any {
+	if _, isSent := body[field]; isSent {
+		return body
+	}
+	body = maps.Clone(body)
+	body[field] = value
+	return body
 }
 
 // asShown returns the body of an invite or a user as Permit shows it: with ids without dashes,

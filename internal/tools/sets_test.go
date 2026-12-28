@@ -280,6 +280,19 @@ func TestPlanOfAGroupWithoutAType(t *testing.T) {
 	b.refuses("create_group", arguments, errExists)
 }
 
+// TestPlanOfAConditionSetWithoutAType creates a set and leaves its type out. Permit makes one of
+// users then.
+func TestPlanOfAConditionSetWithoutAType(t *testing.T) {
+	t.Parallel()
+	b, _ := planBench(t, false, planned{})
+	sameJSON(t, encoded(t, b.plan("create_condition_set", `{"body": {"key": "adults",
+		"name": "Adults", "conditions": {"allOf": [{"user.age": {"equals": 18}}]}}}`).Changes), `[
+		{"path": "conditions.allOf", "after": [{"user.age": {"equals": 18}}]},
+		{"path": "key", "after": "adults"},
+		{"path": "name", "after": "Adults"},
+		{"path": "type", "after": "userset"}]`)
+}
+
 // TestPlanOfAGroupInAGroupByID has each write about what a group is in name the group by its id.
 func TestPlanOfAGroupInAGroupByID(t *testing.T) {
 	t.Parallel()
