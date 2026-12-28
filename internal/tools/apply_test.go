@@ -85,6 +85,8 @@ func (p *permit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch status := 0; {
 	case !found && session:
 		api(w, r)
+	case !found && r.URL.Path == environmentAt:
+		_, _ = io.WriteString(w, `{"key": "prod"}`)
 	case !found:
 		http.NotFound(w, r)
 	default:
@@ -206,6 +208,9 @@ const (
 	rename = `{"role_id": "editor", "body": {"name": "Writer"}}`
 	// renamed is the write that it is.
 	renamed = `PATCH ` + schemaAt + `/roles/editor {"name":"Writer"}`
+	// newTenant is what create_tenant takes. Nobody has to confirm it, so one call does all of it.
+	// With a question in between, the call with the answer would check first what the test spoils.
+	newTenant = `{"body": {"key": "acme", "name": "Acme"}}`
 )
 
 // aRenamedRole is aRole after that change.
@@ -666,6 +671,10 @@ func TestApplyThatTimesOut(t *testing.T) {
 		planned := b.plan("update_role", rename)
 		text, failed := b.call(planned.ApplyWith, applyIn(planned, rename))
 		checkEnded(t, b, text, failed, refusal{textUnknown, audit.Unknown})
+		// It does not stop when its client is gone, so one look right now does not settle it.
+		if !strings.Contains(text, "may still be working on it") {
+			t.Errorf("the answer does not say that the change can come later: %q", text)
+		}
 	})
 	if _, written := p.sent(); !slices.Equal(written, []string{renamed}) || made.count() != 1 {
 		t.Errorf("it wrote %q and claimed %d plans", written, made.count())
@@ -706,7 +715,7 @@ func TestApplyWhilePermitIsBusy(t *testing.T) {
 		want                             refusal
 	}{
 		"the plan expires": {
-			"update_role", rename, "/roles/editor", "5", time.Second,
+			"create_tenant", newTenant, "/tenants/acme", "5", time.Second,
 			refusal{string(errPlanExpired), audit.InvalidInput},
 		},
 		"the state gets old": {
@@ -743,8 +752,7 @@ func TestApplyWhilePermitIsBusy(t *testing.T) {
 // the plan creates is not there either, so the state is the same.
 func TestApplyAfterTheMemberLeft(t *testing.T) {
 	t.Parallel()
-	const create = `{"body": {"key": "auditor", "name": "Auditor"}}`
-	p := &permit{now: roleAnswers(aRole)}
+	p := &permit{}
 	b, made := applyBench(t, p)
 	var applying, left bool
 	b.through(subjects{}, hooked{inProcess{p}, func(r *http.Request) *http.Response {
@@ -754,9 +762,9 @@ func TestApplyAfterTheMemberLeft(t *testing.T) {
 		}
 		return answered(http.StatusOK, "", `{"id": "`+orgB+`", "key": "k", "name": "n"}`)
 	}})
-	planned := b.plan("create_role", create)
+	planned := b.plan("create_tenant", newTenant)
 	applying = true
-	wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, create),
+	wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, newTenant),
 		refusal{"organization", audit.Refused}, true)
 }
 

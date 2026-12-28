@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -17,6 +19,7 @@ const (
 	// many of them one by one, and has the time of one request for all. Each is also looked up
 	// before the write, in stateTime, and after it, in what that leaves of writeTime. This takes up
 	// to four reads one after the other, so they all fit when a read takes a third of a second.
+	// Only an item that has to be looked for on more pages of a list takes more.
 	maxItems = 50
 	// maxReads is how many of the reads for them run at once.
 	maxReads = 8
@@ -39,17 +42,25 @@ const (
 		"The user does not exist, and then Permit assigns none of the roles." +
 			" Create the user first, or say with missing_user_policy what happens to such an item.",
 	)
+	errNoSuchInstance = inputError(
+		"Permit finds no such resource instance in the tenant, and then it refuses the whole" +
+			" call. Leave this item out.",
+	)
 )
 
 // The notes of an item of bulk_assign_role.
 const (
 	noteNewUser = "The user does not exist and is created too."
 	noteNoUser  = "The user does not exist, so missing_user_policy leaves this item out."
+
+	noteNoUserOnInstance = noteNoUser +
+		" Permit still creates the resource instance when there is none."
 )
 
 // The writes on many objects that do something no other one does.
 const (
 	bulkAssign          = "bulk_assign_role"
+	bulkUnassign        = "bulk_unassign_role"
 	bulkDeleteInstances = "bulk_delete_resource_instances"
 	bulkReplaceRoles    = "bulk_create_or_replace_roles"
 )
@@ -147,6 +158,12 @@ func (r reader) items(ctx context.Context) ([]item, error) {
 	})
 	if err == nil && r.write.ID == bulkAssign {
 		err = r.missingUsers(ctx, items)
+	}
+	if err == nil && slices.ContainsFunc(items, func(one item) bool {
+		return one.outcome == outcomeNotThere
+	}) {
+		// Permit finds nothing either in an environment that is not there.
+		_, err = r.one(ctx, readEnvironment)
 	}
 	if err != nil {
 		return nil, err
@@ -259,6 +276,9 @@ func (r reader) missingUsers(ctx context.Context, items []item) error {
 				one.note = noteNewUser
 			case policy == "ignore":
 				one.outcome, one.changes, one.note = outcomeNotThere, nil, noteNoUser
+				if strings.Contains(text(one.names["resource_instance"]), ":") {
+					one.note = noteNoUserOnInstance
+				}
 			default:
 				return atItem(i, errNoUser)
 			}

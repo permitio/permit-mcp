@@ -58,7 +58,8 @@ type wireCase struct {
 	planned []wireRequest
 	// refusal is the text of a call that has to be refused without a request.
 	refusal string
-	// atOnce says that the plan reads many objects at once, so that its requests come in any order.
+	// atOnce says that the plan reads many objects at once, or what goes along with many parts of
+	// one, so that its requests come in any order.
 	atOnce bool
 	// asks says that the server asks a person before it applies the plan.
 	asks bool
@@ -219,7 +220,8 @@ func (w wireCase) title() string {
 func runCase(ctx context.Context, c *catalog.Catalog, w wireCase) error {
 	operation, _ := c.Operation(w.Operation)
 	if operation.Change != nil {
-		w.atOnce = operation.Change.Items != "" || operation.Change.Objects != nil
+		w.atOnce = operation.Change.Items != "" || operation.Change.Objects != nil ||
+			len(operation.Change.Along) > 0
 		w.asks = approvalOf(operation, true) == approvalAsked
 	}
 	services := standin.Start()

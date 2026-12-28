@@ -165,13 +165,13 @@ plan. [Tools](#tools) says what each of them does.
 
 - `bulk_create_relationship_tuples`: Creates many relationships between resource instances at once. Those that exist are skipped. create_relationship_tuple creates one.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
-  - Side effects: Creates each subject or object that is named as type:key when there is none, in the tenant of the other one or in the one that is named. Users get the roles that role derivations give them through the relationships.
+  - Side effects: Creates each subject or object that is named as type:key when there is none, in the tenant of the other one, or in the one that is named when there is neither. When both are there, the tenant that is named has no effect. Users get the roles that role derivations give them through the relationships.
 - `bulk_delete_relationship_tuples`: Deletes many relationships between resource instances at once. The instances stay. delete_relationship_tuple deletes one.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: Users lose the roles that role derivations gave them through the relationships. This can also take a role away from a group, or a group out of another one, because these are relationships too.
 - `create_relationship_tuple`: Creates a relationship between two resource instances of the same tenant. bulk_create_relationship_tuples creates many.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
-  - Side effects: Creates the subject or object when it is named as type:key and there is none, in the tenant of the other one or in the one that is named. Users get the roles that role derivations give them through the relationship.
+  - Side effects: Creates the subject or object when it is named as type:key and there is none, in the tenant of the other one, or in the one that is named when there is neither. When both are there, the tenant that is named has no effect. Users get the roles that role derivations give them through the relationship.
 - `delete_relationship_tuple`: Deletes one relationship between two resource instances, which both stay. bulk_delete_relationship_tuples deletes many.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: Users lose the roles that role derivations gave them through the relationship. This can also take a role away from a group, or a group out of another one, because these are relationships too.
@@ -187,7 +187,7 @@ plan. [Tools](#tools) says what each of them does.
   - Side effects: Also deletes the relationships of each instance, the role assignments on it and the invites to it, so users lose the access that came from them. When it is a group, its users are no longer members.
 - `bulk_replace_resource_instances`: Creates many resource instances at once, and replaces the attributes of those that exist. create_resource_instance creates one, and update_resource_instance changes one.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
-  - Side effects: Replaces all attributes of an instance that exists, and removes them all when none are sent. Such an instance stays in its tenant and keeps its relationships and role assignments.
+  - Side effects: Replaces all attributes of an instance that exists, and removes them all when none are sent. The conditions of resource sets use them, so users can gain or lose access to the instances. Such an instance stays in its tenant and keeps its relationships and role assignments.
 - `create_resource_instance`: Creates one instance of a resource type in a tenant. It fails when the type has an instance with this key; update_resource_instance changes that one. bulk_replace_resource_instances creates many.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
   - Side effects: The conditions of resource sets use its attributes, so users can get access to it from the start.
@@ -208,20 +208,20 @@ plan. [Tools](#tools) says what each of them does.
 
 - `assign_role`: Assigns a role to a user that exists, in a whole tenant or on one resource instance. bulk_assign_role assigns many; assign_role_to_user does the same as this.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
-  - Side effects: Makes the user a member of the tenant. Creates the resource instance when it is named as type:key and there is none.
+  - Side effects: Makes the user a member of the tenant. Creates the resource instance when it is named as type:key and there is none. The role can give more roles through role derivations.
 - `bulk_assign_role`: Assigns many roles to users at once and returns how many were new. missing_user_policy says whether a user that does not exist makes it fail, is ignored or is created.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
-  - Side effects: Makes the users members of the tenants. Creates each resource instance that is named as type:key when there is none, and with the policy create also each user. A text that is the id of one user and the key of another means the one with the id.
+  - Side effects: Makes the users members of the tenants. Creates each resource instance that is named as type:key when there is none, and with the policy create also each user. The roles can give more roles through role derivations. A text that is the id of one user and the key of another means the one with the id.
 - `bulk_unassign_role`: Takes many roles away from users at once and returns how many. Those that are not assigned are skipped. unassign_role takes away one.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
-  - Side effects: Ends the membership of a tenant for each user who has no role left in it and on its resource instances. The users stay.
+  - Side effects: Ends the membership of a tenant for each user who has no role left in it and on its resource instances. The users stay, and lose the roles that role derivations gave them through these. Permit refuses the whole call when an item names a resource instance that is not in its tenant.
 - `list_role_assignments`: Lists which users have which roles in tenants and on resource instances, by their ids, and with detailed by their keys too. list_role_assignments_detailed takes the same filters and also has names and attributes.
   - Scope `permit:read`. Runs with `read`.
 - `list_role_assignments_detailed`: Lists which users have which roles in tenants and on resource instances, by user, role, tenant, resource type or instance, with names, attributes and the permissions of the role. It has the roles that were assigned, not those that are derived through relationships.
   - Scope `permit:read`. Runs with `read`.
 - `unassign_role`: Takes a role away from a user, in a tenant or on one resource instance. delete_tenant_user takes away all roles in a tenant; unassign_role_from_user does the same as this.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
-  - Side effects: When this was the last role of the user in the tenant and on its resource instances, also ends their membership of the tenant. The user stays.
+  - Side effects: When this was the last role of the user in the tenant and on its resource instances, also ends their membership of the tenant. The user stays, and loses the roles that role derivations gave them through this one.
 
 ### Facts: set rules
 
@@ -238,7 +238,7 @@ plan. [Tools](#tools) says what each of them does.
 
 - `add_user_to_tenant`: Creates a new user as a member of one tenant. It fails when the user exists; assign_role makes such a user a member. create_user creates a user without a tenant.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
-  - Side effects: Each of role_assignments makes the user a member of the tenant that it names, also when that is another one, and creates the resource instance that it names as type:key when there is none.
+  - Side effects: The conditions of user sets use the attributes, so the user can have access from the start. Each of role_assignments makes the user a member of the tenant that it names, also when that is another one, creates the resource instance that it names as type:key when there is none, and can give more roles through role derivations.
 - `bulk_create_tenants`: Creates many tenants at once. It fails when one of them exists. create_tenant creates one.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
 - `bulk_delete_tenants`: Deletes many tenants at once. delete_tenant deletes one.
@@ -266,7 +266,7 @@ plan. [Tools](#tools) says what each of them does.
 
 - `approve_user_invite`: Approves one invite without the person, for the user with the key that is sent. The email has to be that of the invite.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
-  - Side effects: Creates the user, with the names in the invite, when there is none with the key, makes them a member of the tenant and assigns the role of the invite. The invite gets the status approved and the key. A user that exists with another email gets that of the invite, and then attributes replaces all of their attributes when it is not empty. For any other user that exists, attributes is ignored.
+  - Side effects: Creates the user, with the names in the invite, when there is none with the key, makes them a member of the tenant and assigns the role of the invite. The invite gets the status approved and the key. A user that exists with another email gets that of the invite, and then attributes replaces all of their attributes when it is not empty. For any other user that exists, attributes is ignored. The conditions of user sets use the attributes, so the user can gain or lose access.
 - `create_user_invite`: Stores an invite of a person to a tenant with a role, both by id, for approve_user_invite or for the person to accept in the application. It sends no email.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
   - Side effects: The person who accepts it becomes a member of the tenant with the role.
@@ -285,19 +285,19 @@ plan. [Tools](#tools) says what each of them does.
 
 - `assign_role_to_user`: Assigns a role to a user, in a whole tenant or on one resource instance. It does the same as assign_role, with the user in the path.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
-  - Side effects: Makes the user a member of the tenant. Creates the resource instance when it is named as type:key and there is none.
+  - Side effects: Makes the user a member of the tenant. Creates the resource instance when it is named as type:key and there is none. The role can give more roles through role derivations.
 - `bulk_create_users`: Creates many users at once, with roles when role_assignments has some. It fails when one of them exists; bulk_replace_users updates those. create_user creates one.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
-  - Side effects: Each of role_assignments makes the user a member of the tenant that it names, and creates the resource instance that it names as type:key when there is none.
+  - Side effects: The conditions of user sets use the attributes, so a user can have access from the start. Each of role_assignments makes the user a member of the tenant that it names, creates the resource instance that it names as type:key when there is none, and can give more roles through role derivations.
 - `bulk_delete_users`: Deletes many users of an environment at once. delete_user deletes one.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: Also deletes the role assignments of each user, their memberships of tenants and groups, and their Elements sessions. Access requests that they reviewed no longer name a reviewer. A text that is the id of one user and the key of another deletes both, and a plan shows one of them.
 - `bulk_replace_users`: Creates many users at once, and updates those that exist with the fields that are sent. replace_user does so for one user.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
-  - Side effects: attributes replaces all attributes of a user. A field that is not sent keeps its value, and null clears it. role_assignments adds roles and removes none. Each of role_assignments makes the user a member of the tenant that it names, and creates the resource instance that it names as type:key when there is none.
+  - Side effects: attributes replaces all attributes of a user. The conditions of user sets use them, so users can gain or lose access. A field that is not sent keeps its value, and null clears it. role_assignments adds roles and removes none. Each of role_assignments makes the user a member of the tenant that it names, creates the resource instance that it names as type:key when there is none, and can give more roles through role derivations.
 - `create_user`: Creates one user, with roles when role_assignments has some. It fails when the user exists; replace_user updates that one. bulk_create_users creates many.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
-  - Side effects: Each of role_assignments makes the user a member of the tenant that it names, and creates the resource instance that it names as type:key when there is none.
+  - Side effects: The conditions of user sets use the attributes, so the user can have access from the start. Each of role_assignments makes the user a member of the tenant that it names, creates the resource instance that it names as type:key when there is none, and can give more roles through role derivations.
 - `delete_user`: Deletes one user from the environment. delete_tenant_user removes a user from one tenant only. bulk_delete_users deletes many.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: Also deletes the role assignments of the user, their memberships of tenants and groups, and their Elements sessions. Access requests that they reviewed no longer name a reviewer.
@@ -307,10 +307,10 @@ plan. [Tools](#tools) says what each of them does.
   - Scope `permit:read`. Runs with `read`.
 - `replace_user`: Creates one user, or updates the one that exists with the fields that are sent. update_user never creates one. bulk_replace_users does so for many.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
-  - Side effects: attributes replaces all attributes of the user. A field that is not sent keeps its value, and null clears it. role_assignments adds roles and removes none. Each of role_assignments makes the user a member of the tenant that it names, and creates the resource instance that it names as type:key when there is none.
+  - Side effects: attributes replaces all attributes of the user. The conditions of user sets use them, so the user can gain or lose access. A field that is not sent keeps its value, and null clears it. role_assignments adds roles and removes none. Each of role_assignments makes the user a member of the tenant that it names, creates the resource instance that it names as type:key when there is none, and can give more roles through role derivations.
 - `unassign_role_from_user`: Takes a role away from a user, in a tenant or on one resource instance. It does the same as unassign_role, with the user in the path.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
-  - Side effects: When this was the last role of the user in the tenant and on its resource instances, also ends their membership of the tenant. The user stays.
+  - Side effects: When this was the last role of the user in the tenant and on its resource instances, also ends their membership of the tenant. The user stays, and loses the roles that role derivations gave them through this one.
 - `update_user`: Changes the email, name or attributes of one user. What is not sent stays. assign_role and unassign_role change the roles.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
   - Side effects: attributes replaces all attributes of the user. The conditions of user sets use them, so the user can gain or lose access.
@@ -440,8 +440,9 @@ plan. [Tools](#tools) says what each of them does.
 
 ### Schema: condition sets
 
-- `create_condition_set`: Creates a user set or a resource set from conditions on attributes. It gives no access by itself: assign_set_permissions allows a user set an action on a resource set. Take the ids for parent_id and resource_id from list_condition_sets and list_resources: a plan takes no keys there.
+- `create_condition_set`: Creates a user set or a resource set from conditions on attributes. It gives no access by itself: assign_set_permissions allows a user set an action on a resource set. Take the ids for parent_id and resource_id from list_condition_sets and list_resources: a plan takes no keys there. Permit refuses a new set without conditions. conditions look like {"allOf": \[{"user.location": {"equals": "us"}}\]}. Each condition has one attribute that exists, with user., resource. or tenant. before its key, and one operator, such as equals, not-equals, in, contains, greater-than or array_contains. allOf, anyOf and not combine them.
   - Scope `permit:policy:write`. Runs with `plan_change`, then [`apply_policy_change`](#apply_policy_change).
+  - Side effects: Permit also stores conditions that it cannot make a policy from. Then the set has no effect, and get_condition_set says why in render_issue, a little after the change.
 - `delete_condition_set`: Deletes a user set or resource set. unassign_set_permissions removes a single rule and keeps the set.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: Also deletes all sets below it, at every depth, and every condition set rule that names one of the deleted sets, which revokes the access that these rules give.
@@ -453,27 +454,27 @@ plan. [Tools](#tools) says what each of them does.
   - Scope `permit:read`. Runs with `read`.
 - `list_condition_sets`: Lists the condition sets of an environment with their conditions: user sets, which match users by their attributes, and resource sets, which match resource instances. Nobody is assigned to a set as to a role; list_set_permissions has the rules that say what a user set may do on a resource set. The sets that Permit creates for roles and resources are left out.
   - Scope `permit:read`. Runs with `read`.
-- `update_condition_set`: Changes the name, description, conditions or parent of a condition set. Its key, type and resource cannot change. parent_id takes an id: a plan takes no key there. assign_set_permissions and unassign_set_permissions change the rules that name it.
+- `update_condition_set`: Changes the name, description, conditions or parent of a condition set. Its key, type and resource cannot change. parent_id takes an id: a plan takes no key there. assign_set_permissions and unassign_set_permissions change the rules that name it. conditions look like {"allOf": \[{"user.location": {"equals": "us"}}\]}. Each condition has one attribute that exists, with user., resource. or tenant. before its key, and one operator, such as equals, not-equals, in, contains, greater-than or array_contains. allOf, anyOf and not combine them.
   - Scope `permit:policy:write`. Runs with `plan_change`, then [`apply_policy_change`](#apply_policy_change).
-  - Side effects: conditions replaces all conditions of the set. That changes which users or resource instances it matches, and so who has access through every rule that names it or a set below it. parent_id moves the set below another one, whose conditions then apply too, and null takes it out from under its parent.
+  - Side effects: conditions replaces all conditions of the set. That changes which users or resource instances it matches, and so who has access through every rule that names it or a set below it. parent_id moves the set below another one, whose conditions then apply too, and null takes it out from under its parent. Permit also stores conditions that it cannot make a policy from. Then the policy that the set had before stays in force, and get_condition_set says why in render_issue, a little after the change.
 
 ### Schema: groups
 
 - `assign_group_to_group`: Makes a group a member of another group of the same type: the members of the group in the path get the roles of the group in the body. Name the group in the path as type:key and the one in the body by its key alone. assign_user_to_group adds a single user.
   - Scope `permit:policy:write`. Runs with `plan_change`, then [`apply_policy_change`](#apply_policy_change).
-  - Side effects: The first time for a resource type, also creates a relation of the type to itself and a derived role rule that gives its member role over that relation.
+  - Side effects: The members of the group that is named as type:key get the roles of the group that is named by its key alone, and not the other way round. The first time for a resource type, also creates a relation of the type to itself and a derived role rule that gives its member role over that relation. When a rule gives the member role over another relation of the type to itself already, Permit adds none, and the members do not get the roles by this.
 - `assign_role_to_group`: Gives all members of a group a role on one resource instance. Name the group as type:key and the instance by its key. assign_role gives a role to one user.
   - Scope `permit:policy:write`. Runs with `plan_change`, then [`apply_policy_change`](#apply_policy_change).
-  - Side effects: Creates the resource instance in the tenant of the group when there is none with that key; Permit takes an id there for a key too. tenant in the body has no effect. The first time for this role and type of group, also creates a relation between the two resource types and a derived role rule that gives the role to the members over it.
+  - Side effects: Creates the resource instance in the tenant of the group when there is none with that key; Permit takes an id there for a key too. tenant in the body has no effect. The first time for this role and type of group, also creates a relation between the two resource types and a derived role rule that gives the role to the members over it. When a rule gives members of such groups the role over another relation already, Permit adds none, and the members do not get the role by this.
 - `assign_user_to_group`: Makes a user a member of a group, which gives them the roles of the group. Name the group as type:key. assign_group_to_group adds all members of another group.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
-  - Side effects: The user also gets the roles of the groups that this one is a member of, and becomes a member of its tenant. tenant in the body has no effect.
-- `create_group`: Creates an empty group in a tenant. A group is a resource instance of a type that has a member role; its members get the roles that the group has. assign_user_to_group adds users, assign_role_to_group roles. Name the type, which is group when it is left out, and the tenant by their keys.
+  - Side effects: The user gets the roles of the group and those of the groups that it is a member of, and becomes a member of its tenant. tenant in the body has no effect.
+- `create_group`: Creates an empty group in a tenant. A group is a resource instance of a type that has a member role; its members get the roles that the group has. assign_user_to_group adds users, assign_role_to_group roles. group_instance_key is the key alone, without the type. Name the type, which is group when it is left out, and the tenant by their keys.
   - Scope `permit:policy:write`. Runs with `plan_change`, then [`apply_policy_change`](#apply_policy_change).
   - Side effects: Creates the resource instance of the group. Creates the resource type as well, with the actions read, write, delete and update, when there is none with that key. Adds the member role to the type when it has none, which makes a group of every other instance of that type. Permit refuses a key that another instance of the type has, also when that is no group.
 - `delete_group`: Deletes a group. remove_user_from_group and remove_role_from_group take a single user or role out of it.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
-  - Side effects: Deletes the resource instance that the key names, also when it is not a group, with its relationships, the role assignments on it and the invites to it. Its members lose the roles that they have only through it; the users stay. When no other instance of its type is left, also deletes the member role of the type.
+  - Side effects: Deletes the resource instance that the key names, also when it is not a group, with its relationships, the role assignments on it and the invites to it. Its members lose the roles that they have only through it; the users stay. When no other instance of its type is left, also deletes the member role of the type, with its permissions and the derived role rules that use it.
 - `get_direct_group`: Gets one group with its resource type and tenant. list_group_users has its users and list_group_roles its roles.
   - Scope `permit:read`. Runs with `read`.
 - `list_direct_group`: Lists the groups of an environment, also by tenant or resource type. A group is a resource instance of a type that has a member role. list_group_users, list_group_roles, list_group_parents and list_group_children tell what belongs to one group.
@@ -488,7 +489,7 @@ plan. [Tools](#tools) says what each of them does.
   - Scope `permit:read`. Runs with `read`.
 - `remove_group_from_group`: Ends the membership of the group in the path in the group in the body, which assign_group_to_group made. Both groups stay. Name the group in the path as type:key and the one in the body by its key alone.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
-  - Side effects: The members of the group in the path lose the roles that they have only through the group in the body.
+  - Side effects: The members of the group that is named as type:key lose the roles that they have only through the group that is named by its key alone.
 - `remove_role_from_group`: Takes a role on one resource instance away from a group. Name the group as type:key and the instance by its key. unassign_role takes a role away from one user.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: The members of the group lose the role on that instance, unless they also have it in another way. When no group of the type has a role with this key on any instance anymore, also deletes the derived role rule that gave it. tenant in the body has no effect.
@@ -572,13 +573,13 @@ plan. [Tools](#tools) says what each of them does.
   - Side effects: Everyone who has the role, or a role that extends it, loses these permissions, unless they also have them in another way.
 - `replace_resource`: Replaces the definition of a resource type, or creates the type when there is none with that key. update_resource changes only the fields that it is given.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
-  - Side effects: Deletes every action that the body does not list, also from the roles, action groups and condition set rules that have it. When the body has attributes, relations or roles, deletes the ones that it does not list: an attribute with the condition sets of the type that use it, a relation with its relationships and derived role rules, a role with its permissions, assignments and invites and the derived role rules that name it. Relations that it lists get a new description. Without a urn the type gets the one that Permit makes, also in place of another one. Other fields that the body leaves out stay as they are. When it creates the type, it has the effects of create_resource.
+  - Side effects: Deletes every action that the body does not list, also from the roles, action groups and condition set rules that have it. When the body has attributes, relations or roles, deletes the ones that it does not list: an attribute with the condition sets of the type that use it, a relation with its relationships and derived role rules, a role with its permissions, assignments and invites and the derived role rules that name it. Relations that it lists get a new description. A relation that gets another resource type keeps its relationships and derived role rules, and the access that they give. Other fields that the body leaves out stay as they are, and a null urn gives the type the one that Permit makes. When it creates the type, it has the effects of create_resource.
 - `update_implicit_grants_conditions`: Sets whether the derived role rules of a role skip an instance on which the user already has a role directly. create_implicit_grant and delete_implicit_grant change the rules.
   - Scope `permit:policy:write`. Runs with `plan_change`, then [`apply_policy_change`](#apply_policy_change).
   - Side effects: Applies to all derived role rules of the role at once, so users can gain or lose the role on many instances. When the body leaves the setting out, it becomes false.
 - `update_resource`: Changes the fields of a resource type that the body has. create_resource_action, create_resource_attribute, create_resource_relation and create_resource_role add a single item without touching the others.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
-  - Side effects: actions, attributes, relations and roles each replace the whole map: what a given map leaves out is deleted. An action is also deleted from the roles, action groups and condition set rules that have it, an attribute with the condition sets of the type that use it, a relation with its relationships and derived role rules, a role with its permissions, assignments and invites and the derived role rules that name it. Relations that it lists get a new description. type_attributes replaces the whole map too. In a role that stays, permissions, extends and granted_to do what they do in update_resource_role.
+  - Side effects: actions, attributes, relations and roles each replace the whole map: what a given map leaves out is deleted. An action is also deleted from the roles, action groups and condition set rules that have it, an attribute with the condition sets of the type that use it, a relation with its relationships and derived role rules, a role with its permissions, assignments and invites and the derived role rules that name it. Relations that it lists get a new description. A relation that gets another resource type keeps its relationships and derived role rules, and the access that they give. type_attributes replaces the whole map too. In a role that stays, permissions, extends and granted_to do what they do in update_resource_role.
 - `update_resource_action`: Changes the name, description or attributes of an action. Its key cannot change.
   - Scope `permit:policy:write`. Runs with `plan_change`, then [`apply_policy_change`](#apply_policy_change).
   - Side effects: attributes replaces the whole map.

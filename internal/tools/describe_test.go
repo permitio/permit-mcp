@@ -115,6 +115,18 @@ func TestAWriteWithoutAPlan(t *testing.T) {
 	}
 }
 
+// TestDescribeAWriteHasNoOutputFields has a write whose answer has fields. No tool shows them: the
+// one that applies a plan says what changed.
+func TestDescribeAWriteHasNoOutputFields(t *testing.T) {
+	t.Parallel()
+	b, _ := planBench(t, false, nil)
+	got := describeText(t, b, "create_role")
+	fields, isList := got["output_fields"].([]any)
+	if got["run_with"] != toolPlan || !isList || len(fields) > 0 {
+		t.Errorf("it runs with %v and has the output fields %v", got["run_with"], fields)
+	}
+}
+
 // TestDescribeHidesWhatIsNotExposed compares the answer for an operation that is not exposed with
 // that for one that does not exist.
 func TestDescribeHidesWhatIsNotExposed(t *testing.T) {

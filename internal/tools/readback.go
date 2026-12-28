@@ -21,11 +21,13 @@ const (
 		" is in not_confirmed is not there yet. Look with read later whether it is, as Permit can" +
 		" still fail, and do not repeat this call."
 	noteNotConfirmed = "What Permit shows now at the paths in not_confirmed is not what was" +
-		" planned. Somebody may have changed it since. Look at it with read."
+		" planned. Permit may show it a little later, or somebody may have changed it since. Look" +
+		" at it with read."
 	noteNotCompared = "Permit does not show the fields in not_compared, so nobody can tell from" +
 		" here what they have now."
 	noteItemsNotConfirmed = "Permit does not show the items in items_not_confirmed as they were" +
-		" planned, or they could not be read. Look at them with read, and do not repeat this call."
+		" planned, or not yet, or they could not be read. Look at them with read, and do not" +
+		" repeat this call."
 	noteNotReadBack = "What is there now could not be read, so it is not shown here. Look at it" +
 		" with read, and do not repeat this call."
 )
@@ -209,7 +211,9 @@ func (r reader) compare(planned []change.Difference, now map[string]any) (compar
 		value := at(state, difference.Path)
 		switch {
 		case overlaps(out.unseen, difference.Path):
-		case !r.has(now, value, difference, visible.isData(difference.Path)):
+		// An update that takes something away is not made when all of the object is gone.
+		case now == nil && write.Kind != catalog.KindDelete,
+			!r.has(now, value, difference, visible.isData(difference.Path)):
 			out.missing[difference.Path] = true
 			out.changes = append(out.changes, change.Difference{Path: difference.Path})
 		default:
@@ -243,6 +247,10 @@ func (r reader) has(
 			!slices.ContainsFunc(planned.Added, func(text any) bool { return !there[text] })
 	}
 	if covers(value, planned.After, isData) {
+		return true
+	}
+	// A setting that is left out is off, and Permit shows it as false.
+	if planned.Before == true && planned.After == nil && value == false && !isData {
 		return true
 	}
 	// Permit takes an id where it shows a key, or an object with both. What it found the object by

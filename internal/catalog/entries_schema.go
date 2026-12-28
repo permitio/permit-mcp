@@ -136,6 +136,12 @@ func schemaRoleList(role []string) []string {
 	return shown
 }
 
+// schemaConditionsForm says how conditions are written, for which the specification has no schema.
+const schemaConditionsForm = `conditions look like {"allOf": [{"user.location": {"equals": ` +
+	`"us"}}]}. Each condition has one attribute that exists, with user., resource. or tenant. ` +
+	"before its key, and one operator, such as equals, not-equals, in, contains, greater-than or " +
+	"array_contains. allOf, anyOf and not combine them."
+
 // schemaRuleChange returns what a write does to one of the derived role rules of a role. Two of
 // them are the same when they start from the same role over the same relation.
 func schemaRuleChange(kind Kind) *Change {
@@ -146,8 +152,8 @@ func schemaRuleChange(kind Kind) *Change {
 }
 
 // schemaResourceChange returns what an update of a resource type does, or its replacement. They
-// differ in the urn that the type gets without one in the body, and a plan of a replacement puts
-// that into the body.
+// differ in what a null urn does: an update leaves the urn as it is, and for a replacement Permit
+// makes one, which a plan puts into the body.
 func schemaResourceChange(kind Kind) *Change {
 	keys := []string{"relations.*"}
 	for _, key := range schemaRoleKeys {
@@ -274,8 +280,12 @@ var schemaEntries = map[string]Entry{
 		Description: "Creates a user set or a resource set from conditions on attributes. It " +
 			"gives no access by itself: assign_set_permissions allows a user set an action on a " +
 			"resource set. Take the ids for parent_id and resource_id from list_condition_sets " +
-			"and list_resources: a plan takes no keys there.",
+			"and list_resources: a plan takes no keys there. Permit refuses a new set without " +
+			"conditions. " + schemaConditionsForm,
 		Fields: schemaConditionSetFields,
+		Effects: "Permit also stores conditions that it cannot make a policy from. Then the set " +
+			"has no effect, and get_condition_set says why in render_issue, a little after the " +
+			"change.",
 		Change: &Change{
 			Kind: KindCreate,
 			Before: Lookup{
@@ -299,12 +309,15 @@ var schemaEntries = map[string]Entry{
 		Description: "Changes the name, description, conditions or parent of a condition set. " +
 			"Its key, type and resource cannot change. parent_id takes an id: a plan takes no " +
 			"key there. assign_set_permissions and unassign_set_permissions change the rules " +
-			"that name it.",
+			"that name it. " + schemaConditionsForm,
 		Fields: schemaConditionSetFields,
 		Effects: "conditions replaces all conditions of the set. That changes which users or " +
 			"resource instances it matches, and so who has access through every rule that names " +
 			"it or a set below it. parent_id moves the set below another one, whose conditions " +
-			"then apply too, and null takes it out from under its parent.",
+			"then apply too, and null takes it out from under its parent. Permit also stores " +
+			"conditions that it cannot make a policy from. Then the policy that the set had " +
+			"before stays in force, and get_condition_set says why in render_issue, a little " +
+			"after the change.",
 		Change: &Change{
 			Kind:   KindUpdate,
 			Before: Lookup{Read: "get_condition_set", Show: schemaConditionSetState},
@@ -356,8 +369,9 @@ var schemaEntries = map[string]Entry{
 		Tier:    TierPolicyWrite,
 		Description: "Creates an empty group in a tenant. A group is a resource instance of a " +
 			"type that has a member role; its members get the roles that the group has. " +
-			"assign_user_to_group adds users, assign_role_to_group roles. Name the type, which " +
-			"is group when it is left out, and the tenant by their keys.",
+			"assign_user_to_group adds users, assign_role_to_group roles. group_instance_key is " +
+			"the key alone, without the type. Name the type, which is group when it is left out, " +
+			"and the tenant by their keys.",
 		Fields: schemaGroupWriteFields,
 		Effects: "Creates the resource instance of the group. Creates the resource type as well, " +
 			"with the actions read, write, delete and update, when there is none with that key. " +
@@ -366,7 +380,6 @@ var schemaEntries = map[string]Entry{
 			"type has, also when that is no group.",
 		Change: &Change{
 			Kind: KindCreate, Keys: []string{"group_resource_type_key"},
-			// Without a type this finds a group of any type with that key.
 			Before: Lookup{
 				Read: "list_direct_group",
 				With: map[string]any{"search": From("body.group_instance_key")},
@@ -405,7 +418,8 @@ var schemaEntries = map[string]Entry{
 		Effects: "Deletes the resource instance that the key names, also when it is not a group, " +
 			"with its relationships, the role assignments on it and the invites to it. Its " +
 			"members lose the roles that they have only through it; the users stay. When no " +
-			"other instance of its type is left, also deletes the member role of the type.",
+			"other instance of its type is left, also deletes the member role of the type, with " +
+			"its permissions and the derived role rules that use it.",
 		Change: &Change{
 			Kind: KindDelete, Before: Lookup{Read: "get_direct_group"},
 			Along: []Along{
@@ -448,8 +462,13 @@ var schemaEntries = map[string]Entry{
 			"path as type:key and the one in the body by its key alone. assign_user_to_group " +
 			"adds a single user.",
 		Fields: schemaGroupWriteFields,
-		Effects: "The first time for a resource type, also creates a relation of the type to " +
-			"itself and a derived role rule that gives its member role over that relation.",
+		// A person who is asked sees two names, and not which of them is in the path.
+		Effects: "The members of the group that is named as type:key get the roles of the group " +
+			"that is named by its key alone, and not the other way round. The first time for a " +
+			"resource type, also creates a relation of the type to itself and a derived role " +
+			"rule that gives its member role over that relation. When a rule gives the member " +
+			"role over another relation of the type to itself already, Permit adds none, and " +
+			"the members do not get the roles by this.",
 		Change: &Change{Kind: KindCreate, Before: schemaGroupLink, Keys: schemaGroupLinkKeys},
 	},
 	"remove_group_from_group": {
@@ -458,8 +477,8 @@ var schemaEntries = map[string]Entry{
 		Description: "Ends the membership of the group in the path in the group in the body, " +
 			"which assign_group_to_group made. Both groups stay. Name the group in the path as " +
 			"type:key and the one in the body by its key alone.",
-		Effects: "The members of the group in the path lose the roles that they have only " +
-			"through the group in the body.",
+		Effects: "The members of the group that is named as type:key lose the roles that they " +
+			"have only through the group that is named by its key alone.",
 		Change: &Change{Kind: KindDelete, Before: schemaGroupLink, Keys: schemaGroupLinkKeys},
 	},
 	"list_group_children": {
@@ -499,7 +518,8 @@ var schemaEntries = map[string]Entry{
 			"with that key; Permit takes an id there for a key too. tenant in the body has no " +
 			"effect. The first time for this role and type of group, also creates a relation " +
 			"between the two resource types and a derived role rule that gives the role to the " +
-			"members over it.",
+			"members over it. When a rule gives members of such groups the role over another " +
+			"relation already, Permit adds none, and the members do not get the role by this.",
 		Change: &Change{
 			Kind: KindCreate, Idempotent: true, Before: schemaGroupRole,
 			Keys: []string{"role", "resource"},
@@ -534,8 +554,8 @@ var schemaEntries = map[string]Entry{
 		Description: "Makes a user a member of a group, which gives them the roles of the group. " +
 			"Name the group as type:key. assign_group_to_group adds all members of another group.",
 		Fields: schemaGroupWriteFields,
-		Effects: "The user also gets the roles of the groups that this one is a member of, and " +
-			"becomes a member of its tenant. tenant in the body has no effect.",
+		Effects: "The user gets the roles of the group and those of the groups that it is a " +
+			"member of, and becomes a member of its tenant. tenant in the body has no effect.",
 		Change: &Change{
 			Kind: KindCreate, Idempotent: true, Access: true, Before: schemaGroupUser,
 		},
@@ -612,10 +632,11 @@ var schemaEntries = map[string]Entry{
 			"relations or roles, deletes the ones that it does not list: an attribute with the " +
 			"condition sets of the type that use it, a relation with its relationships and " +
 			"derived role rules, a role with its permissions, assignments and invites and the " +
-			"derived role rules that name it. Relations that it lists get a new description. " +
-			"Without a urn the type gets the one that Permit makes, also in place of another " +
-			"one. Other fields that the body leaves out stay as they are. When it creates the " +
-			"type, it has the effects of create_resource.",
+			"derived role rules that name it. Relations that it lists get a new description. A " +
+			"relation that gets another resource type keeps its relationships and derived role " +
+			"rules, and the access that they give. Other fields that the body leaves out stay as " +
+			"they are, and a null urn gives the type the one that Permit makes. When it creates " +
+			"the type, it has the effects of create_resource.",
 		Change: schemaResourceChange(KindReplace),
 	},
 	"update_resource": {
@@ -630,9 +651,10 @@ var schemaEntries = map[string]Entry{
 			"groups and condition set rules that have it, an attribute with the condition sets " +
 			"of the type that use it, a relation with its relationships and derived role rules, " +
 			"a role with its permissions, assignments and invites and the derived role rules " +
-			"that name it. Relations that it lists get a new description. type_attributes " +
-			"replaces the whole map too. In a role that stays, permissions, extends and " +
-			"granted_to do what they do in update_resource_role.",
+			"that name it. Relations that it lists get a new description. A relation that gets " +
+			"another resource type keeps its relationships and derived role rules, and the " +
+			"access that they give. type_attributes replaces the whole map too. In a role that " +
+			"stays, permissions, extends and granted_to do what they do in update_resource_role.",
 		Change: schemaResourceChange(KindUpdate),
 	},
 	"delete_resource": {

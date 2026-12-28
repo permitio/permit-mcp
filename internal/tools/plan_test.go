@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 
@@ -67,6 +68,9 @@ type planned map[string]string
 const (
 	schemaAt = "/v2/schema/shop/prod"
 	factsAt  = "/v2/facts/shop/prod"
+
+	// environmentAt is there unless a test says otherwise.
+	environmentAt = "/v2/projects/shop/envs/prod"
 )
 
 // planBench returns a bench with the tools of a server that writes, over the real catalog, and a
@@ -93,8 +97,11 @@ func planBench(t *testing.T, apiKey bool, answers planned) (*bench, func() []str
 			case "/v2/members/me", "/v2/api-key/scope", "/v2/orgs/active/org":
 				api(w, r)
 				return
+			case environmentAt:
+				answer = `{"key": "prod"}`
+			default:
+				answer = "404"
 			}
-			answer = "404"
 		case strings.HasPrefix(r.URL.Path, "/v2/members/"):
 			_, _ = io.WriteString(w, answer)
 			return
@@ -340,6 +347,38 @@ func TestPlanRefuses(t *testing.T) {
 	}
 }
 
+// TestPlanFindsARoleAmongThoseOnInstances has somebody with the role on so many instances that the
+// one in the tenant is on the second page.
+func TestPlanFindsARoleAmongThoseOnInstances(t *testing.T) {
+	t.Parallel()
+	const (
+		at        = factsAt + "/role_assignments/detailed?"
+		filters   = "per_page=100&role=editor&tenant=acme&user=dana"
+		arguments = `{"body": {"user": "dana", "role": "editor", "tenant": "acme"}}`
+	)
+	first := make([]string, maxPageSize)
+	for i := range first {
+		first[i] = fmt.Sprintf(`{"id": "i%d", "resource_instance": {"id": "3"}}`, i)
+	}
+	page := func(items ...string) string {
+		return `{"data": [` + strings.Join(items, ",") + `], "total_count": 101}`
+	}
+	answers := planned{
+		at + filters: page(first...), at + "page=1&" + filters: page(first...),
+		at + "page=2&" + filters: page(`{"id": "1", "resource_instance": null,
+			"user": {"id": "u1", "key": "dana"}, "role": {"key": "editor"},
+			"tenant": {"id": "t1", "key": "acme"}}`),
+		at + "per_page=100&tenant=t1&user=u1": noItems,
+	}
+	b, _ := planBench(t, false, answers)
+	if got := b.plan("unassign_role", arguments); got.Outcome != outcomeRemoved {
+		t.Errorf("the plan to take it away is %+v", got)
+	}
+	if got := b.plan("assign_role", arguments); got.Outcome != outcomeUnchanged {
+		t.Errorf("the plan to give it again is %+v", got)
+	}
+}
+
 // TestPlanRefusesAKeyThatCannotBeLookedUp has the two keys that the pattern of Permit lets through
 // and that a path cannot have.
 func TestPlanRefusesAKeyThatCannotBeLookedUp(t *testing.T) {
@@ -350,6 +389,14 @@ func TestPlanRefusesAKeyThatCannotBeLookedUp(t *testing.T) {
 		if !failed || text != string(errNewKey) || len(asked()) > 0 {
 			t.Errorf("a user %q: %q, after asking for %q", key, text, asked())
 		}
+	}
+	// Then it is not the new key, and the text must not say so.
+	in := planIn("create_role", `{}`)
+	in["arguments"] = map[string]any{
+		"proj_id": "shop", "env_id": "shop/prod", "body": map[string]any{"key": "k", "name": "K"},
+	}
+	if text, failed := b.call(toolPlan, in); !failed || !strings.Contains(text, "slash") {
+		t.Errorf("an environment with a slash: %q", text)
 	}
 }
 
@@ -462,6 +509,46 @@ func TestPlanSaysWhatIsAdded(t *testing.T) {
 	}}}
 	if !reflect.DeepEqual(got.Changes, want) || got.NotCompared != nil || got.Note != "" {
 		t.Errorf("the plan is %+v", got)
+	}
+}
+
+// TestPlanKeepsTheRulesThatAreThere sends a derived role rule that the role has. Permit does not
+// change its when, so the plan must not say so.
+func TestPlanKeepsTheRulesThatAreThere(t *testing.T) {
+	t.Parallel()
+	const (
+		rule   = `{"role": "editor", "on_resource": "folder", "linked_by_relation": "parent"`
+		strict = rule + `, "when": {"no_direct_roles_on_object": true}}`
+		loose  = rule + `, "when": {"no_direct_roles_on_object": false}}`
+		other  = `{"role": "owner", "on_resource": "folder", "linked_by_relation": "parent"}`
+		role   = `{"id": "r1", "key": "viewer", "name": "V", "granted_to": {
+			"users_with_role": [` + strict + `]}}`
+	)
+	answers := planned{
+		schemaAt + "/roles/viewer": role, typeAt + "/roles/viewer": role,
+		typeAt: `{"id": "` + docID + `", "key": "doc", "roles": {"viewer": ` + role + `}}`,
+	}
+	for operation, arguments := range map[string]string{
+		"update_role":          `{"role_id": "viewer", "body": %s}`,
+		"update_resource_role": `{"resource_id": "doc", "role_id": "viewer", "body": %s}`,
+		"update_resource":      `{"resource_id": "doc", "body": {"roles": {"viewer": %s}}}`,
+	} {
+		for _, sent := range []string{rule + `}`, loose} {
+			b, _ := planBench(t, false, answers)
+			got := b.plan(operation, fmt.Sprintf(arguments,
+				`{"name": "V", "granted_to": {"users_with_role": [`+sent+`]}}`))
+			if got.Outcome != outcomeUnchanged || len(got.Changes) > 0 {
+				t.Errorf("%s with %s changes %s", operation, sent, encoded(t, got.Changes))
+			}
+		}
+		// A rule that is new comes with what it is sent with.
+		b, _ := planBench(t, false, answers)
+		got := b.plan(operation, fmt.Sprintf(arguments,
+			`{"name": "V", "granted_to": {"users_with_role": [`+other+`, `+loose+`]}}`))
+		if len(got.Changes) != 1 {
+			t.Fatalf("%s with one more rule changes %s", operation, encoded(t, got.Changes))
+		}
+		sameJSON(t, encoded(t, got.Changes[0].After), `[`+other+`, `+strict+`]`)
 	}
 }
 
@@ -619,6 +706,31 @@ func TestPlanIsForOneState(t *testing.T) {
 	}
 }
 
+// TestPlanOfAConditionSetIsForOneState has a set, of which only what is shown matters, and whose
+// conditions are data with an order.
+func TestPlanOfAConditionSetIsForOneState(t *testing.T) {
+	t.Parallel()
+	const (
+		at        = schemaAt + "/condition_sets/adults"
+		arguments = `{"condition_set_id": "adults", "body": {"name": "B"}}`
+		set       = `{"id": "c1", "key": "adults", "name": "A", "type": "userset",
+			"updated_at": "1", "render_issue": null, "resource": {"key": "r", "updated_at": "1"},
+			"conditions": {"allOf": [{"a": 1}, {"b": 2}]}}`
+	)
+	state := func(set string) plan.Digest {
+		b, _ := planBench(t, false, planned{at: set, at + "/descendants": `[]`})
+		return b.ticket(b.plan("update_condition_set", arguments), arguments).State
+	}
+	first := state(set)
+	if first != state(strings.ReplaceAll(set, `"updated_at": "1"`, `"updated_at": "2"`)) ||
+		first != state(strings.Replace(set, `null`, `{"code": "x"}`, 1)) {
+		t.Error("what moves by itself changes the state")
+	}
+	if first == state(strings.Replace(set, `{"a": 1}, {"b": 2}`, `{"b": 2}, {"a": 1}`, 1)) {
+		t.Error("the state is the same with another order in data")
+	}
+}
+
 func TestPlanSaysHowMuchGoesAlong(t *testing.T) {
 	t.Parallel()
 	list := func(n int, total string) string {
@@ -762,6 +874,44 @@ func TestPlanRefusesTheRoleOfAllMembers(t *testing.T) {
 	b.plan("update_resource", `{"resource_id": "doc", "body": {"roles": {"a": {"name": "A"}}}}`)
 	b.plan("update_resource", `{"resource_id": "__tenant", "body": {"roles": {
 		"tenant-association": {"name": "Members"}}}}`)
+}
+
+// TestPlanRefusesARoleOnATenant has a role on the resource instance that stands for a tenant, and
+// one on an instance whose type has its id.
+func TestPlanRefusesARoleOnATenant(t *testing.T) {
+	t.Parallel()
+	const (
+		assignedAt = factsAt + "/role_assignments/detailed"
+		item       = "Item 0 of the list, counted from 0: "
+		there      = `{"id": "1", "user": {"id": "2", "key": "dana"}, "tenant": {"id": "3"},
+			"resource_instance": {"id": "4", "key": "globex", "resource": "__tenant"}}`
+	)
+	for object, want := range map[string]inputError{
+		"__tenant:globex": errOnTenant, docID + ":globex": errPolicyID,
+	} {
+		role := `{"role": "admin", "tenant": "acme", "resource_instance": "` + object + `"`
+		b, _ := planBench(t, false, planned{assignedAt: noItems})
+		b.refuses("assign_role", `{"body": `+role+`, "user": "dana"}}`, want)
+		b.refuses("assign_role_to_user", `{"user_id": "dana", "body": `+role+`}}`, want)
+		b.refuses("bulk_assign_role", `{"body": [`+role+`, "user": "dana"}]}`, item+want)
+		user := `{"key": "kim", "role_assignments": [
+			{"role": "viewer", "tenant": "acme"}, ` + role + `}]}`
+		b.refuses("create_user", `{"body": `+user+`}`, want)
+		b.refuses("replace_user", `{"user_id": "kim", "body": `+user+`}`, want)
+		b.refuses("add_user_to_tenant", `{"tenant_id": "acme", "body": `+user+`}`, want)
+		for _, bulk := range []string{"bulk_create_users", "bulk_replace_users"} {
+			b.refuses(bulk, `{"body": {"operations": [`+user+`]}}`, item+want)
+		}
+	}
+	// One that is there can go, and another instance can have the key of a tenant.
+	const assigned = `{"body": {"user": "dana", "role": "admin", "tenant": "acme",
+		"resource_instance": "TYPE:globex"}}`
+	b, _ := planBench(t, false, planned{
+		assignedAt: `{"data": [` + there + `], "total_count": 1, "page_count": 1}`,
+	})
+	b.plan("unassign_role", strings.Replace(assigned, "TYPE", "__tenant", 1))
+	b, _ = planBench(t, false, planned{assignedAt: noItems})
+	b.plan("assign_role", strings.Replace(assigned, "TYPE", "doc", 1))
 }
 
 // TestPlanTakesIDsAsKeys has a user, a tenant and an instance whose keys look like an id.
@@ -1051,4 +1201,40 @@ func TestEveryChangeIsApplied(t *testing.T) {
 			t.Errorf("no case applies a plan of %s", operation.ID)
 		}
 	}
+}
+
+// TestPlanTakesNoLongerThanAnApply has an update that takes 24 roles away at a Permit that is slow.
+// An apply has stateTime for the same reads, so a plan that needs more could never be applied.
+func TestPlanTakesNoLongerThanAnApply(t *testing.T) {
+	t.Parallel()
+	roles := make([]string, 24)
+	for i := range roles {
+		roles[i] = fmt.Sprintf(`"r%d": {"id": "r%d", "key": "r%d"}`, i, i, i)
+	}
+	answers := typeAnswers()
+	answers[typeAt] = `{"id": "` + docID + `", "key": "doc", "roles": {` +
+		strings.Join(roles, ",") + `}}`
+	p := &permit{t: t, now: answers}
+	b, _ := applyBench(t, p)
+	synctest.Test(t, func(t *testing.T) {
+		b.t = t
+		b.through(subjects{}, hooked{inProcess{p}, func(r *http.Request) *http.Response {
+			if strings.HasPrefix(r.URL.Path, factsAt) || strings.HasPrefix(r.URL.Path, schemaAt) {
+				select {
+				case <-time.After(2 * time.Second):
+				case <-r.Context().Done():
+				}
+			}
+			return nil
+		}})
+		start := time.Now()
+		text, failed := b.call(toolPlan, planIn("update_resource",
+			`{"resource_id": "doc", "body": {"roles": {}}}`))
+		if !failed || !strings.HasPrefix(text, "Permit cannot be reached at the moment.") {
+			t.Errorf("the answer is %q", text)
+		}
+		if took := time.Since(start); took != stateTime {
+			t.Errorf("it took %s", took)
+		}
+	})
 }

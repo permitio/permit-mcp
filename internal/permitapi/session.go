@@ -31,7 +31,7 @@ const maxNamed = 20
 //
 // Open a session for each tool call and do not keep it. When the member loses the grant in the
 // organization, the Permit API runs a request in another organization of theirs and does not say
-// so, and only opening a session finds that out.
+// so. Only opening a session finds that out, and Confirm, which a write needs right before it.
 type Session struct {
 	Account
 

@@ -18,13 +18,16 @@ import (
 // maxPages is how many pages of a list a plan looks through.
 const maxPages = 10
 
+// readEnvironment is the read that says whether there is such an environment.
+const readEnvironment = "get_environment"
+
 const errNoInstance = inputError(
 	"The subject or the object does not exist, and then Permit refuses" +
 		" the whole call.",
 )
 
 const errGroupID = inputError("Name the group in group_instance_key as type:key. Permit lists" +
-	" nothing for the id of a group, so a plan would not see what is there.")
+	" nothing for the id of a group or of its type, so a plan would not see what is there.")
 
 const errManyTenants = inputError("The key of this tenant is a part of the keys and names of so" +
 	" many others that it cannot be found among them, so this cannot be planned.")
@@ -73,6 +76,13 @@ func (r reader) object(ctx context.Context) (map[string]any, error) {
 	status, answered := errors.AsType[*permitapi.StatusError](err)
 	switch {
 	case answered && status.Code == http.StatusNotFound:
+		if r.write.ID == bulkUnassign && values["resource_instance"] != nil {
+			// The write looks for the instance as this list does, and does not skip the item.
+			if _, err = r.one(ctx, readEnvironment); err == nil {
+				err = errNoSuchInstance
+			}
+			return nil, err
+		}
 		return nil, nil
 	case err != nil:
 		return nil, err
@@ -91,6 +101,15 @@ func (r reader) object(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	_, more := counted(items, counts)
+	if more && lookup.Exact != nil {
+		// Those that Exact leaves out can fill this page, before the one that is meant.
+		var all bool
+		if items, all, err = r.scan(ctx, read, values); err != nil {
+			return nil, err
+		}
+		more = !all
+	}
 	var found map[string]any
 	for _, item := range items {
 		object, isObject := item.(map[string]any)
@@ -107,7 +126,7 @@ func (r reader) object(ctx context.Context) (map[string]any, error) {
 		found = object
 	}
 	// The one that is meant can also be among those that are not on this page.
-	if _, more := counted(items, counts); more {
+	if more {
 		return nil, errAmbiguous
 	}
 	return found, nil
@@ -184,15 +203,15 @@ func (r reader) among(
 }
 
 // named returns the body of replace_resource with the names that Permit gives the type: the key in
-// the path when there is no such type yet, and a new urn when the body has none, also in place of
-// one that a customer chose.
+// the path when there is no such type yet, and then also a urn when the body has none. A type that
+// is there keeps its urn, but a null makes a new one in place of it.
 func (r reader) named(ctx context.Context, before, body map[string]any) (map[string]any, error) {
 	key := text(r.arguments["resource_id"])
 	named := maps.Clone(body)
 	if before == nil {
 		named["key"] = key
 	}
-	if named["urn"] != nil {
+	if urn, isSent := named["urn"]; urn != nil || before != nil && !isSent {
 		return named, nil
 	}
 	project, err := r.one(ctx, "get_project")
@@ -325,8 +344,8 @@ func (r reader) values(lookup catalog.Lookup, things objects) (
 		if value == "" {
 			return read, nil, errEmptyValue
 		}
-		if parameter.Name == "group_instance_key" && read.List != catalog.ListNone &&
-			isID(text(value)) {
+		group, _, _ := strings.Cut(text(value), ":")
+		if parameter.Name == "group_instance_key" && read.List != catalog.ListNone && isID(group) {
 			return read, nil, errGroupID
 		}
 		if value == "me" && parameter.Name == "member_id" {

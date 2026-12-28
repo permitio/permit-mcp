@@ -215,6 +215,27 @@ func TestAClientThatCannotAnswer(t *testing.T) {
 		refusal{textDismissed, audit.Dismissed}, true)
 }
 
+// TestAClientThatNamesNoKindOfQuestion has a client that says that it can ask, and not how. That
+// means a form.
+func TestAClientThatNamesNoKindOfQuestion(t *testing.T) {
+	t.Parallel()
+	for _, protocol := range protocols {
+		t.Run(protocol, func(t *testing.T) {
+			t.Parallel()
+			b, _ := applyBench(t, &permit{now: roleAnswers(aRole)})
+			b.protocol = protocol
+			b.capabilities = &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}
+			questions := b.asked(agrees)
+			planned := b.plan("update_role", rename)
+			b.apply(planned, rename)
+			if planned.Confirmation != noteWillAsk || len(*questions) != 1 {
+				t.Errorf("the plan says %q, and the person got %d questions",
+					planned.Confirmation, len(*questions))
+			}
+		})
+	}
+}
+
 // TestAClientThatCannotAsk makes a change of each tier with a client that shows no form.
 func TestAClientThatCannotAsk(t *testing.T) {
 	t.Parallel()
@@ -479,6 +500,27 @@ func TestACallThatDeniesItsClient(t *testing.T) {
 			t.Errorf("%s: the plan says %q, and the person got %d questions", protocol,
 				planned.Confirmation, len(*questions))
 		}
+	}
+}
+
+// TestACallThatSaysWhatItsClientCan has a client that said nothing of forms when it connected, and
+// says with each call that it can show them. In the newer version each request stands for itself.
+func TestACallThatSaysWhatItsClientCan(t *testing.T) {
+	t.Parallel()
+	p := &permit{now: roleAnswers(aRole)}
+	b, made := applyBench(t, p)
+	b.protocol, b.person = newProtocol, nil
+	b.alter = func(params *mcp.CallToolParamsRaw) {
+		params.Meta["io.modelcontextprotocol/clientCapabilities"] = map[string]any{
+			"elicitation": map[string]any{"form": map[string]any{}},
+		}
+	}
+	planned := b.plan("update_role", rename)
+	b.call(planned.ApplyWith, applyIn(planned, rename))
+	wantNothingWritten(t, p, made)
+	got := b.outcomes()
+	if planned.Confirmation != noteWillAsk || !slices.Equal(got, []string{"ok", "asked asked"}) {
+		t.Errorf("the plan says %q, and the records are %q", planned.Confirmation, got)
 	}
 }
 

@@ -70,10 +70,6 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. Without a collector no trace leaves the server |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | both | Optional: the proxy for the requests that the server sends to `https` and to `http` URLs, and the hosts that it reaches without one |
 
-With `PERMIT_MCP_VALKEY_URL`, a server that you run outside the [container image](#container-image)
-also needs `VALKEY_NO_PROTOCOL_BUG_PANIC=true` in its environment, as the image sets it: without it,
-a reply from Valkey that nobody asked for ends the whole process.
-
 This is what a server that only reads needs. Put it into a file, `permit-mcp.env`, and replace every
 value that is not that of your provider. The file holds a secret: let nobody else read it. Git
 ignores it in a checkout of this repository.
@@ -129,8 +125,8 @@ What a client is told depends on what is wrong with its token:
 | `503 Service Unavailable` | The keys of the issuer cannot be fetched, so nobody can check the token | Tries again later |
 
 Every `401` has a challenge too. A challenge says where to find out how to sign in, and which scopes to
-ask for: `permit:read`, and for a call that needs more, also that scope and the ones for changes that
-the token grants already. This is the one for a token without `permit:read`:
+ask for: `permit:read`, the scope that the call needs, and the ones for changes that the token grants
+already. This is the one for a token that grants no scope:
 
 ```http
 WWW-Authenticate: Bearer error="insufficient_scope", resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", scope="permit:read"
@@ -229,8 +225,9 @@ as the plan is valid.
 
 `read` lists 30 items at a time unless it is asked for more, and up to 100, or 1000 where the Permit
 API allows it. A result has at most 64 KiB of data. The result says when something is left out, and
-how to get the rest. When the Permit API cannot be reached, or answers with 429 or a server error,
-`read` tries up to three times.
+how to get the rest. When the request for the data does not reach the Permit API, or gets a 429 or a
+server error, `read` sends it up to three times. The requests before it, which check who the caller
+is and their organization, are sent once.
 
 When 10 requests in a row to the Permit API, the PDP or the token endpoint fail, because there is no
 connection, no answer in time or one with a status from 502 up, the server sends that service
@@ -256,7 +253,8 @@ confirmation and trace id, and nothing of its input or result. The outcome is `o
 `invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled`, `failed` or
 `unknown`, for a write of which nobody knows whether Permit carried it out. The operation in the
 record of `read`, `describe_operation`, `plan_change` and the apply tools is the one that the call
-names, once it is known to exist.
+names, once it is known to exist. A call with `missing_scope` ends before that, and its record has
+the operation of the tool, such as `catalog.plan`.
 
 Three more outcomes are about [the question to a person](security-model.md#who-is-asked-to-confirm):
 `asked` for a call that ended with the question, `declined` when they said no, and `dismissed` when
@@ -279,11 +277,11 @@ person who signed in there, and the id of the token.
 
 A request that is refused before it is read has no record. The log has a line for two kinds of them:
 
-- `refused an access token`, with the reason, when the token is not valid or cannot be checked;
+- `refused an access token`, with the reason, when the token is not valid, cannot be checked or does
+  not grant `permit:read`;
 - `too many requests`, with the member and the client, at most once a minute for each caller.
 
-It has none for a missing token, a token without `permit:read`, and a `Host` or `Origin` that is not
-allowed.
+It has none for a missing token, and a `Host` or `Origin` that is not allowed.
 
 `a tool call failed` has the reason of a failure that the caller is told less about. API keys, tokens
 and the secrets of the settings, if they have at least 8 characters, are taken out of everything that

@@ -12,12 +12,14 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 	"uuid"
 
 	"github.com/valkey-io/valkey-go"
 
 	"github.com/permitio/permit-mcp/v2/internal/logging"
+	_ "github.com/permitio/permit-mcp/v2/internal/valkey/nopanic" // It has to come before the client.
 )
 
 const (
@@ -49,6 +51,8 @@ var (
 // Store keeps claims and counts in Valkey, where all replicas see them.
 type Store struct {
 	client valkey.Client
+	// conn is the connection that was made last.
+	conn atomic.Pointer[net.Conn]
 }
 
 // Open returns a Store that uses the Valkey at url. It makes no connection: the first use does,
@@ -89,25 +93,32 @@ func openOver(
 	// NewClient makes a connection and waits for it. That one is refused here. With
 	// ForceSingleClient there is a client all the same, which connects when it is used.
 	opt.ForceSingleClient = true
+	store := &Store{}
 	opened := false
 	opt.DialCtxFn = func(
 		ctx context.Context, address string, dialer *net.Dialer, config *tls.Config,
-	) (net.Conn, error) {
+	) (conn net.Conn, err error) {
 		if !opened {
 			return nil, valkey.ErrClosing
 		}
 		if config != nil {
 			secure := tls.Dialer{NetDialer: dialer, Config: config}
-			return secure.DialContext(ctx, "tcp", address)
+			conn, err = secure.DialContext(ctx, "tcp", address)
+		} else {
+			conn, err = dial(ctx, dialer, address)
 		}
-		return dial(ctx, dialer, address)
+		if err == nil {
+			store.conn.Store(&conn)
+		}
+		return conn, err
 	}
 	client, err := valkey.NewClient(opt)
 	if client == nil {
 		return nil, fmt.Errorf("no client for Valkey: %w", err)
 	}
 	opened = true
-	return &Store{client: client}, nil
+	store.client = client
+	return store, nil
 }
 
 // Close closes the connection. A Store cannot be used after it.
@@ -186,6 +197,7 @@ func (s *Store) do(
 	// client ignores their contexts, and when the context of that one ends, all of them fail. So
 	// the client gets a context that no caller can end, with time enough to connect, and the caller
 	// stops waiting on its own.
+	conn := s.conn.Load()
 	results := make(chan []valkey.ValkeyResult, 1)
 	go func() {
 		sending, cancel := context.WithTimeout(context.WithoutCancel(ctx), claimTimeout)
@@ -202,6 +214,7 @@ func (s *Store) do(
 			// to the greeting gives it too. Only the reply to the command is in the message.
 			reply, err := result.ToMessage()
 			if err != nil && !reply.IsNil() {
+				s.leaveReplica(conn, err)
 				return nil, unanswered(err)
 			}
 			replies[i] = reply
@@ -209,6 +222,17 @@ func (s *Store) do(
 		return replies, nil
 	case <-waiting.Done():
 		return nil, unanswered(waiting.Err())
+	}
+}
+
+// leaveReplica closes conn when err is the reply of a server that takes no writes. A failover makes
+// one of the primary, which can keep its connections, and only a new one goes to the server that
+// the name leads to now. conn is the one that was there before the command. It stays open when
+// there is a newer one, which the reply can be from: then the next command finds out.
+func (s *Store) leaveReplica(conn *net.Conn, err error) {
+	reply, ok := errors.AsType[*valkey.ValkeyError](err)
+	if ok && strings.HasPrefix(reply.Error(), "READONLY") && conn != nil && conn == s.conn.Load() {
+		_ = (*conn).Close() // It is of no use, whether it closes well or not.
 	}
 }
 

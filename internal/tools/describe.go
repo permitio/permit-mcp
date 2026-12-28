@@ -58,9 +58,13 @@ func runDescribeOperation(
 		ID: operation.ID, Description: operation.Description,
 		Tier: string(operation.Tier), Scope: operation.Tier.Scope(),
 		RunWith: c.registry.toolFor(operation), InputSchema: schema,
-		// A copy, and an empty list rather than null when there are none.
-		OutputFields: append([]string{}, operation.Fields...),
+		// An empty list rather than null when there are none.
+		OutputFields: []string{},
 		Effects:      operation.Effects,
+	}
+	// The tool that applies a plan says what changed, and shows no answer.
+	if readable(operation) {
+		out.OutputFields = append(out.OutputFields, operation.Fields...)
 	}
 	if out.RunWith == "" {
 		out.Note = noteCannotRun

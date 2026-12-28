@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 	"uuid"
 
@@ -92,9 +94,9 @@ Removed (2):
 - "attributes.level" had 1.50
 
 Added (3):
-- "description" gets "Writes"
 - "permissions" gets "doc:own"
 - "permissions" gets "doc:share"
+- "description" gets "Writes"
 
 Changed (1):
 - "name" was "Editor", will be "Writer"
@@ -103,6 +105,24 @@ Replaced, and Permit does not show what is there now (1):
 - "settings"
 
 What else it does: ` + effectsOf(t, "update_role"),
+		},
+		"an update of an instance by its id": {
+			"update_resource_instance", `{"instance_id": "` + roleID + `"}`,
+			part{
+				outcome: outcomeChanged,
+				before: map[string]any{
+					"id": strings.ReplaceAll(roleID, "-", ""), "key": "report",
+					"resource": "document", "tenant": "acme",
+				},
+			},
+			"Make this change at Permit? Update Resource Instance (update_resource_instance)\n" +
+				askedAbout + `instance_id: "` + roleID + `"
+What happens: changed
+Its key now: "report"
+Its resource now: "document"
+Its tenant now: "acme"
+
+What else it does: ` + effectsOf(t, "update_resource_instance"),
 		},
 		"a delete with what goes along": {
 			"delete_role", `{"proj_id": "shop", "env_id": "prod", "role_id": "editor"}`,
@@ -151,6 +171,77 @@ What else it does: ` + effectsOf(t, "delete_role"),
 	}
 }
 
+// TestQuestionStartsWithWhatMatters has more changes than fit. First comes what the object is
+// called, as a delete can name it by its id alone, then who can do what, and then the rest.
+func TestQuestionStartsWithWhatMatters(t *testing.T) {
+	t.Parallel()
+	var goes, users []change.Difference
+	var objects []item
+	for i := range 200 {
+		goes = append(goes, change.Difference{
+			Path: fmt.Sprintf("actions.a%d.name", i), Before: "Action",
+		})
+	}
+	goes = append(goes, change.Difference{Path: "key", Before: "document"},
+		change.Difference{Path: "name", Before: "Document"},
+		change.Difference{Path: "relations.parent.resource", Before: "folder"},
+		change.Difference{Path: "roles.viewer.permissions", Removed: []any{"read"}})
+	for i := range maxItems {
+		objects = append(objects, item{
+			outcome: outcomeCreated, names: map[string]any{"key": fmt.Sprintf("user-%d", i)},
+		})
+		users = append(users,
+			change.Difference{Path: fmt.Sprintf("%d.email", i), After: strings.Repeat("x", 100)},
+			change.Difference{Path: fmt.Sprintf("%d.role_assignments", i), After: []any{"editor"}})
+	}
+	var grants []any
+	for i := range 200 {
+		grants = append(grants, map[string]any{"project_id": fmt.Sprintf("%d%s", i, roleID)})
+	}
+	for operation, tt := range map[string]struct {
+		planned prepared
+		want    string
+	}{
+		"delete_organization_member": {
+			prepared{outcome: outcomeRemoved, changes: []change.Difference{
+				{Path: "created_at", Before: "2026-01-02"},
+				{Path: "grants", Before: grants},
+				{Path: "email", Before: "lee@example.com"},
+			}},
+			"not shown here):\n- \"email\" had \"lee@example.com\"\n- \"grants\" had ",
+		},
+		"delete_policy_guard_scope": {
+			prepared{outcome: outcomeRemoved, changes: []change.Difference{
+				{Path: "id", Before: roleID},
+				{Path: "policy_guard_scope_details", Before: grants},
+				{Path: "key", Before: "guard"},
+			}},
+			"not shown here):\n- \"key\" had \"guard\"\n- \"policy_guard_scope_details\" had ",
+		},
+		"delete_resource": {
+			prepared{outcome: outcomeRemoved, changes: goes}, `not shown here):
+- "key" had "document"
+- "name" had "Document"
+- "relations.parent.resource" had "folder"
+- "roles.viewer.permissions" had "read"
+- "actions.a0.name" had "Action"
+`,
+		},
+		"bulk_create_users": {
+			prepared{outcome: outcomeCreated, changes: users, items: objects},
+			"\n- \"49.role_assignments\" gets [\"editor\"]\n- \"0.email\" gets ",
+		},
+	} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			got := asks(t, operation, `{"resource_id": "`+roleID+`"}`, tt.planned)
+			if !strings.Contains(got, tt.want) {
+				t.Errorf("the question is\n%s\n\nwant in it\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
 // TestQuestionAboutManyObjects has each object once: what names it is not among the changes again.
 func TestQuestionAboutManyObjects(t *testing.T) {
 	t.Parallel()
@@ -180,9 +271,9 @@ missing_user_policy: "create"
 What happens: created
 
 Objects (3):
-- 1 created: {"role":"editor","tenant":"acme","user":"lee"} ` + noteNewUser + `
-- 2 created: {"role":"editor","tenant":"acme","user":"kim"}
-- 0 unchanged: {"role":"editor","tenant":"acme","user":"dana"}
+- object 1 is created: {"role":"editor","tenant":"acme","user":"lee"} ` + noteNewUser + `
+- object 2 is created: {"role":"editor","tenant":"acme","user":"kim"}
+- object 0 is unchanged: {"role":"editor","tenant":"acme","user":"dana"}
 
 Added (2):
 - "1.planted" gets "x"
@@ -198,7 +289,7 @@ What else it does: ` + effectsOf(t, "bulk_assign_role")
 			outcome: outcomeRemoved, names: map[string]any{"ident": "dana"},
 		}},
 	})
-	if !strings.Contains(got, "\n- 0 removed: {\"ident\":\"dana\"}\n") ||
+	if !strings.Contains(got, "\n- object 0 is removed: {\"ident\":\"dana\"}\n") ||
 		!strings.Contains(got, "\n\n"+textNotLookedUp+"\n\n") {
 		t.Errorf("the question is\n%s", got)
 	}
@@ -280,6 +371,10 @@ func TestQuestionAboutLongLists(t *testing.T) {
 			four, append(four[:4:4], rule("a")),
 			"\nAdded (1):\n- \"list\" gets " + entry("a") + "\n",
 		},
+		"one of two that are the same": {
+			append(four[:4:4], rule("a")),
+			four, "\nRemoved (1):\n- \"list\" had " + entry("a") + "\n",
+		},
 		"a new list": {
 			nil, four, "\nAdded (4):\n- \"list\" gets " + entry("a") + "\n- \"list\" gets " +
 				entry("b") + "\n- \"list\" gets " + entry("c") + "\n- \"list\" gets " +
@@ -315,6 +410,30 @@ func TestQuestionAboutLongLists(t *testing.T) {
 				t.Errorf("the question is\n%s\n\nwant in it\n%s", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestQuestionAboutThousandsOfItems has two lists that take minutes when each item of one is
+// compared with each of the other.
+func TestQuestionAboutThousandsOfItems(t *testing.T) {
+	t.Parallel()
+	const many = 100_000
+	before, after := make([]any, many), make([]any, many)
+	for i := range many {
+		before[i], after[i] = json.Number("1"), json.Number("2")
+	}
+	counts := make(chan [2]int, 1)
+	go func() {
+		lost, given, _ := compareLists(before, after)
+		counts <- [2]int{len(lost), len(given)}
+	}()
+	select {
+	case got := <-counts:
+		if got != [2]int{many, many} {
+			t.Errorf("%d items go and %d come, want %d of each", got[0], got[1], many)
+		}
+	case <-time.After(time.Minute):
+		t.Error("it takes longer than a minute")
 	}
 }
 
@@ -374,6 +493,65 @@ func TestQuestionHasRoomForWhatMatters(t *testing.T) {
 				t.Errorf("the question has %d bytes", len(got))
 			}
 		})
+	}
+}
+
+// TestLongValuesHideNothing has values that take as much room as they can. What comes after them is
+// there all the same.
+func TestLongValuesHideNothing(t *testing.T) {
+	t.Parallel()
+	escaped := strings.Repeat("\U000e0041", maxText) // Each of them is written as 12 characters.
+	long := map[string]any{}
+	for i := range maxText {
+		long[strconv.Itoa(i)] = "something"
+	}
+	for operation, tt := range map[string]struct {
+		changes []change.Difference
+		want    string
+	}{
+		"create_user_invite": {
+			[]change.Difference{
+				{Path: "first_name", After: escaped},
+				{Path: "last_name", After: escaped},
+				{Path: "role_id", After: roleID},
+			},
+			`... (275 more characters)` + "\n" + `- "role_id" gets "` + roleID + `"`,
+		},
+		"update_user": {
+			[]change.Difference{
+				{Path: "attributes.history", After: []any{long, long}, Free: true},
+				{Path: "attributes.level", After: "owner", Free: true},
+			},
+			`- "attributes.level" gets "owner"`,
+		},
+	} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			got := asks(t, operation, `{}`, prepared{
+				outcome: outcomeCreated, changes: tt.changes,
+			})
+			if !strings.Contains(got, "\n"+textNotAll+"\n") || !strings.Contains(got, tt.want) {
+				t.Errorf("the question is\n%s\n\nwant in it\n%s", got, tt.want)
+			}
+		})
+	}
+}
+
+// TestQuestionSaysHowMuchIsMissing has a value of many texts, each of which is long. What is shown
+// and the number of what is not are all of it.
+func TestQuestionSaysHowMuchIsMissing(t *testing.T) {
+	t.Parallel()
+	value := slices.Repeat([]any{strings.Repeat("x", maxText)}, 20)
+	value = append(value, strings.Repeat("y", 10*maxText))
+	whole, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := new(questionWriter).quoted(value)
+	shown, _, _ := strings.Cut(got, "...")
+	want := fmt.Sprintf("%s... (%d more characters)", shown, len(whole)-len(shown))
+	if got != want || !strings.HasPrefix(string(whole), shown) || len(shown) < maxValue/2 {
+		t.Errorf("the value is %s\nwant %s", got, want)
 	}
 }
 
@@ -465,6 +643,28 @@ func TestQuestionAboutIDs(t *testing.T) {
 				t.Errorf("the question is\n%s", got)
 			}
 		})
+	}
+}
+
+// TestWhatGoesHidesNothingThatComes adds one address to the long conditions of a set. Those that it
+// had take up most of the room, and what a person confirms is the new ones.
+func TestWhatGoesHidesNothingThatComes(t *testing.T) {
+	t.Parallel()
+	var people []any
+	for i := range 100 {
+		people = append(people, fmt.Sprintf("person-%03d@example.com", i))
+	}
+	conditions := func(emails []any) []any {
+		return []any{map[string]any{"user.email": map[string]any{"in": emails}}}
+	}
+	got := asks(t, "update_condition_set", `{}`, prepared{
+		outcome: outcomeChanged, changes: []change.Difference{{
+			Path: "conditions.allOf", Before: conditions(people),
+			After: conditions(slices.Concat(people, []any{"lee@example.com"})), Free: true,
+		}},
+	})
+	if !strings.Contains(got, `,"person-099@example.com","lee@example.com"]}}`) {
+		t.Errorf("the question does not have the new address:\n%s", got)
 	}
 }
 
@@ -582,7 +782,7 @@ func TestQuestionHasRoomForManyObjects(t *testing.T) {
 	got := asks(t, "bulk_unassign_role", `{}`, prepared{
 		outcome: outcomeRemoved, items: objects,
 	})
-	if strings.Contains(got, textNotAll) || !strings.Contains(got, "\n- 49 removed: ") {
+	if strings.Contains(got, textNotAll) || !strings.Contains(got, "\n- object 49 is removed: ") {
 		t.Errorf("the question is\n%s", got)
 	}
 }

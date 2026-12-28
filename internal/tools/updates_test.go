@@ -3,10 +3,13 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/permitio/permit-mcp/v2/internal/change"
@@ -452,7 +455,9 @@ func TestPlanFindsTheConditionsThatUseAnAttribute(t *testing.T) {
 	for condition, want := range map[string]bool{
 		`{"resource.secret": {"equals": true}}`:                                      true,
 		`{"resource.secret.level": {"equals": 1}}`:                                   true,
+		`{"resource.secret[0]": {"equals": 1}}`:                                      true,
 		`{"resource.secrets": {"equals": true}}`:                                     false,
+		`{"subject.secret": {"equals": true}}`:                                       false,
 		`{"user.secret": {"equals": true}}`:                                          false,
 		`{"tenant.secret": {"equals": true}}`:                                        false,
 		`{"secret": {"equals": true}}`:                                               false,
@@ -580,15 +585,16 @@ func TestPlanLooksThroughSomePages(t *testing.T) {
 }
 
 // TestPlanAsksOnlySoMuch deletes as many parts as one plan can look up, and one more. A role takes
-// two requests, and a relation one.
+// two requests, and a relation one. When the relations are too many, none of them is looked up.
 func TestPlanAsksOnlySoMuch(t *testing.T) {
 	t.Parallel()
+	const relationsThatFit = 2
 	for more, refused := range map[int]bool{0: false, 1: true} {
 		var roles, relations []string
 		for i := range maxLookups/2 - 1 {
 			roles = append(roles, fmt.Sprintf(`"r%d": {"id": "r%d"}`, i, i))
 		}
-		for i := range 2 + more {
+		for i := range relationsThatFit + more {
 			relations = append(relations, fmt.Sprintf(`"l%d": {"resource": "doc"}`, i))
 		}
 		answers := typeAnswers()
@@ -596,15 +602,60 @@ func TestPlanAsksOnlySoMuch(t *testing.T) {
 			strings.Join(roles, ",") + `}, "relations": {` + strings.Join(relations, ",") + `}}`
 		b, asked := planBench(t, false, answers)
 		const arguments = `{"resource_id": "doc", "body": {"roles": {}, "relations": {}}}`
+		// The type and the list that a plan looks through for a role come on top.
+		want := maxLookups + 2
 		if refused {
+			want -= relationsThatFit
 			b.refuses("update_resource", arguments, errManyRemoved)
 		} else if got := b.plan("update_resource", arguments); got.PlanID == "" {
 			t.Errorf("the plan is %+v", got)
 		}
-		// The type and the list that a plan looks through for a role come on top.
-		if len(asked()) != maxLookups+2 {
-			t.Errorf("the plan sent %d requests", len(asked()))
+		if len(asked()) != want {
+			t.Errorf("the plan sent %d requests, want %d", len(asked()), want)
 		}
+	}
+}
+
+// TestPlanLooksUpPartsAtOnce deletes some roles, and has no answer for one before it was asked for
+// all of them. One after the other, they could take longer than an apply has for its second look.
+func TestPlanLooksUpPartsAtOnce(t *testing.T) {
+	t.Parallel()
+	var roles, want []string
+	assigned := map[string]string{}
+	for i := range maxReads {
+		roles = append(roles, fmt.Sprintf(`"r%d": {"id": "r%d"}`, i, i))
+		want = append(want, fmt.Sprintf(`{"id": "of r%d"}`, i))
+		assigned[fmt.Sprintf("r%d", i)] = `{"data": [` + want[i] + `], "total_count": 1}`
+	}
+	answers := typeAnswers()
+	answers[typeAt] = `{"id": "` + docID + `", "key": "doc", "roles": {` +
+		strings.Join(roles, ",") + `}}`
+	var came atomic.Int32
+	all := make(chan struct{})
+	b := writeBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+		answer, found := answers[r.URL.EscapedPath()]
+		switch {
+		case r.URL.Path == factsAt+"/role_assignments/detailed":
+			if came.Add(1) == maxReads {
+				close(all)
+			}
+			select {
+			case <-all:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = io.WriteString(w, assigned[r.URL.Query().Get("role")])
+		case found:
+			_, _ = io.WriteString(w, answer)
+		default:
+			api(w, r)
+		}
+	})
+	list := b.plan("update_resource",
+		`{"resource_id": "doc", "body": {"roles": {}}}`).GoesAlong[0]
+	sameJSON(t, encoded(t, list.Items), `[`+strings.Join(want, ",")+`]`)
+	if list.TotalCount == nil || *list.TotalCount != maxReads || list.More {
+		t.Errorf("the list is %+v", list)
 	}
 }
 
@@ -688,8 +739,9 @@ func TestPlanOfAResourceTypeIsForOneState(t *testing.T) {
 	}
 }
 
-// TestPlanReplacesAResourceType sees which urn the type gets: one that Permit makes when the body
-// has none, from the project, the organization, whose key is "k" here, and the text in the path.
+// TestPlanReplacesAResourceType sees which urn the type gets. It keeps the one that it has when the
+// body has none. For a null, and for a new type, Permit makes one from the project, the
+// organization, whose key is "k" here, and the text in the path.
 func TestPlanReplacesAResourceType(t *testing.T) {
 	t.Parallel()
 	const (
@@ -703,35 +755,38 @@ func TestPlanReplacesAResourceType(t *testing.T) {
 		answers[projectAt] = project
 		return answers
 	}
-	const body = `{"name": "Document", "actions": {"read": {}, "print": {}}}`
+	const (
+		body  = `{"name": "Document", "actions": {"read": {}, "print": {}}}`
+		noURN = `{"urn": null, "name": "Document", "actions": {"read": {}, "print": {}}}`
+	)
 	for name, tt := range map[string]struct {
 		answers    planned
 		path, body string
 		outcome    outcome
 		changes    string
 	}{
-		"the same urn": {named("prn:k:store:doc"), "doc", body, outcomeUnchanged, `[]`},
-		"null is none": {
-			named("prn:k:store:doc"), "doc", strings.Replace(body, "{", `{"urn": null, `, 1),
-			outcomeUnchanged, `[]`,
+		"a custom urn stays":   {named("urn:custom"), "doc", body, outcomeUnchanged, `[]`},
+		"also by the id of it": {named("urn:custom"), docID, body, outcomeUnchanged, `[]`},
+		"the urn that Permit makes": {
+			named("prn:k:store:doc"), "doc", noURN, outcomeUnchanged, `[]`,
 		},
-		"a custom urn": {
-			named("urn:custom"), "doc", body, outcomeChanged,
+		"in place of a custom urn": {
+			named("urn:custom"), "doc", noURN, outcomeChanged,
 			`[{"path": "urn", "before": "urn:custom", "after": "prn:k:store:doc"}]`,
 		},
-		"a custom urn that is sent": {
-			named("urn:custom"), "doc", strings.Replace(body, "{", `{"urn": "urn:custom", `, 1),
-			outcomeUnchanged, `[]`,
+		"another urn": {
+			named("urn:custom"), "doc", strings.Replace(noURN, "null", `"urn:other"`, 1),
+			outcomeChanged, `[{"path": "urn", "before": "urn:custom", "after": "urn:other"}]`,
 		},
 		"the id in the path": {
-			named("prn:k:store:doc"), docID, body, outcomeChanged,
+			named("prn:k:store:doc"), docID, noURN, outcomeChanged,
 			`[{"path": "urn", "before": "prn:k:store:doc", "after": "prn:k:store:` + docID + `"}]`,
 		},
 		"a namespace of the project": {
 			planned{
 				typeAt:    strings.Replace(aType, "prn:acme:shop:doc", "prn:a:b:doc", 1),
 				projectAt: strings.Replace(project, "null", `":a:b:"`, 1),
-			}, "doc", body, outcomeUnchanged, `[]`,
+			}, "doc", noURN, outcomeUnchanged, `[]`,
 		},
 		"no type": {
 			planned{projectAt: project},
@@ -798,6 +853,15 @@ func TestPlanAddsUpWhatGoesWithEachPart(t *testing.T) {
 	sameJSON(t, encoded(t, list.Items), `[{"id": "g2"}, {"id": "g1"}]`)
 	if list.TotalCount == nil || *list.TotalCount != 121 || !list.More {
 		t.Errorf("the list is %+v", list)
+	}
+	// Permit does not count rules, so there is no total to say of them.
+	answers[setRulesAt+"?per_page=100&permission=a1"] = `[{"id": "s1"}]`
+	answers[setRulesAt+"?per_page=100&permission=a2"] = `[{"id": "s2"}]`
+	b, _ = planBench(t, false, answers)
+	list = b.plan("update_resource",
+		`{"resource_id": "doc", "body": {"actions": {}}}`).GoesAlong[0]
+	if len(list.Items) != 2 || list.TotalCount != nil || list.More {
+		t.Errorf("the rules are %+v", list)
 	}
 }
 

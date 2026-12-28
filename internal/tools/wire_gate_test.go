@@ -5,6 +5,7 @@ package tools
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"maps"
 	"net/url"
@@ -12,7 +13,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
@@ -297,23 +297,21 @@ func TestWireCasesSeeAChangedPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var (
-		running sync.WaitGroup
-		mu      sync.Mutex
-		failed  = map[string]bool{}
-	)
-	for _, one := range slices.Concat(cases, decisions) {
-		running.Go(func() {
-			if runCase(t.Context(), broken, one) != nil {
-				mu.Lock()
-				failed[one.Operation] = true
-				mu.Unlock()
-			}
-		})
+	cases = append(cases, decisions...)
+	failed := make([]error, len(cases))
+	// A few at a time: each has servers of its own, and their requests have deadlines.
+	err = atOnce(t.Context(), len(cases), func(ctx context.Context, i int) error {
+		failed[i] = runCase(ctx, broken, cases[i])
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	running.Wait()
-	if got := slices.Sorted(maps.Keys(failed)); !slices.Equal(got, []string{changed}) {
-		t.Errorf("the cases of %q fail, want those of %s", got, changed)
+	for i, one := range cases {
+		if (failed[i] != nil) != (one.Operation == changed) {
+			t.Errorf("a case of %s ends with %v, want only those of %s to fail", one.title(),
+				failed[i], changed)
+		}
 	}
 }
 

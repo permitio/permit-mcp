@@ -101,6 +101,12 @@ func (s *ResourceServer) Protect(next http.Handler) http.Handler {
 		) (*auth.TokenInfo, error) {
 			caller, err := s.verify(ctx, logging.NewSecret(token))
 			if err == nil {
+				if !caller.HasScope(ScopeRead) {
+					// The SDK refuses it, with a challenge that does not name what it grants.
+					s.logger.InfoContext(ctx, "refused an access token",
+						"reason", errNoReadScope.Error())
+					answer.challenge = s.challengeFor(caller, ScopeRead)
+				}
 				return caller.tokenInfo(), nil
 			}
 			// The SDK sends the text of the error to the client, so the reason stays in the log.
@@ -125,6 +131,12 @@ func (s *ResourceServer) Protect(next http.Handler) http.Handler {
 // scopes it needs. A client can then have its user allow them and try again. The text is for a
 // client that does not.
 func (s *ResourceServer) Challenge(w http.ResponseWriter, caller *Caller, scope string) {
+	w.Header().Set("WWW-Authenticate", s.challengeFor(caller, scope))
+	http.Error(w, insufficientScope(scope).Error(), http.StatusForbidden)
+}
+
+// challengeFor returns the challenge to a caller whose token does not grant scope.
+func (s *ResourceServer) challengeFor(caller *Caller, scope string) string {
 	// One challenge names all that the request needs, which includes what Protect wants of each. It
 	// also names what the token grants already: a client of the 2025-11-25 version may ask for no
 	// more than the challenge says, and its next token would lack the rest.
@@ -134,11 +146,9 @@ func (s *ResourceServer) Challenge(w http.ResponseWriter, caller *Caller, scope 
 			scopes = append(scopes, known)
 		}
 	}
-	// This is the format of auth.RequireBearerToken, which writes the challenges of Protect.
-	w.Header().Set("WWW-Authenticate", fmt.Sprintf(
-		"Bearer error=%q, resource_metadata=%q, scope=%q",
-		"insufficient_scope", s.challenge.ResourceMetadataURL, strings.Join(scopes, " ")))
-	http.Error(w, insufficientScope(scope).Error(), http.StatusForbidden)
+	// This is the format of auth.RequireBearerToken, which writes the other challenges.
+	return fmt.Sprintf("Bearer error=%q, resource_metadata=%q, scope=%q",
+		"insufficient_scope", s.challenge.ResourceMetadataURL, strings.Join(scopes, " "))
 }
 
 // refusal writes the answer to a request that is not let through. The SDK answers 500 when a token
@@ -147,6 +157,7 @@ type refusal struct {
 	http.ResponseWriter
 
 	unavailable bool
+	challenge   string // of a token that does not grant ScopeRead
 }
 
 // WriteHeader implements http.ResponseWriter.
@@ -154,6 +165,9 @@ func (w *refusal) WriteHeader(status int) {
 	if w.unavailable {
 		status = http.StatusServiceUnavailable
 		w.Header().Set("Retry-After", strconv.Itoa(int(refreshEvery.Seconds())))
+	}
+	if w.challenge != "" && status == http.StatusForbidden {
+		w.Header().Set("WWW-Authenticate", w.challenge)
 	}
 	w.ResponseWriter.WriteHeader(status)
 }

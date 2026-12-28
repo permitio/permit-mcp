@@ -92,8 +92,8 @@ what the plan was made from.
   goes. Fields that are replaced without Permit showing what they have now are in `not_compared`.
 - **The result is read back.** The server reads the object after the write, and names what is not as
   planned, or says that it could not read it. When nobody knows whether Permit made the change, the
-  result says that, and the record has the outcome `unknown`. The outcome `ok` means that Permit took
-  the change.
+  result says so, as the change can still come later, and the record has the outcome `unknown`. The
+  outcome `ok` means that Permit took the change.
 
 A plan does **not** show or notice all that goes along with a change:
 

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,12 +23,13 @@ const (
 	// goes along again as many, and a list of it that a person has to see whole as many of its own.
 	// The rest of the question is short.
 	maxQuestion = 10_000
-	// maxChanges is how many bytes what is removed may take, and what is added, what is changed and
-	// the free data of customers in all three. So nothing that is long, such as many attributes,
-	// takes the place of something else, such as a role.
+	// maxChanges is how many bytes what is removed may take, what is added and what is changed, and
+	// the free data of customers in each of them as many again. So nothing that is long takes the
+	// place of something else: many attributes not that of a role, and old conditions not that of
+	// the new ones.
 	maxChanges = 5000
-	// maxText is how many characters of a text are there, and maxValue how many bytes of a value
-	// that is made of many.
+	// maxText is how many characters are written of a text, where one that is escaped takes up to
+	// twelve, and maxValue how many bytes of a value that is made of many.
 	maxText  = 300
 	maxValue = 4000
 	// maxAsked is how many items are there of each other list of what goes along.
@@ -61,10 +61,9 @@ func (q planQuestion) text() string {
 		w.section("Objects", fitting(w.objects(items), &room), len(items), false)
 	}
 	changes, free := w.changes(q.planned, false), w.changes(q.planned, true)
-	roomOfFree := maxChanges
 	for i, heading := range []string{"Removed", "Added", "Changed"} {
 		if total := len(changes[i]) + len(free[i]); total > 0 {
-			room := maxChanges
+			room, roomOfFree := maxChanges, maxChanges
 			shown := fitting(changes[i], &room)
 			shown = append(shown, fitting(free[i], &roomOfFree)...)
 			w.section(heading, shown, total, false)
@@ -192,8 +191,9 @@ func (w *questionWriter) about(q planQuestion) {
 	if q.planned.outcome != outcomeChanged {
 		return // The changes have all of the object.
 	}
-	// The arguments can name it by an id, in which nobody reads what it is.
-	for _, field := range []string{"key", "name", "email"} {
+	// The arguments can name it by an id, in which nobody reads what it is. The key of an instance
+	// says nothing without its type and tenant.
+	for _, field := range []string{"key", "name", "email", "resource", "tenant"} {
 		if value, _ := q.planned.before[field].(string); value != "" {
 			w.line("Its "+field+" now", w.quoted(value))
 		}
@@ -204,8 +204,8 @@ func (w *questionWriter) line(name, value string) {
 	w.body.WriteString(name + ": " + value + "\n")
 }
 
-// objects returns an entry for each object of a write on many, with its place in the list. Those
-// that nothing happens to come last.
+// objects returns an entry for each object of a write on many, with its place in the list, with
+// which the paths of its changes begin. Those that nothing happens to come last.
 func (w *questionWriter) objects(items []item) []string {
 	var found []string
 	for _, wanted := range []outcome{
@@ -213,7 +213,7 @@ func (w *questionWriter) objects(items []item) []string {
 	} {
 		for i, one := range items {
 			if one.outcome == wanted {
-				found = append(found, strings.TrimSpace(fmt.Sprintf("%d %s: %s %s", i,
+				found = append(found, strings.TrimSpace(fmt.Sprintf("object %d is %s: %s %s", i,
 					strings.ReplaceAll(string(wanted), "_", " "), w.quoted(one.names), one.note)))
 			}
 		}
@@ -234,7 +234,8 @@ func (w *questionWriter) changes(planned prepared, free bool) [3][]string {
 			}
 		}
 	}
-	for _, difference := range planned.changes {
+	byRank := func(a, b change.Difference) int { return rank(a) - rank(b) }
+	for _, difference := range slices.SortedStableFunc(slices.Values(planned.changes), byRank) {
 		if difference.Free != free || isNamed(difference, names) {
 			continue
 		}
@@ -268,6 +269,27 @@ func (w *questionWriter) changes(planned prepared, free bool) [3][]string {
 	return [3][]string{removed, added, changed}
 }
 
+// accessFields are those that say who can do what, or what a policy guard covers.
+var accessFields = []string{
+	"associated_tenants", "extends", "granted_to", "grants", "permissions",
+	"policy_guard_scope_details", "relations", "role_assignments", "roles",
+}
+
+// rank returns when a difference comes in a question, as not all of them have to fit: first what
+// the object is called, then who can do what, and then the rest.
+func rank(difference change.Difference) int {
+	// The path of one object of many begins with its place in the list.
+	path := strings.TrimLeft(difference.Path, "0123456789.")
+	field, _, _ := strings.Cut(path, ".")
+	switch {
+	case difference.Path == "key", difference.Path == "name", difference.Path == "email":
+		return 0
+	case slices.Contains(accessFields, field):
+		return 1
+	}
+	return 2
+}
+
 // isLongList reports whether a value is a list that nobody reads as one value.
 func isLongList(value any) bool {
 	list, isList := value.([]any)
@@ -276,19 +298,25 @@ func isLongList(value any) bool {
 }
 
 // compareLists returns the items that are only in before and only in after, and whether the others
-// are in another order. A value that is no list counts as its only item.
+// are in another order. A value that is no list counts as its only item. There can be thousands, so
+// nothing here compares each with each.
 func compareLists(before, after any) (lost, given []any, moved bool) {
 	will := asList(after)
+	places := map[string][]int{} // where after has an item, by its JSON
+	for at, one := range will {
+		encoded, _ := json.Marshal(one)
+		places[string(encoded)] = append(places[string(encoded)], at)
+	}
 	stays, last := make([]bool, len(will)), -1
 	for _, one := range asList(before) {
-		at := 0
-		for at < len(will) && (stays[at] || !reflect.DeepEqual(one, will[at])) {
-			at++
-		}
-		if at == len(will) {
+		encoded, _ := json.Marshal(one)
+		same := places[string(encoded)]
+		if len(same) == 0 {
 			lost = append(lost, one)
 			continue
 		}
+		at := same[0]
+		places[string(encoded)] = same[1:]
 		stays[at], last, moved = true, at, moved || at < last
 	}
 	for at, one := range will {
@@ -324,14 +352,17 @@ func entries[T any](w *questionWriter, values []T) []string {
 	return found
 }
 
-// fitting returns the first entries that fit into so many bytes of room, and takes these from it.
+// fitting returns the entries that fit into so many bytes of room, and takes these from it. One
+// that does not fit hides nothing that comes after it.
 func fitting(entries []string, room *int) []string {
-	shown := 0
-	for shown < len(entries) && len(entries[shown]) <= *room {
-		*room -= len(entries[shown])
-		shown++
+	var shown []string
+	for _, entry := range entries {
+		if len(entry) <= *room {
+			*room -= len(entry)
+			shown = append(shown, entry)
+		}
 	}
-	return entries[:shown:shown]
+	return shown
 }
 
 // section writes a heading that says how many entries there are in all, and those that are shown.
@@ -359,9 +390,9 @@ func (w *questionWriter) quoted(value any) string {
 	encoded, _ := json.Marshal(value) // It was read from JSON.
 	var shown strings.Builder
 	missing := 0
-	write := func(piece string) {
+	write := func(piece, whole string) {
 		if missing > 0 || shown.Len()+len(piece) > maxValue {
-			missing += utf8.RuneCountInString(piece)
+			missing += utf8.RuneCountInString(whole)
 			return
 		}
 		shown.WriteString(piece)
@@ -369,7 +400,7 @@ func (w *questionWriter) quoted(value any) string {
 	for rest := string(encoded); rest != ""; {
 		start := strings.IndexByte(rest, '"')
 		if start < 0 {
-			write(rest)
+			write(rest, rest)
 			break
 		}
 		end := start + 1
@@ -381,8 +412,8 @@ func (w *questionWriter) quoted(value any) string {
 		}
 		var text string
 		_ = json.Unmarshal([]byte(rest[start:end+1]), &text) // It is one JSON text.
-		write(rest[:start])
-		write(w.text(text))
+		write(rest[:start], rest[:start])
+		write(w.text(text), rest[start:end+1])
 		rest = rest[end+1:]
 	}
 	if missing == 0 {
@@ -397,25 +428,25 @@ func (w *questionWriter) quoted(value any) string {
 // end the quotes there, or begin a tag, a link, a picture or code, is escaped, like what a person
 // could not see and what would change how the rest is read.
 func (w *questionWriter) text(value string) string {
-	letters := []rune(value)
-	var shown strings.Builder
-	for _, letter := range letters[:min(maxText, len(letters))] {
-		switch {
+	letters, count := []rune(value), 0
+	var shown []rune
+	for ; count < len(letters) && len(shown) < maxText; count++ {
+		switch letter := letters[count]; {
 		case letter == '\n':
-			shown.WriteString(`\n`)
+			shown = append(shown, '\\', 'n')
 		case !unicode.IsPrint(letter), strings.ContainsRune("\"\\<>&[]`\u2800", letter),
 			unicode.Is(unicode.Other_Default_Ignorable_Code_Point, letter),
 			unicode.Is(unicode.Variation_Selector, letter):
 			for _, unit := range utf16.AppendRune(nil, letter) {
-				fmt.Fprintf(&shown, `\u%04x`, unit)
+				shown = append(shown, []rune(fmt.Sprintf(`\u%04x`, unit))...)
 			}
 		default:
-			shown.WriteRune(letter)
+			shown = append(shown, letter)
 		}
 	}
-	if len(letters) <= maxText {
-		return `"` + shown.String() + `"`
+	if count == len(letters) {
+		return `"` + string(shown) + `"`
 	}
 	w.short = true
-	return fmt.Sprintf(`"%s"... (%d more characters)`, shown.String(), len(letters)-maxText)
+	return fmt.Sprintf(`"%s"... (%d more characters)`, string(shown), len(letters)-count)
 }

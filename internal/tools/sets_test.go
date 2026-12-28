@@ -84,6 +84,27 @@ func TestPlanOfASetTakesIDsOnly(t *testing.T) {
 	}
 }
 
+// TestTheQuestionOfConditionsSaysWhenTheyDoNotCount has the writes of conditions. Permit stores
+// some that it cannot make a policy from, and neither the plan nor the answer to the write tells.
+func TestTheQuestionOfConditionsSaysWhenTheyDoNotCount(t *testing.T) {
+	t.Parallel()
+	for operation, want := range map[string]string{
+		"create_condition_set": "Then the set has no effect,",
+		"update_condition_set": "Then the policy that the set had before stays in force,",
+	} {
+		got := asks(t, operation, `{"condition_set_id": "berlin", "body": {"key": "berlin"}}`,
+			prepared{})
+		for _, part := range []string{
+			"Permit also stores conditions that it cannot make a policy from. " + want,
+			"render_issue",
+		} {
+			if !strings.Contains(got, part) {
+				t.Errorf("the question of %s does not say %q:\n%s", operation, part, got)
+			}
+		}
+	}
+}
+
 // TestPlanOfManySets deletes a set with so many below it that a plan cannot name all rules.
 func TestPlanOfManySets(t *testing.T) {
 	t.Parallel()
@@ -155,6 +176,9 @@ func TestPlanFindsTheRoleOfAGroup(t *testing.T) {
 		},
 		"a group by its id without dashes": {
 			roles: []string{one}, group: noDashes(parentID), want: errGroupID,
+		},
+		"a group by the id of its type": {
+			roles: []string{one}, group: docID + ":rnd", want: errGroupID,
 		},
 		"a key that looks like an id": {
 			roles: []string{one}, group: "group:" + parentID, found: true,
@@ -237,6 +261,38 @@ func TestPlanOfTheMemberRoleOfAGroup(t *testing.T) {
 	}
 }
 
+// TestPlanOfAGroupWithoutAType creates a group and leaves its type out, which is group then. A
+// group of another type can have the same key.
+func TestPlanOfAGroupWithoutAType(t *testing.T) {
+	t.Parallel()
+	const arguments = `{"body": {"group_instance_key": "rnd", "group_tenant": "acme"}}`
+	of := func(kind string) planned {
+		return planned{schemaAt + "/groups/direct": `{"data": [{"group_instance_key": "rnd",
+			"group_resource_type_key": "` + kind + `", "group_tenant": "acme", "id": "1"}],
+			"total_count": 1, "page_count": 1}`}
+	}
+	b, _ := planBench(t, false, of("squad"))
+	sameJSON(t, encoded(t, b.plan("create_group", arguments).Changes), `[
+		{"path": "group_instance_key", "after": "rnd"},
+		{"path": "group_resource_type_key", "after": "group"},
+		{"path": "group_tenant", "after": "acme"}]`)
+	b, _ = planBench(t, false, of("group"))
+	b.refuses("create_group", arguments, errExists)
+}
+
+// TestPlanOfAConditionSetWithoutAType creates a set and leaves its type out. Permit makes one of
+// users then.
+func TestPlanOfAConditionSetWithoutAType(t *testing.T) {
+	t.Parallel()
+	b, _ := planBench(t, false, planned{})
+	sameJSON(t, encoded(t, b.plan("create_condition_set", `{"body": {"key": "adults",
+		"name": "Adults", "conditions": {"allOf": [{"user.age": {"equals": 18}}]}}}`).Changes), `[
+		{"path": "conditions.allOf", "after": [{"user.age": {"equals": 18}}]},
+		{"path": "key", "after": "adults"},
+		{"path": "name", "after": "Adults"},
+		{"path": "type", "after": "userset"}]`)
+}
+
 // TestPlanOfAGroupInAGroupByID has each write about what a group is in name the group by its id.
 func TestPlanOfAGroupInAGroupByID(t *testing.T) {
 	t.Parallel()
@@ -246,6 +302,25 @@ func TestPlanOfAGroupInAGroupByID(t *testing.T) {
 			`", "body": {"group_instance_key": "engineering"}}`))
 		if !failed || text != string(errGroupID) || len(asked()) != 0 {
 			t.Errorf("%s answers %q after %q, want %q", operation, text, asked(), errGroupID)
+		}
+	}
+}
+
+// TestTheQuestionOfAGroupInAGroupSaysWhoGetsTheRoles has two groups, and the members of only one of
+// them get or lose roles. A person reads how each is named, and not where the arguments have it.
+func TestTheQuestionOfAGroupInAGroupSaysWhoGetsTheRoles(t *testing.T) {
+	t.Parallel()
+	for operation, want := range map[string]string{
+		"assign_group_to_group": "The members of the group that is named as type:key get the" +
+			" roles of the group that is named by its key alone, and not the other way round.",
+		"remove_group_from_group": "The members of the group that is named as type:key lose the" +
+			" roles that they have only through the group that is named by its key alone.",
+	} {
+		got := asks(t, operation, `{"group_instance_key": "group:rnd",
+			"body": {"group_instance_key": "admins", "tenant": "acme"}}`, prepared{})
+		if !strings.Contains(got, `group_instance_key: "group:rnd"`) ||
+			!strings.Contains(got, want) {
+			t.Errorf("the question of %s does not say %q:\n%s", operation, want, got)
 		}
 	}
 }

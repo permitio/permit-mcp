@@ -42,8 +42,10 @@ const (
 		" create_role, update_role, delete_role, assign_permissions_to_role or" +
 		" remove_permissions_from_role, which show and take their permissions as type:action." +
 		" update_role also changes their derived role rules, in granted_to.")
-	errNewKey = inputError(`A key that is "." or ".." cannot be looked up, so this cannot be` +
-		" planned.")
+	errOnTenant = inputError("A role in a whole tenant takes the tenant alone, so name it in" +
+		" tenant and leave resource_instance out.")
+	errNewKey = inputError(`A key or a value for the path is empty, "." or "..", or has a slash.` +
+		" It cannot be looked up, so this cannot be planned.")
 )
 
 // membershipRole is the key of the role that Permit gives to every member of a tenant. It leaves
@@ -115,12 +117,14 @@ type alongList struct {
 	whole bool
 }
 
-// prepare finds out what a write would do, and sends nothing but reads. The operation has a Change,
-// and the arguments have passed checkArguments.
+// prepare finds out what a write would do, and sends nothing but reads, for stateTime at most. The
+// operation has a Change, and the arguments have passed checkArguments.
 func prepare(
 	ctx context.Context, c *call, session *permitapi.Session,
 	operation catalog.Operation, arguments map[string]any,
 ) (prepared, error) {
+	ctx, stop := context.WithTimeout(ctx, stateTime)
+	defer stop()
 	r := reader{c.registry.deps.Catalog, session, operation, arguments}
 	var out prepared
 	var err error
@@ -161,6 +165,9 @@ func (r reader) part(ctx context.Context) (part, error) {
 	}
 	if namesPartByID(r.write, r.arguments) {
 		return part{}, errPolicyID
+	}
+	if err := givenOn(write, body); err != nil {
+		return part{}, err
 	}
 	r, named, err := r.resolved(ctx)
 	if err != nil {
@@ -210,6 +217,9 @@ func (r reader) part(ctx context.Context) (part, error) {
 	}
 	if write, body, err = placed(write, known, body); err != nil {
 		return part{}, err
+	}
+	if updates {
+		body = keepRules(known, body)
 	}
 	gone := deletes(write, before, body)
 	if write.Part != nil {
@@ -292,6 +302,26 @@ func aboutTenants(write *catalog.Change, before, arguments map[string]any) bool 
 		(before["resource"] == tenantType || arguments["resource_id"] == tenantType)
 }
 
+// givenOn returns why a write cannot give a user a role on the resource instance that it names as
+// type:key. A role in a whole tenant takes the tenant alone, so that a question has one way to say
+// where a role counts.
+func givenOn(write *catalog.Change, body map[string]any) error {
+	roles, _ := body["role_assignments"].([]any)
+	if write.Before.Read == "list_role_assignments_detailed" && write.Kind != catalog.KindDelete {
+		roles = []any{body}
+	}
+	for _, role := range roles {
+		given, _ := role.(map[string]any)
+		switch kind, _, isNamed := strings.Cut(text(given["resource_instance"]), ":"); {
+		case isNamed && kind == tenantType:
+			return errOnTenant
+		case isNamed && isID(kind):
+			return errPolicyID
+		}
+	}
+	return nil
+}
+
 // resolved returns the reader with the names in the body as Permit shows them, for the writes that
 // take others too. Without that, a plan would not find what is there, or call a change what is
 // none. For the writes that name something by its id alone, it also returns what that is.
@@ -316,12 +346,30 @@ func (r reader) resolved(ctx context.Context) (reader, []alongList, error) {
 			return r, nil, err
 		}
 		return r.forItem(sets), nil, nil
+	case "create_condition_set":
+		return r.forItem(withDefault(body, "type", "userset")), nil, nil
+	case "create_group":
+		return r.forItem(withDefault(body, "group_resource_type_key", "group")), nil, nil
+	}
+	if text(body["email"]) != "" {
+		return r.forItem(asShown(body)), nil, nil
 	}
 	return r, nil, nil
 }
 
-// asShown returns the body of an invite as Permit shows it: with ids without dashes, whatever form
-// it got, and with the domain of the address in small letters.
+// withDefault returns the body with what Permit takes for a field that is left out and that says
+// what is made.
+func withDefault(body map[string]any, field, value string) map[string]any {
+	if _, isSent := body[field]; isSent {
+		return body
+	}
+	body = maps.Clone(body)
+	body[field] = value
+	return body
+}
+
+// asShown returns the body of an invite or a user as Permit shows it: with ids without dashes,
+// whatever form it got, and with the domain of the address in small letters.
 func asShown(body map[string]any) map[string]any {
 	body = maps.Clone(body)
 	for _, field := range []string{"role_id", "tenant_id", "resource_instance_id"} {
@@ -433,6 +481,46 @@ func replaced(write *catalog.Change, before, body map[string]any) map[string]any
 		}
 	}
 	return left
+}
+
+// keepRules returns the body of an update of a role, or of a type with its roles, with the derived
+// role rules that are there already as they are: Permit does not change their when. known is the
+// role or the type as a plan shows it.
+func keepRules(known, body map[string]any) map[string]any {
+	body = maps.Clone(body)
+	granted, _ := body["granted_to"].(map[string]any)
+	if rules, isSent := granted["users_with_role"].([]any); isSent {
+		there, _ := at(known, "granted_to.users_with_role").([]any)
+		rules = slices.Clone(rules)
+		for i, rule := range rules {
+			same := func(old any) bool { return sameRule(old, rule) }
+			if old := slices.IndexFunc(there, same); old >= 0 {
+				rules[i] = there[old]
+			}
+		}
+		granted = maps.Clone(granted)
+		granted["users_with_role"], body["granted_to"] = rules, granted
+	}
+	if roles, isSent := body["roles"].(map[string]any); isSent {
+		there, _ := known["roles"].(map[string]any)
+		roles = maps.Clone(roles)
+		for key, role := range roles {
+			if role, isRole := role.(map[string]any); isRole {
+				old, _ := there[key].(map[string]any)
+				roles[key] = keepRules(old, role)
+			}
+		}
+		body["roles"] = roles
+	}
+	return body
+}
+
+// sameRule reports whether two derived role rules are the same one for Permit, whatever their when.
+func sameRule(one, other any) bool {
+	a, _ := one.(map[string]any)
+	b, _ := other.(map[string]any)
+	return a["role"] == b["role"] && a["on_resource"] == b["on_resource"] &&
+		a["linked_by_relation"] == b["linked_by_relation"]
 }
 
 // nested returns a body with what it has where the object has that. See Change.At and

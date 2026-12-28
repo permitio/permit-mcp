@@ -16,6 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/server"
 )
@@ -74,6 +75,15 @@ func sendOnce(
 ) (response, *lockedBuffer) {
 	t.Helper()
 	s, log, logs := audited()
+	return sendTo(t, s, log, protect, r), logs
+}
+
+// sendTo is sendOnce for the server s, which writes its records to log.
+func sendTo(
+	t *testing.T, s *server.Server, log *audit.Log, protect func(http.Handler) http.Handler,
+	r request,
+) response {
+	t.Helper()
 	h, err := server.NewHTTPServer(s, config(server.HTTPConfig{Audit: log}),
 		server.Auth{Protect: protect, Challenge: challenge})
 	if err != nil {
@@ -81,12 +91,12 @@ func sendOnce(
 	}
 	listening := httptest.NewServer(h.Handler())
 	defer listening.Close() // It waits for the handler, whose last act is the record.
-	return send(t, listening.URL, r), logs
+	return send(t, listening.URL, r)
 }
 
 // TestEveryToolIsChallenged calls each tool of the server with each scope alone, and with none.
 func TestEveryToolIsChallenged(t *testing.T) {
-	registered := newServer().Tools
+	registered := newWritingServer().Tools
 	if len(registered) == 0 {
 		t.Fatal("the server has no tools")
 	}
@@ -142,6 +152,50 @@ func TestEveryToolIsChallenged(t *testing.T) {
 						!strings.Contains(res.body, tool.Scope) {
 						t.Errorf("without the scope: status %d, challenge %q, %q: %s",
 							res.status, got, outcomes, res.body)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestAPlanIsChallengedForItsOperation plans operations of each tier with a token that only reads,
+// and with one that also grants the scope of the operation. This is where a client finds out that
+// it can ask for more, as it does not see the tools that it lacks the scope of.
+func TestAPlanIsChallengedForItsOperation(t *testing.T) {
+	operations, err := catalog.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for operation, scope := range map[string]string{
+		"create_user": oauth.ScopeDataWrite, "create_role": oauth.ScopePolicyWrite,
+		"delete_role": oauth.ScopeDelete,
+	} {
+		for _, version := range []string{latest, legacy} {
+			for _, granted := range [][]string{{oauth.ScopeRead}, {oauth.ScopeRead, scope}} {
+				t.Run(version+" "+operation+" "+strings.Join(granted, " "), func(t *testing.T) {
+					t.Parallel()
+					logs := new(lockedBuffer)
+					logger := slog.New(slog.NewJSONHandler(logs, nil))
+					deps := writing
+					deps.Audit, deps.Catalog = audit.New(logger, nil), operations
+					r := callOf(version, "plan_change")
+					r.body = strings.Replace(r.body, `{}`, `{"operation":"`+operation+`"}`, 1)
+					res := sendTo(t, server.New("v9.9.9", deps, logger), deps.Audit,
+						signInWith(granted...), r)
+
+					// With the scope the tool runs, and misses what the operation takes.
+					status, challenges, outcome := http.StatusOK, []string(nil), "invalid_input"
+					if len(granted) == 1 {
+						status, outcome = http.StatusForbidden, "missing_scope"
+						challenges = []string{challengeFor(oauth.ScopeRead + " " + scope)}
+					}
+					got := res.header.Values("WWW-Authenticate")
+					if res.status != status || !slices.Equal(got, challenges) {
+						t.Errorf("status %d, challenge %q: %s", res.status, got, res.body)
+					}
+					if got := outcomes(t, logs, "dana"); !slices.Equal(got, []string{outcome}) {
+						t.Errorf("the outcomes are %q, want %q", got, outcome)
 					}
 				})
 			}

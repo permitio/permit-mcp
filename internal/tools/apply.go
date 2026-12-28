@@ -26,7 +26,8 @@ const applyTime = 2*time.Second + writeTime
 // server over stdio waits so long for them when its client has gone.
 const writeTime = 20 * time.Second
 
-// stateTime is what reading the state again has, so that it is not old when the write comes.
+// stateTime is what reading the state has, so that it is not old when the write comes. A plan has
+// no more, as nobody could apply one that needs it.
 const stateTime = 10 * time.Second
 
 // The ends of the texts of an apply that did not change anything.
@@ -55,8 +56,9 @@ const (
 	textRefused  = "Permit refused the change." + planAgain
 	textNotSent  = "This server could not send the change to Permit." + planAgain
 	textUnknown  = "Nobody knows whether Permit made the change: it was sent, and no clear answer" +
-		" came back. Do not repeat this call. Look with read at what is there now, as the change" +
-		" may be there, and call plan_change again only if it is not."
+		" came back. Permit may still be working on it, so the change can also come later. Do not" +
+		" repeat this call. Look with read at what is there now. If the change is not there, look" +
+		" again after some minutes, and only then call plan_change again."
 	// textTaskFailed is for what Permit does after it took the change, of which a part can stay.
 	textTaskFailed = "Permit took the change and could not finish it, so a part of it may be" +
 		" there. Do not repeat this call. Look with read at what is there now."
@@ -158,9 +160,7 @@ func runApply(
 	if err != nil {
 		return applyOutput{}, err
 	}
-	reading, stop := context.WithTimeout(ctx, stateTime)
-	defer stop()
-	planned, err := prepare(reading, c, session, operation, in.Arguments)
+	planned, err := prepare(ctx, c, session, operation, in.Arguments)
 	if _, refused := errors.AsType[inputError](err); refused || err == nil &&
 		planned.state != ticket.State {
 		// With a plan for these arguments, what prepare refuses is the state too.

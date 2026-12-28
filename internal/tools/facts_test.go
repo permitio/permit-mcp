@@ -149,6 +149,23 @@ func TestPlanNeedsTheKeyOfASet(t *testing.T) {
 	}
 }
 
+// TestPlanOfARemovalThatPermitRefuses has names by which a list finds something, or finds nothing,
+// and for which Permit refuses the whole call.
+func TestPlanOfARemovalThatPermitRefuses(t *testing.T) {
+	t.Parallel()
+	const byID = `{"subject": "doc:a", "relation": "` + docID + `", "object": "doc:b"}`
+	b, _ := planBench(t, false, planned{factsAt + "/relationship_tuples": `[{"id": "1"}]`})
+	b.refuses("delete_relationship_tuple", `{"body": `+byID+`}`, errPolicyID)
+	b.refuses("bulk_delete_relationship_tuples", `{"body": {"idents": [`+byID+`]}}`,
+		"Item 0 of the list, counted from 0: "+errPolicyID)
+
+	const want = "Permit refuses the whole call when an item names a resource instance that is" +
+		" not in its tenant."
+	if got := effectsOf(t, "bulk_unassign_role"); !strings.Contains(got, want) {
+		t.Errorf("the effects of bulk_unassign_role do not say %q: %s", want, got)
+	}
+}
+
 const (
 	invitesAt = factsAt + "/user_invites"
 	// The same instance, as a caller writes its id and as Permit shows it.
@@ -201,7 +218,12 @@ func TestPlanFindsTheInvite(t *testing.T) {
 			[]string{invite("1", lee, otherShown)}, "null", "",
 		},
 		"of an address that ends like it": {[]string{invite("1", "x"+lee, "null")}, "null", ""},
-		"none":                            {[]string{}, "null", ""},
+		// Nobody can accept it again, so it is no reason against another one.
+		"approved": {
+			[]string{strings.Replace(invite("1", lee, "null"), "pending", "approved", 1)},
+			"null", "",
+		},
+		"none": {[]string{}, "null", ""},
 		"several": {
 			[]string{invite("1", lee, "null"), invite("2", lee, "null")}, "null", errManyMatch,
 		},

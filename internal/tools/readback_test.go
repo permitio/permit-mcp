@@ -97,6 +97,12 @@ func TestApplyConfirms(t *testing.T) {
 			`{"permissions": ["doc:own", "doc:share", "doc:edit", "doc:own"], "extends": []}`,
 			[]string{"extends", "permissions"},
 		},
+		"a setting that is left out, which is then false": {
+			map[string]string{"granted_to": `{"when": {"no_direct_roles_on_object": true}}`},
+			map[string]string{"granted_to": `{"when": {"no_direct_roles_on_object": false}}`},
+			`{"granted_to": {"when": {}}}`,
+			[]string{"granted_to.when.no_direct_roles_on_object"},
+		},
 		"an object that is merged, with a list in another order and what Permit adds": {
 			map[string]string{"granted_to": `{"when": {"no_direct_roles_on_object": true},
 				"users_with_role": []}`},
@@ -195,6 +201,13 @@ func TestApplyDoesNotConfirm(t *testing.T) {
 		"somebody deleted it after an update": {
 			"update_role", rename, gone, []string{}, []string{"name"},
 		},
+		"somebody deleted it after an update that only takes away": {
+			"remove_permissions_from_role",
+			`{"role_id": "editor", "body": {"permissions": ["doc:read"]}}`,
+			gone,
+			[]string{},
+			[]string{"permissions"},
+		},
 		"one of two, by a number that a float cannot tell": {
 			"update_role", level, roleAnswers(aRenamedRole),
 			[]string{"name"},
@@ -244,6 +257,22 @@ func TestApplyDoesNotConfirm(t *testing.T) {
 				t.Errorf("the result is %+v, want %q not confirmed", out, tt.missing)
 			}
 		})
+	}
+}
+
+// TestApplyTellsDataFromSettings has an attribute that should be gone and is false. Only a setting
+// of Permit is false when it is left out.
+func TestApplyTellsDataFromSettings(t *testing.T) {
+	t.Parallel()
+	flag := func(value string) planned {
+		return roleAnswers(
+			with(t, aRole, map[string]string{"attributes": `{"flag": ` + value + `}`}),
+		)
+	}
+	out := applied(t, "update_role", `{"role_id": "editor", "body": {"attributes": {}}}`,
+		flag("true"), flag("false"))
+	if !slices.Equal(out.NotConfirmed, []string{"attributes.flag"}) {
+		t.Errorf("the result is %+v", out)
 	}
 }
 
@@ -324,6 +353,45 @@ func TestApplyFindsByAnotherName(t *testing.T) {
 		planned{tuples: strings.Replace(tuple, `"tenant_id": "1`, `"tenant_id": "2`, 1)})
 	if !slices.Equal(out.NotConfirmed, []string{"tenant"}) {
 		t.Errorf("a relationship in another tenant: %+v", out)
+	}
+}
+
+// TestApplyOfAnAddress sends an address to every write of a user that takes one. Permit stores its
+// domain in small letters. That is the change that was planned, and the same address again is none.
+func TestApplyOfAnAddress(t *testing.T) {
+	t.Parallel()
+	const (
+		at   = factsAt + "/users/lee"
+		sent = `{"key": "lee", "email": "Lee@Example.COM"}`
+		many = `{"body": {"operations": [` + sent + `]}}`
+	)
+	after := planned{at: `{"id": "1", "key": "lee", "email": "Lee@example.com"}`}
+	for operation, arguments := range map[string]string{
+		"create_user":        `{"body": ` + sent + `}`,
+		"replace_user":       `{"user_id": "lee", "body": ` + sent + `}`,
+		"update_user":        `{"user_id": "lee", "body": {"email": "Lee@Example.COM"}}`,
+		"bulk_create_users":  many,
+		"bulk_replace_users": many,
+	} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			creates := strings.Contains(operation, "create")
+			before := planned{at: `{"id": "1", "key": "lee", "email": "x@example.com"}`}
+			if creates {
+				before = nil
+			}
+			got := applied(t, operation, arguments, before, after)
+			if got.NotConfirmed != nil || got.ItemsNotConfirmed != nil {
+				t.Errorf("the result is %+v", got)
+			}
+			if creates {
+				return
+			}
+			b, _ := planBench(t, false, after)
+			if again := b.plan(operation, arguments); again.Outcome != outcomeUnchanged {
+				t.Errorf("the same address again is %+v", again)
+			}
+		})
 	}
 }
 
