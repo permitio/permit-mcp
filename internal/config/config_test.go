@@ -108,6 +108,22 @@ func checkOAuth(got oauth.Config) error {
 	return nil
 }
 
+// TestHTTPTakesTheURLOfClients has URLs that clients send as they are.
+func TestHTTPTakesTheURLOfClients(t *testing.T) {
+	for _, text := range []string{
+		"https://mcp.example.test/", "https://mcp.example.test/mcp/",
+		"https://mcp.example.test:8443/a/mcp", "https://192.0.2.1/mcp",
+		"https://[2001:db8::1]:8443/mcp", "http://127.0.0.1:8080/mcp", "http://localhost/mcp",
+		"https://mcp.v2/mcp",
+	} {
+		vars := valid()
+		vars[config.MCPURL] = text
+		if got, err := config.HTTP(getenv(vars)); err != nil || got.MCPURL != text {
+			t.Errorf("%s gave %q, %v", text, got.MCPURL, err)
+		}
+	}
+}
+
 // TestHTTPNamesEveryMissingVariable starts with nothing set: one run says all that is needed.
 func TestHTTPNamesEveryMissingVariable(t *testing.T) {
 	_, err := config.HTTP(getenv(nil))
@@ -151,6 +167,13 @@ func TestHTTPRefuses(t *testing.T) {
 		{"a host in capitals", config.MCPURL, "https://MCP.example.test/mcp", "in lower case"},
 		{"a scheme in capitals", config.MCPURL, "HTTPS://mcp.example.test/mcp", "in lower case"},
 		{"a default port", config.MCPURL, "https://mcp.example.test:443/mcp", "no default port"},
+		{"a zero before a port", config.MCPURL, "https://mcp.example.test:08443/mcp", "no zero"},
+		{"two dots in the path", config.MCPURL, "https://mcp.example.test/a/../mcp", "or .. in"},
+		{"a dot in the path", config.MCPURL, "https://mcp.example.test/mcp/.", "or .. in"},
+		{"an empty part of the path", config.MCPURL, "https://mcp.example.test//mcp", "no empty"},
+		{"a long IPv6 address", config.MCPURL, "https://[2001:db8:0::1]/mcp", "like 192.0.2.1"},
+		{"a short IPv4 address", config.MCPURL, "https://192.1/mcp", "like 192.0.2.1"},
+		{"a host beyond ASCII", config.MCPURL, "https://\u00fc.example.test/mcp", "as clients do"},
 		{"the end of a line", config.ClientSecret, secret + "\n", "has white space around it"},
 		{"nothing but white space", config.ClientID, " \t", "has white space around it"},
 		{"white space before", config.APIAudience, " " + secret, "has white space around it"},

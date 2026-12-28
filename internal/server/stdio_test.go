@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -192,6 +193,41 @@ func TestStdioEnds(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestStdioReadsAhead sends long messages in one go, so that the server reads the next ones while
+// it still hands out the first. Each has to arrive as it was sent.
+func TestStdioReadsAhead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var in strings.Builder
+		in.WriteString(initialize(legacy) + "\n" + initialized + "\n")
+		want := []string{"1"}
+		for number := range 100 {
+			id := fmt.Sprintf("ping-%d", number)
+			want = append(want, id)
+			in.WriteString(`{"jsonrpc":"2.0","id":"` + id + `","method":"ping","params":{"_meta":` +
+				`{"note":"` + strings.Repeat("a", 3000) + `"}}}` + "\n")
+		}
+		out := new(lockedBuffer)
+		if err := server.ServeStdio(
+			t.Context(), newServer(), discard, strings.NewReader(in.String()), out); err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for line := range strings.Lines(out.String()) {
+			message, err := jsonrpc.DecodeMessage([]byte(line))
+			response, ok := message.(*jsonrpc.Response)
+			if err != nil || !ok || response.Error != nil {
+				t.Fatalf("the server wrote %q", line)
+			}
+			got = append(got, fmt.Sprint(response.ID.Raw()))
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("%d of %d calls have their answer", len(got), len(want))
+		}
+	})
 }
 
 // connectionEnds are the ways that a connection comes to its end.

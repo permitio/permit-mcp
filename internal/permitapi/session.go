@@ -201,16 +201,19 @@ func granted(grants []Grant) []uuid.UUID {
 func (s *Session) confirmOrganization(ctx context.Context, asked bool) error {
 	var active Organization
 	err := s.Read(ctx, &active, nil, "v2", "orgs", "active", "org")
+	refused := ErrOrganizationNotActive
+	if asked {
+		refused = ErrOrganizationNotGranted
+	}
 	switch {
 	case !asked && hasStatus(err, http.StatusNotFound):
 		return ErrNoOrganization // The only one is not there any more.
 	case hasStatus(err, http.StatusForbidden), hasStatus(err, http.StatusNotFound):
-		return fmt.Errorf("%w: the Permit API does not show it to the member",
-			ErrOrganizationNotGranted)
+		return fmt.Errorf("%w: the Permit API does not show it to the member", refused)
 	case err != nil:
 		return err
 	case active.ID != s.organization.ID:
-		return fmt.Errorf("%w: the Permit API would use another one", ErrOrganizationNotGranted)
+		return fmt.Errorf("%w: the Permit API would use another one", refused)
 	}
 	s.organization = active
 	if s.superuser {
