@@ -866,12 +866,47 @@ func TestPlanRefusesPolicyByItsID(t *testing.T) {
 			`{"resource_id": "doc", "body": {"name": "D", "actions": {},
 				"relations": {"parent": "ID"}}}`,
 		},
+		"create_resource_role": {
+			`{"resource_id": "doc", "body": {"key": "k", "name": "K", "permissions": ["ID"]}}`,
+			`{"resource_id": "doc", "body": {"key": "k", "name": "K", "extends": ["ID"]}}`,
+		},
+		"create_resource_action_group": {
+			`{"resource_id": "doc", "body": {"key": "k", "name": "K", "actions": ["ID"]}}`,
+		},
+		"assign_permissions_to_resource_role": {
+			`{"resource_id": "doc", "role_id": "viewer", "body": {"permissions": ["ID"]}}`,
+		},
+		"assign_set_permissions": {
+			`{"body": {"user_set": "staff", "permission": "doc:ID", "resource_set": "reports"}}`,
+			`{"body": {"user_set": "staff", "permission": "doc:read", "resource_set": "ID"}}`,
+		},
+		"assign_role_to_user": {
+			`{"user_id": "dana", "body": {"role": "ID", "tenant": "acme"}}`,
+		},
+		"assign_role_to_group": {
+			`{"group_instance_key": "team:a", "body": {"role": "ID", "resource": "doc",
+				"resource_instance": "b", "tenant": "acme"}}`,
+			`{"group_instance_key": "team:a", "body": {"role": "viewer", "resource": "ID",
+				"resource_instance": "b", "tenant": "acme"}}`,
+		},
+		"replace_user": {
+			`{"user_id": "kim", "body": {"key": "kim", "role_assignments": [
+				{"role": "ID", "tenant": "acme"}]}}`,
+		},
+		"bulk_assign_role": {
+			`{"body": [{"user": "dana", "role": "ID", "tenant": "acme"}]}`,
+		},
+		"bulk_create_relationship_tuples": {
+			`{"body": {"operations": [
+				{"subject": "team:a", "relation": "ID", "object": "doc:b"}]}}`,
+		},
 	} {
 		for _, body := range bodies {
 			b, asked := planBench(t, false, roleAnswers(aRole))
 			text, failed := b.call(toolPlan,
 				planIn(operation, strings.ReplaceAll(body, "ID", id)))
-			if !failed || text != string(errPolicyID) || len(asked()) > 0 {
+			// Before it, a write on many objects says which one it is about.
+			if !failed || !strings.HasSuffix(text, string(errPolicyID)) || len(asked()) > 0 {
 				t.Errorf(
 					"%s with %s answers %s after asking for %q",
 					operation,
