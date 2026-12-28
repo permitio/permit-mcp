@@ -29,7 +29,7 @@
   {
     "operation": "get_organization",
     "arguments": {},
-    "requests": [{"method": "GET", "path": "/v2/orgs/aaaaaaaa-0000-4000-8000-00000000000a"}],
+    "requests": [{"method": "GET", "path": "/v2/orgs/aaaaaaaa00004000800000000000000a"}],
     "answer": {
       "key": "shop-org",
       "id": "10000000-0000-4000-8000-000000000001",
@@ -59,7 +59,7 @@
     "requests": [
       {
         "method": "GET",
-        "path": "/v2/orgs/aaaaaaaa-0000-4000-8000-00000000000a/invites",
+        "path": "/v2/orgs/aaaaaaaa00004000800000000000000a/invites",
         "query": {"page": ["2"], "per_page": ["7"]}
       }
     ],
@@ -134,7 +134,7 @@
   {
     "operation": "stats_organization",
     "arguments": {},
-    "requests": [{"method": "GET", "path": "/v2/orgs/aaaaaaaa-0000-4000-8000-00000000000a/stats"}],
+    "requests": [{"method": "GET", "path": "/v2/orgs/aaaaaaaa00004000800000000000000a/stats"}],
     "answer": {
       "key": "shop-org",
       "id": "10000000-0000-4000-8000-000000000001",

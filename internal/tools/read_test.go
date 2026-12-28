@@ -322,7 +322,7 @@ func TestReadTakesAnArgumentAsOneSegment(t *testing.T) {
 				}
 				return
 			}
-			target := "/v2/" + orgA + "/things/" + want + "/of/o"
+			target := "/v2/" + orgASent + "/things/" + want + "/of/o"
 			if failed || len(a.asked) != 1 || a.asked[0] != target {
 				t.Errorf("the answer is %s after the requests %q, want %q", text, a.asked, target)
 			}
@@ -355,7 +355,8 @@ func TestReadAsksForAPage(t *testing.T) {
 	} {
 		a := &things{answer: `[]`}
 		out, _ := readBench(t, false, a).read(tt.operation, tt.arguments)
-		if want := "/v2/" + orgA + "/things" + tt.query; len(a.asked) != 1 || a.asked[0] != want {
+		want := "/v2/" + orgASent + "/things" + tt.query
+		if len(a.asked) != 1 || a.asked[0] != want {
 			t.Errorf("asked for %q, want %q", a.asked, want)
 		}
 		if got := [2]int{out.Page, out.PerPage}; got != tt.page {
@@ -398,7 +399,7 @@ func TestReadStaysInTheOrganizationOfTheSession(t *testing.T) {
 				t.Errorf("the answer is %s", text)
 			}
 			if len(a.asked) != 1 || a.organizations[0] != tt.inside ||
-				a.asked[0] != "/v2/"+tt.inside+"/things?per_page=30" {
+				a.asked[0] != "/v2/"+strings.ReplaceAll(tt.inside, "-", "")+"/things?per_page=30" {
 				t.Errorf("asked for %q in %q", a.asked, a.organizations)
 			}
 			if record := b.records()[0]; record["organization"] != tt.inside {

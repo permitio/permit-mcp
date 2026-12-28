@@ -151,7 +151,8 @@ func request(
 		value := arguments[parameter.Name]
 		switch {
 		case parameter.Name == organizationParameter:
-			value = organization
+			// With hyphens in it, Permit refuses the statistics of the organization (PER-22859).
+			value = strings.ReplaceAll(organization, "-", "")
 		case parameter.Name == pageSizeParameter && value == nil:
 			value = float64(defaultPageSize)
 		}
