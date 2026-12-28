@@ -22,9 +22,10 @@ const (
 	// maxQuestion is how many bytes the objects of a write on many may take in the question, and
 	// what goes along again as many. The rest of the question is short.
 	maxQuestion = 10_000
-	// maxChanges is how many bytes what is removed may take, and what is added, what is changed and
-	// the free data of customers in all three. So nothing that is long, such as many attributes,
-	// takes the place of something else, such as a role.
+	// maxChanges is how many bytes what is removed may take, what is added and what is changed, and
+	// the free data of customers in each of them as many again. So nothing that is long takes the
+	// place of something else: many attributes not that of a role, and old conditions not that of
+	// the new ones.
 	maxChanges = 5000
 	// maxText is how many characters of a text are there, and maxValue how many bytes of a value
 	// that is made of many.
@@ -59,10 +60,9 @@ func (q planQuestion) text() string {
 		w.section("Objects", fitting(w.objects(items), &room), len(items), false)
 	}
 	changes, free := w.changes(q.planned, false), w.changes(q.planned, true)
-	roomOfFree := maxChanges
 	for i, heading := range []string{"Removed", "Added", "Changed"} {
 		if total := len(changes[i]) + len(free[i]); total > 0 {
-			room := maxChanges
+			room, roomOfFree := maxChanges, maxChanges
 			shown := fitting(changes[i], &room)
 			shown = append(shown, fitting(free[i], &roomOfFree)...)
 			w.section(heading, shown, total, false)

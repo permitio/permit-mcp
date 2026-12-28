@@ -447,6 +447,28 @@ func TestQuestionAboutIDs(t *testing.T) {
 	}
 }
 
+// TestWhatGoesHidesNothingThatComes adds one address to the long conditions of a set. Those that it
+// had take up most of the room, and what a person confirms is the new ones.
+func TestWhatGoesHidesNothingThatComes(t *testing.T) {
+	t.Parallel()
+	var people []any
+	for i := range 100 {
+		people = append(people, fmt.Sprintf("person-%03d@example.com", i))
+	}
+	conditions := func(emails []any) []any {
+		return []any{map[string]any{"user.email": map[string]any{"in": emails}}}
+	}
+	got := asks(t, "update_condition_set", `{}`, prepared{
+		outcome: outcomeChanged, changes: []change.Difference{{
+			Path: "conditions.allOf", Before: conditions(people),
+			After: conditions(slices.Concat(people, []any{"lee@example.com"})), Free: true,
+		}},
+	})
+	if !strings.Contains(got, `,"person-099@example.com","lee@example.com"]}}`) {
+		t.Errorf("the question does not have the new address:\n%s", got)
+	}
+}
+
 // TestQuestionIsBounded has much more than a person reads, and checks that it says what is missing.
 func TestQuestionIsBounded(t *testing.T) {
 	t.Parallel()
