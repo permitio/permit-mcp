@@ -50,6 +50,12 @@ var projectsEntries = map[string]Entry{
 			Kind: KindCreate, Before: Lookup{
 				Read: "get_project", With: map[string]any{"proj_id": From("body.key")},
 			},
+			// A plan has no line for an empty list.
+			Warnings: []Warning{{
+				When: "body.initial_environments",
+				Text: "The project gets only the environments that are listed under " +
+					"initial_environments. When none are, it has none.",
+			}},
 		},
 	},
 	"get_project": {
@@ -195,7 +201,7 @@ var projectsEntries = map[string]Entry{
 					"resource sets and custom policies of the source that scope selects, with " +
 					"what links them and what else Permit keeps with a resource, which can " +
 					"switch on what the source has switched on. Without scope, all of " +
-					"them are copied.",
+					"them are copied, and an empty include selects all of its kind.",
 			}},
 		},
 	},

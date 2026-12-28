@@ -208,6 +208,11 @@ func (r reader) compare(
 		out.unseen = slices.DeleteFunc(visible.hidden(nil, nested(write, body)),
 			func(path string) bool { return isMatched(write.Before, path) })
 	}
+	if now == nil && what == outcomeCreated && write.Task {
+		// Permit creates it later, or could not. Until it is there, nothing of it is, also not
+		// what a read would not show.
+		out.unseen = nil
+	}
 	var made []change.Difference
 	for _, difference := range planned {
 		value := at(state, difference.Path)

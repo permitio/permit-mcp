@@ -154,7 +154,17 @@ var policyGuardsEntries = map[string]Entry{
 			"permission that a rule without resource_set denies it. Nobody can change the role, " +
 			"resource, action and condition sets that the rule names in these environments any " +
 			"more, nor roles and actions with the same key on other resources.",
-		Change: &Change{Kind: KindCreate, Before: policyGuardsRule, Task: true},
+		Change: &Change{
+			Kind: KindCreate, Before: policyGuardsRule, Task: true,
+			Warnings: []Warning{
+				{When: "body.user_set", Text: "An environment that has a user set with this key " +
+					"keeps it with its own conditions, not those in user_set, and the rule is " +
+					"about that set."},
+				{When: "body.resource_set", Text: "An environment that has a resource set with " +
+					"this key keeps it with its own conditions, not those in resource_set, and " +
+					"the rule is about that set."},
+			},
+		},
 	},
 	"delete_policy_guard_rule": {
 		Exposed: true,

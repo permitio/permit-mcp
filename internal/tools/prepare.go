@@ -112,6 +112,10 @@ type part struct {
 	body any
 }
 
+// settingsPaths are the settings of a project or an environment in a body. No read shows them, and
+// they are a free map: a null, the order of a list and a dot in a name count, as in data.
+var settingsPaths = []string{"settings", "target_env.new.settings"}
+
 // alongList is a list of what changes along with an object.
 type alongList struct {
 	what string
@@ -240,7 +244,8 @@ func (r reader) part(ctx context.Context) (part, error) {
 	}
 	left := after(write, gone.inside(known), nested(write, body))
 	out := part{
-		before: before, changes: change.Diff(known, left, data), body: r.arguments[bodyInput],
+		before: before, body: r.arguments[bodyInput],
+		changes: change.Diff(known, left, slices.Concat(data, settingsPaths)),
 	}
 	// There is nothing to compare with when the write creates the object.
 	if before != nil && updates {

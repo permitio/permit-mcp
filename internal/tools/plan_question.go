@@ -290,7 +290,8 @@ var accessFields = []string{
 
 // keyPaths are those that say which object is meant, also when a call names it by its id.
 var keyPaths = []string{
-	"key", "object", "resource_instance.key", "subject", "tenant.key", "user.key",
+	"key", "object", "resource_instance.key", "subject", "target_env.new.key", "tenant.key",
+	"user.key",
 }
 
 // rank returns when a difference comes in a question, as not all of them have to fit: first what

@@ -247,9 +247,14 @@
     ],
     "result": {
       "changes": [],
-      "not_compared": ["scope", "target_env"],
+      "not_confirmed": [
+        "scope.resources.exclude",
+        "scope.roles.include",
+        "target_env.new.key",
+        "target_env.new.name"
+      ],
       "task_id": "10700000000040008000000000000001",
-      "note": "Permit took the change and is still working on it, so it is not done. What is in not_confirmed is not there yet. Look with read later whether it is, as Permit can still fail, and do not repeat this call. Permit does not show the fields in not_compared, so nobody can tell from here what they have now."
+      "note": "Permit took the change and is still working on it, so it is not done. What is in not_confirmed is not there yet. Look with read later whether it is, as Permit can still fail, and do not repeat this call."
     }
   }
 ]
