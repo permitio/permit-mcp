@@ -323,6 +323,14 @@ func TestPlanRefusesAKeyThatCannotBeLookedUp(t *testing.T) {
 			t.Errorf("a user %q: %q, after asking for %q", key, text, asked())
 		}
 	}
+	// Then it is not the new key, and the text must not say so.
+	in := planIn("create_role", `{}`)
+	in["arguments"] = map[string]any{
+		"proj_id": "shop", "env_id": "shop/prod", "body": map[string]any{"key": "k", "name": "K"},
+	}
+	if text, failed := b.call(toolPlan, in); !failed || !strings.Contains(text, "slash") {
+		t.Errorf("an environment with a slash: %q", text)
+	}
 }
 
 func TestPlanOfNothing(t *testing.T) {

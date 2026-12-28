@@ -42,8 +42,8 @@ const (
 		" create_role, update_role, delete_role, assign_permissions_to_role or" +
 		" remove_permissions_from_role, which show and take their permissions as type:action." +
 		" update_role also changes their derived role rules, in granted_to.")
-	errNewKey = inputError(`A key that is "." or ".." cannot be looked up, so this cannot be` +
-		" planned.")
+	errNewKey = inputError(`A key or a value for the path is empty, "." or "..", or has a slash.` +
+		" It cannot be looked up, so this cannot be planned.")
 )
 
 // membershipRole is the key of the role that Permit gives to every member of a tenant. It leaves
