@@ -151,6 +151,22 @@ func TestNothingSecretIsLogged(t *testing.T) {
 	})
 }
 
+// TestARemovedMethodIsNotLogged sends a method that 2026-07-28 does not have any more. The answer
+// says so, and a client could fill the log with the line that the SDK writes for each.
+func TestARemovedMethodIsNotLogged(t *testing.T) {
+	logger, logs := capture(t)
+	base := listen(t, server.New("v9.9.9", noDeps, logger), server.HTTPConfig{Logger: logger})
+	res := send(t, base, request{
+		header: http.Header{"Mcp-Protocol-Version": {latest}, "Mcp-Method": {"ping"}},
+		body: `{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{` +
+			`"io.modelcontextprotocol/protocolVersion":"` + latest + `",` +
+			`"io.modelcontextprotocol/clientCapabilities":{}}}}`,
+	})
+	if res.status != http.StatusNotFound || logs.String() != "" {
+		t.Errorf("status %d: %s, and the log has %s", res.status, res.body, logs)
+	}
+}
+
 // TestPanicOfATool checks that a tool that panics fails its own call and no other, and that the
 // value of the panic, which may hold what the call did, is not logged.
 func TestPanicOfATool(t *testing.T) {
