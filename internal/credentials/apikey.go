@@ -37,3 +37,8 @@ func (a *APIKey) Token(_ context.Context, caller *oauth.Caller) (logging.Secret,
 	}
 	return a.key, nil
 }
+
+// Refused implements Source. There is no other key.
+func (a *APIKey) Refused(*oauth.Caller, logging.Secret) bool {
+	return false
+}

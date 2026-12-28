@@ -11,6 +11,7 @@ import (
 	"uuid"
 
 	"github.com/permitio/permit-mcp/v2/internal/credentials/httpcall"
+	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
 
@@ -322,24 +323,15 @@ func (a *Account) send(
 	if !a.allows(method, segments) {
 		return ErrSuperuser
 	}
-	token, err := a.client.credentials.Token(ctx, a.caller)
+	answer, token, err := a.request(ctx, method, organization, query, segments)
+	if err == nil && answer.Status == http.StatusUnauthorized &&
+		a.client.credentials.Refused(a.caller, token) {
+		// The Permit API refuses a token before its end when it was revoked. It has done nothing
+		// for the request then, so the request may be sent again, whatever it is.
+		answer, _, err = a.request(ctx, method, organization, query, segments)
+	}
 	if err != nil {
 		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, a.client.timeout)
-	defer cancel()
-	req, err := a.client.newRequest(ctx, method, segments, query)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token.Reveal())
-	if organization != uuid.Nil() {
-		req.Header.Set("X-Permit-Active-Org-Id", organization.String())
-	}
-	answer, err := httpcall.Do(a.client.http, req, "Permit API "+req.Method, maxAnswerBytes)
-	if err != nil {
-		return fmt.Errorf("%w: the request to the Permit API failed: %w", ErrUnavailable, err)
 	}
 	if answer.Status < 200 || answer.Status > 299 {
 		return &StatusError{Code: answer.Status, RetryAfter: answer.RetryAfter}
@@ -349,6 +341,36 @@ func (a *Account) send(
 		return fmt.Errorf("%w: the answer of the Permit API cannot be read", ErrUnavailable)
 	}
 	return nil
+}
+
+// request sends one request, and returns the answer to it and the credential that it had.
+func (a *Account) request(
+	ctx context.Context,
+	method string,
+	organization uuid.UUID,
+	query url.Values,
+	segments []string,
+) (httpcall.Answer, logging.Secret, error) {
+	token, err := a.client.credentials.Token(ctx, a.caller)
+	if err != nil {
+		return httpcall.Answer{}, token, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, a.client.timeout)
+	defer cancel()
+	req, err := a.client.newRequest(ctx, method, segments, query)
+	if err != nil {
+		return httpcall.Answer{}, token, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token.Reveal())
+	if organization != uuid.Nil() {
+		req.Header.Set("X-Permit-Active-Org-Id", organization.String())
+	}
+	answer, err := httpcall.Do(a.client.http, req, "Permit API "+req.Method, maxAnswerBytes)
+	if err != nil {
+		err = fmt.Errorf("%w: the request to the Permit API failed: %w", ErrUnavailable, err)
+	}
+	return answer, token, err
 }
 
 // hasStatus reports whether err is an answer of the Permit API with that status.

@@ -820,6 +820,28 @@ func TestExchangeKeepsARefusalForAWhile(t *testing.T) {
 	}
 }
 
+// TestARefusedTokenIsExchangedAgain has the Permit API refuse a token that has not expired, as it
+// does with one that was revoked.
+func TestARefusedTokenIsExchangedAgain(t *testing.T) {
+	p := newProvider(t, "a")
+	e := newExchange(t, p)
+	move := clock(e)
+	caller, start := p.caller("user-1", time.Hour), time.Now()
+	old := exchanged(t, e, caller)
+	if e.Refused(caller, logging.NewSecret(old)) || requested(t, e, p, caller) {
+		t.Error("a token that is new was exchanged again, although the next one is no better")
+	}
+	move(start.Add(refusalKept + time.Minute))
+	if !e.Refused(caller, logging.NewSecret(old)) || !requested(t, e, p, caller) {
+		t.Error("the refused token was given again")
+	}
+	// Another call sent the old token, and hears only now that it was refused.
+	move(start.Add(2 * (refusalKept + time.Minute)))
+	if !e.Refused(caller, logging.NewSecret(old)) || requested(t, e, p, caller) {
+		t.Error("the refusal of the old token removed the new one")
+	}
+}
+
 // TestExchangeFailureLeavesANewerEntry has an exchange fail after its entry made room for others
 // and the same caller was given a token.
 func TestExchangeFailureLeavesANewerEntry(t *testing.T) {

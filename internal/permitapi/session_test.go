@@ -182,6 +182,8 @@ func (bySubject) Token(_ context.Context, caller *oauth.Caller) (logging.Secret,
 	return logging.NewSecret(tokenOf(caller.Subject)), nil
 }
 
+func (bySubject) Refused(*oauth.Caller, logging.Secret) bool { return false }
+
 func tokenOf(subject string) string {
 	return "permit_key_FAKE-" + subject
 }
@@ -765,6 +767,8 @@ func (f sourceFunc) Token(context.Context, *oauth.Caller) (logging.Secret, error
 	return f()
 }
 
+func (sourceFunc) Refused(*oauth.Caller, logging.Secret) bool { return false }
+
 // TestGetAsksForTheCredentialEachTime has a sign-in that ends after the session was opened.
 func TestGetAsksForTheCredentialEachTime(t *testing.T) {
 	ended := false
@@ -787,10 +791,80 @@ func TestGetAsksForTheCredentialEachTime(t *testing.T) {
 	}
 }
 
+// inTurn is a source of credentials that has several for a caller, and gives the next one when one
+// was refused.
+type inTurn struct {
+	names []string
+	// refused is how many tokens the client said were refused.
+	refused int
+}
+
+func (s *inTurn) Token(context.Context, *oauth.Caller) (logging.Secret, error) {
+	return logging.NewSecret(tokenOf(s.names[0])), nil
+}
+
+func (s *inTurn) Refused(_ *oauth.Caller, token logging.Secret) bool {
+	s.refused++
+	if len(s.names) == 1 || token.Reveal() != tokenOf(s.names[0]) {
+		return false
+	}
+	s.names = s.names[1:]
+	return true
+}
+
+// TestARefusedTokenIsReplacedOnce has the Permit API refuse a token that it accepted before, as it
+// does with one that was revoked.
+func TestARefusedTokenIsReplacedOnce(t *testing.T) {
+	for name, tt := range map[string]struct {
+		tokens []string
+		sent   []string
+		want   error
+	}{
+		"by one that is accepted": {
+			[]string{"revoked", "dana"}, []string{"revoked", "dana"}, nil,
+		},
+		"by one that is refused": {
+			[]string{"revoked", "refused", "dana"},
+			[]string{"revoked", "refused"},
+			ErrCredentialRefused,
+		},
+		"by none": {[]string{"revoked"}, []string{"revoked"}, ErrCredentialRefused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
+			api.accounts[tokenOf("revoked")] = api.accounts[tokenOf("dana")]
+			session, err := serve(t, api, &inTurn{names: tt.tokens}).
+				Open(t.Context(), callerNamed("dana"), "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			delete(api.accounts, tokenOf("revoked"))
+			before := len(api.received())
+
+			var got Organization
+			err = session.Get(t.Context(), &got, nil, "v2", "echo")
+			if !errors.Is(err, tt.want) || (err == nil) != (got.ID == orgA) {
+				t.Errorf("got %+v, %v", got, err)
+			}
+			var sent []string
+			for _, request := range api.received()[before:] {
+				sent = append(sent, strings.TrimPrefix(request.token, tokenOf("")))
+				if request.org != orgA.String() || request.path != "/v2/echo" {
+					t.Errorf("a request is %+v", request)
+				}
+			}
+			if !slices.Equal(sent, tt.sent) {
+				t.Errorf("the tokens that were sent are %v, want %v", sent, tt.sent)
+			}
+		})
+	}
+}
+
 func TestGetErrors(t *testing.T) {
 	api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
 	api.status = map[string]int{"/v2/gone": 404, "/v2/later": 429, "/v2/out": 401, "/v2/down": 503}
-	session, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+	source := &inTurn{names: []string{"dana"}}
+	session, err := serve(t, api, source).Open(t.Context(), callerNamed("dana"), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -806,6 +880,9 @@ func TestGetErrors(t *testing.T) {
 			t.Errorf("%s gave the kind of another error: %v", path, err)
 		}
 		checkText(t, err)
+	}
+	if source.refused != 1 {
+		t.Errorf("%d answers said that the token was refused, not only the 401", source.refused)
 	}
 	if err := session.Get(t.Context(), &struct{}{}, nil, "v2", ".."); err == nil {
 		t.Error("a path that leaves its level was sent")

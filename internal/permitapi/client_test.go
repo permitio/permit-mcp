@@ -24,6 +24,8 @@ func (source) Token(context.Context, *oauth.Caller) (logging.Secret, error) {
 	return logging.NewSecret("permit_key_FAKE"), nil
 }
 
+func (source) Refused(*oauth.Caller, logging.Secret) bool { return false }
+
 func newClient(t *testing.T, baseURL string, httpClient *http.Client) *Client {
 	t.Helper()
 	client, err := New(baseURL, source{}, httpClient)

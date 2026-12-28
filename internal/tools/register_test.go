@@ -96,6 +96,8 @@ func (subjects) Token(_ context.Context, caller *oauth.Caller) (logging.Secret, 
 	return logging.NewSecret(caller.Subject), nil
 }
 
+func (subjects) Refused(*oauth.Caller, logging.Secret) bool { return false }
+
 func member(subject string, scopes ...string) *oauth.Caller {
 	if scopes == nil {
 		scopes = []string{oauth.ScopeRead}
@@ -606,8 +608,11 @@ func TestExplain(t *testing.T) {
 		outcome audit.Outcome
 		text    string
 	}{
-		"no caller":      {oauth.ErrNoCaller, false, audit.Refused, "Sign in"},
-		"a new member":   {permitapi.ErrSignInFirst, false, audit.Refused, "Permit dashboard"},
+		"no caller":    {oauth.ErrNoCaller, false, audit.Refused, "Sign in"},
+		"a new member": {permitapi.ErrSignInFirst, false, audit.Refused, "Permit dashboard"},
+		"a revoked token": {
+			permitapi.ErrSignInFirst, false, audit.Refused, "sign in to this server again",
+		},
 		"a superuser":    {permitapi.ErrSuperuser, false, audit.Refused, "superuser can only read"},
 		"no credential":  {permitapi.ErrCredentialRefused, false, audit.Refused, "Sign in again"},
 		"a refused key":  {permitapi.ErrCredentialRefused, true, audit.Refused, "PERMIT_API_KEY"},
@@ -645,16 +650,30 @@ func TestExplain(t *testing.T) {
 // TestOperatorsSeeWhy checks that the reason of a failure that a user does not see is logged, with
 // the trace of its call.
 func TestOperatorsSeeWhy(t *testing.T) {
-	b := newBench(t, false, nil)
-	add(b.registry, planted(func(context.Context, *call, input) (output, error) {
-		return output{}, fmt.Errorf("%w: dial internal-host.example", permitapi.ErrUnavailable)
-	}))
-	if text, _ := b.call("planted", input{}); strings.Contains(text, "internal-host") {
-		t.Errorf("the user sees %q", text)
-	}
-	logs := b.logs.String()
-	trace, _ := b.records()[0]["trace_id"].(string)
-	if !strings.Contains(logs, "internal-host.example") || strings.Count(logs, trace) != 2 {
-		t.Errorf("the log is %s", logs)
+	const host = "internal-host.example"
+	for name, tt := range map[string]struct {
+		err error
+		// says is in the log and not in the answer.
+		says string
+	}{
+		"unavailable":        {fmt.Errorf("%w: dial "+host, permitapi.ErrUnavailable), host},
+		"a refused sign-in":  {fmt.Errorf("%w: "+host, permitapi.ErrCredentialRefused), host},
+		"a member with none": {permitapi.ErrSignInFirst, "its audience or issuer is set up wrong"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, false, nil)
+			add(b.registry, planted(func(context.Context, *call, input) (output, error) {
+				return output{}, tt.err
+			}))
+			if text, failed := b.call("planted", input{}); !failed ||
+				strings.Contains(text, tt.says) {
+				t.Errorf("the user sees %q", text)
+			}
+			logs := b.logs.String()
+			trace, _ := b.records()[0]["trace_id"].(string)
+			if !strings.Contains(logs, tt.says) || strings.Count(logs, trace) != 2 {
+				t.Errorf("the log is %s", logs)
+			}
+		})
 	}
 }

@@ -14,4 +14,8 @@ type Source interface {
 	// Token returns the credential for a call on behalf of caller. In stdio mode no caller signs
 	// in, and caller is nil. An error wraps ErrRefused or ErrUnavailable.
 	Token(ctx context.Context, caller *oauth.Caller) (logging.Secret, error)
+	// Refused tells the source that the Permit API did not accept token, which Token gave for
+	// caller. It reports whether Token may give another one now, so that the call is worth
+	// another try.
+	Refused(caller *oauth.Caller, token logging.Secret) bool
 }

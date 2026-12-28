@@ -31,8 +31,8 @@ const (
 	// its way to the Permit API. A token that lasts about as long as the sign-in is used to its
 	// end, as another one would not last longer.
 	expiryMargin = 10 * time.Second
-	// refusalKept is how long a refused token is not tried again, so that one caller cannot use up
-	// the exchanges that the provider allows for all.
+	// refusalKept is how long a token that the provider or the Permit API refused is not exchanged
+	// again, so that one caller cannot use up the exchanges that the provider allows for all.
 	refusalKept = 30 * time.Second
 	// maxEntries bounds the tokens that are kept.
 	maxEntries = 10_000
@@ -65,7 +65,8 @@ type ExchangeConfig struct {
 // Exchange is the Source of a server that callers sign in to. It has the identity provider of a
 // caller exchange the caller's token for one for the Permit API, which never gets the first one.
 // The new tokens are kept in memory and used again until shortly before they or the sign-in expire.
-// An expired one is removed when the next exchange starts.
+// An expired one is removed when the next exchange starts, and one that the Permit API refused when
+// the client says so.
 type Exchange struct {
 	mcpURL     string
 	issuers    map[string]Issuer
@@ -85,11 +86,13 @@ type key struct {
 }
 
 // entry is one exchange and what it gave. token and err are set before done is closed, and may
-// be read after that without the lock. expires is guarded by the lock of the Exchange.
+// be read after that without the lock. given, when the exchange ended, and expires are guarded by
+// the lock of the Exchange.
 type entry struct {
 	done    chan struct{}
 	token   logging.Secret
 	err     error
+	given   time.Time
 	expires time.Time
 }
 
@@ -161,10 +164,34 @@ func (e *Exchange) Token(ctx context.Context, caller *oauth.Caller) (logging.Sec
 	}
 }
 
+// Refused implements Source. It removes token, so that the next call exchanges the sign-in again.
+// A token that is new stays: the Permit API would refuse the next one too, and each one takes an
+// exchange from the other callers.
+func (e *Exchange) Refused(caller *oauth.Caller, token logging.Secret) bool {
+	k := keyOf(*caller)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	found := e.cache[k]
+	if found == nil || found.token.Reveal() != token.Reveal() {
+		// Another call has removed it already.
+		return true
+	}
+	if e.now().Before(found.given.Add(refusalKept)) {
+		return false
+	}
+	delete(e.cache, k)
+	return true
+}
+
+// keyOf returns the key of a caller.
+func keyOf(caller oauth.Caller) key {
+	return key{caller.Issuer, caller.Subject, sha256.Sum256([]byte(caller.Token.Reveal()))}
+}
+
 // lookup returns the entry of the caller, and starts the exchange when there is none that can
 // still be used.
 func (e *Exchange) lookup(ctx context.Context, issuer Issuer, caller oauth.Caller) *entry {
-	k := key{caller.Issuer, caller.Subject, sha256.Sum256([]byte(caller.Token.Reveal()))}
+	k := keyOf(caller)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if found := e.cache[k]; found != nil && e.now().Before(found.expires) {
@@ -182,7 +209,7 @@ func (e *Exchange) lookup(ctx context.Context, issuer Issuer, caller oauth.Calle
 		token, expires, err := e.exchange(ctx, issuer, caller)
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		added.token, added.err = token, err
+		added.token, added.err, added.given = token, err, e.now()
 		switch {
 		case err == nil:
 			if caller.ExpiresAt.Before(expires) {
@@ -193,7 +220,7 @@ func (e *Exchange) lookup(ctx context.Context, issuer Issuer, caller oauth.Calle
 			}
 			added.expires = expires
 		case errors.Is(err, ErrRefused):
-			added.expires = e.now().Add(refusalKept)
+			added.expires = added.given.Add(refusalKept)
 		case e.cache[k] == added:
 			// Any other failure is not kept, so that the next call tries again.
 			delete(e.cache, k)
