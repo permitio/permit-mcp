@@ -72,7 +72,8 @@ record. The log has one of these instead:
   reason and caller.
 
 Other refusals have no line in the log, such as those of an HTTP method, of an `Accept` or
-`Content-Type` header, or of an MCP method that the server does not have.
+`Content-Type` header, of a missing `Mcp-Method` header, or of an MCP method that the server does
+not have.
 
 ## Container image
 

@@ -122,6 +122,15 @@ func TestRefusalsAreLogged(t *testing.T) {
 			body:   func() io.Reader { return strings.NewReader(ping) },
 			reason: "header mismatch: Mcp-Method or Mcp-Name does not match the body",
 		},
+		"a header that names another method, for " + latest: {
+			header: http.Header{"Mcp-Protocol-Version": {latest}, "Mcp-Method": {"planted"}},
+			body: func() io.Reader {
+				return strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list",` +
+					`"params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"` + latest +
+					`","io.modelcontextprotocol/clientCapabilities":{}}}}`)
+			},
+			reason: "header mismatch: Mcp-Method or Mcp-Name does not match the body",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
