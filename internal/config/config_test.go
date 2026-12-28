@@ -167,6 +167,7 @@ func TestHTTPRefuses(t *testing.T) {
 		{"a dot in the path", config.MCPURL, "https://mcp.example.test/mcp/.", "or .. in"},
 		{"an empty part of the path", config.MCPURL, "https://mcp.example.test//mcp", "no empty"},
 		{"a long IPv6 address", config.MCPURL, "https://[2001:db8:0::1]/mcp", "like 192.0.2.1"},
+		{"an IPv6 zone", config.MCPURL, "https://[fe80::1%25en0]/mcp", "like 192.0.2.1"},
 		{"a short IPv4 address", config.MCPURL, "https://192.1/mcp", "like 192.0.2.1"},
 		{"a host beyond ASCII", config.MCPURL, "https://\u00fc.example.test/mcp", "as clients do"},
 		{"the end of a line", config.ClientSecret, secret + "\n", "has white space around it"},

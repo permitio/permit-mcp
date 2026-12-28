@@ -24,6 +24,7 @@ type answer struct {
 		Code int64 `json:"code"`
 		Data struct {
 			Supported []string `json:"supported"`
+			Requested string   `json:"requested"`
 		} `json:"data"`
 	} `json:"error"`
 	Result struct {
@@ -107,6 +108,14 @@ func TestHeadersMatchTheBody(t *testing.T) {
 			header:  named(legacy, "other"),
 			body:    ping,
 		},
+		{
+			name:    "another resource",
+			version: legacy,
+			header:  named(legacy, "planted:b"),
+			body: `{"jsonrpc":"2.0","id":1,"method":"resources/read",` +
+				`"params":{"uri":"planted:a"}}`,
+			refused: true,
+		},
 		{name: "the name", version: latest, header: named(latest, "planted")},
 		{name: "the name in Base64", version: latest, header: named(latest, base64Name("planted"))},
 		{name: "another name", version: latest, header: named(latest, "other"), refused: true},
@@ -124,7 +133,8 @@ func TestHeadersMatchTheBody(t *testing.T) {
 				request{header: tt.header, body: body})
 			if tt.refused {
 				if got := parse(res); res.status != 400 || got.ID != 1 ||
-					got.code() != mcp.CodeHeaderMismatch || ran.Load() != 0 {
+					got.code() != mcp.CodeHeaderMismatch || ran.Load() != 0 ||
+					res.header.Get("Content-Type") != "application/json" {
 					t.Errorf("status %d, %d runs: %s", res.status, ran.Load(), res.body)
 				}
 			} else if res.status != 200 || ran.Load() != runs {
@@ -154,12 +164,13 @@ func TestNesting(t *testing.T) {
 		"one level more":       {nested(33), http.StatusBadRequest},
 		"brackets in a text":   {strings.Replace(ping, `"id"`, inText+`"id"`, 1), http.StatusOK},
 		"many side by side": {
-			strings.Replace(nested(4), "[]", "[[]"+strings.Repeat(",[]", 100)+"]", 1),
+			strings.Replace(nested(4), "[]", "[[]"+strings.Repeat(",[],{}", 100)+"]", 1),
 			http.StatusOK,
 		},
 	} {
-		if got := send(t, base, request{header: versioned(legacy), body: tt.body}); got.status !=
-			tt.status {
+		got := send(t, base, request{header: versioned(legacy), body: tt.body})
+		// The body would have two values if a request that is refused were served after all.
+		if got.status != tt.status || !json.Valid([]byte(got.body)) {
 			t.Errorf("%s: status %d, want %d: %s", name, got.status, tt.status, got.body)
 		}
 	}
@@ -276,11 +287,9 @@ func TestVersions(t *testing.T) {
 				t.Errorf("status %d, %d runs: %s", res.status, ran.Load(), res.body)
 			}
 			if got.code() == mcp.CodeUnsupportedProtocolVersion &&
-				!slices.Equal(got.Error.Data.Supported, []string{latest, legacy}) {
-				t.Errorf(
-					"the versions that the server says it serves are %v",
-					got.Error.Data.Supported,
-				)
+				(!slices.Equal(got.Error.Data.Supported, []string{latest, legacy}) ||
+					got.Error.Data.Requested != strings.Join(tt.versions, ", ")) {
+				t.Errorf("the error has the data %+v", got.Error.Data)
 			}
 		})
 	}
@@ -449,6 +458,17 @@ func TestProgress(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// TestAStreamHasOneAnswer checks that nothing follows the answer to a call in its stream.
+func TestAStreamHasOneAnswer(t *testing.T) {
+	s, ran := planted()
+	res := send(t, listen(t, s, server.HTTPConfig{}),
+		request{header: versioned(legacy), body: tracked()})
+	if ran.Load() != 1 || strings.Count(res.body, "data:") != 1 ||
+		!strings.HasSuffix(res.body, "}\n\n") {
+		t.Errorf("status %d, %d runs: %q", res.status, ran.Load(), res.body)
 	}
 }
 

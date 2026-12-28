@@ -5,9 +5,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -332,62 +334,129 @@ func TestShutdownEndsConnections(t *testing.T) {
 }
 
 // TestServeDrainsWhenAcceptFails checks that the calls in flight end although no new connection
-// can be accepted.
+// can be accepted, and that the server is not ready for others by then.
 func TestServeDrainsWhenAcceptFails(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s, release := newServer(), make(chan struct{})
-		started := addHeldTool(s, release)
-		running := serve(t, newHTTPServer(t, s, server.HTTPConfig{}))
-		answered := make(chan response, 1)
-		go func() {
-			res, err := running.do(t.Context(),
-				request{header: versioned(legacy), body: call(legacy)})
-			if err != nil {
-				t.Error(err)
-			}
-			answered <- res
-		}()
-		<-started
-		if err := running.Close(); err != nil {
-			t.Fatal(err)
-		}
-		stillServes(t, running.done)
+	for name, stopped := range map[string]bool{
+		"as it serves": false, "in the delay of a shutdown": true,
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, release := newServer(), make(chan struct{})
+				started := addHeldTool(s, release)
+				h := newHTTPServer(t, s, server.HTTPConfig{})
+				running := serve(t, h)
+				answered := make(chan response, 1)
+				go func() {
+					res, err := running.do(t.Context(),
+						request{header: versioned(legacy), body: call(legacy)})
+					if err != nil {
+						t.Error(err)
+					}
+					answered <- res
+				}()
+				<-started
+				if stopped {
+					running.stop()
+					synctest.Wait()
+				}
+				if err := running.Close(); err != nil {
+					t.Fatal(err)
+				}
+				stillServes(t, running.done)
+				ready := httptest.NewRecorder()
+				h.Handler().ServeHTTP(ready, httptest.NewRequestWithContext(t.Context(),
+					http.MethodGet, server.ReadinessPath, nil))
+				if ready.Code != http.StatusServiceUnavailable {
+					t.Errorf("readiness is %d", ready.Code)
+				}
 
-		close(release)
-		if res := <-answered; !strings.Contains(res.body, "done") {
-			t.Errorf("the call in flight was answered %d %s", res.status, res.body)
-		}
-		if err := <-running.done; err == nil {
-			t.Error("Serve returned no error for a listener that failed")
-		}
-	})
+				close(release)
+				if res := <-answered; !strings.Contains(res.body, "done") {
+					t.Errorf("the call in flight was answered %d %s", res.status, res.body)
+				}
+				if err := <-running.done; err == nil {
+					t.Error("Serve returned no error for a listener that failed")
+				}
+			})
+		})
+	}
 }
 
 // TestShutdownGivesUp checks that a call that outlives the drain timeout does not keep the server.
+// The end of its connection cancels a call of 2026-07-28, and the server waits until it is over.
+// One of 2025-11-25 goes on, and the server waits a second for it.
 func TestShutdownGivesUp(t *testing.T) {
+	for version, more := range map[string]time.Duration{latest: 0, legacy: time.Second} {
+		t.Run(version, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := newServer()
+				started, ended := addEndlessTool(s)
+				// A call has 50 seconds, so none that ends with its context outlives the default.
+				running := serve(t, newHTTPServer(t, s,
+					server.HTTPConfig{DrainTimeout: 30 * time.Second}))
+				cut := make(chan error, 1)
+				go func() {
+					_, err := running.do(t.Context(),
+						request{header: versioned(version), body: call(version)})
+					cut <- err
+				}()
+				<-started
+				stopped := time.Now()
+				running.stop()
+				if err := <-running.done; err == nil {
+					t.Error("Serve returned no error for a call that it cut off")
+				}
+				waited := time.Since(stopped).Truncate(100 * time.Millisecond)
+				if waited != 35*time.Second+more {
+					t.Errorf("Serve returned after %s", waited)
+				}
+				if err := <-cut; err == nil {
+					t.Error("the call was answered")
+				}
+				<-ended
+			})
+		})
+	}
+}
+
+// crowded is a listener that cannot open a connection at first, as when the process has too many
+// files open.
+type crowded struct {
+	*pipes
+
+	once sync.Once
+}
+
+func (c *crowded) Accept() (conn net.Conn, err error) {
+	c.once.Do(func() { err = syscall.EMFILE })
+	if err != nil {
+		return nil, err
+	}
+	return c.pipes.Accept()
+}
+
+// TestTheLogHasWhatTheListenerSays checks that the server goes on when a connection fails, and that
+// its operators read of it where they read the rest.
+func TestTheLogHasWhatTheListenerSays(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		s, release := newServer(), make(chan struct{})
-		defer close(release)
-		started := addHeldTool(s, release)
-		running := serve(t, newHTTPServer(t, s, server.HTTPConfig{}))
-		cut := make(chan error, 1)
-		go func() {
-			_, err := running.do(t.Context(),
-				request{header: versioned(legacy), body: call(legacy)})
-			cut <- err
-		}()
-		<-started
-		stopped := time.Now()
-		running.stop()
-		if err := <-running.done; err == nil {
-			t.Error("Serve returned no error for a call that it cut off")
+		s, _ := planted()
+		logger, logs := capture(t)
+		h := newHTTPServer(t, s, server.HTTPConfig{Logger: logger})
+		listener := &crowded{pipes: newPipes()}
+		ctx, stop := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- h.Serve(ctx, listener) }()
+		conn, err := listener.dial(ctx, "", "")
+		if err != nil {
+			t.Fatal(err)
 		}
-		// The delay, the time that a call has, and a second for one that is canceled.
-		if waited := time.Since(stopped); waited != 2*time.Minute+6*time.Second {
-			t.Errorf("Serve returned after %s", waited)
+		_ = conn.Close()
+		stop()
+		if err := <-done; err != nil {
+			t.Errorf("Serve returned %v", err)
 		}
-		if err := <-cut; err == nil {
-			t.Error("the call was answered")
+		if got := logs.String(); !strings.Contains(got, "too many open files") {
+			t.Errorf("the log has %q", got)
 		}
 	})
 }

@@ -18,6 +18,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -279,25 +280,29 @@ func TestHTTP(t *testing.T) {
 	settings[config.APIURL] = newPermitAPI(t)
 	address, stop := startHTTP(t, settings)
 
-	for path, want := range map[string]int{
-		"/readyz": http.StatusOK,
-		"/mcp":    http.StatusUnauthorized,
-		"/.well-known/oauth-protected-resource/mcp": http.StatusOK,
-	} {
-		request, err := http.NewRequestWithContext(
-			t.Context(), http.MethodGet, "https://mcp.example.test"+path, nil)
+	ask := func(method, path, token, body string) int {
+		t.Helper()
+		request, err := http.NewRequestWithContext(t.Context(), method,
+			"https://mcp.example.test"+path, strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
-		response, err := proxy(address, "").Do(request)
+		response, err := proxy(address, token).Do(request)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := response.Body.Close(); err != nil {
 			t.Error(err)
 		}
-		if response.StatusCode != want {
-			t.Errorf("%s answers %s, want %d", path, response.Status, want)
+		return response.StatusCode
+	}
+	for path, want := range map[string]int{
+		"/readyz": http.StatusOK,
+		"/mcp":    http.StatusUnauthorized,
+		"/.well-known/oauth-protected-resource/mcp": http.StatusOK,
+	} {
+		if got := ask(http.MethodGet, path, "", ""); got != want {
+			t.Errorf("%s answers %d, want %d", path, got, want)
 		}
 	}
 
@@ -325,6 +330,12 @@ func TestHTTP(t *testing.T) {
 	if err := session.Close(); err != nil {
 		t.Error(err)
 	}
+	// This call names no version of the protocol, so it is refused before a tool is looked for.
+	if got := ask(http.MethodPost, "/mcp", token,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami"}}`,
+	); got != http.StatusBadRequest {
+		t.Errorf("a call without a version is answered %d", got)
+	}
 
 	other := provider.token(t, testAudience, "a-client")
 	if _, err := connect(t, &mcp.StreamableClientTransport{
@@ -346,11 +357,14 @@ func TestHTTP(t *testing.T) {
 			t.Errorf("the log holds %q: %s", secret, logs)
 		}
 	}
-	var organizations []string
+	type outcome struct{ Tool, Outcome, Organization string }
+	var calls []outcome
 	for line := range strings.Lines(logs) {
 		var record struct {
-			Msg, Member, Client, Tool, Outcome, Organization string
-			TraceID                                          string `json:"trace_id"`
+			outcome
+
+			Msg, Member, Client string
+			TraceID             string `json:"trace_id"`
 		}
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			t.Fatalf("%v: %s", err, line)
@@ -358,14 +372,15 @@ func TestHTTP(t *testing.T) {
 		if record.Msg != "tool call" {
 			continue
 		}
-		organizations = append(organizations, record.Organization)
-		if record.Member != "member" || record.Client != "a-client" || record.Tool != "whoami" ||
-			record.Outcome != "ok" || len(record.TraceID) != 32 {
+		calls = append(calls, record.outcome)
+		if record.Member != "member" || record.Client != "a-client" || len(record.TraceID) != 32 {
 			t.Errorf("a record is %s", line)
 		}
 	}
-	if !slices.Equal(organizations, []string{"", orgB}) {
-		t.Errorf("the records are of %q: %s", organizations, logs)
+	if !slices.Equal(calls, []outcome{
+		{"whoami", "ok", ""}, {"whoami", "ok", orgB}, {"", "invalid_input", ""},
+	}) {
+		t.Errorf("the records are of %q: %s", calls, logs)
 	}
 }
 
@@ -632,6 +647,22 @@ func as[T any](t *testing.T, v any) T {
 	return typed
 }
 
+// get sends a request with client, and returns the version of HTTP that its answer came with.
+func get(t *testing.T, client *http.Client, url string) (int, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	return resp.ProtoMajor, resp.Body.Close()
+}
+
 // TestHTTPClientLeavesALostConnection: HTTP/2 sends every request over one connection, so when that
 // one is lost, all of them fail until the client gives it up.
 func TestHTTPClientLeavesALostConnection(t *testing.T) {
@@ -653,33 +684,22 @@ func TestHTTPClientLeavesALostConnection(t *testing.T) {
 		transport := as[*http.Transport](t, client.Transport)
 		defer transport.CloseIdleConnections()
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // a test
-		// get returns the version of HTTP that the answer came with.
-		get := func() (int, error) {
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, upstream.URL, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.URL.Scheme = "https"
-			resp, err := client.Do(req)
-			if err != nil {
-				return 0, err
-			}
-			return resp.ProtoMajor, resp.Body.Close()
-		}
+		url := strings.Replace(upstream.URL, "http:", "https:", 1)
 
-		if version, err := get(); err != nil || version != 2 {
+		if version, err := get(t, client, url); err != nil || version != 2 {
 			t.Fatalf("the first request used HTTP/%d (%v)", version, err)
 		}
 		last.lost.Store(true)
 		lost := time.Now()
-		for time.Since(lost) < 30*time.Second {
-			if _, err := get(); err == nil {
-				return
+		for time.Since(lost) < time.Minute {
+			if _, err := get(t, client, url); err == nil {
+				break
 			}
 		}
-		t.Errorf("requests still fail %s after the connection was lost", time.Since(lost))
+		// The client asks after 10 seconds without an answer, and waits 5 for a reply.
+		if waited := time.Since(lost); waited != 15*time.Second {
+			t.Errorf("requests fail for %s after the connection was lost", waited)
+		}
 	})
 }
 
@@ -695,19 +715,68 @@ func TestHTTPClientGivesUpOnAnAddress(t *testing.T) {
 			}
 			return nil, errors.New("no address answers")
 		})
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.example.test", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, err := client.Do(req)
-		if err == nil {
-			_ = resp.Body.Close()
+		if _, err := get(t, client, "https://api.example.test"); err == nil {
 			t.Fatal("a request without a connection got an answer")
 		}
 		if limit != 5*time.Second {
 			t.Errorf("connecting may take %s, want 5s; 0s is no limit", limit)
+		}
+	})
+}
+
+// TestHTTPClientGivesUpOnAHandshake: this goes on without the request that it is for, too.
+func TestHTTPClientGivesUpOnAHandshake(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		closed := make(chan struct{})
+		client := newHTTPClient(func(context.Context, string, string) (net.Conn, error) {
+			conn, host := net.Pipe()
+			go func() {
+				defer close(closed)
+				_, _ = io.Copy(io.Discard, host) // The host reads and does not answer.
+			}()
+			return conn, nil
+		})
+		begun := time.Now()
+		if _, err := get(t, client, "https://api.example.test"); err == nil {
+			t.Fatal("a request without a handshake got an answer")
+		}
+		<-closed
+		if waited := time.Since(begun); waited != 10*time.Second {
+			t.Errorf("the connection was closed after %s", waited)
+		}
+	})
+}
+
+// TestHTTPClientKeepsConnections checks that requests use the connections of earlier ones, as many
+// as that were, and that a connection that is not used is closed.
+func TestHTTPClientKeepsConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const atOnce = 32
+		upstream := httptest.NewTestServer(t, http.HandlerFunc(
+			func(http.ResponseWriter, *http.Request) { time.Sleep(time.Second) }))
+		var reached [http.StateClosed + 1]atomic.Int64 // how many connections were in a state
+		upstream.Config.ConnState = func(_ net.Conn, state http.ConnState) { reached[state].Add(1) }
+		client := newHTTPClient(as[*http.Transport](t, upstream.Client().Transport).DialContext)
+		for range 2 {
+			var requests sync.WaitGroup
+			for range atOnce {
+				requests.Go(func() {
+					if _, err := get(t, client, upstream.URL); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			requests.Wait()
+		}
+		if opened := reached[http.StateNew].Load(); opened != atOnce {
+			t.Errorf("twice %d requests took %d connections", atOnce, opened)
+		}
+		for wait, want := range []int64{0, atOnce} {
+			time.Sleep([]time.Duration{90*time.Second - 1, 1}[wait])
+			synctest.Wait()
+			if closed := reached[http.StateClosed].Load(); closed != want {
+				t.Errorf("%d connections are closed, want %d", closed, want)
+			}
 		}
 	})
 }
