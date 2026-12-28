@@ -344,7 +344,7 @@ func TestAClientThatCannotAsk(t *testing.T) {
 						t.Errorf("the plan of %s is %+v", operation, planned)
 					}
 					in := applyIn(planned, arguments)
-					in["plan_id"] = b.sign(in, plan.Ticket{Expires: time.Now().Add(time.Minute)})
+					in["plan_id"] = b.sign(in, plan.Ticket{Expires: time.Now().Add(plan.Lifetime)})
 					p.sent()
 					before := made.count()
 					text, failed := b.call("apply_delete", in)

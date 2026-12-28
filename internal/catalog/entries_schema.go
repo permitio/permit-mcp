@@ -199,9 +199,10 @@ func schemaResourceChange(kind Kind) *Change {
 				},
 			},
 			{
-				What: "condition sets that use an attribute that goes, and the sets below them. " +
-					"Permit does not list the sets that it makes itself, whose keys start with " +
-					"__autogen_",
+				// A plan adds the rules of these sets, and the sets that stay although they use it.
+				What: "resource sets of the type that use an attribute that goes, and the sets " +
+					"below them. Permit does not list the sets that it makes itself, whose keys " +
+					"start with __autogen_",
 				Of: "attributes", Read: "list_condition_sets", Scan: true,
 				Show: []string{"id", "key", "name", "type"},
 			},
@@ -283,7 +284,8 @@ var schemaEntries = map[string]Entry{
 			"and list_resources: a plan takes no keys there. Permit refuses a new set without " +
 			"conditions. " + schemaConditionsForm,
 		Fields: schemaConditionSetFields,
-		Effects: "Permit also stores conditions that it cannot make a policy from. Then the set " +
+		Effects: "A user set has no resource: Permit leaves out the resource_id that the body " +
+			"has. Permit also stores conditions that it cannot make a policy from. Then the set " +
 			"has no effect, and get_condition_set says why in render_issue, a little after the " +
 			"change.",
 		Change: &Change{
@@ -634,7 +636,7 @@ var schemaEntries = map[string]Entry{
 		Effects: "Deletes every action that the body does not list, also from the roles, action " +
 			"groups and condition set rules that have it. When the body has attributes, " +
 			"relations or roles, deletes the ones that it does not list: an attribute with the " +
-			"condition sets of the type that use it, a relation with its relationships and " +
+			"resource sets of the type that use it, a relation with its relationships and " +
 			"derived role rules, a role with its permissions, assignments and invites and the " +
 			"derived role rules that name it. Relations that it lists get a new description. A " +
 			"relation that gets another resource type keeps its relationships and derived role " +
@@ -652,7 +654,7 @@ var schemaEntries = map[string]Entry{
 		Fields: schemaResourceFields,
 		Effects: "actions, attributes, relations and roles each replace the whole map: what a " +
 			"given map leaves out is deleted. An action is also deleted from the roles, action " +
-			"groups and condition set rules that have it, an attribute with the condition sets " +
+			"groups and condition set rules that have it, an attribute with the resource sets " +
 			"of the type that use it, a relation with its relationships and derived role rules, " +
 			"a role with its permissions, assignments and invites and the derived role rules " +
 			"that name it. Relations that it lists get a new description. A relation that gets " +
@@ -1193,9 +1195,9 @@ var schemaEntries = map[string]Entry{
 		Tier:    TierDelete,
 		Description: "Deletes an attribute that users can have. A built-in attribute cannot be " +
 			"deleted.",
-		Effects: "Also deletes the user sets whose conditions use the attribute, unless only " +
-			"inside a not, all sets below them and the condition set rules that name any of " +
-			"these, which revokes the access that the rules give.",
+		Effects: "The user sets whose conditions use the attribute stay, and so do the condition " +
+			"set rules that name them. Such a condition is then about an attribute that is no " +
+			"longer declared. update_condition_set changes it.",
 		Change: schemaUserAttributeDelete(),
 	},
 }

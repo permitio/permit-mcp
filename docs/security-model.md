@@ -117,6 +117,8 @@ A plan does **not** show or notice all that goes along with a change:
 - For a change of one object, it looks up some of it, such as the assignments of a role that is
   deleted. It shows up to 20 of most kinds, and how many there are when Permit says so.
 - For a change of many objects in one call, it looks up nothing of that.
+- What Permit fills in where the arguments leave a field out, such as an id, a time or a default, is
+  only in the result of the tool that applies the plan.
 - `effects` says in words what else the operation does: which kinds of things go, not which ones or
   how many. The server does not notice when those change between the plan and the write.
 

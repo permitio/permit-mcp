@@ -120,13 +120,15 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 	if u, err := url.Parse(mcpURL); err == nil {
 		// Clients, proxies and this server have to write it in the same way. A client that writes
 		// it in another one gets a token for that, which is not one for this server.
+		written := u.JoinPath()
+		written.Host = hostOfClients(u)
 		switch {
 		case u.EscapedPath() != u.Path:
 			e.problem(MCPURL, "must have a path without characters that a URL escapes")
-		case u.Path == "" || mcpURL != u.String() || u.Host != strings.ToLower(u.Host) ||
-			u.Port() == map[string]string{"http": "80", "https": "443"}[u.Scheme]:
-			e.problem(MCPURL, "must have a path, the scheme and the host in lower case, and no"+
-				" default port")
+		case u.Path == "" || mcpURL != written.String():
+			e.problem(MCPURL, "must have a path, and be written as clients do: the scheme and the"+
+				" host in lower case, an IP address like 192.0.2.1 or [2001:db8::1], no default"+
+				" port, no zero before a port, and no empty part, . or .. in the path")
 		}
 	}
 	issuer := e.url(Issuer, "")
@@ -309,6 +311,28 @@ func (e *env) planKeys() []logging.Secret {
 }
 
 const badPort = "must have a port from 1 to 65535, or none"
+
+// hostOfClients returns the host and the port of u as clients send them. It returns nothing for a
+// host that ends in a number without being an IPv4 address: clients read 127.1 as one, and write
+// ::ffff:127.0.0.1 in another way.
+func hostOfClients(u *url.URL) string {
+	host, port := strings.ToLower(u.Hostname()), strings.TrimLeft(u.Port(), "0")
+	address, err := netip.ParseAddr(host)
+	if err == nil {
+		host = address.WithZone("").String()
+	}
+	last := host[strings.LastIndexByte(host, '.')+1:]
+	if _, err = strconv.ParseUint(last, 0, 64); err == nil && !address.Is4() {
+		return ""
+	}
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port != "" && port != map[string]string{"http": "80", "https": "443"}[u.Scheme] {
+		host += ":" + port
+	}
+	return host
+}
 
 // ValidPort reports whether u names a port that there is, or none.
 func ValidPort(u *url.URL) bool {

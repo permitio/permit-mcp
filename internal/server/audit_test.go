@@ -343,39 +343,114 @@ func (f *failing) Write(p []byte) (int, error) {
 // TestACallThatNeverBeganIsCanceled has a client that reads no more answers while a call runs. The
 // SDK starts none of its further calls then, and their records must not say that they were invalid.
 func TestACallThatNeverBeganIsCanceled(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		logs := new(lockedBuffer)
-		logger := slog.New(slog.NewJSONHandler(logs, nil))
-		log := audit.New(logger, nil)
-		deps, asked := slowAPI(t, log)
-		in, client := io.Pipe()
-		defer in.Close()
-		done := make(chan error, 1)
-		go func() {
-			done <- server.ServeStdio(t.Context(), server.New("v1", deps, logger), log, in,
-				new(failing))
-		}()
-		send := func(line string) {
-			if _, err := io.WriteString(client, line+"\n"); err != nil {
-				t.Fatal(err)
-			}
-		}
-		send(initialize(legacy))
-		send(initialized)
-		send(toolCall(`,"params":{"name":"whoami"}`))
-		<-asked
-		// The answer to this one is the first that fails.
-		send(strings.Replace(toolCall(`,"params":{"name":"planted"}`), "7", "8", 1))
-		synctest.Wait()
-		send(strings.Replace(toolCall(`,"params":{"name":"whoami"}`), "7", "9", 1))
-		if err := <-done; err == nil {
-			t.Error("ServeStdio returned no error for an output that fails")
-		}
-		want := []string{"unknown_tool", "canceled", "canceled"}
-		if got := outcomes(t, logs, ""); !slices.Equal(got, want) {
-			t.Errorf("the outcomes are %q, want %q", got, want)
-		}
-	})
+	for _, stdin := range []string{"open", "closed"} {
+		t.Run("stdin is "+stdin, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				logs := new(lockedBuffer)
+				logger := slog.New(slog.NewJSONHandler(logs, nil))
+				log := audit.New(logger, nil)
+				deps, asked := slowAPI(t, log)
+				in, client := io.Pipe()
+				defer in.Close()
+				done := make(chan error, 1)
+				go func() {
+					done <- server.ServeStdio(t.Context(), server.New("v1", deps, logger), log, in,
+						new(failing))
+				}()
+				send := func(line string) {
+					if _, err := io.WriteString(client, line+"\n"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				send(initialize(legacy))
+				send(initialized)
+				send(toolCall(`,"params":{"name":"whoami"}`))
+				<-asked
+				// The answer to this one is the first that fails.
+				send(strings.Replace(toolCall(`,"params":{"name":"planted"}`), "7", "8", 1))
+				synctest.Wait()
+				send(strings.Replace(toolCall(`,"params":{"name":"whoami"}`), "7", "9", 1))
+				if stdin == "closed" {
+					_ = client.Close() // It never fails.
+				}
+				if err := <-done; err == nil {
+					t.Error("ServeStdio returned no error for an output that fails")
+				}
+				want := []string{"unknown_tool", "canceled", "canceled"}
+				if got := outcomes(t, logs, ""); !slices.Equal(got, want) {
+					t.Errorf("the outcomes are %q, want %q", got, want)
+				}
+			})
+		})
+	}
+}
+
+// TestACallWithAnIDInUseHasARecord has two calls with one id at a time. The SDK does not answer the
+// second one, so its record waits for the end of the connection. After an orderly one, it was
+// refused. Any other end leaves calls that nobody refused too, such as one that comes at the moment
+// of a signal, and their records must not say that they were invalid.
+func TestACallWithAnIDInUseHasARecord(t *testing.T) {
+	for name, tt := range map[string]struct {
+		out  io.Writer
+		end  func(hangUp, answer, signal func())
+		want string
+	}{
+		"the client closes stdin": {
+			io.Discard, func(hangUp, answer, _ func()) { hangUp(); answer() }, "invalid_input",
+		},
+		"a signal": {
+			io.Discard,
+			func(_, answer, signal func()) { answer(); synctest.Wait(); signal() },
+			"canceled",
+		},
+		"the answer to the first one fails": {
+			new(failing),
+			func(hangUp, answer, _ func()) { hangUp(); synctest.Wait(); answer() },
+			"canceled",
+		},
+		"the first one does not end": {
+			io.Discard,
+			func(hangUp, answer, _ func()) { hangUp(); time.Sleep(time.Minute); answer() },
+			"canceled",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, log, logs := audited()
+				started, release := make(chan struct{}), make(chan struct{})
+				addTool(s, "planted", func() string {
+					close(started)
+					<-release
+					return "done"
+				})
+				in, client := io.Pipe()
+				defer in.Close()
+				ctx, signal := context.WithCancel(t.Context())
+				defer signal()
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					_ = server.ServeStdio(ctx, s, log, in, tt.out)
+				}()
+				twice := toolCall(`,"params":{"name":"planted"}`)
+				for _, line := range []string{initialize(legacy), initialized, twice, twice} {
+					if _, err := io.WriteString(client, line+"\n"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				<-started
+				synctest.Wait()
+				tt.end(func() { _ = client.Close() }, func() { close(release) }, signal)
+				<-done
+				synctest.Wait()
+				got := outcomes(t, logs, "")
+				slices.Sort(got)
+				if !slices.Equal(got, []string{tt.want, "unknown_tool"}) {
+					t.Errorf("the outcomes are %q, want %q for the second call", got, tt.want)
+				}
+			})
+		})
+	}
 }
 
 // TestALongIDDoesNotFloodTheLog has a client whose request id is as long as a request may be, and

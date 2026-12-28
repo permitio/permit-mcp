@@ -46,20 +46,35 @@ func TestReturnsTheStatusAndTheBody(t *testing.T) {
 	}
 }
 
+// TestHalfAnAnswerIsAnError has a server that sends less than it announces. Half of an answer can
+// be valid JSON.
+func TestHalfAnAnswerIsAnError(t *testing.T) {
+	server := answering(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "9")
+		_, _ = io.WriteString(w, "[]")
+	})
+	if _, body, err := call(t.Context(), t, server.Client(), server.URL); err == nil {
+		t.Errorf("got %q and no error", body)
+	}
+}
+
 // TestStopsReadingALongAnswer has a server whose answer does not end, so a client that reads all of
 // it runs into the deadline.
 func TestStopsReadingALongAnswer(t *testing.T) {
-	server := answering(t, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, "0123456789+")
-		_ = http.NewResponseController(w).Flush()
-		<-r.Context().Done()
+	synctest.Test(t, func(t *testing.T) {
+		server := httptest.NewTestServer(t, http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, "0123456789+")
+				_ = http.NewResponseController(w).Flush()
+				<-r.Context().Done()
+			}))
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		status, body, err := call(ctx, t, server.Client(), "http://api.test")
+		if !errors.Is(err, ErrTooLong) || status != 0 || body != "" {
+			t.Errorf("got %d, %q, %v", status, body, err)
+		}
 	})
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	status, body, err := call(ctx, t, server.Client(), server.URL)
-	if !errors.Is(err, ErrTooLong) || status != 0 || body != "" {
-		t.Errorf("got %d, %q, %v", status, body, err)
-	}
 }
 
 // TestTheDeadlineCoversTheWholeAnswer has servers that stop before the answer and within it.
@@ -130,9 +145,11 @@ func TestErrorsSayWhy(t *testing.T) {
 	t.Cleanup(unknownIssuer.Close)
 	leaving := answering(t, http.RedirectHandler("/away", http.StatusFound).ServeHTTP)
 	rule := ErrRedirect
-	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
-		return rule
-	}}
+	client := &http.Client{
+		// The transport that is the default ends a handshake that takes 10 seconds.
+		Transport:     &http.Transport{},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return rule },
+	}
 
 	for name, tt := range map[string]struct {
 		url, want string

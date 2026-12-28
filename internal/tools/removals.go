@@ -26,6 +26,8 @@ const (
 	// what goes along with a set that is deleted.
 	rulesOfSets = "condition set rules with one of these condition sets"
 	rulesOfSet  = "condition set rules with this set or one below it"
+	// setsLeft are condition sets that do not go along with an attribute, although they use it.
+	setsLeft = "condition sets that stay, with a condition on an attribute that goes"
 )
 
 // deleted are the parts of a resource type that a write deletes.
@@ -265,13 +267,44 @@ func (d deleted) sets(items []any) []any {
 	})
 }
 
-// inCondition reports whether a condition uses an attribute that goes. It looks where Permit does,
-// which does not see what is inside a "not" and keeps such a set.
+// left returns those of the condition sets that stay, although they use an attribute that goes:
+// user sets, sets on another type, and sets where Permit does not see it. gone are those that go.
+func (d deleted) left(items, gone []any) []any {
+	goes := map[string]bool{}
+	for _, item := range gone {
+		set, _ := item.(map[string]any)
+		goes[text(set["id"])] = true
+	}
+	return slices.DeleteFunc(slices.Clone(items), func(item any) bool {
+		set, _ := item.(map[string]any)
+		return goes[text(set["id"])] || !d.within(set["conditions"], set["resource_id"] == d.typeID)
+	})
+}
+
+// within reports whether a value of a condition names an attribute that goes, however deep in it.
+// own says that the condition is that of a set on the type.
+func (d deleted) within(value any, own bool) bool {
+	switch value := value.(type) {
+	case []any:
+		return slices.ContainsFunc(value, func(item any) bool { return d.within(item, own) })
+	case map[string]any:
+		for name, inner := range value {
+			if d.isReference(name, own) || name == "ref" && d.isReference(text(inner), own) ||
+				d.within(inner, own) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// inCondition reports whether the condition of a set on the type uses an attribute that goes. It
+// looks where Permit does, which does not see what is inside a "not" and keeps such a set.
 func (d deleted) inCondition(condition any) bool {
 	object, _ := condition.(map[string]any)
 	for name, value := range object {
 		// Only "allOf" and "anyOf" have a list, of other conditions.
-		if conditions, isList := value.([]any); d.isReference(name) ||
+		if conditions, isList := value.([]any); d.isReference(name, true) ||
 			isList && slices.ContainsFunc(conditions, d.inCondition) {
 			return true
 		}
@@ -283,7 +316,7 @@ func (d deleted) inCondition(condition any) bool {
 			}
 			if slices.ContainsFunc(operands, func(operand any) bool {
 				reference, _ := operand.(map[string]any)
-				return d.isReference(text(reference["ref"]))
+				return d.isReference(text(reference["ref"]), true)
 			}) {
 				return true
 			}
@@ -292,15 +325,16 @@ func (d deleted) inCondition(condition any) bool {
 	return false
 }
 
-// isReference reports whether a text such as "resource.owner" names an attribute that goes. The
-// types that Permit makes itself, such as __user, have a name of their own in conditions.
-func (d deleted) isReference(name string) bool {
+// isReference reports whether a text such as "resource.owner" names an attribute that goes, where
+// "resource" is the type only in the condition of a set on it, which own says that this is. The
+// types that Permit makes itself, such as __user, have a name of their own in all conditions.
+func (d deleted) isReference(name string, own bool) bool {
 	object, path, _ := strings.Cut(name, ".")
 	if end := strings.IndexAny(path, ".[]"); end >= 0 {
 		path = path[:end]
 	}
-	return d.has("attributes", path) && (object == "resource" || "__"+object == d.typeKey ||
-		object == "subject" && d.typeKey == "__user")
+	return d.has("attributes", path) && (own && object == "resource" ||
+		"__"+object == d.typeKey || object == "subject" && d.typeKey == "__user")
 }
 
 // removals finds out what goes along with the parts that a write deletes, outside of the object
@@ -381,8 +415,8 @@ func noneOf(what string) alongList {
 }
 
 // scanFor looks through a list for the items that use a part that goes. When these are condition
-// sets, their rules go as well. With the whole type those have a list already, by the actions that
-// they allow.
+// sets, their rules go as well, and there can be others that use the part and stay. With the whole
+// type the rules have a list already, by the actions that they allow, and all its sets go.
 func (r *removals) scanFor(ctx context.Context, along catalog.Along) ([]alongList, error) {
 	read, values, err := r.values(along.Lookup, objects{catalog.FromBefore: r.before})
 	if err != nil {
@@ -395,7 +429,7 @@ func (r *removals) scanFor(ctx context.Context, along catalog.Along) ([]alongLis
 	if uses == nil {
 		return nil, fmt.Errorf("tools: no plan can look through %s", read.ID)
 	}
-	items, complete, err := r.scan(ctx, read, values)
+	all, complete, err := r.scan(ctx, read, values)
 	if err != nil {
 		return nil, err
 	}
@@ -404,21 +438,25 @@ func (r *removals) scanFor(ctx context.Context, along catalog.Along) ([]alongLis
 		// The parts of one kind only, because each kind has a list of its own.
 		only.parts = map[string]map[string]any{along.Of: r.parts[along.Of]}
 	}
-	items = uses(only, items)
-	picked, _ := newFields(r.shown(along.Lookup)).pick(items)
-	list := alongList{what: along.What, more: !complete}
-	list.items, _ = picked.([]any)
-	if complete {
-		list.total = new(len(items))
+	listOf := func(what string, items []any) alongList {
+		picked, _ := newFields(r.shown(along.Lookup)).pick(items)
+		list := alongList{what: what, more: !complete}
+		list.items, _ = picked.([]any)
+		if complete {
+			list.total = new(len(items))
+		}
+		return list
 	}
+	gone := uses(only, all)
+	lists := []alongList{listOf(along.What, gone)}
 	if read.ID != "list_condition_sets" || r.whole {
-		return []alongList{list}, nil
+		return lists, nil
 	}
-	rules, err := r.rulesOf(ctx, rulesOfSets, items)
-	if list.more {
+	rules, err := r.rulesOf(ctx, rulesOfSets, gone)
+	if !complete {
 		rules.more, rules.total = true, nil
 	}
-	return []alongList{list, rules}, err
+	return append(lists, rules, listOf(setsLeft, only.left(all, gone))), err
 }
 
 // rulesOf returns the rules of condition sets, as a list of what.

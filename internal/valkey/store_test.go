@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"math"
 	"net/http/httptest"
 	"slices"
 	"strconv"
@@ -18,6 +19,8 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 )
 
+// open returns a Store that connects over the real network, where the timeouts of the package are
+// real too. So only two tests get an answer there, one for each way to connect.
 func open(t *testing.T, url string) *Store {
 	t.Helper()
 	store, err := Open(logging.NewSecret(url))
@@ -65,58 +68,57 @@ func wantOneWinner(t *testing.T, c claimer) {
 }
 
 func TestClaim(t *testing.T) {
-	store := open(t, newStandin(t).url())
-	id := uuid.New()
-	wantClaim(t, store, id, true)
-	wantClaim(t, store, id, false)
-	wantClaim(t, store, uuid.New(), true)
+	synctest.Test(t, func(t *testing.T) {
+		_, store := inMemory(t, "")
+		id := uuid.New()
+		wantClaim(t, store, id, true)
+		wantClaim(t, store, id, false)
+		wantClaim(t, store, uuid.New(), true)
+	})
 }
 
 func TestClaimsAtOnce(t *testing.T) {
-	wantOneWinner(t, open(t, newStandin(t).url()))
+	synctest.Test(t, func(t *testing.T) {
+		_, store := inMemory(t, "")
+		wantOneWinner(t, store)
+	})
 }
 
 func TestReplicasShareClaims(t *testing.T) {
-	server := newStandin(t)
-	id := uuid.New()
-	wantClaim(t, open(t, server.url()), id, true)
-	wantClaim(t, open(t, server.url()), id, false)
+	synctest.Test(t, func(t *testing.T) {
+		server, store := inMemory(t, "")
+		id := uuid.New()
+		wantClaim(t, store, id, true)
+		wantClaim(t, server.open(server.url()), id, false)
+	})
 }
 
 func TestClaimSendsKeyAndExpiry(t *testing.T) {
-	const minutes = int64(time.Minute / time.Millisecond)
-	for name, test := range map[string]struct {
-		until             time.Time
-		shortest, longest int64
-	}{
-		"ahead": {time.Now().Add(10 * time.Minute), 14 * minutes, 15 * minutes},
-		"past":  {time.Now().Add(-time.Hour), 5 * minutes, 5 * minutes},
-		"never": {time.Time{}, 5 * minutes, 5 * minutes},
-		// Further away than a time.Duration can say.
-		"far": {time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), 1000 * minutes, 1 << 62},
-	} {
-		t.Run(name, func(t *testing.T) {
-			server := newStandin(t)
+	synctest.Test(t, func(t *testing.T) {
+		for name, test := range map[string]struct {
+			until time.Time
+			want  time.Duration
+		}{
+			"ahead": {time.Now().Add(10 * time.Minute), 15 * time.Minute},
+			"past":  {time.Now().Add(-time.Hour), 5 * time.Minute},
+			"never": {time.Time{}, 5 * time.Minute},
+			// Further away than a time.Duration can say.
+			"far": {time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC), math.MaxInt64},
+		} {
+			server, store := inMemory(t, "")
 			id := uuid.New()
-			first, err := open(t, server.url()).Claim(t.Context(), id, test.until)
-			if err != nil || !first {
-				t.Fatalf("Claim = %t, %v", first, err)
+			if first, err := store.Claim(t.Context(), id, test.until); err != nil || !first {
+				t.Errorf("%s: Claim = %t, %v", name, first, err)
 			}
-			sent := server.received("SET")
-			if len(sent) != 1 || len(sent[0]) != 6 {
-				t.Fatalf("sent %q, want one SET with a key, a value, NX and PX", sent)
+			want := []string{
+				"SET", "permit-mcp:plan:" + id.String(), "1", "NX", "PX",
+				strconv.FormatInt(test.want.Milliseconds(), 10),
 			}
-			want := []string{"SET", "permit-mcp:plan:" + id.String(), "1", "NX", "PX"}
-			if !slices.Equal(sent[0][:5], want) {
-				t.Errorf("sent %q, want %q", sent[0], want)
+			if sent := server.received("SET"); len(sent) != 1 || !slices.Equal(sent[0], want) {
+				t.Errorf("%s: sent %q, want only %q", name, sent, want)
 			}
-			kept, err := strconv.ParseInt(sent[0][5], 10, 64)
-			if err != nil || kept < test.shortest || kept > test.longest {
-				t.Errorf("the key is kept for %s ms, want %d to %d",
-					sent[0][5], test.shortest, test.longest)
-			}
-		})
-	}
+		}
+	})
 }
 
 // soon is far less than any timeout of the package.
@@ -143,7 +145,7 @@ func TestOpenDoesNotConnect(t *testing.T) {
 }
 
 func TestClaimWorksOnceValkeyIsThere(t *testing.T) {
-	server := newStandin(t)
+	server := listenAt(t, "127.0.0.1:0", nil)
 	server.stop()
 	store := open(t, server.url())
 	id := uuid.New()
@@ -232,19 +234,20 @@ func TestSilenceEndsInADeadlineError(t *testing.T) {
 
 func TestClaimEndsWithItsContext(t *testing.T) {
 	t.Run("before", func(t *testing.T) {
-		server := newStandin(t)
-		store := open(t, server.url())
-		wantClaim(t, store, uuid.New(), true)
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
-		first, err := store.Claim(ctx, uuid.New(), time.Now())
-		if first || !errors.Is(err, context.Canceled) {
-			t.Errorf("Claim = %t, %v, want that the context was canceled", first, err)
-		}
-		wantClaim(t, store, uuid.New(), true)
-		if got := len(server.received("SET")); got != 2 {
-			t.Errorf("%d SETs were sent, want none for the canceled context", got-2)
-		}
+		synctest.Test(t, func(t *testing.T) {
+			server, store := inMemory(t, "")
+			wantClaim(t, store, uuid.New(), true)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			first, err := store.Claim(ctx, uuid.New(), time.Now())
+			if first || !errors.Is(err, context.Canceled) {
+				t.Errorf("Claim = %t, %v, want that the context was canceled", first, err)
+			}
+			wantClaim(t, store, uuid.New(), true)
+			if got := len(server.received("SET")); got != 2 {
+				t.Errorf("%d SETs were sent, want none for the canceled context", got-2)
+			}
+		})
 	})
 	t.Run("canceled", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
@@ -362,27 +365,28 @@ func TestACutConnectionSendsOneSET(t *testing.T) {
 		})
 	}
 	t.Run("at once", func(t *testing.T) {
-		server := newStandin(t)
-		store := open(t, server.url())
-		wantClaim(t, store, uuid.New(), true)
-		server.answer("SET", cut)
-		ids := make([]uuid.UUID, 50)
-		var wg sync.WaitGroup
-		for i := range ids {
-			ids[i] = uuid.New()
-			wg.Go(func() {
-				first, err := store.Claim(t.Context(), ids[i], time.Now())
-				if err == nil || first {
-					t.Errorf("Claim = %t, %v on a cut connection, want an error", first, err)
-				}
-			})
-		}
-		wg.Wait()
-		for _, id := range ids {
-			if got := server.sets(id); got > 1 {
-				t.Errorf("%d SETs were sent for one claim, want 1 at most", got)
+		synctest.Test(t, func(t *testing.T) {
+			server, store := inMemory(t, "")
+			wantClaim(t, store, uuid.New(), true)
+			server.answer("SET", cut)
+			ids := make([]uuid.UUID, 50)
+			var wg sync.WaitGroup
+			for i := range ids {
+				ids[i] = uuid.New()
+				wg.Go(func() {
+					first, err := store.Claim(t.Context(), ids[i], time.Now())
+					if err == nil || first {
+						t.Errorf("Claim = %t, %v on a cut connection, want an error", first, err)
+					}
+				})
 			}
-		}
+			wg.Wait()
+			for _, id := range ids {
+				if got := server.sets(id); got > 1 {
+					t.Errorf("%d SETs were sent for one claim, want 1 at most", got)
+				}
+			}
+		})
 	})
 }
 
@@ -412,38 +416,45 @@ func TestLateReplyIsNotThatOfAnotherClaim(t *testing.T) {
 }
 
 func TestReplyThatSaysTheKeyExists(t *testing.T) {
-	// The second one is that of a server that does not know HELLO.
-	for _, reply := range []string{null, "$-1\r\n"} {
-		server := newStandin(t)
-		server.answer("SET", reply)
-		wantClaim(t, open(t, server.url()), uuid.New(), false)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		// The second one is that of a server that does not know HELLO.
+		for _, reply := range []string{null, "$-1\r\n"} {
+			server, store := inMemory(t, "")
+			server.answer("SET", reply)
+			wantClaim(t, store, uuid.New(), false)
+		}
+	})
 }
 
 func TestUnexpectedReplyIsAnError(t *testing.T) {
-	for _, test := range []struct{ command, reply string }{
-		{"SET", ":1\r\n"},
-		{"SET", ":0\r\n"},
-		{"SET", "#t\r\n"},
-		{"SET", "#f\r\n"},
-		{"SET", "+QUEUED\r\n"},
-		{"SET", "$0\r\n\r\n"},
-		{"SET", "*0\r\n"},
-		{"SET", "*1\r\n+OK\r\n"},
-		{"SET", "HTTP/1.1 400 Bad Request\r\n"},
-		// Nothing but the reply to the SET says that the key exists.
-		{"HELLO", null},
-		{"HELLO", ok},
-		{"SELECT", null},
-	} {
-		server := newStandin(t)
-		server.answer(test.command, test.reply)
-		first, err := open(t, server.url()+"/1").Claim(t.Context(), uuid.New(), time.Now())
-		if err == nil || first {
-			t.Errorf("Claim = %t, %v for the reply %q to %s, want an error",
-				first, err, test.reply, test.command)
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		for _, test := range []struct{ command, reply string }{
+			{"SET", ":1\r\n"},
+			{"SET", ":0\r\n"},
+			{"SET", "#t\r\n"},
+			{"SET", "#f\r\n"},
+			{"SET", "+QUEUED\r\n"},
+			{"SET", "$0\r\n\r\n"},
+			{"SET", "*0\r\n"},
+			{"SET", "*1\r\n+OK\r\n"},
+			{"SET", "HTTP/1.1 400 Bad Request\r\n"},
+			// Nothing but the reply to the SET says that the key exists.
+			{"HELLO", null},
+			{"HELLO", ok},
+			{"SELECT", null},
+		} {
+			server, store := inMemory(t, "/1")
+			server.answer(test.command, test.reply)
+			first, err := store.Claim(t.Context(), uuid.New(), time.Now())
+			if err == nil || first {
+				t.Errorf("Claim = %t, %v for the reply %q to %s, want an error",
+					first, err, test.reply, test.command)
+			}
 		}
-	}
+		// Not one of them ended in a timeout.
+		wantTime(t, start, 0)
+	})
 }
 
 const password = "permit_key_FAKEpassword" //nolint:gosec // a fake
@@ -451,77 +462,83 @@ const password = "permit_key_FAKEpassword" //nolint:gosec // a fake
 // TestErrorReplyIsAnErrorWithoutItsText checks that of an error reply only the code is kept. The
 // text can have the password: a server that does not know HELLO quotes the arguments.
 func TestErrorReplyIsAnErrorWithoutItsText(t *testing.T) {
-	const quoted = "with args beginning with: `3` `AUTH` `default` `" + password + "` \r\n"
-	for _, test := range []struct {
-		answers map[string]string
-		want    string
-	}{
-		{
-			map[string]string{"SET": "-OOM command not allowed, " + password + "\r\n"},
-			"an error reply from Valkey: OOM",
-		},
-		{
-			map[string]string{"SET": "-MOVED 3999 " + password + ":6379\r\n"},
-			"an error reply from Valkey: MOVED",
-		},
-		{
-			map[string]string{"SET": "-ERR " + password + "\r\n"},
-			"an error reply from Valkey",
-		},
-		{
-			map[string]string{"SET": "-" + password + "\r\n"},
-			"an error reply from Valkey",
-		},
-		{
-			map[string]string{"HELLO": "-WRONGPASS invalid " + password + "\r\n"},
-			"an error reply from Valkey: WRONGPASS",
-		},
-		{
-			map[string]string{"HELLO": "-ERR unknown command, " + quoted},
-			"an error reply from Valkey",
-		},
-		{
-			map[string]string{
-				"HELLO": "-ERR unknown command `HELLO`, " + quoted,
-				"AUTH":  "-ERR invalid password " + password + "\r\n",
+	synctest.Test(t, func(t *testing.T) {
+		const quoted = "with args beginning with: `3` `AUTH` `default` `" + password + "` \r\n"
+		for _, test := range []struct {
+			answers map[string]string
+			want    string
+		}{
+			{
+				map[string]string{"SET": "-OOM command not allowed, " + password + "\r\n"},
+				"an error reply from Valkey: OOM",
 			},
-			"an error reply from Valkey",
-		},
-	} {
-		server := newStandin(t)
-		for name, reply := range test.answers {
-			server.answer(name, reply)
+			{
+				map[string]string{"SET": "-MOVED 3999 " + password + ":6379\r\n"},
+				"an error reply from Valkey: MOVED",
+			},
+			{
+				map[string]string{"SET": "-ERR " + password + "\r\n"},
+				"an error reply from Valkey",
+			},
+			{
+				map[string]string{"SET": "-" + password + "\r\n"},
+				"an error reply from Valkey",
+			},
+			{
+				map[string]string{"HELLO": "-WRONGPASS invalid " + password + "\r\n"},
+				"an error reply from Valkey: WRONGPASS",
+			},
+			{
+				map[string]string{"HELLO": "-ERR unknown command, " + quoted},
+				"an error reply from Valkey",
+			},
+			{
+				map[string]string{
+					"HELLO": "-ERR unknown command `HELLO`, " + quoted,
+					"AUTH":  "-ERR invalid password " + password + "\r\n",
+				},
+				"an error reply from Valkey",
+			},
+		} {
+			server := newStandin(t)
+			for name, reply := range test.answers {
+				server.answer(name, reply)
+			}
+			store := server.open("valkey://:" + password + "@" + server.address())
+			first, err := store.Claim(t.Context(), uuid.New(), time.Now())
+			if first || err == nil || err.Error() != test.want {
+				t.Errorf("Claim = %t, %v for %q, want the error %q",
+					first, err, test.answers, test.want)
+			}
 		}
-		store := open(t, "valkey://:"+password+"@"+server.address())
-		first, err := store.Claim(t.Context(), uuid.New(), time.Now())
-		if first || err == nil || err.Error() != test.want {
-			t.Errorf("Claim = %t, %v for %q, want the error %q",
-				first, err, test.answers, test.want)
-		}
-	}
+	})
 }
 
 func TestPasswordIsSentAndInNoError(t *testing.T) {
-	server := newStandin(t)
-	store := open(t, "valkey://someone:"+password+"@"+server.address())
-	wantClaim(t, store, uuid.New(), true)
-	want := []string{"HELLO", "3", "AUTH", "someone", password}
-	if got := server.received("HELLO"); len(got) != 1 || !slices.Equal(got[0], want) {
-		t.Errorf("the greeting is %q, want %q", got, want)
-	}
-
-	fails := func(what string, store *Store) {
-		t.Helper()
-		_, err := store.Claim(t.Context(), uuid.New(), time.Now())
-		if err == nil || strings.Contains(err.Error(), password) {
-			t.Errorf("%s: err = %v, want one without the password", what, err)
+	gone := httptest.NewServer(nil)
+	gone.Close()
+	synctest.Test(t, func(t *testing.T) {
+		server := newStandin(t)
+		store := server.open("valkey://someone:" + password + "@" + server.address())
+		wantClaim(t, store, uuid.New(), true)
+		want := []string{"HELLO", "3", "AUTH", "someone", password}
+		if got := server.received("HELLO"); len(got) != 1 || !slices.Equal(got[0], want) {
+			t.Errorf("the greeting is %q, want %q", got, want)
 		}
-	}
-	server.answer("SET", cut)
-	fails("cut", store)
-	server.stop()
-	fails("down", store)
-	fails("never up", open(t, "valkey://:"+password+"@"+server.address()))
+
+		fails := func(what string, store *Store) {
+			t.Helper()
+			_, err := store.Claim(t.Context(), uuid.New(), time.Now())
+			if err == nil || strings.Contains(err.Error(), password) {
+				t.Errorf("%s: err = %v, want one without the password", what, err)
+			}
+		}
+		server.answer("SET", cut)
+		fails("cut", store)
+		server.stop()
+		fails("down", store)
+		fails("never up", open(t, "valkey://:"+password+"@"+gone.Listener.Addr().String()))
+	})
 }
 
 func TestURLThatCannotBeUsed(t *testing.T) {
@@ -566,19 +583,20 @@ func TestTLS(t *testing.T) {
 }
 
 func TestClose(t *testing.T) {
-	server := newStandin(t)
-	store := open(t, server.url())
-	wantClaim(t, store, uuid.New(), true)
-	store.Close()
-	if first, err := store.Claim(t.Context(), uuid.New(), time.Now()); err == nil || first {
-		t.Errorf("Claim = %t, %v after Close, want an error", first, err)
-	}
-	if got := server.connections(); got != 1 {
-		t.Errorf("%d connections were made, want none after Close", got-1)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		server, store := inMemory(t, "")
+		wantClaim(t, store, uuid.New(), true)
+		store.Close()
+		if first, err := store.Claim(t.Context(), uuid.New(), time.Now()); err == nil || first {
+			t.Errorf("Claim = %t, %v after Close, want an error", first, err)
+		}
+		if got := server.connections(); got != 1 {
+			t.Errorf("%d connections were made, want none after Close", got-1)
+		}
 
-	// A Store that was never used has nothing to close.
-	open(t, server.url()).Close()
+		// A Store that was never used has nothing to close.
+		server.open(server.url()).Close()
+	})
 }
 
 func wantCount(t *testing.T, store *Store, key string, want int64) {
@@ -590,50 +608,55 @@ func wantCount(t *testing.T, store *Store, key string, want int64) {
 }
 
 func TestCount(t *testing.T) {
-	server := newStandin(t)
-	store := open(t, server.url())
-	wantCount(t, store, "a", 1)
-	wantCount(t, store, "a", 2)
-	wantCount(t, store, "b", 1)
-	// The replicas count together.
-	wantCount(t, open(t, server.url()), "a", 3)
+	synctest.Test(t, func(t *testing.T) {
+		server, store := inMemory(t, "")
+		wantCount(t, store, "a", 1)
+		wantCount(t, store, "a", 2)
+		wantCount(t, store, "b", 1)
+		// The replicas count together.
+		wantCount(t, server.open(server.url()), "a", 3)
+	})
 }
 
 func TestCountsAtOnce(t *testing.T) {
-	store := open(t, newStandin(t).url())
-	wantCount(t, store, "first", 1)
-	counts := make([]int64, 50)
-	var wg sync.WaitGroup
-	for i := range counts {
-		wg.Go(func() {
-			count, err := store.Count(t.Context(), "a", time.Minute)
-			if err != nil {
-				t.Error(err)
-			}
-			counts[i] = count
-		})
-	}
-	wg.Wait()
-	slices.Sort(counts)
-	for i, count := range counts {
-		if count != int64(i+1) {
-			t.Fatalf("the counts are %d, want each of 1 to %d once", counts, len(counts))
+	synctest.Test(t, func(t *testing.T) {
+		_, store := inMemory(t, "")
+		wantCount(t, store, "first", 1)
+		counts := make([]int64, 50)
+		var wg sync.WaitGroup
+		for i := range counts {
+			wg.Go(func() {
+				count, err := store.Count(t.Context(), "a", time.Minute)
+				if err != nil {
+					t.Error(err)
+				}
+				counts[i] = count
+			})
 		}
-	}
+		wg.Wait()
+		slices.Sort(counts)
+		for i, count := range counts {
+			if count != int64(i+1) {
+				t.Fatalf("the counts are %d, want each of 1 to %d once", counts, len(counts))
+			}
+		}
+	})
 }
 
 // TestCountSendsTheExpiryFirst checks that the key has its expiry before it is counted, so that a
 // connection that is lost in between leaves no count that stays.
 func TestCountSendsTheExpiryFirst(t *testing.T) {
-	server := newStandin(t)
-	wantCount(t, open(t, server.url()), "a", 1)
-	want := [][]string{
-		{"SET", "permit-mcp:limit:a", "0", "NX", "PX", "60000"},
-		{"INCR", "permit-mcp:limit:a"},
-	}
-	if got := server.received("SET", "INCR"); !slices.EqualFunc(got, want, slices.Equal) {
-		t.Errorf("sent %q, want %q", got, want)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		server, store := inMemory(t, "")
+		wantCount(t, store, "a", 1)
+		want := [][]string{
+			{"SET", "permit-mcp:limit:a", "0", "NX", "PX", "60000"},
+			{"INCR", "permit-mcp:limit:a"},
+		}
+		if got := server.received("SET", "INCR"); !slices.EqualFunc(got, want, slices.Equal) {
+			t.Errorf("sent %q, want %q", got, want)
+		}
+	})
 }
 
 func TestACountThatExpiredStartsAgain(t *testing.T) {
@@ -697,40 +720,47 @@ func TestSilenceEndsACountInTime(t *testing.T) {
 }
 
 func TestCountOfACanceledCallSendsNothing(t *testing.T) {
-	store := open(t, newStandin(t).url())
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	count, err := store.Count(ctx, "a", time.Minute)
-	if count != 0 || !errors.Is(err, context.Canceled) {
-		t.Errorf("Count = %d, %v, want that the context was canceled", count, err)
-	}
-	wantCount(t, store, "a", 1)
+	synctest.Test(t, func(t *testing.T) {
+		_, store := inMemory(t, "")
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		count, err := store.Count(ctx, "a", time.Minute)
+		if count != 0 || !errors.Is(err, context.Canceled) {
+			t.Errorf("Count = %d, %v, want that the context was canceled", count, err)
+		}
+		wantCount(t, store, "a", 1)
+	})
 }
 
 func TestOddReplyToACountIsAnError(t *testing.T) {
-	for _, test := range []struct{ command, reply string }{
-		{"SET", ":1\r\n"},
-		{"SET", "+QUEUED\r\n"},
-		{"SET", "$0\r\n\r\n"},
-		{"SET", "-OOM command not allowed, " + password + "\r\n"},
-		{"INCR", ok},
-		{"INCR", null},
-		{"INCR", "$1\r\n1\r\n"},
-		{"INCR", "#t\r\n"},
-		{"INCR", "*1\r\n:1\r\n"},
-		{"INCR", ":0\r\n"},
-		{"INCR", ":-1\r\n"},
-		{"INCR", "-ERR " + password + "\r\n"},
-		// A null does not say that a count is there unless it is the reply to the SET.
-		{"HELLO", null},
-		{"SELECT", null},
-	} {
-		server := newStandin(t)
-		server.answer(test.command, test.reply)
-		count, err := open(t, server.url()+"/1").Count(t.Context(), "a", time.Minute)
-		if err == nil || count != 0 || strings.Contains(err.Error(), password) {
-			t.Errorf("Count = %d, %v for the reply %q to %s, want an error without the password",
-				count, err, test.reply, test.command)
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		for _, test := range []struct{ command, reply string }{
+			{"SET", ":1\r\n"},
+			{"SET", "+QUEUED\r\n"},
+			{"SET", "$0\r\n\r\n"},
+			{"SET", "-OOM command not allowed, " + password + "\r\n"},
+			{"INCR", ok},
+			{"INCR", null},
+			{"INCR", "$1\r\n1\r\n"},
+			{"INCR", "#t\r\n"},
+			{"INCR", "*1\r\n:1\r\n"},
+			{"INCR", ":0\r\n"},
+			{"INCR", ":-1\r\n"},
+			{"INCR", "-ERR " + password + "\r\n"},
+			// A null does not say that a count is there unless it is the reply to the SET.
+			{"HELLO", null},
+			{"SELECT", null},
+		} {
+			server, store := inMemory(t, "/1")
+			server.answer(test.command, test.reply)
+			count, err := store.Count(t.Context(), "a", time.Minute)
+			if err == nil || count != 0 || strings.Contains(err.Error(), password) {
+				t.Errorf("Count = %d, %v for the reply %q to %s, want an error without the"+
+					" password", count, err, test.reply, test.command)
+			}
 		}
-	}
+		// Not one of them ended in a timeout.
+		wantTime(t, start, 0)
+	})
 }

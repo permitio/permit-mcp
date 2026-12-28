@@ -125,28 +125,40 @@ func TestPlanOfAnActionGroup(t *testing.T) {
 	}
 }
 
-// TestPlanOfAUserAttribute has no type in the arguments: users have only one.
+// TestPlanOfAUserAttribute has no type in the arguments: users have only one. Permit shows a user
+// set without a resource, and deletes only the sets that are on the type of the attribute.
 func TestPlanOfAUserAttribute(t *testing.T) {
 	t.Parallel()
 	b, _ := planBench(t, false, planned{
 		schemaAt + "/resources/__user": `{"id": "u1", "key": "__user", "attributes": {
 			"age": {"id": "t1", "key": "age", "type": "number"}, "plan": {"type": "string"}}}`,
 		setsAt: `[
-			{"id": "c1", "key": "adults", "type": "userset", "resource_id": "u1",
-				"conditions": {"user.age": {"greater-than": 17}}},
-			{"id": "c2", "key": "payers", "type": "userset", "resource_id": "u1",
+			{"id": "c1", "key": "adults", "type": "userset", "resource_id": null,
+				"conditions": {"allOf": [{"allOf": [{"user.age": {"greater-than": 17}}]}]}},
+			{"id": "c2", "key": "payers", "type": "userset", "resource_id": null,
 				"conditions": {"user.plan": {"equals": "gold"}}},
 			{"id": "c3", "key": "old_docs", "type": "resourceset", "resource_id": "` + docID + `",
-				"conditions": {"resource.age": {"greater-than": 17}}}]`,
-		setRulesAt + "?per_page=100&user_set=c1": `[{"id": "s1"}]`,
+				"conditions": {"resource.age": {"greater-than": 17}}},
+			{"id": "c4", "key": "for_all", "type": "resourceset", "resource_id": "` + docID + `",
+				"conditions": {"resource.from_age": {"less-than": {"ref": "user.age"}}}},
+			{"id": "c5", "key": "old_users", "type": "resourceset", "resource_id": "u1",
+				"conditions": {"resource.age": {"greater-than": 70}}}]`,
+		setRulesAt + "?per_page=100&resource_set=c5": `[{"id": "s1"}]`,
 	})
 	got := b.plan("delete_user_attribute", `{"attribute_id": "age"}`)
 	sameJSON(t, encoded(t, got.Changes), `[{"path": "attributes.age.id", "before": "t1"},
 		{"path": "attributes.age.key", "before": "age"},
 		{"path": "attributes.age.type", "before": "number"}]`)
-	sameJSON(t, encoded(t, got.GoesAlong[0].Items),
-		`[{"id": "c1", "key": "adults", "type": "userset"}]`)
-	sameJSON(t, encoded(t, got.GoesAlong[1].Items), `[{"id": "s1"}]`)
+	lists := goesAlong(t, got.GoesAlong)
+	sameJSON(t, encoded(t, lists[setsGone].Items),
+		`[{"id": "c5", "key": "old_users", "type": "resourceset"}]`)
+	sameJSON(t, encoded(t, lists[rulesOfSets].Items), `[{"id": "s1"}]`)
+	sameJSON(t, encoded(t, lists[setsLeft].Items), `[
+		{"id": "c1", "key": "adults", "type": "userset"},
+		{"id": "c4", "key": "for_all", "type": "resourceset"}]`)
+	if len(lists) != 3 {
+		t.Errorf("the plan is %+v", got)
+	}
 }
 
 // TestPlanNamesAPartByItsKey has names that lead to no part. Permit takes the id of one too, and
