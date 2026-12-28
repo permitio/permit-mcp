@@ -45,6 +45,18 @@ The server serves no web pages: a request with an `Origin` header, which a brows
 `403 Forbidden`. `/livez` and `/readyz` answer probes. After SIGTERM the server finishes the calls in
 flight and sends the last traces, which can take 131 seconds: let a container run that long.
 
+The proxy in front of the server has to do this:
+
+- It sends the server the path of `PERMIT_MCP_URL`, such as `/mcp`, and the one at which clients find
+  out where to sign in, such as `/.well-known/oauth-protected-resource/mcp`. It passes on the `Host`
+  header, or `PERMIT_MCP_ALLOWED_HOSTS` names the one that it sends.
+- It waits 120 seconds for an answer, as a call can take 80. When it gives up on a change, nobody
+  knows whether Permit carried it out.
+- It closes a connection to the server on which nothing happens before the server does, which is
+  after 620 seconds. Otherwise a request can meet the end of its connection, and is lost.
+- It sends no `POST` twice. When that makes a change, the answer to the second one says that the plan
+  was used before, and the client never sees what the first one did.
+
 ## Settings
 
 The settings are environment variables. Each is required, unless it has a default or is optional.

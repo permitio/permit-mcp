@@ -27,7 +27,7 @@ const (
 	defaultReadHeaderTimeout       = 10 * time.Second
 	defaultReadTimeout             = 30 * time.Second
 	defaultWriteTimeout            = 2 * time.Minute
-	defaultIdleTimeout             = 2 * time.Minute
+	defaultIdleTimeout             = 620 * time.Second
 	defaultShutdownDelay           = 5 * time.Second
 )
 
@@ -58,7 +58,9 @@ type HTTPConfig struct {
 	// that a call may take and still be answered. After it nothing more reaches the client, and
 	// the connection closes at the next write; the timeout does not cancel the call itself.
 	WriteTimeout time.Duration
-	// IdleTimeout is how long a connection may wait for its next request: 2m by default.
+	// IdleTimeout is how long a connection may wait for its next request: 620s by default. That has
+	// to be longer than the proxy in front of the server keeps it, as a request that meets the end
+	// of its connection is lost. Google's load balancer keeps it for 600s, which is no setting.
 	IdleTimeout time.Duration
 	// ShutdownDelay is how long the server goes on accepting requests after its readiness failed,
 	// so that load balancers stop sending them: 5s by default.

@@ -190,7 +190,7 @@ func TestSlowClients(t *testing.T) {
 		},
 		"a connection that waits for nothing": {
 			send: "GET /livez HTTP/1.1\r\nHost: probe\r\n\r\n", reads: true,
-			byDefault: 2 * time.Minute, others: others.IdleTimeout,
+			byDefault: 620 * time.Second, others: others.IdleTimeout,
 		},
 		"a response that is not read": {
 			send: head + "Content-Length: " + strconv.Itoa(len(call(legacy))) + "\r\n\r\n" +
