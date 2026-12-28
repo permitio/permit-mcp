@@ -215,6 +215,27 @@ func TestAClientThatCannotAnswer(t *testing.T) {
 		refusal{textDismissed, audit.Dismissed}, true)
 }
 
+// TestAClientThatNamesNoKindOfQuestion has a client that says that it can ask, and not how. That
+// means a form.
+func TestAClientThatNamesNoKindOfQuestion(t *testing.T) {
+	t.Parallel()
+	for _, protocol := range protocols {
+		t.Run(protocol, func(t *testing.T) {
+			t.Parallel()
+			b, _ := applyBench(t, &permit{now: roleAnswers(aRole)})
+			b.protocol = protocol
+			b.capabilities = &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{}}
+			questions := b.asked(agrees)
+			planned := b.plan("update_role", rename)
+			b.apply(planned, rename)
+			if planned.Confirmation != noteWillAsk || len(*questions) != 1 {
+				t.Errorf("the plan says %q, and the person got %d questions",
+					planned.Confirmation, len(*questions))
+			}
+		})
+	}
+}
+
 // TestAClientThatCannotAsk makes a change of each tier with a client that shows no form.
 func TestAClientThatCannotAsk(t *testing.T) {
 	t.Parallel()
