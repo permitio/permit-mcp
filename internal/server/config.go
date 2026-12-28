@@ -38,7 +38,7 @@ type HTTPConfig struct {
 	// "mcp.example:8080". A value matches as a whole: list a port when clients send it.
 	AllowedHosts []string
 	// AllowedOrigins are the origins of the web pages whose requests the MCP endpoint does not
-	// refuse, such as "https://app.example.com". The server sends no CORS headers, so a browser
+	// refuse, such as "https://app.example.com". The endpoint sends no CORS headers, so a browser
 	// does not let a page of another origin read its answers. A request without an Origin header
 	// does not come from a web page and is always allowed.
 	AllowedOrigins []string

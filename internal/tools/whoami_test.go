@@ -343,9 +343,9 @@ func TestWhoamiRefuses(t *testing.T) {
 			strings.Replace(meWith(granted), `"is_superuser": false`, `"is_superuser": true`, 1),
 			orgB, "no access",
 		},
-		"a member without a grant": {meWith(), "", "no access"},
+		"a member without a grant": {meWith(), "", "no organization"},
 		"a member with a grant that gives no access": {
-			meWith(grantOf("org", "no_access", orgA, "", "")), "", "no access",
+			meWith(grantOf("org", "no_access", orgA, "", "")), "", "no organization",
 		},
 		"an organization of others": {meWith(granted), orgB, "no access"},
 		"a name of an organization": {meWith(granted), "Org a", "no access"},

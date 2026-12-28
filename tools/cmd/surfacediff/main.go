@@ -122,10 +122,10 @@ func (c *changes) add(breaking bool, format string, args ...any) {
 // loses a tool or the right to call it, or may no longer call one as freely as before (the hints).
 // An input that is removed is BREAKING, because the schemas take no other properties; a new one is
 // when it is required, or when the object took any property before. A new output field is BREAKING
-// where the object took no others, as those of the SDK do: a client that holds the old schema
-// refuses the answer. So is a change of an output type either way, a new value of an output enum,
-// and a changed default of an input, which changes what a call means. Text that a model reads, such
-// as a description, breaks nothing. What this comparison does not know, it calls BREAKING.
+// where the object took no others: a client that holds the old schema refuses the answer. So is a
+// change of an output type either way, a new value of an output enum, and a changed default of an
+// input, which changes what a call means. Text that a model reads, such as a description, breaks
+// nothing. What this comparison does not know, it calls BREAKING.
 func compare(before, after map[string]any) []change {
 	var c changes
 	for _, key := range keys(before, after) {

@@ -82,13 +82,16 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 		return audit.Refused, "Permit does not know this member. Sign in to the Permit dashboard" +
 			" once, and then try again. Members who sign in there with single sign-on (SSO) are" +
 			" not supported."
+	case errors.Is(err, permitapi.ErrNoOrganization):
+		return audit.Refused, "You have access to no organization at Permit. Create one in the" +
+			" Permit dashboard, or ask an administrator of an organization to invite you."
 	case errors.Is(err, permitapi.ErrOrganizationNotGranted) && apiKey:
 		return audit.Refused, "The API key of this server is for another organization. Leave" +
 			" organization_id out to use the one of the key."
 	case errors.Is(err, permitapi.ErrOrganizationNotGranted):
-		return audit.Refused, "You have no access to this organization, or to any. Call whoami" +
-			" without organization_id to see the ids of those that you can use. If there are" +
-			" none, ask an administrator of the organization to invite you."
+		return audit.Refused, "You have no access to this organization. Call whoami without" +
+			" organization_id to see the ids of those that you can use, or ask an administrator" +
+			" of the organization to invite you."
 	case errors.Is(err, permitapi.ErrCredentialRefused) && apiKey:
 		return audit.Refused, "Permit does not accept the API key of this server. Set" +
 			" PERMIT_API_KEY to a valid one and start the server again."

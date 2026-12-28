@@ -63,6 +63,7 @@ server:
   # as a failure.
   - server-sse-multiple-streams:server-sse-multiple-streams-session
 
-  # The server refuses every Origin header, a loopback one too: permit-mcp http allows none and
-  # sends no CORS headers. The half of the scenario that sends a foreign Host and Origin passes.
+  # The server refuses every Origin header, a loopback one too: permit-mcp http allows none, and its
+  # endpoint sends no CORS headers. The half of the scenario that sends a foreign Host and Origin
+  # passes.
   - dns-rebinding-protection:localhost-host-valid-accepted

@@ -51,7 +51,8 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_CLIENT_ID` | `http` | The client that the server is at the issuer |
 | `PERMIT_MCP_CLIENT_SECRET` | `http` | The secret of that client |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` URLs to other machines, for a network that you trust. The default is `false` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. Without a collector no trace leaves the server |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. Without a collector no trace leaves the server |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | both | Optional: the proxy for the requests that the server sends to `https` and to `http` URLs, and the hosts that it reaches without one |
 
 ## Decisions
 
@@ -82,8 +83,12 @@ organization together 600, 100 of them at once. A call may take 80 seconds.
 Over HTTP there is a limit on all requests of a caller too, whatever they ask for: 600 in a minute,
 in bursts of up to 200, and no more than 20 that are being served. The server answers
 `429 Too Many Requests` to the others before it reads them, and logs `too many requests` with the
-member and the client at most once a minute. A request body can have 64 KiB. Every replica counts
-for itself.
+member and the client at most once a minute. Every replica counts for itself. The headers of a
+request can have 64 KiB, and its body as well.
+
+The server also refuses a request before it reads it when the access token is not valid or does not
+grant `permit:read`. It logs `refused an access token` with the reason, up to 60 times a minute for
+each reason. A request that is refused before it is read has no record.
 
 ## Container image
 
@@ -140,7 +145,7 @@ go run ./cmd/permit-mcp version
 | `internal/catalog` | The operations of the Permit API: what each takes and answers, generated from the pinned specification, and what the tools may do with it |
 | `internal/audit` | The audit record and the trace of each call of a tool |
 | `internal/limits` | Bounds how many calls a caller or an organization can make |
-| `internal/permitapi` | The only package that sends requests to the Permit API and the PDP. A session checks the member and the organization first |
+| `internal/permitapi` | The only package that sends requests to Permit. A session checks the member and the organization first |
 | `internal/credentials` | The credential for a call to the Permit API: an API key, or a token that the identity provider gives in exchange for the caller's |
 | `internal/credentials/httpcall` | Sends a request with a span of its own, bounds its answer and keeps the answer out of errors |
 | `internal/oauth` | Verifies the access token of a request, and gives the tools the signed-in caller and its scopes |

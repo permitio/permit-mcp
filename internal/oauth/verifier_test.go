@@ -44,9 +44,6 @@ func TestAccepts(t *testing.T) {
 		{"the same type as a full media type", func(_ *environment, token *testToken) {
 			token.header["typ"] = "application/AT+JWT"
 		}},
-		{"expired within the clock skew", func(_ *environment, token *testToken) {
-			token.claims["exp"] = time.Now().Add(-clockSkew + 10*time.Second).Unix()
-		}},
 		{"valid soon, within the clock skew", func(_ *environment, token *testToken) {
 			token.claims["nbf"] = time.Now().Add(clockSkew - 10*time.Second).Unix()
 		}},
@@ -61,6 +58,20 @@ func TestAccepts(t *testing.T) {
 				t.Errorf("the answer is %d %s; the log is %s", answer.Code, answer.Body, env.log)
 			}
 		})
+	}
+}
+
+// TestATokenHasOneText changes the bits of the last character that are no part of the signature.
+// What is kept for a token, such as that its exchange was refused, is found by its text.
+func TestATokenHasOneText(t *testing.T) {
+	const base64URL = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+	env := newEnvironment(t, testConfig())
+	signed := env.goodToken().sign(t)
+	end := len(signed) - 1
+	other := signed[:end] + string(base64URL[strings.IndexByte(base64URL, signed[end])+1])
+	answer, reached := env.call(t, "Bearer "+other)
+	if answer.Code != http.StatusUnauthorized || reached != nil {
+		t.Errorf("another text of a good token is answered with %d", answer.Code)
 	}
 }
 
@@ -81,8 +92,11 @@ func TestRefuses(t *testing.T) {
 		change func(*environment, *testToken)
 		reason error
 	}{
-		{"expired", func(_ *environment, token *testToken) {
-			token.claims["exp"] = time.Now().Add(-clockSkew - 10*time.Second).Unix()
+		{"expired long ago", func(_ *environment, token *testToken) {
+			token.claims["exp"] = time.Now().Add(-time.Hour).Unix()
+		}, jwt.ErrTokenExpired},
+		{"expired a moment ago", func(_ *environment, token *testToken) {
+			token.claims["exp"] = time.Now().Add(-time.Second).Unix()
 		}, jwt.ErrTokenExpired},
 		{"no expiry", without("exp"), errNoExpiry},
 		{"an expiry that is a text", claim("exp", leak), errMalformedToken},

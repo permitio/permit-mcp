@@ -57,7 +57,7 @@ func TestLoggersRedact(t *testing.T) {
 	for what, secret := range map[string]string{
 		"a registered secret":       clientSecret,
 		"a Permit key":              "permit_key_FAKE" + strings.Repeat("MARKER9", 5),
-		"a short Permit key":        "permit_key_MARKER",
+		"a short Permit key":        "permit_key_FAKEMARKER",
 		"a JWT":                     jwtLike("eyJ"),
 		"a JWT that starts apart":   jwtLike("eyA"),
 		"a JWT on several lines":    jwtLike("ewo"),

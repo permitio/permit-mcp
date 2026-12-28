@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os/signal"
 	"runtime/debug"
+	"syscall"
 	"time"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
@@ -98,6 +100,9 @@ func serveStdio(
 	stdout io.Writer,
 	out *logging.Output,
 ) error {
+	// The client can be gone before its calls have ended. A write to it then fails and does not end
+	// the process, so that each call still leaves its audit record.
+	signal.Ignore(syscall.SIGPIPE)
 	settings, err := config.Stdio(getenv)
 	if err != nil {
 		return err
@@ -161,5 +166,8 @@ func newHTTPClient() *http.Client {
 		IdleConnTimeout:     90 * time.Second,
 		// All requests go to three hosts at most, so the default of 2 would close most connections.
 		MaxIdleConnsPerHost: 32,
+		// HTTP/2 sends all requests to a host over one connection. When a load balancer or a NAT
+		// gateway forgets that one, each of them would fail until TCP gives up after minutes.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 10 * time.Second, PingTimeout: 5 * time.Second},
 	}}
 }
