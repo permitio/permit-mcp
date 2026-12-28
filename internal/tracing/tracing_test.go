@@ -2,15 +2,21 @@ package tracing_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 
 	"github.com/permitio/permit-mcp/v2/internal/config"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
@@ -129,35 +135,80 @@ func TestTracesAreExported(t *testing.T) {
 	}
 }
 
-// TestAFailedExportIsLogged has a collector that repeats the secret of a header, and one that
-// cannot be reached.
+// TestAFailedExportIsLogged has a collector that repeats the secret of a header.
 func TestAFailedExportIsLogged(t *testing.T) {
-	refusing, _ := collector(t, http.StatusUnauthorized)
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
-	for name, url := range map[string]string{"refused": refusing, "unreachable": closed.URL} {
+	unset(t)
+	url, _ := collector(t, http.StatusUnauthorized)
+	t.Setenv(endpoint, url)
+	t.Setenv(headers, "api-key=planted%2Dsecret, broken-planted-secret")
+	provider, logs, err := start(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, span := provider.Tracer("test").Start(t.Context(), "a span")
+	span.End()
+	provider.Stop(t.Context())
+	got := logs.String()
+	if !strings.Contains(got, "exporting traces") || !strings.Contains(got, headers) {
+		t.Errorf("the log does not say what is wrong: %s", got)
+	}
+	if strings.Contains(got, "planted") {
+		t.Errorf("the log has a secret: %s", got)
+	}
+}
+
+// exporter is an exporter that does what the function does with every batch.
+type exporter func() error
+
+func (e exporter) ExportSpans(context.Context, []sdktrace.ReadOnlySpan) error { return e() }
+
+func (exporter) Shutdown(context.Context) error { return nil }
+
+// TestStopGivesUp has a collector that never answers, and one that nothing listens for.
+func TestStopGivesUp(t *testing.T) {
+	unset(t)
+	for name, tt := range map[string]struct {
+		export func(release <-chan struct{}) error
+		took   time.Duration
+		says   string
+	}{
+		"no answer": {
+			export: func(release <-chan struct{}) error { <-release; return nil },
+			took:   5 * time.Second,
+			says:   context.DeadlineExceeded.Error(),
+		},
+		"a refused connection": {
+			export: func(<-chan struct{}) error {
+				return &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+			},
+			says: "connection refused",
+		},
+	} {
 		t.Run(name, func(t *testing.T) {
-			unset(t)
-			t.Setenv(endpoint, url)
-			t.Setenv(headers, "api-key=planted%2Dsecret, broken-planted-secret")
-			provider, logs, err := start(t)
-			if err != nil {
-				t.Fatal(err)
-			}
-			_, span := provider.Tracer("test").Start(t.Context(), "a span")
-			span.End()
-			begun := time.Now()
-			provider.Stop(t.Context())
-			if took := time.Since(begun); took > tracing.StopTimeout+time.Second {
-				t.Errorf("stopping took %s", took)
-			}
-			got := logs.String()
-			if !strings.Contains(got, "traces") || !strings.Contains(got, headers) {
-				t.Errorf("the log does not say what is wrong: %s", got)
-			}
-			if strings.Contains(got, "planted") {
-				t.Errorf("the log has a secret: %s", got)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				logs := new(bytes.Buffer)
+				provider, err := tracing.Start(t.Context(), tracing.Settings{}, "v9.9.9",
+					slog.New(slog.NewTextHandler(logs, nil)))
+				if err != nil {
+					t.Fatal(err)
+				}
+				release := make(chan struct{})
+				defer close(release)
+				provider.RegisterSpanProcessor(sdktrace.NewBatchSpanProcessor(
+					exporter(func() error { return tt.export(release) })))
+				_, span := provider.Tracer("test").Start(t.Context(), "a span")
+				span.End()
+
+				begun := time.Now()
+				provider.Stop(t.Context())
+				if took := time.Since(begun); took != tt.took {
+					t.Errorf("stopping took %s, not %s", took, tt.took)
+				}
+				got := logs.String()
+				if !strings.Contains(got, "exporting traces") || !strings.Contains(got, tt.says) {
+					t.Errorf("the log does not say what is wrong: %s", got)
+				}
+			})
 		})
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 
@@ -70,9 +71,8 @@ func newBench(t *testing.T, apiKey bool, api http.HandlerFunc) *bench {
 	if api == nil {
 		api = http.NotFound
 	}
-	backend := httptest.NewServer(api)
-	t.Cleanup(backend.Close)
-	client, err := permitapi.New(backend.URL, subjects{}, backend.Client())
+	backend := httptest.NewTestServer(t, api)
+	client, err := permitapi.New("http://api.permit.test", subjects{}, backend.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -453,31 +453,24 @@ func TestAnInvalidResultIsAFailure(t *testing.T) {
 
 // TestACancelledCall has a client that gives up a call that runs.
 func TestACancelledCall(t *testing.T) {
-	b := newBench(t, false, nil)
-	running := make(chan struct{})
-	ended := make(chan struct{})
-	add(b.registry, planted(func(ctx context.Context, _ *call, _ input) (output, error) {
-		defer close(ended)
-		close(running)
-		<-ctx.Done()
-		return output{}, fmt.Errorf("%w: %w", permitapi.ErrUnavailable, ctx.Err())
-	}))
-	ctx, cancel := context.WithCancel(t.Context())
-	go func() {
-		<-running
-		cancel()
-	}()
-	_, err := b.session().CallTool(ctx, &mcp.CallToolParams{Name: "planted"})
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("the error is %v", err)
-	}
-	<-ended
-	for begun := time.Now(); len(b.records()) == 0 && time.Since(begun) < 5*time.Second; {
-		time.Sleep(time.Millisecond)
-	}
-	if records := b.records(); len(records) != 1 || records[0]["outcome"] != "canceled" {
-		t.Errorf("the records are %v", records)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, false, nil)
+		ctx, giveUp := context.WithCancel(t.Context())
+		defer giveUp()
+		add(b.registry, planted(func(ctx context.Context, _ *call, _ input) (output, error) {
+			giveUp()
+			<-ctx.Done()
+			return output{}, fmt.Errorf("%w: %w", permitapi.ErrUnavailable, ctx.Err())
+		}))
+		_, err := b.session().CallTool(ctx, &mcp.CallToolParams{Name: "planted"})
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the error is %v", err)
+		}
+		synctest.Wait() // The client does not wait for the call to end.
+		if records := b.records(); len(records) != 1 || records[0]["outcome"] != "canceled" {
+			t.Errorf("the records are %v", records)
+		}
+	})
 }
 
 // TestACallHasADeadline has a tool that would wait for as long as it may. Its call is to be
