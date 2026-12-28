@@ -845,6 +845,35 @@ func TestARefusedTokenIsExchangedAgain(t *testing.T) {
 	}
 }
 
+// TestARefusalLeavesAnExchangeUnderWay has two calls that sent the same token. The second one hears
+// that it was refused when the first one already waits for the next token.
+func TestARefusalLeavesAnExchangeUnderWay(t *testing.T) {
+	p := newProvider(t, "a")
+	e := newExchange(t, p)
+	move := clock(e)
+	caller, start := p.caller("user-1", time.Hour), time.Now()
+	old := exchanged(t, e, caller)
+	move(start.Add(refusalKept + time.Minute))
+	p.hold = make(chan struct{})
+	release := sync.OnceFunc(func() { close(p.hold) })
+	t.Cleanup(release)
+
+	if !e.Refused(caller, logging.NewSecret(old)) {
+		t.Error("the first call is not to try again")
+	}
+	first := askMany(t, e, caller, 1)[0]
+	if !e.Refused(caller, logging.NewSecret(old)) {
+		t.Error("the second call is not to try again")
+	}
+	release()
+	if got := <-first; got.err != nil || got.token == old {
+		t.Errorf("the first call got the old token %t, the error %v", got.token == old, got.err)
+	}
+	if requested(t, e, p, caller) {
+		t.Error("the refusal of the old token removed the exchange that was under way")
+	}
+}
+
 // TestExchangeFailureLeavesANewerEntry has an exchange fail after its entry made room for others
 // and the same caller was given a token.
 func TestExchangeFailureLeavesANewerEntry(t *testing.T) {
