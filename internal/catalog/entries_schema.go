@@ -419,7 +419,8 @@ var schemaEntries = map[string]Entry{
 		Effects: "Deletes the resource instance that the key names, also when it is not a group, " +
 			"with its relationships, the role assignments on it and the invites to it. Its " +
 			"members lose the roles that they have only through it; the users stay. When no " +
-			"other instance of its type is left, also deletes the member role of the type.",
+			"other instance of its type is left, also deletes the member role of the type, with " +
+			"its permissions and the derived role rules that use it.",
 		Change: &Change{
 			Kind: KindDelete, Before: Lookup{Read: "get_direct_group"},
 			Along: []Along{
@@ -551,8 +552,8 @@ var schemaEntries = map[string]Entry{
 		Description: "Makes a user a member of a group, which gives them the roles of the group. " +
 			"Name the group as type:key. assign_group_to_group adds all members of another group.",
 		Fields: schemaGroupWriteFields,
-		Effects: "The user also gets the roles of the groups that this one is a member of, and " +
-			"becomes a member of its tenant. tenant in the body has no effect.",
+		Effects: "The user gets the roles of the group and those of the groups that it is a " +
+			"member of, and becomes a member of its tenant. tenant in the body has no effect.",
 		Change: &Change{
 			Kind: KindCreate, Idempotent: true, Access: true, Before: schemaGroupUser,
 		},
@@ -629,7 +630,9 @@ var schemaEntries = map[string]Entry{
 			"relations or roles, deletes the ones that it does not list: an attribute with the " +
 			"condition sets of the type that use it, a relation with its relationships and " +
 			"derived role rules, a role with its permissions, assignments and invites and the " +
-			"derived role rules that name it. Relations that it lists get a new description. " +
+			"derived role rules that name it. Relations that it lists get a new description. A " +
+			"relation that gets another resource type keeps its relationships and derived role " +
+			"rules, and the access that they give. " +
 			"Without a urn the type gets the one that Permit makes, also in place of another " +
 			"one. Other fields that the body leaves out stay as they are. When it creates the " +
 			"type, it has the effects of create_resource.",
@@ -647,9 +650,10 @@ var schemaEntries = map[string]Entry{
 			"groups and condition set rules that have it, an attribute with the condition sets " +
 			"of the type that use it, a relation with its relationships and derived role rules, " +
 			"a role with its permissions, assignments and invites and the derived role rules " +
-			"that name it. Relations that it lists get a new description. type_attributes " +
-			"replaces the whole map too. In a role that stays, permissions, extends and " +
-			"granted_to do what they do in update_resource_role.",
+			"that name it. Relations that it lists get a new description. A relation that gets " +
+			"another resource type keeps its relationships and derived role rules, and the " +
+			"access that they give. type_attributes replaces the whole map too. In a role that " +
+			"stays, permissions, extends and granted_to do what they do in update_resource_role.",
 		Change: schemaResourceChange(KindUpdate),
 	},
 	"delete_resource": {

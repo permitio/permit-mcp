@@ -160,8 +160,9 @@ var factsEntries = map[string]Entry{
 			"those that exist. create_resource_instance creates one, and " +
 			"update_resource_instance changes one.",
 		Effects: "Replaces all attributes of an instance that exists, and removes them all when " +
-			"none are sent. Such an instance stays in its tenant and keeps its relationships and " +
-			"role assignments.",
+			"none are sent. The conditions of resource sets use them, so users can gain or lose " +
+			"access to the instances. Such an instance stays in its tenant and keeps its " +
+			"relationships and role assignments.",
 		Change: &Change{
 			Kind: KindReplace, Items: "body.operations", Same: []string{"key", "tenant"},
 			Resets: map[string]any{"attributes": map[string]any{}}, Keys: []string{"resource"},
@@ -221,8 +222,10 @@ var factsEntries = map[string]Entry{
 		Description: "Creates many users at once, with roles when role_assignments has some. It " +
 			"fails when one of them exists; bulk_replace_users updates those. create_user " +
 			"creates one.",
-		Effects: "Each of role_assignments makes the user a member of the tenant that it names, " +
-			"and creates the resource instance that it names as type:key when there is none.",
+		Effects: "The conditions of user sets use the attributes, so a user can have access from " +
+			"the start. Each of role_assignments makes the user a member of the tenant that it " +
+			"names, creates the resource instance that it names as type:key when there is none, " +
+			"and can give more roles through role derivations.",
 		// Any of role_assignments gives access.
 		Change: &Change{
 			Kind: KindCreate, Items: "body.operations", Access: true,
@@ -235,10 +238,12 @@ var factsEntries = map[string]Entry{
 		Tier:    TierDelete,
 		Description: "Creates many users at once, and updates those that exist with the fields " +
 			"that are sent. replace_user does so for one user.",
-		Effects: "attributes replaces all attributes of a user. A field that is not sent keeps " +
-			"its value, and null clears it. role_assignments adds roles and removes none. Each " +
-			"of role_assignments makes the user a member of the tenant that it names, and " +
-			"creates the resource instance that it names as type:key when there is none.",
+		Effects: "attributes replaces all attributes of a user. The conditions of user sets use " +
+			"them, so users can gain or lose access. A field that is not sent keeps its value, " +
+			"and null clears it. role_assignments adds roles and removes none. Each of " +
+			"role_assignments makes the user a member of the tenant that it names, creates the " +
+			"resource instance that it names as type:key when there is none, and can give more " +
+			"roles through role derivations.",
 		Change: &Change{
 			Kind: KindReplace, Items: "body.operations", Same: []string{"key"},
 			Before: Lookup{Read: "get_user", With: map[string]any{"user_id": From("body.key")}},
@@ -346,7 +351,8 @@ var factsEntries = map[string]Entry{
 			"bulk_create_relationship_tuples creates many.",
 		Fields: factsTupleFields,
 		Effects: "Creates the subject or object when it is named as type:key and there is none, " +
-			"in the tenant of the other one or in the one that is named. Users get the roles " +
+			"in the tenant of the other one, or in the one that is named when there is neither. " +
+			"When both are there, the tenant that is named has no effect. Users get the roles " +
 			"that role derivations give them through the relationship.",
 		Change: &Change{
 			Kind: KindCreate, Idempotent: true, Access: true, Keys: []string{"relation"},
@@ -369,7 +375,8 @@ var factsEntries = map[string]Entry{
 		Description: "Creates many relationships between resource instances at once. Those that " +
 			"exist are skipped. create_relationship_tuple creates one.",
 		Effects: "Creates each subject or object that is named as type:key when there is none, " +
-			"in the tenant of the other one or in the one that is named. Users get the roles " +
+			"in the tenant of the other one, or in the one that is named when there is neither. " +
+			"When both are there, the tenant that is named has no effect. Users get the roles " +
 			"that role derivations give them through the relationships.",
 		Change: &Change{
 			Kind: KindCreate, Items: "body.operations", Idempotent: true, Access: true,
@@ -510,7 +517,8 @@ var factsEntries = map[string]Entry{
 			"instance. bulk_assign_role assigns many; assign_role_to_user does the same as this.",
 		Fields: factsAssignmentFields,
 		Effects: "Makes the user a member of the tenant. Creates the resource instance when it " +
-			"is named as type:key and there is none.",
+			"is named as type:key and there is none. The role can give more roles through role " +
+			"derivations.",
 		Change: &Change{
 			Kind: KindCreate, Idempotent: true, Access: true, Keys: []string{"role"},
 			Before: factsAssignment,
@@ -524,7 +532,8 @@ var factsEntries = map[string]Entry{
 			"the same as this.",
 		Fields: factsAssignmentFields,
 		Effects: "When this was the last role of the user in the tenant and on its resource " +
-			"instances, also ends their membership of the tenant. The user stays.",
+			"instances, also ends their membership of the tenant. The user stays, and loses the " +
+			"roles that role derivations gave them through this one.",
 		Change: &Change{
 			Kind: KindDelete, Before: factsAssignment, Along: []Along{factsLastRole},
 		},
@@ -537,8 +546,9 @@ var factsEntries = map[string]Entry{
 			"ignored or is created.",
 		Fields: []string{"assignments_created"},
 		Effects: "Makes the users members of the tenants. Creates each resource instance that is " +
-			"named as type:key when there is none, and with the policy create also each user. A " +
-			"text that is the id of one user and the key of another means the one with the id.",
+			"named as type:key when there is none, and with the policy create also each user. " +
+			"The roles can give more roles through role derivations. A text that is the id of " +
+			"one user and the key of another means the one with the id.",
 		Change: &Change{
 			Kind: KindCreate, Items: FromBody, Idempotent: true, Access: true,
 			Keys: []string{"role"}, Before: factsAssignment,
@@ -551,7 +561,8 @@ var factsEntries = map[string]Entry{
 			"are not assigned are skipped. unassign_role takes away one.",
 		Fields: []string{"assignments_removed"},
 		Effects: "Ends the membership of a tenant for each user who has no role left in it and " +
-			"on its resource instances. The users stay.",
+			"on its resource instances. The users stay, and lose the roles that role derivations " +
+			"gave them through these.",
 		Change: &Change{
 			Kind: KindDelete, Items: FromBody, Idempotent: true, Before: factsAssignment,
 			Keys: []string{"role"},
@@ -688,9 +699,11 @@ var factsEntries = map[string]Entry{
 			"exists; assign_role makes such a user a member. create_user creates a user without " +
 			"a tenant.",
 		Fields: factsUserFields,
-		Effects: "Each of role_assignments makes the user a member of the tenant that it names, " +
-			"also when that is another one, and creates the resource instance that it names as " +
-			"type:key when there is none.",
+		Effects: "The conditions of user sets use the attributes, so the user can have access " +
+			"from the start. Each of role_assignments makes the user a member of the tenant that " +
+			"it names, also when that is another one, creates the resource instance that it " +
+			"names as type:key when there is none, and can give more roles through role " +
+			"derivations.",
 		Change: &Change{
 			Kind: KindCreate, Access: true, Keys: []string{"role_assignments.role"},
 			Before: Lookup{Read: "get_user", With: map[string]any{"user_id": From("body.key")}},
@@ -801,7 +814,8 @@ var factsEntries = map[string]Entry{
 			"key, makes them a member of the tenant and assigns the role of the invite. The " +
 			"invite gets the status approved and the key. A user that exists with another email " +
 			"gets that of the invite, and then attributes replaces all of their attributes when " +
-			"it is not empty. For any other user that exists, attributes is ignored.",
+			"it is not empty. For any other user that exists, attributes is ignored. The " +
+			"conditions of user sets use the attributes, so the user can gain or lose access.",
 		// It is planned as a write of the user, whose fields and role come from the invite.
 		Change: &Change{
 			Kind: KindReplace, Access: true,
@@ -831,8 +845,10 @@ var factsEntries = map[string]Entry{
 		Description: "Creates one user, with roles when role_assignments has some. It fails when " +
 			"the user exists; replace_user updates that one. bulk_create_users creates many.",
 		Fields: factsUserFields,
-		Effects: "Each of role_assignments makes the user a member of the tenant that it names, " +
-			"and creates the resource instance that it names as type:key when there is none.",
+		Effects: "The conditions of user sets use the attributes, so the user can have access " +
+			"from the start. Each of role_assignments makes the user a member of the tenant that " +
+			"it names, creates the resource instance that it names as type:key when there is " +
+			"none, and can give more roles through role derivations.",
 		// Any of role_assignments gives access.
 		Change: &Change{
 			Kind: KindCreate, Access: true, Keys: []string{"role_assignments.role"},
@@ -852,10 +868,12 @@ var factsEntries = map[string]Entry{
 		Description: "Creates one user, or updates the one that exists with the fields that are " +
 			"sent. update_user never creates one. bulk_replace_users does so for many.",
 		Fields: factsUserFields,
-		Effects: "attributes replaces all attributes of the user. A field that is not sent keeps " +
-			"its value, and null clears it. role_assignments adds roles and removes none. Each " +
-			"of role_assignments makes the user a member of the tenant that it names, and " +
-			"creates the resource instance that it names as type:key when there is none.",
+		Effects: "attributes replaces all attributes of the user. The conditions of user sets " +
+			"use them, so the user can gain or lose access. A field that is not sent keeps its " +
+			"value, and null clears it. role_assignments adds roles and removes none. Each of " +
+			"role_assignments makes the user a member of the tenant that it names, creates the " +
+			"resource instance that it names as type:key when there is none, and can give more " +
+			"roles through role derivations.",
 		Change: &Change{
 			Kind: KindReplace, Before: Lookup{Read: "get_user"}, Adds: []string{"role_assignments"},
 			Keys: []string{"role_assignments.role"},
@@ -895,7 +913,8 @@ var factsEntries = map[string]Entry{
 			"It does the same as assign_role, with the user in the path.",
 		Fields: factsAssignmentFields,
 		Effects: "Makes the user a member of the tenant. Creates the resource instance when it " +
-			"is named as type:key and there is none.",
+			"is named as type:key and there is none. The role can give more roles through role " +
+			"derivations.",
 		Change: &Change{
 			Kind: KindCreate, Idempotent: true, Access: true, Keys: []string{"role"},
 			Before: factsPathAssignment,
@@ -908,7 +927,8 @@ var factsEntries = map[string]Entry{
 			"does the same as unassign_role, with the user in the path.",
 		Fields: factsAssignmentFields,
 		Effects: "When this was the last role of the user in the tenant and on its resource " +
-			"instances, also ends their membership of the tenant. The user stays.",
+			"instances, also ends their membership of the tenant. The user stays, and loses the " +
+			"roles that role derivations gave them through this one.",
 		Change: &Change{
 			Kind: KindDelete, Before: factsPathAssignment, Along: []Along{factsLastRole},
 		},
