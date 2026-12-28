@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check-image.sh <image> <commit> checks an image of the server that the local Docker holds:
 #   - it runs as a numeric user that is not root, `permit-mcp http` by default, and sets no setting
-#     but PERMIT_MCP_LISTEN=:8080 and VALKEY_NO_PROTOCOL_BUG_PANIC=true;
+#     but PERMIT_MCP_LISTEN=:8080;
 #   - `version` names <commit>;
 #   - the server is its only program, so it holds no shell;
 #   - with a read-only filesystem and no capabilities, the server answers /livez and /readyz with
@@ -48,13 +48,11 @@ jq -e '.Entrypoint == ["/usr/local/bin/permit-mcp"] and .Cmd == ["http"]' \
   "$work/config.json" >/dev/null ||
   finding "The entrypoint and command of the image are not permit-mcp http."
 extra=$(jq -r '[.Env[]? | split("=")[0]
-  | select(IN("PATH", "SSL_CERT_FILE", "PERMIT_MCP_LISTEN", "VALKEY_NO_PROTOCOL_BUG_PANIC") | not)]
-  | join(", ")' "$work/config.json")
-[[ -z $extra ]] || finding "The image sets $extra, which it may not."
+  | select(IN("PATH", "SSL_CERT_FILE", "PERMIT_MCP_LISTEN") | not)] | join(", ")' \
+  "$work/config.json")
+[[ -z $extra ]] || finding "The image sets $extra, and may set PERMIT_MCP_LISTEN only."
 jq -e '.Env // [] | index("PERMIT_MCP_LISTEN=:8080")' "$work/config.json" >/dev/null ||
   finding "The image does not set PERMIT_MCP_LISTEN=:8080, so nothing outside it reaches it."
-jq -e '.Env // [] | index("VALKEY_NO_PROTOCOL_BUG_PANIC=true")' "$work/config.json" >/dev/null ||
-  finding "The image does not set VALKEY_NO_PROTOCOL_BUG_PANIC=true, so Valkey can end the server."
 
 # The version, which the go command stamped from the checkout.
 printed=$(docker run --rm --network none "${locked[@]}" "$image" version) ||

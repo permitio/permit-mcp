@@ -67,10 +67,6 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. Without a collector no trace leaves the server |
 
-With `PERMIT_MCP_VALKEY_URL`, a server that you run outside the [container image](#container-image)
-also needs `VALKEY_NO_PROTOCOL_BUG_PANIC=true` in its environment, as the image sets it: without it,
-a reply from Valkey that nobody asked for ends the whole process.
-
 ## Scopes
 
 Over HTTP, an access token grants scopes. The server accepts no token without `permit:read`, which

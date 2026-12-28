@@ -19,6 +19,7 @@ import (
 	"github.com/valkey-io/valkey-go"
 
 	"github.com/permitio/permit-mcp/v2/internal/logging"
+	_ "github.com/permitio/permit-mcp/v2/internal/valkey/nopanic" // It has to come before the client.
 )
 
 const (

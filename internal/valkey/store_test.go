@@ -167,6 +167,22 @@ func TestClaimWorksAfterAConnectionWasLost(t *testing.T) {
 	})
 }
 
+// TestAReplyThatNobodyAskedFor ends its connection only. The client of Valkey panics at one, in a
+// goroutine of its own, unless the package nopanic is there. That would end this test.
+func TestAReplyThatNobodyAskedFor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server, store := inMemory(t, "")
+		server.answer("SET", ok+ok)
+		wantClaim(t, store, uuid.New(), true)
+		server.reset()
+		synctest.Wait()
+		wantClaim(t, store, uuid.New(), true)
+		if got := server.connections(); got != 2 {
+			t.Errorf("%d connections were made, want a new one after the reply", got)
+		}
+	})
+}
+
 // TestAReplicaIsLeft has a server that a failover made a replica. It keeps its connections, so the
 // Store has to end its own, to get to the server that the name of the primary leads to now.
 func TestAReplicaIsLeft(t *testing.T) {

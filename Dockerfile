@@ -13,8 +13,5 @@ USER 65532:65532
 # The server listens on loopback by default, which nothing outside the container reaches.
 ENV PERMIT_MCP_LISTEN=:8080
 EXPOSE 8080
-# When Valkey sends a reply that nobody asked for, its client closes the connection with this set,
-# and ends the whole process without. It reads this before the server can set it.
-ENV VALKEY_NO_PROTOCOL_BUG_PANIC=true
 ENTRYPOINT ["/usr/local/bin/permit-mcp"]
 CMD ["http"]

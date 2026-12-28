@@ -108,7 +108,7 @@ func imageFiles(more ...tarFile) []tarFile {
 const (
 	goodUser = `"User":"65532:65532"`
 	goodEnv  = `"Env":["PATH=/usr/bin","SSL_CERT_FILE=/etc/ssl/certs/ca.crt",` +
-		`"PERMIT_MCP_LISTEN=:8080","VALKEY_NO_PROTOCOL_BUG_PANIC=true"]`
+		`"PERMIT_MCP_LISTEN=:8080"]`
 	goodRun = `"Entrypoint":["/usr/local/bin/permit-mcp"],"Cmd":["http"]`
 )
 
@@ -139,13 +139,7 @@ func TestCheckImage(t *testing.T) {
 		{
 			name: "a setting too many", code: 1, want: "PERMIT_API_KEY",
 			files: map[string]string{"config.json": config(goodUser, goodRun, `"Env":["`+
-				`PERMIT_MCP_LISTEN=:8080","VALKEY_NO_PROTOCOL_BUG_PANIC=true",`+
-				`"PERMIT_API_KEY=permit_key_FAKE"]`)},
-		},
-		{
-			name: "a Valkey client that ends the server", code: 1, want: "VALKEY_NO_PROTOCOL",
-			files: map[string]string{"config.json": config(goodUser, goodRun,
-				`"Env":["PERMIT_MCP_LISTEN=:8080"]`)},
+				`PERMIT_MCP_LISTEN=:8080","PERMIT_API_KEY=permit_key_FAKE"]`)},
 		},
 		{
 			name: "the loopback address", code: 1, want: "PERMIT_MCP_LISTEN",
