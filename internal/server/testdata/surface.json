@@ -1047,7 +1047,7 @@
             "type": "string"
           },
           "goes_along": {
-            "description": "What is removed or changed along with it, or decides whether more is, or what the arguments name by an id. The text in what says which. It is null when the plan did not look for that, as for an operation on many objects",
+            "description": "What is removed or changed along with it, or decides whether more is, or what the arguments name by an id. The text in what says which. It is null for an operation on many objects, where the plan does not look for that. Also when it is empty, effects can name more",
             "items": {
               "additionalProperties": false,
               "properties": {
@@ -1194,7 +1194,7 @@
             "type": "string"
           },
           "plan_id": {
-            "description": "What to give the tool that applies the plan. It is missing when nothing would change, when not every change is shown, or when confirmation says that the server does not make the change",
+            "description": "What to give the tool that applies the plan. It is missing when nothing would change, when not every change is shown and the operation does not delete, or when confirmation says that the server does not make the change",
             "type": "string"
           },
           "scope": {
