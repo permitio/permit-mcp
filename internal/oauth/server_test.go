@@ -92,7 +92,8 @@ func TestMissingScope(t *testing.T) {
 		if got := answer.Header().Values("WWW-Authenticate"); !slices.Equal(got, want) {
 			t.Errorf("scope %v: the challenge is %q, want %q", scope, got, want)
 		}
-		if !strings.Contains(env.log.String(), `"reason":"insufficient scope"`) {
+		line := `"msg":"refused an access token","reason":"insufficient scope"`
+		if !strings.Contains(env.log.String(), line) {
 			t.Errorf("scope %v: the log is %s", scope, env.log)
 		}
 		env.checkSecrecy(t, signed, answer)
