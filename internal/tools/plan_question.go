@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -255,19 +254,25 @@ func isLongList(value any) bool {
 }
 
 // compareLists returns the items that are only in before and only in after, and whether the others
-// are in another order. A value that is no list counts as its only item.
+// are in another order. A value that is no list counts as its only item. There can be thousands, so
+// nothing here compares each with each.
 func compareLists(before, after any) (lost, given []any, moved bool) {
 	will := asList(after)
+	places := map[string][]int{} // where after has an item, by its JSON
+	for at, one := range will {
+		encoded, _ := json.Marshal(one)
+		places[string(encoded)] = append(places[string(encoded)], at)
+	}
 	stays, last := make([]bool, len(will)), -1
 	for _, one := range asList(before) {
-		at := 0
-		for at < len(will) && (stays[at] || !reflect.DeepEqual(one, will[at])) {
-			at++
-		}
-		if at == len(will) {
+		encoded, _ := json.Marshal(one)
+		same := places[string(encoded)]
+		if len(same) == 0 {
 			lost = append(lost, one)
 			continue
 		}
+		at := same[0]
+		places[string(encoded)] = same[1:]
 		stays[at], last, moved = true, at, moved || at < last
 	}
 	for at, one := range will {

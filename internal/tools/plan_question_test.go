@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 	"uuid"
 
@@ -280,6 +281,10 @@ func TestQuestionAboutLongLists(t *testing.T) {
 			four, append(four[:4:4], rule("a")),
 			"\nAdded (1):\n- \"list\" gets " + entry("a") + "\n",
 		},
+		"one of two that are the same": {
+			append(four[:4:4], rule("a")),
+			four, "\nRemoved (1):\n- \"list\" had " + entry("a") + "\n",
+		},
 		"a new list": {
 			nil, four, "\nAdded (4):\n- \"list\" gets " + entry("a") + "\n- \"list\" gets " +
 				entry("b") + "\n- \"list\" gets " + entry("c") + "\n- \"list\" gets " +
@@ -315,6 +320,30 @@ func TestQuestionAboutLongLists(t *testing.T) {
 				t.Errorf("the question is\n%s\n\nwant in it\n%s", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestQuestionAboutThousandsOfItems has two lists that take minutes when each item of one is
+// compared with each of the other.
+func TestQuestionAboutThousandsOfItems(t *testing.T) {
+	t.Parallel()
+	const many = 100_000
+	before, after := make([]any, many), make([]any, many)
+	for i := range many {
+		before[i], after[i] = json.Number("1"), json.Number("2")
+	}
+	counts := make(chan [2]int, 1)
+	go func() {
+		lost, given, _ := compareLists(before, after)
+		counts <- [2]int{len(lost), len(given)}
+	}()
+	select {
+	case got := <-counts:
+		if got != [2]int{many, many} {
+			t.Errorf("%d items go and %d come, want %d of each", got[0], got[1], many)
+		}
+	case <-time.After(time.Minute):
+		t.Error("it takes longer than a minute")
 	}
 }
 
