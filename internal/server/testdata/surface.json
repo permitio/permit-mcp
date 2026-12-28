@@ -1029,7 +1029,7 @@
             "type": "string"
           },
           "goes_along": {
-            "description": "What is removed or changed along with it, or decides whether more is, or what the arguments name by an id. The text in what says which. It is null for an operation on many objects, where the plan does not look for that. Also when it is empty, effects can name more",
+            "description": "What is removed or changed along with it, or stays although it uses what is removed, or decides whether more is, or what the arguments name by an id. The text in what says which. It is null for an operation on many objects, where the plan does not look for that. Also when it is empty, effects can name more",
             "items": {
               "properties": {
                 "items": {

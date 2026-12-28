@@ -18,10 +18,10 @@ const (
 // noDashes returns an id as Permit writes it.
 func noDashes(id string) string { return strings.ReplaceAll(id, "-", "") }
 
-// aSet is a user set in an answer.
+// aSet is a user set in an answer. It has no resource, as every user set.
 func aSet(id, key, parent string) string {
 	return `{"id": "` + id + `", "key": "` + key + `", "name": "A set", "type": "userset",
-		"conditions": {}, "parent_id": ` + parent + `, "resource_id": "` + noDashes(typeID) + `"}`
+		"conditions": {}, "parent_id": ` + parent + `, "resource_id": null}`
 }
 
 // TestPlanOfTheSameParent names the parent that a set has, in each form that Permit takes.

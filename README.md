@@ -144,9 +144,10 @@ A change takes two calls: a plan, which shows what would change, and an apply, w
 1. `plan_change` takes an operation, an organization and the arguments, and sends nothing but reads.
    It shows the differences, what goes along with them, such as the assignments of a role that is
    deleted, what else the operation changes, and which fields are replaced without Permit showing
-   what they have now. Its result has a `plan_id`, and `apply_with` names the tool that applies it.
-   There is no plan id when nothing would change, or when not every change could be shown, unless
-   the operation deletes.
+   what they have now. It does not show what Permit fills in where the arguments leave a field out,
+   such as an id, a time or a default: only the result of the apply does. Its result has a
+   `plan_id`, and `apply_with` names the tool that applies it. There is no plan id when nothing
+   would change, or when not every change could be shown, unless the operation deletes.
 2. That tool takes the `plan_id` with the same `operation`, `organization_id` and `arguments`. The
    server keeps no plan: the id is signed, and is valid once, for five minutes, for this caller,
    these arguments and the state that was read. The tool reads the state again and refuses when it

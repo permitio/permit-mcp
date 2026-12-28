@@ -322,6 +322,10 @@ func TestPlanOfAResourceType(t *testing.T) {
 	}
 }
 
+// setsGone is what the catalog calls the condition sets that go with an attribute.
+const setsGone = "resource sets of the type that use an attribute that goes, and the sets below" +
+	" them. Permit does not list the sets that it makes itself, whose keys start with __autogen_"
+
 // goesAlong returns the lists of a plan by what they are of.
 func goesAlong(t *testing.T, lists []planAlong) map[string]planAlong {
 	t.Helper()
@@ -412,19 +416,26 @@ func TestPlanShowsWhatGoesWithAPart(t *testing.T) {
 						"conditions": {"resource.secret": {"equals": true}}},
 					{"id": "c5", "key": "owned", "type": "resourceset",
 						"resource_id": "` + docID + `",
-						"conditions": {"resource.owner": {"equals": "a"}}}]`,
+						"conditions": {"resource.owner": {"equals": "a"}}},
+					{"id": "c6", "key": "open", "type": "resourceset",
+						"resource_id": "` + docID + `",
+						"conditions": {"not": {"resource.secret": {"equals": true}}}},
+					{"id": "c7", "key": "open_secrets", "type": "resourceset", "parent_id": "c3",
+						"resource_id": "` + docID + `",
+						"conditions": {"not": {"resource.secret": {"equals": true}}}}]`,
+				setRulesAt + "?per_page=100&resource_set=c7": `[]`,
 				setRulesAt + "?per_page=100&resource_set=c1": `[]`,
 				setRulesAt + "?per_page=100&resource_set=c2": `[{"id": "s2"}]`,
 				setRulesAt + "?per_page=100&resource_set=c3": `[{"id": "s3"}]`,
 				setRulesAt: "500",
 			}, map[string]string{
-				"condition sets that use an attribute that goes, and the sets below them. Permit" +
-					" does not list the sets that it makes itself, whose keys start with" +
-					" __autogen_": `[
+				setsGone: `[
 					{"id": "c1", "key": "below", "type": "resourceset"},
 					{"id": "c2", "key": "far_below", "type": "resourceset"},
-					{"id": "c3", "key": "secrets", "name": "Secrets", "type": "resourceset"}]`,
+					{"id": "c3", "key": "secrets", "name": "Secrets", "type": "resourceset"},
+					{"id": "c7", "key": "open_secrets", "type": "resourceset"}]`,
 				rulesOfSets: `[{"id": "s2"}, {"id": "s3"}]`,
+				setsLeft:    `[{"id": "c6", "key": "open", "type": "resourceset"}]`,
 			},
 		},
 	} {
@@ -449,30 +460,35 @@ func TestPlanShowsWhatGoesWithAPart(t *testing.T) {
 }
 
 // TestPlanFindsTheConditionsThatUseAnAttribute has the forms of a condition. Permit deletes the set
-// when it sees that the condition uses the attribute "secret" of the type.
+// when it sees that the condition uses the attribute "secret" of the type, which it does not see
+// inside a "not".
 func TestPlanFindsTheConditionsThatUseAnAttribute(t *testing.T) {
 	t.Parallel()
-	for condition, want := range map[string]bool{
-		`{"resource.secret": {"equals": true}}`:                                      true,
-		`{"resource.secret.level": {"equals": 1}}`:                                   true,
-		`{"resource.secret[0]": {"equals": 1}}`:                                      true,
-		`{"resource.secrets": {"equals": true}}`:                                     false,
-		`{"subject.secret": {"equals": true}}`:                                       false,
-		`{"user.secret": {"equals": true}}`:                                          false,
-		`{"tenant.secret": {"equals": true}}`:                                        false,
-		`{"secret": {"equals": true}}`:                                               false,
-		`{"user.level": {"equals": {"ref": "resource.secret"}}}`:                     true,
-		`{"user.level": {"in": [1, {"ref": "resource.secret"}]}}`:                    true,
-		`{"user.level": {"equals": {"ref": "user.secret"}}}`:                         false,
-		`{"user.level": {"equals": "resource.secret"}}`:                              false,
-		`{"allOf": [{"user.a": {"equals": 1}}, {"resource.secret": {"equals": 1}}]}`: true,
-		`{"anyOf": [{"allOf": [{"resource.secret": {"equals": 1}}]}]}`:               true,
-		`{"or": [{"and": [{"resource.secret": {"equals": 1}}]}]}`:                    true,
-		`{"not": {"resource.secret": {"equals": 1}}}`:                                false,
-		`{"allOf": [{"not": {"resource.secret": {"equals": 1}}}]}`:                   false,
-		`{"user.level": {"not": {"equals": {"ref": "resource.secret"}}}}`:            false,
-		`{}`:   false,
-		`null`: false,
+	const goes, stays = setsGone, setsLeft
+	for condition, want := range map[string]string{
+		`{"resource.secret": {"equals": true}}`:                                      goes,
+		`{"resource.secret.level": {"equals": 1}}`:                                   goes,
+		`{"resource.secret[0]": {"equals": 1}}`:                                      goes,
+		`{"resource.secrets": {"equals": true}}`:                                     "",
+		`{"subject.secret": {"equals": true}}`:                                       "",
+		`{"user.secret": {"equals": true}}`:                                          "",
+		`{"tenant.secret": {"equals": true}}`:                                        "",
+		`{"secret": {"equals": true}}`:                                               "",
+		`{"user.level": {"equals": {"ref": "resource.secret"}}}`:                     goes,
+		`{"user.level": {"in": [1, {"ref": "resource.secret"}]}}`:                    goes,
+		`{"user.level": {"equals": {"ref": "user.secret"}}}`:                         "",
+		`{"user.level": {"equals": "resource.secret"}}`:                              "",
+		`{"allOf": [{"user.a": {"equals": 1}}, {"resource.secret": {"equals": 1}}]}`: goes,
+		`{"anyOf": [{"allOf": [{"resource.secret": {"equals": 1}}]}]}`:               goes,
+		`{"or": [{"and": [{"resource.secret": {"equals": 1}}]}]}`:                    goes,
+		`{"not": {"resource.secret": {"equals": 1}}}`:                                stays,
+		`{"allOf": [{"not": {"resource.secret": {"equals": 1}}}]}`:                   stays,
+		`{"user.level": {"not": {"equals": {"ref": "resource.secret"}}}}`:            stays,
+		`{"user.level": {"not": {"in": [1, {"ref": "resource.secret.a"}]}}}`:         stays,
+		`{"not": {"user.level": {"equals": "resource.secret"}}}`:                     "",
+		`{"not": {"user.secret": {"equals": {"ref": "tenant.secret"}}}}`:             "",
+		`{}`:   "",
+		`null`: "",
 	} {
 		answers := typeAnswers()
 		answers[setsAt] = `[{"id": "c1", "key": "s", "resource_id": "` + docID +
@@ -480,34 +496,37 @@ func TestPlanFindsTheConditionsThatUseAnAttribute(t *testing.T) {
 		b, _ := planBench(t, false, answers)
 		got := b.plan("update_resource",
 			`{"resource_id": "doc", "body": {"attributes": {"owner": {"type": "string"}}}}`)
-		if found := len(got.GoesAlong[0].Items) == 1; found != want {
-			t.Errorf("the set with %s goes along: %t", condition, found)
+		lists := goesAlong(t, got.GoesAlong)
+		for _, what := range []string{goes, stays} {
+			if found := len(lists[what].Items) == 1; found != (what == want) {
+				t.Errorf("the set with %s is among the %s: %t", condition, what, found)
+			}
 		}
 	}
 }
 
-// TestPlanOfTheTypeOfUsers has an attribute of users, which conditions call by another name and
-// user sets use. A rule has a user set in another field than a resource set.
+// TestPlanOfTheTypeOfUsers has an attribute of users, which conditions call by two names. Permit
+// shows a user set without a resource, and keeps it.
 func TestPlanOfTheTypeOfUsers(t *testing.T) {
 	t.Parallel()
 	b, _ := planBench(t, false, planned{
 		schemaAt + "/resources/__user": `{"id": "u1", "key": "__user", "attributes": {
 			"age": {"type": "number"}, "plan": {"type": "string"}}}`,
 		setsAt: `[
-			{"id": "c1", "key": "adults", "type": "userset", "resource_id": "u1",
+			{"id": "c1", "key": "adults", "type": "userset", "resource_id": null,
 				"conditions": {"user.age": {"greater-than": 17}}},
-			{"id": "c2", "key": "old", "type": "userset", "resource_id": "u1",
+			{"id": "c2", "key": "old", "type": "userset", "resource_id": null,
 				"conditions": {"subject.age": {"greater-than": 70}}},
-			{"id": "c3", "key": "payers", "type": "userset", "resource_id": "u1",
+			{"id": "c3", "key": "payers", "type": "userset", "resource_id": null,
 				"conditions": {"user.plan": {"equals": "gold"}}}]`,
-		setRulesAt + "?per_page=100&user_set=c1": `[{"id": "s1"}]`,
-		setRulesAt + "?per_page=100&user_set=c2": `[{"id": "s2"}]`,
 	})
 	got := b.plan("update_resource",
 		`{"resource_id": "__user", "body": {"attributes": {"plan": {"type": "string"}}}}`)
-	sameJSON(t, encoded(t, got.GoesAlong[0].Items), `[{"id": "c1", "key": "adults",
+	lists := goesAlong(t, got.GoesAlong)
+	sameJSON(t, encoded(t, lists[setsGone].Items), `[]`)
+	sameJSON(t, encoded(t, lists[rulesOfSets].Items), `[]`)
+	sameJSON(t, encoded(t, lists[setsLeft].Items), `[{"id": "c1", "key": "adults",
 		"type": "userset"}, {"id": "c2", "key": "old", "type": "userset"}]`)
-	sameJSON(t, encoded(t, got.GoesAlong[1].Items), `[{"id": "s1"}, {"id": "s2"}]`)
 }
 
 // TestPlanOfTheTypeOfTenants deletes an action and a relation of tenants. The roles of this type

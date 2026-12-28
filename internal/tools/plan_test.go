@@ -705,9 +705,9 @@ func TestPlanIsForOneState(t *testing.T) {
 func TestPlanOfAConditionSetIsForOneState(t *testing.T) {
 	t.Parallel()
 	const (
-		at        = schemaAt + "/condition_sets/adults"
-		arguments = `{"condition_set_id": "adults", "body": {"name": "B"}}`
-		set       = `{"id": "c1", "key": "adults", "name": "A", "type": "userset",
+		at        = schemaAt + "/condition_sets/drafts"
+		arguments = `{"condition_set_id": "drafts", "body": {"name": "B"}}`
+		set       = `{"id": "c1", "key": "drafts", "name": "A", "type": "resourceset",
 			"updated_at": "1", "render_issue": null, "resource": {"key": "r", "updated_at": "1"},
 			"conditions": {"allOf": [{"a": 1}, {"b": 2}]}}`
 	)

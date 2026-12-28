@@ -736,7 +736,7 @@
           "more": false
         },
         {
-          "what": "condition sets that use an attribute that goes, and the sets below them. Permit does not list the sets that it makes itself, whose keys start with __autogen_",
+          "what": "resource sets of the type that use an attribute that goes, and the sets below them. Permit does not list the sets that it makes itself, whose keys start with __autogen_",
           "total_count": 2,
           "items": [
             {
@@ -765,6 +765,12 @@
               "created_at": "2026-01-02T03:04:05Z"
             }
           ],
+          "more": false
+        },
+        {
+          "what": "condition sets that stay, with a condition on an attribute that goes",
+          "total_count": 0,
+          "items": [],
           "more": false
         }
       ],
