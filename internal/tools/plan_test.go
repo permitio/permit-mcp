@@ -66,6 +66,9 @@ type planned map[string]string
 const (
 	schemaAt = "/v2/schema/shop/prod"
 	factsAt  = "/v2/facts/shop/prod"
+
+	// environmentAt is there unless a test says otherwise.
+	environmentAt = "/v2/projects/shop/envs/prod"
 )
 
 // planBench returns a bench with the tools of a server that writes, over the real catalog, and a
@@ -92,8 +95,11 @@ func planBench(t *testing.T, apiKey bool, answers planned) (*bench, func() []str
 			case "/v2/members/me", "/v2/api-key/scope", "/v2/orgs/active/org":
 				api(w, r)
 				return
+			case environmentAt:
+				answer = `{"key": "prod"}`
+			default:
+				answer = "404"
 			}
-			answer = "404"
 		case strings.HasPrefix(r.URL.Path, "/v2/members/"):
 			_, _ = io.WriteString(w, answer)
 			return

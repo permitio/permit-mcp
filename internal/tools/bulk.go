@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -147,6 +148,12 @@ func (r reader) items(ctx context.Context) ([]item, error) {
 	})
 	if err == nil && r.write.ID == bulkAssign {
 		err = r.missingUsers(ctx, items)
+	}
+	if err == nil && slices.ContainsFunc(items, func(one item) bool {
+		return one.outcome == outcomeNotThere
+	}) {
+		// Permit finds nothing either in an environment that is not there.
+		_, err = r.one(ctx, readEnvironment)
 	}
 	if err != nil {
 		return nil, err

@@ -18,6 +18,9 @@ import (
 // maxPages is how many pages of a list a plan looks through.
 const maxPages = 10
 
+// readEnvironment is the read that says whether there is such an environment.
+const readEnvironment = "get_environment"
+
 const errNoInstance = inputError(
 	"The subject or the object does not exist, and then Permit refuses" +
 		" the whole call.",

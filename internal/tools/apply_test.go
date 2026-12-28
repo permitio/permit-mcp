@@ -79,6 +79,8 @@ func (p *permit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch status := 0; {
 	case !found && session:
 		api(w, r)
+	case !found && r.URL.Path == environmentAt:
+		_, _ = io.WriteString(w, `{"key": "prod"}`)
 	case !found:
 		http.NotFound(w, r)
 	default:

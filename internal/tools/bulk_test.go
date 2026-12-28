@@ -338,9 +338,11 @@ func TestPlanForMissingUsers(t *testing.T) {
 	for policy, tt := range map[string]struct {
 		outcome, note string
 		changes       bool
+		reads         int
 	}{
-		"create": {"created", noteNewUser, true},
-		"ignore": {"not_there", noteNoUser, false},
+		"create": {"created", noteNewUser, true, 5},
+		// One more is for the environment.
+		"ignore": {"not_there", noteNoUser, false, 6},
 	} {
 		b, asked := planBench(t, false, planned{usersAt + "dana": aUser, assignedAt: noItems})
 		items := []string{first}
@@ -355,7 +357,7 @@ func TestPlanForMissingUsers(t *testing.T) {
 		got := b.plan("bulk_assign_role", `{"missing_user_policy": "`+policy+`", `+body+`}`)
 		wantItems(t, got, `[`+strings.Join(items, ",")+`]`)
 		// Each user is looked up once.
-		if len(asked()) != 5 {
+		if len(asked()) != tt.reads {
 			t.Errorf("%s asks for %q", policy, asked())
 		}
 	}
@@ -480,6 +482,35 @@ func TestPlanRefusesItems(t *testing.T) {
 			text, failed := b.call(toolPlan, planIn(tt.operation, `{"body": `+tt.body+`}`))
 			if !failed || text != string(tt.want) {
 				t.Errorf("the answer is %q (an error: %t), want %q", text, failed, tt.want)
+			}
+		})
+	}
+}
+
+// TestPlanOfItemsInNoEnvironment has an environment that is not there, or that the caller cannot
+// see. Permit answers every read in it as it does for an object that is not there.
+func TestPlanOfItemsInNoEnvironment(t *testing.T) {
+	t.Parallel()
+	const role = `{"user": "dana", "role": "editor", "tenant": "acme"`
+	for name, tt := range map[string][2]string{
+		"users":     {"bulk_delete_users", `{"body": {"idents": ["dana"]}}`},
+		"instances": {"bulk_delete_resource_instances", `{"body": {"idents": ["doc:a"]}}`},
+		"relationships": {"bulk_delete_relationship_tuples", `{"body": {"idents": [
+			{"subject": "doc:a", "relation": "parent", "object": "doc:b"}]}}`},
+		"roles": {"bulk_unassign_role", `{"body": [` + role + `}]}`},
+		"roles on instances": {
+			"bulk_unassign_role", `{"body": [` + role + `, "resource_instance": "doc:a"}]}`,
+		},
+		"roles for users who can be missing": {
+			"bulk_assign_role", `{"missing_user_policy": "ignore", "body": [` + role + `}]}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			b, _ := planBench(t, false, planned{environmentAt: "404"})
+			text, failed := b.call(toolPlan, planIn(tt[0], tt[1]))
+			if !failed || !strings.HasPrefix(text, "Permit has nothing there that you can see.") {
+				t.Errorf("the answer is %q (an error: %t)", text, failed)
 			}
 		})
 	}
