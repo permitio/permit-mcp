@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -29,6 +30,14 @@ const StopTimeout = 5 * time.Second
 // prefix starts the variables of the exporter, which reads them itself.
 const prefix = "OTEL_EXPORTER_OTLP_"
 
+// forKey matches the names of the headers that are for a key.
+var forKey = regexp.MustCompile(`(?i)key|token|secret|auth`)
+
+// keyLength is the length from which a text can be a key where nothing says so: some collectors
+// take theirs in their URL, or in a header such as x-honeycomb-team. A shorter text there is a name
+// or an ID, which other records can have too.
+const keyLength = 16
+
 // Settings are what the server has to know of the variables of the exporter.
 type Settings struct {
 	// Export says whether a collector is named.
@@ -37,11 +46,14 @@ type Settings struct {
 	Secrets []logging.Secret
 }
 
-// hide adds what can be a key in text: all of it, and each of its parts, as "Bearer key" has one.
-func (s *Settings) hide(text string) {
+// hide adds what can be a key in text, which has at least shortest bytes: all of it, and each of
+// its parts, as "Bearer key" has one.
+func (s *Settings) hide(text string, shortest int) {
 	parts := strings.FieldsFunc(text, func(r rune) bool { return r == ' ' || r == '/' })
 	for _, part := range append(parts, text) {
-		s.Secrets = append(s.Secrets, logging.NewSecret(part))
+		if len(part) >= shortest {
+			s.Secrets = append(s.Secrets, logging.NewSecret(part))
+		}
 	}
 }
 
@@ -69,7 +81,7 @@ func Read(getenv func(string) string) (Settings, error) {
 		}
 		settings.Export = true
 		for segment := range strings.SplitSeq(u.Path, "/") {
-			settings.hide(segment)
+			settings.hide(segment, keyLength)
 		}
 	}
 	if !settings.Export {
@@ -81,10 +93,14 @@ func Read(getenv func(string) string) (Settings, error) {
 	}
 	for _, name := range []string{"HEADERS", "TRACES_HEADERS"} {
 		for header := range strings.SplitSeq(getenv(prefix+name), ",") {
-			_, value, _ := strings.Cut(header, "=")
-			settings.hide(strings.TrimSpace(value))
+			key, value, _ := strings.Cut(header, "=")
+			shortest := keyLength
+			if forKey.MatchString(key) {
+				shortest = 0
+			}
+			settings.hide(strings.TrimSpace(value), shortest)
 			if decoded, err := url.PathUnescape(value); err == nil {
-				settings.hide(strings.TrimSpace(decoded))
+				settings.hide(strings.TrimSpace(decoded), shortest)
 			}
 		}
 	}

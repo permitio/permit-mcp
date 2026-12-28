@@ -55,15 +55,21 @@ func collector(t *testing.T, status int) (string, <-chan string) {
 	return server.URL, received
 }
 
-// start starts the traces with the variables of the process, and logs to the returned buffer.
-func start(t *testing.T) (*tracing.Provider, *bytes.Buffer, error) {
-	t.Helper()
+// hiding returns an output that hides the secrets of settings, and what it writes to.
+func hiding(settings tracing.Settings) (*logging.Output, *bytes.Buffer) {
 	logs := new(bytes.Buffer)
 	out := logging.NewOutput(logs)
-	settings, err := tracing.Read(os.Getenv)
 	for _, secret := range settings.Secrets {
 		out.Hide(secret)
 	}
+	return out, logs
+}
+
+// start starts the traces with the variables of the process, and logs to the returned buffer.
+func start(t *testing.T) (*tracing.Provider, *bytes.Buffer, error) {
+	t.Helper()
+	settings, err := tracing.Read(os.Getenv)
+	out, logs := hiding(settings)
 	if err != nil {
 		return nil, logs, err
 	}
@@ -223,7 +229,7 @@ func TestTheKeyOfTheCollectorIsHidden(t *testing.T) {
 	defer server.Close()
 	for name, vars := range map[string][2]string{
 		"a scheme":       {server.URL, "authorization=Bearer%20planted-key"},
-		"in the address": {server.URL + "/ingest/planted-key", ""},
+		"in the address": {server.URL + "/ingest/a-long-planted-key", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			unset(t)
@@ -244,33 +250,51 @@ func TestTheKeyOfTheCollectorIsHidden(t *testing.T) {
 	}
 }
 
-// TestHeadersDoNotDamageTheLog has headers such as a collector asks for to tell its tenants apart,
-// beside one with a key.
-func TestHeadersDoNotDamageTheLog(t *testing.T) {
-	unset(t)
-	url, _ := collector(t, http.StatusOK)
-	t.Setenv(endpoint, url)
-	t.Setenv(headers, "x-scope-orgid=1,x-env=tool,x-empty=,api-key=planted-key")
-	settings, err := tracing.Read(os.Getenv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	logs := new(bytes.Buffer)
-	out := logging.NewOutput(logs)
-	for _, secret := range settings.Secrets {
-		out.Hide(secret)
-	}
-	begun := time.Now().Truncate(0)
-	out.JSON().Info("m", "tool", "whoami", "key", "planted-key")
-	var record struct {
-		Time      time.Time
-		Tool, Key string
-	}
-	if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
-		t.Fatalf("%v: %s", err, logs)
-	}
-	if record.Time.Before(begun) || record.Tool != "whoami" || record.Key != "[redacted]" {
-		t.Errorf("the record is %s", logs)
+// TestOnlyKeysOfTheCollectorAreHidden has settings that hold a key, and ones that tell the data of
+// a collector apart, whose text can be a word of any record.
+func TestOnlyKeysOfTheCollectorAreHidden(t *testing.T) {
+	const short, long = "planted-key", "a-long-planted-key"
+	for name, tt := range map[string]struct {
+		path, headers, text string
+		hidden              bool
+	}{
+		"a key":          {headers: "x-empty=,Api-Key=" + short, text: short, hidden: true},
+		"a token":        {headers: "x-access-token=" + short, text: short, hidden: true},
+		"a secret":       {headers: "client_secret=" + short, text: short, hidden: true},
+		"after a scheme": {headers: "authorization=Basic%20" + short, text: short, hidden: true},
+		// The name of this one does not say that it is for a key, which it is.
+		"a long value":     {headers: "x-honeycomb-team=" + long, text: long, hidden: true},
+		"a long segment":   {path: "/ingest/" + long + "/otlp", text: long, hidden: true},
+		"an ID":            {headers: "x-scope-orgid=1", text: "1"},
+		"a name":           {headers: "x-dataset=permit-mcp", text: "permit-mcp"},
+		"a name in a path": {path: "/ingest/production", text: "production"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			settings, err := tracing.Read(func(variable string) string {
+				return map[string]string{
+					endpoint: "https://collector.test" + tt.path, headers: tt.headers,
+				}[variable]
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, logs := hiding(settings)
+			out.JSON().Info("m", "text", tt.text)
+			var record struct {
+				Time time.Time
+				Text string
+			}
+			if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
+				t.Fatalf("%v: %s", err, logs)
+			}
+			want := tt.text
+			if tt.hidden {
+				want = "[redacted]"
+			}
+			if record.Text != want {
+				t.Errorf("the log has %q, want %q", record.Text, want)
+			}
+		})
 	}
 }
 
