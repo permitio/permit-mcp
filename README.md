@@ -244,7 +244,8 @@ A request over HTTP that is refused before the server knows which tool it calls 
 record. The log has one of these instead:
 
 - `refused an access token`, with the reason, when the token is not valid or does not grant
-  `permit:read`: up to 60 times a minute for each reason.
+  `permit:read`, and when a request has more than one `Authorization` header: up to 60 times a
+  minute for each reason.
 - `refused a request`, with the reason and the `Host`, when that is not the one of `PERMIT_MCP_URL`
   or in `PERMIT_MCP_ALLOWED_HOSTS`, and with the reason alone when the request has an `Origin`: at
   most once a minute for each of the two.

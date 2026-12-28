@@ -21,6 +21,9 @@ import (
 // errUnavailable is what a client is told when the token cannot be checked.
 var errUnavailable = errors.New("the access token cannot be checked now, try again later")
 
+// errTwoHeaders is why a request with more than one Authorization header is refused.
+var errTwoHeaders = errors.New("oauth: the request has more than one Authorization header")
+
 // refusalsLogged is how many of the tokens that are refused for one reason get into the log.
 var refusalsLogged = limits.Limit{PerMinute: 60, Burst: 60}
 
@@ -95,11 +98,19 @@ func (s *ResourceServer) MetadataHandler() http.Handler {
 // Protect lets a request through to next only with an access token for this server that grants
 // ScopeRead. A tool gets the caller with CallerFrom. The other requests are answered with:
 //
+//   - 400 when there is more than one Authorization header;
 //   - 401 without a valid token, which makes the client sign in;
 //   - 403 when the token does not grant the scope;
 //   - 503 when the token cannot be checked, because the keys of its issuer cannot be fetched.
 func (s *ResourceServer) Protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(r.Header.Values("Authorization")) > 1 {
+			// The SDK reads the first one. A proxy may have checked another one.
+			s.logRefusal(r.Context(), errTwoHeaders)
+			w.Header().Set("WWW-Authenticate", `Bearer error="invalid_request"`) // RFC 6750
+			http.Error(w, "more than one Authorization header", http.StatusBadRequest)
+			return
+		}
 		answer := &refusal{ResponseWriter: w}
 		verify := func(
 			ctx context.Context, token string, _ *http.Request,
