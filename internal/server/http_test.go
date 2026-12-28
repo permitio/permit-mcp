@@ -557,22 +557,19 @@ func TestReplicas(t *testing.T) {
 	}
 }
 
-// TestDefaultPorts checks that a URL may name the default port of its scheme, which clients leave
-// out of Host, and that a client may send it whether or not the URL names it.
+// TestDefaultPorts checks that a client may send the default port of the scheme in Host or leave it
+// out. The settings refuse a URL that names it.
 func TestDefaultPorts(t *testing.T) {
 	s, _ := planted()
-	for _, port := range []string{"", ":443"} {
-		url := "https://" + publicHost + port + "/mcp"
-		base := listen(t, s, server.HTTPConfig{PublicURL: url})
-		for host, status := range map[string]int{
-			publicHost: 200, publicHost + ":443": 200, publicHost + ":80": 403,
-		} {
-			res := send(t, base, request{
-				host: host, header: versioned(legacy), body: call(legacy),
-			})
-			if res.status != status {
-				t.Errorf("%s: Host %s: status %d, want %d", url, host, res.status, status)
-			}
+	base := listen(t, s, server.HTTPConfig{PublicURL: "https://" + publicHost + "/mcp"})
+	for host, status := range map[string]int{
+		publicHost: 200, publicHost + ":443": 200, publicHost + ":80": 403,
+	} {
+		res := send(t, base, request{
+			host: host, header: versioned(legacy), body: call(legacy),
+		})
+		if res.status != status {
+			t.Errorf("Host %s: status %d, want %d", host, res.status, status)
 		}
 	}
 }
