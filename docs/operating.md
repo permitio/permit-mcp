@@ -50,6 +50,7 @@ The proxy in front of the server has to do this:
 - It sends the server the path of `PERMIT_MCP_URL`, such as `/mcp`, and the one at which clients find
   out where to sign in, such as `/.well-known/oauth-protected-resource/mcp`. It passes on the `Host`
   header, or `PERMIT_MCP_ALLOWED_HOSTS` names the one that it sends.
+- It adds no `Authorization` header of its own. The server refuses a request that has two.
 - It waits 120 seconds for an answer, as a call can take 80. When it gives up on a change, nobody
   knows whether Permit carried it out.
 - It closes a connection to the server on which nothing happens before the server does, which is
