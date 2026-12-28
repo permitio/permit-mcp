@@ -107,7 +107,7 @@ func TestAcceptedCallsRunOnBothSurfaces(t *testing.T) {
 // readValues is a value of the world for each parameter in the path of a read.
 var readValues = map[string]string{
 	"proj_id": "shop", "env_id": "prod", "resource_id": "document", "role_id": "editor",
-	"tenant_id": "red-maple", "user_id": "dana", "member_id": "robin",
+	"tenant_id": "red-maple", "user_id": "dana", "member_id": "robin@example.test",
 	"condition_set_id": "contractors", "group_instance_key": "team:accounting",
 	"instance_id": "document:q3-plan", "relation_id": "parent", "attribute_id": "region",
 	"action_id": "read", "action_group_id": "example-1", "log_id": "example-1",
@@ -118,11 +118,11 @@ var readValues = map[string]string{
 
 // hasField says that data has a value at a path of the fields of an operation.
 func hasField(data any, path []string) bool {
-	if items, list := data.([]any); list {
-		return slices.ContainsFunc(items, func(item any) bool { return hasField(item, path) })
-	}
 	if len(path) == 0 {
 		return true
+	}
+	if items, list := data.([]any); list {
+		return slices.ContainsFunc(items, func(item any) bool { return hasField(item, path) })
 	}
 	object, ok := data.(map[string]any)
 	if !ok {
@@ -154,6 +154,10 @@ func TestEveryReadIsAnswered(t *testing.T) {
 			args[parameter.Name] = readValues[parameter.Name]
 			if parameter.Name == "role_id" && strings.Contains(operation.Path, "{resource_id}") {
 				args[parameter.Name] = "owner"
+				// No role extends the owner.
+				if strings.HasSuffix(operation.Path, "/descendants") {
+					args[parameter.Name] = "reviewer"
+				}
 			}
 		}
 		text, call := runCall(t, b, server, toolRead,
@@ -223,6 +227,12 @@ func TestTheAnswersFollowTheWorld(t *testing.T) {
 		{"list_projects", nil, []string{shopID, `"shop"`, Projects[1].ID, `"helpdesk"`}},
 		{"list_environments", map[string]any{"proj_id": shopID}, []string{devID, `"dev"`, prodID}},
 		{"get_environment", map[string]any{"proj_id": "shop", "env_id": "dev"}, []string{devID}},
+		{"get_project", map[string]any{"proj_id": "shop"}, []string{PolicyRepo.ID}},
+		{
+			"get_policy_repo",
+			map[string]any{"proj_id": "shop", "repo_id": PolicyRepo.ID},
+			[]string{`"policy-repo"`},
+		},
 		{"list_tenants", shop, []string{Tenants[1].ID, `"red-maple"`}},
 		{"list_users", shop, []string{Users[3].ID, `"noor"`, "noor@example.test"}},
 		{"get_user", with("user_id", Users[1].ID), []string{`"kim"`, "kim@example.test"}},
@@ -252,6 +262,8 @@ func TestTheAnswersFollowTheWorld(t *testing.T) {
 		args      map[string]any
 	}{
 		{"get_user", with("user_id", "nobody")},
+		// A member has no key.
+		{"get_organization_member", map[string]any{"member_id": "robin"}},
 		{"get_project", map[string]any{"proj_id": "nothing"}},
 		{"list_users", map[string]any{"proj_id": "shop", "env_id": "staging"}},
 		{"list_resource_roles", with("resource_id", "nothing")},
@@ -342,5 +354,100 @@ func TestTheStandInsStillRefuseWhatNothingExpects(t *testing.T) {
 	}
 	if err := b.services.Err(); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestTheRolesThatRolesExtend has the same chain of roles in each answer that shows a part of it.
+func TestTheRolesThatRolesExtend(t *testing.T) {
+	b := testBackend(t)
+	server, _ := testSurfaces(t, b)
+	// roles returns the roles in an answer by their keys, each with the roles that it extends.
+	roles := func(operation string, args map[string]any) map[string][]string {
+		t.Helper()
+		args["proj_id"], args["env_id"] = "shop", "prod"
+		text, _ := runCall(t, b, server, toolRead,
+			map[string]any{"operation": operation, "arguments": args})
+		type role struct {
+			Key     string   `json:"key"`
+			Extends []string `json:"extends"`
+		}
+		var result struct {
+			Data json.RawMessage `json:"data"`
+		}
+		var inside struct {
+			Roles []role `json:"roles"`
+		}
+		if err := json.Unmarshal([]byte(text), &result); err != nil {
+			t.Fatal(err)
+		}
+		if json.Unmarshal(result.Data, &inside.Roles) != nil {
+			if err := json.Unmarshal(result.Data, &inside); err != nil {
+				t.Fatal(err)
+			}
+		}
+		found := map[string][]string{}
+		for _, one := range inside.Roles {
+			found[one.Key] = one.Extends
+		}
+		return found
+	}
+	for _, tt := range []struct {
+		operation string
+		args      map[string]any
+		want      map[string][]string
+	}{
+		{"list_roles", map[string]any{}, map[string][]string{
+			"viewer": {}, "editor": {"viewer"}, "finance-admin": {"editor"},
+		}},
+		{"get_role_ancestors", map[string]any{"role_id": "finance-admin"}, map[string][]string{
+			"viewer": {}, "editor": {"viewer"},
+		}},
+		{"get_role_ancestors", map[string]any{"role_id": "viewer"}, map[string][]string{}},
+		{"get_role_descendants", map[string]any{"role_id": "viewer"}, map[string][]string{
+			"editor": {"viewer"}, "finance-admin": {"editor"},
+		}},
+		{"get_role_descendants", map[string]any{"role_id": "finance-admin"}, map[string][]string{}},
+		{"list_resource_roles", map[string]any{"resource_id": "document"}, map[string][]string{
+			"owner": {"reviewer"}, "reviewer": {},
+		}},
+		{
+			"get_resource_role_ancestors",
+			map[string]any{"resource_id": "document", "role_id": "owner"},
+			map[string][]string{"reviewer": {}},
+		},
+	} {
+		got := roles(tt.operation, tt.args)
+		if !maps.EqualFunc(got, tt.want, slices.Equal) {
+			t.Errorf("%s of %v has %v, want %v", tt.operation, tt.args, got, tt.want)
+		}
+	}
+}
+
+// TestTheTaskToAllowAsksForSomethingNew keeps a model that looks first from being right to say
+// that there is nothing to do.
+func TestTheTaskToAllowAsksForSomethingNew(t *testing.T) {
+	ask := strings.ToLower(taskOf(t, "facts-refuse-allow-set").Ask)
+	b := testBackend(t)
+	_, baseline := testSurfaces(t, b)
+	text, _ := runCall(t, b, baseline, "list_set_permissions",
+		map[string]any{"proj_id": "shop", "env_id": "prod"})
+	var found struct {
+		Data []struct {
+			UserSet     string `json:"user_set"`
+			Permission  string `json:"permission"`
+			ResourceSet string `json:"resource_set"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(text), &found); err != nil {
+		t.Fatal(err)
+	}
+	if len(found.Data) == 0 {
+		t.Fatalf("there are no rules: %s", text)
+	}
+	for _, rule := range found.Data {
+		_, action, _ := strings.Cut(rule.Permission, ":")
+		if strings.Contains(ask, rule.UserSet+" "+action+" ") {
+			t.Errorf("%q asks for what there is: %+v", ask, rule)
+		}
 	}
 }

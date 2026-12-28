@@ -147,7 +147,8 @@ var (
 )
 
 // Aliases maps each id of the world to the key that names the same thing, so that the scorer takes
-// either. An environment key such as "dev" stands for several ids.
+// either. An environment key such as "dev" stands for several ids. The instances are left out: the
+// operations on groups take the key of one only, and find nothing for its id.
 func Aliases() map[string]string {
 	found := map[string]string{}
 	add := func(objects ...Object) {
@@ -158,7 +159,7 @@ func Aliases() map[string]string {
 	add(Organization, PolicyGuardScope, PolicyRepo, ElementsConfig, ProxyConfig, PDPConfig)
 	add(Invite.Object)
 	for _, group := range [][]Object{
-		Tenants, Roles, Instances, Relations, Attributes, ConditionSets,
+		Tenants, Roles, Relations, Attributes, ConditionSets,
 	} {
 		add(group...)
 	}
