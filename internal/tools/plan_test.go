@@ -69,8 +69,32 @@ const (
 	schemaAt = "/v2/schema/shop/prod"
 	factsAt  = "/v2/facts/shop/prod"
 
+	projectAt = "/v2/projects/shop"
 	// environmentAt is there unless a test says otherwise.
-	environmentAt = "/v2/projects/shop/envs/prod"
+	environmentAt = projectAt + "/envs/prod"
+	guardAt       = "/v2/policy_guards/scopes/guard"
+
+	// shopID, prodID and guardID are the ids of this project, this environment and this scope of a
+	// policy guard.
+	shopID  = "99999999-0000-4000-8000-000000000002"
+	prodID  = "99999999-0000-4000-8000-000000000003"
+	guardID = "99999999-0000-4000-8000-000000000004"
+	// aProject and anEnvironment are the project and the environment as Permit shows them.
+	aProject = `{"id": "` + shopID + `", "organization_id": "` + orgA + `", "key": "shop",
+		"name": "The shop"}`
+	anEnvironment = `{"id": "` + prodID + `", "project_id": "` + shopID + `",
+		"organization_id": "` + orgA + `", "key": "prod", "name": "Production"}`
+)
+
+// byIDs has the ids of the project, the environment and the scope in a path where it has their
+// keys, and byKeys the other way round. Permit takes either.
+var (
+	byIDs = strings.NewReplacer("/projects/shop", "/projects/"+shopID,
+		"/envs/prod", "/envs/"+prodID, "/shop/prod", "/"+shopID+"/"+prodID,
+		"/scopes/guard", "/scopes/"+guardID)
+	byKeys = strings.NewReplacer("/projects/"+shopID, "/projects/shop",
+		"/envs/"+prodID, "/envs/prod", "/"+shopID+"/"+prodID, "/shop/prod",
+		"/scopes/"+guardID, "/scopes/guard", "/scopes/"+asPermit(guardID), "/scopes/guard")
 )
 
 // planBench returns a bench with the tools of a server that writes, over the real catalog, and a
@@ -98,7 +122,7 @@ func planBench(t *testing.T, apiKey bool, answers planned) (*bench, func() []str
 				api(w, r)
 				return
 			case environmentAt:
-				answer = `{"key": "prod"}`
+				answer = anEnvironment
 			default:
 				answer = "404"
 			}
@@ -878,12 +902,47 @@ func TestPlanRefusesPolicyByItsID(t *testing.T) {
 			`{"resource_id": "doc", "body": {"name": "D", "actions": {},
 				"relations": {"parent": "ID"}}}`,
 		},
+		"create_resource_role": {
+			`{"resource_id": "doc", "body": {"key": "k", "name": "K", "permissions": ["ID"]}}`,
+			`{"resource_id": "doc", "body": {"key": "k", "name": "K", "extends": ["ID"]}}`,
+		},
+		"create_resource_action_group": {
+			`{"resource_id": "doc", "body": {"key": "k", "name": "K", "actions": ["ID"]}}`,
+		},
+		"assign_permissions_to_resource_role": {
+			`{"resource_id": "doc", "role_id": "viewer", "body": {"permissions": ["ID"]}}`,
+		},
+		"assign_set_permissions": {
+			`{"body": {"user_set": "staff", "permission": "doc:ID", "resource_set": "reports"}}`,
+			`{"body": {"user_set": "staff", "permission": "doc:read", "resource_set": "ID"}}`,
+		},
+		"assign_role_to_user": {
+			`{"user_id": "dana", "body": {"role": "ID", "tenant": "acme"}}`,
+		},
+		"assign_role_to_group": {
+			`{"group_instance_key": "team:a", "body": {"role": "ID", "resource": "doc",
+				"resource_instance": "b", "tenant": "acme"}}`,
+			`{"group_instance_key": "team:a", "body": {"role": "viewer", "resource": "ID",
+				"resource_instance": "b", "tenant": "acme"}}`,
+		},
+		"replace_user": {
+			`{"user_id": "kim", "body": {"key": "kim", "role_assignments": [
+				{"role": "ID", "tenant": "acme"}]}}`,
+		},
+		"bulk_assign_role": {
+			`{"body": [{"user": "dana", "role": "ID", "tenant": "acme"}]}`,
+		},
+		"bulk_create_relationship_tuples": {
+			`{"body": {"operations": [
+				{"subject": "team:a", "relation": "ID", "object": "doc:b"}]}}`,
+		},
 	} {
 		for _, body := range bodies {
 			b, asked := planBench(t, false, roleAnswers(aRole))
 			text, failed := b.call(toolPlan,
 				planIn(operation, strings.ReplaceAll(body, "ID", id)))
-			if !failed || text != string(errPolicyID) || len(asked()) > 0 {
+			// Before it, a write on many objects says which one it is about.
+			if !failed || !strings.HasSuffix(text, string(errPolicyID)) || len(asked()) > 0 {
 				t.Errorf(
 					"%s with %s answers %s after asking for %q",
 					operation,
@@ -1281,8 +1340,12 @@ func TestPlanTakesNoLongerThanAnApply(t *testing.T) {
 		start := time.Now()
 		text, failed := b.call(toolPlan, planIn("update_resource",
 			`{"resource_id": "doc", "body": {"roles": {}}}`))
-		if !failed || !strings.HasPrefix(text, "Permit cannot be reached at the moment.") {
+		// Permit answered each read, so nobody hears that it cannot be reached.
+		if !failed || text != textSlow {
 			t.Errorf("the answer is %q", text)
+		}
+		if outcome := b.lastRecord()["outcome"]; outcome != string(audit.Unavailable) {
+			t.Errorf("the outcome is %v", outcome)
 		}
 		if took := time.Since(start); took != stateTime {
 			t.Errorf("it took %s", took)

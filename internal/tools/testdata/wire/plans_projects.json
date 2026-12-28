@@ -171,7 +171,7 @@
     "operation": "update_environment",
     "arguments": {
       "proj_id": "shop",
-      "env_id": "staging",
+      "env_id": "prod",
       "body": {
         "name": "Pre-production",
         "custom_branch_name": "release",
@@ -181,15 +181,15 @@
     "requests": [
       {
         "method": "GET",
-        "path": "/v2/projects/shop/envs/staging",
+        "path": "/v2/projects/shop/envs/prod",
         "answer": {
-          "key": "staging",
+          "key": "prod",
           "id": "10300000000040008000000000000003",
           "organization_id": "aaaaaaaa00004000800000000000000a",
           "project_id": "10100000000040008000000000000001",
           "created_at": "2026-01-02T03:04:05Z",
           "updated_at": "2026-02-03T04:05:06Z",
-          "name": "Staging",
+          "name": "Production",
           "custom_branch_name": "staging-policy",
           "settings": {"note": "planted-setting"},
           "email_configuration": null
@@ -203,7 +203,7 @@
       "outcome": "changed",
       "changes": [
         {"path": "custom_branch_name", "before": "staging-policy", "after": "release"},
-        {"path": "name", "before": "Staging", "after": "Pre-production"},
+        {"path": "name", "before": "Production", "after": "Pre-production"},
         {"path": "settings.beta", "after": true}
       ],
       "not_compared": ["settings"],
@@ -215,34 +215,34 @@
   },
   {
     "operation": "delete_environment",
-    "arguments": {"proj_id": "shop", "env_id": "staging"},
+    "arguments": {"proj_id": "shop", "env_id": "prod"},
     "requests": [
       {
         "method": "GET",
-        "path": "/v2/projects/shop/envs/staging",
+        "path": "/v2/projects/shop/envs/prod",
         "answer": {
-          "key": "staging",
+          "key": "prod",
           "id": "10300000000040008000000000000003",
           "organization_id": "aaaaaaaa00004000800000000000000a",
           "project_id": "10100000000040008000000000000001",
           "created_at": "2026-01-02T03:04:05Z",
           "updated_at": "2026-02-03T04:05:06Z",
-          "name": "Staging",
+          "name": "Production",
           "settings": {"note": "planted-setting"},
           "email_configuration": null
         }
       },
       {
         "method": "GET",
-        "path": "/v2/projects/shop/envs/staging/stats",
+        "path": "/v2/projects/shop/envs/prod/stats",
         "answer": {
-          "key": "staging",
+          "key": "prod",
           "id": "10300000000040008000000000000003",
           "organization_id": "aaaaaaaa00004000800000000000000a",
           "project_id": "10100000000040008000000000000001",
           "created_at": "2026-01-02T03:04:05Z",
           "updated_at": "2026-02-03T04:05:06Z",
-          "name": "Staging",
+          "name": "Production",
           "pdp_configs": [
             {
               "id": "10800000000040008000000000000001",
@@ -286,8 +286,8 @@
       "changes": [
         {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
         {"path": "id", "before": "10300000000040008000000000000003"},
-        {"path": "key", "before": "staging"},
-        {"path": "name", "before": "Staging"},
+        {"path": "key", "before": "prod"},
+        {"path": "name", "before": "Production"},
         {"path": "updated_at", "before": "2026-02-03T04:05:06Z"}
       ],
       "goes_along": [

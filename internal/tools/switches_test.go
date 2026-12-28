@@ -95,7 +95,6 @@ func newSwitched(t *testing.T) *switched {
 	p := &permit{now: roleAnswers(aRole)}
 	p.change("/v2/api-key/shop/prod",
 		`{"organization_id": "`+orgA+`", "secret": "permit_key_FAKE_prod"}`)
-	p.change(environmentAt, `{"key": "prod", "name": "Prod"}`)
 	b, made := applyBench(t, p)
 	s := &switched{
 		bench: b, switches: &switches{now: allOn}, permit: p, made: made,
@@ -128,7 +127,7 @@ var tierWrites = map[string]struct{ operation, arguments string }{
 		`{"role_id": "editor", "body": {"permissions": ["doc:share"]}}`,
 	},
 	"apply_delete":       {"delete_role", `{"role_id": "editor"}`},
-	"apply_admin_change": {"update_environment", `{"body": {"name": "Production"}}`},
+	"apply_admin_change": {"update_environment", `{"body": {"name": "Live"}}`},
 }
 
 // input returns what a call of the tool in the organization A takes. For an apply tool it makes the

@@ -21,7 +21,6 @@ const (
 	projectTwo = "10200000-0000-4000-8000-000000000002"
 	envOne     = "10300000-0000-4000-8000-000000000001"
 	leeAt      = "/v2/members/" + staffID
-	guardAt    = "/v2/policy_guards/scopes/guard"
 
 	giveAccess   = "create_organization_members"
 	takeAccess   = "delete_organization_permissions"
@@ -187,7 +186,7 @@ func TestQuestionHasTheAddressOfANewMember(t *testing.T) {
 // TestPlanTakesAnIDInEachForm sends ids as Permit writes them, which reads show, and with dashes.
 func TestPlanTakesAnIDInEachForm(t *testing.T) {
 	t.Parallel()
-	guard := asPermit(`{"id": "` + staffID + `", "key": "guard", "policy_guard_scope_details": [` +
+	guard := asPermit(`{"id": "` + guardID + `", "key": "guard", "policy_guard_scope_details": [` +
 		`{"project_id": "` + projectOne + `"}]}`)
 	for _, form := range []func(string) string{asPermit, func(text string) string { return text }} {
 		b, _ := applyBench(t, &permit{now: withPlaces(planned{
@@ -235,7 +234,7 @@ func TestPlanNamesTheGuardedProjects(t *testing.T) {
 		for _, project := range projects {
 			details = append(details, `{"project_id": "`+project+`"}`)
 		}
-		return asPermit(`{"id": "` + staffID + `", "key": "guard",
+		return asPermit(`{"id": "` + guardID + `", "key": "guard",
 			"policy_guard_scope_details": [` + strings.Join(details, ",") + `]}`)
 	}
 	const (

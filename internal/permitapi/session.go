@@ -283,8 +283,7 @@ func (a *Account) Organizations(ctx context.Context) ([]Organization, error) {
 		ids := granted(a.grants)
 		for _, id := range ids[:min(len(ids), maxNamed)] {
 			var found Organization
-			_, err := a.send(ctx, http.MethodGet, uuid.Nil(), nil, &found, nil,
-				"v2", "orgs", id.String())
+			err := a.readIn(ctx, uuid.Nil(), &found, nil, "v2", "orgs", id.String())
 			if hasStatus(err, http.StatusNotFound) {
 				// The organization was deleted, and the grant in it was not.
 				continue
@@ -300,7 +299,7 @@ func (a *Account) Organizations(ctx context.Context) ([]Organization, error) {
 		}
 		return organizations, nil
 	}
-	_, err := a.send(ctx, http.MethodGet, uuid.Nil(), nil, &organizations, nil, "v2", "orgs")
+	err := a.readIn(ctx, uuid.Nil(), &organizations, nil, "v2", "orgs")
 	return organizations, err
 }
 
@@ -475,6 +474,8 @@ var errOtherOrganization = fmt.Errorf("%w: the Permit API answered for another o
 func isOf(organization uuid.UUID, answer []byte) bool {
 	type item struct {
 		OrganizationID *string `json:"organization_id"`
+		// OrgID is what the logs call it.
+		OrgID *string `json:"org_id"`
 	}
 	var page struct {
 		item
@@ -484,14 +485,17 @@ func isOf(organization uuid.UUID, answer []byte) bool {
 	// An answer is one or the other at most. What has another form names no organization.
 	_ = json.Unmarshal(answer, &page)
 	_ = json.Unmarshal(answer, &items)
-	items = append(append(items, page.Data...), page.item)
-	return !slices.ContainsFunc(items, func(i item) bool {
-		if i.OrganizationID == nil {
-			return false
+	for _, i := range append(append(items, page.Data...), page.item) {
+		for _, named := range []*string{i.OrganizationID, i.OrgID} {
+			if named == nil {
+				continue
+			}
+			if id, err := uuid.Parse(*named); err != nil || id != organization {
+				return false
+			}
 		}
-		id, err := uuid.Parse(*i.OrganizationID)
-		return err != nil || id != organization
-	})
+	}
+	return true
 }
 
 // hasStatus reports whether err is an answer of the Permit API with that status.

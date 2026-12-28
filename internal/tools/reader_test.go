@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,15 +19,19 @@ func TestWeightCoversWhatDecodingTakes(t *testing.T) {
 		`"` + strings.Repeat("long ", 100) + `"`, `"` + strings.Repeat(`\u00e9`, 100) + `"`,
 	} {
 		text := sameItems(item, 2000)
-		before := inUse()
-		value, err := decode(text)
-		if err != nil {
-			t.Fatal(err)
+		// An earlier test can still give memory back. That changes one of these at most.
+		took := make([]int64, 3)
+		for i := range took {
+			before := inUse()
+			value, err := decode(text)
+			if err != nil {
+				t.Fatal(err)
+			}
+			took[i] = inUse() - before
+			runtime.KeepAlive(value)
 		}
-		took := inUse() - before
-		runtime.KeepAlive(value)
-		// Below zero when memory that earlier tests left behind was freed in the meantime.
-		if most := permitapi.Weight(text); took > most {
+		slices.Sort(took)
+		if most := permitapi.Weight(text); took[1] <= 0 || took[1] > most {
 			t.Errorf("a list of %s takes %d bytes, and weighs %d", item, took, most)
 		}
 	}
@@ -42,5 +47,5 @@ func inUse() int64 {
 	runtime.GC()
 	var stats runtime.MemStats
 	runtime.ReadMemStats(&stats)
-	return int64(stats.HeapAlloc) //nolint:gosec // no computer has that much memory
+	return int64(stats.HeapAlloc) //nolint:gosec // no test uses so much
 }

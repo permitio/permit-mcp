@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
@@ -445,22 +447,30 @@ func TestWhoamiRefuses(t *testing.T) {
 	}
 }
 
-// TestWhoamiFailsAsAWhole checks that a list that cannot be read does not look empty.
+// TestWhoamiFailsAsAWhole checks that a list that cannot be read does not look empty. One that can
+// be read a moment later is there.
 func TestWhoamiFailsAsAWhole(t *testing.T) {
 	const projects = "/v2/projects"
 	for _, path := range []string{"/v2/orgs", projects, projects + "/" + projectA + "/envs"} {
-		a := twoOrganizations()
-		b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == path {
-				http.Error(w, "planted", http.StatusBadGateway)
-				return
-			}
-			a.ServeHTTP(w, r)
-		})
-		add(b.registry, whoami())
-		text, failed := b.call("whoami", map[string]any{"organization_id": orgA})
-		if !failed || !strings.Contains(text, "Try again") {
-			t.Errorf("without %s the answer is %s", path, text)
+		for name, failures := range map[string]int64{"once": 1, "always": math.MaxInt64} {
+			t.Run(path+" fails "+name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					a := twoOrganizations()
+					var asked atomic.Int64
+					b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+						if r.URL.Path == path && asked.Add(1) <= failures {
+							http.Error(w, "planted", http.StatusBadGateway)
+							return
+						}
+						a.ServeHTTP(w, r)
+					})
+					add(b.registry, whoami())
+					text, failed := b.call("whoami", map[string]any{"organization_id": orgA})
+					if failed != (failures > 1) || failed != strings.Contains(text, "Try again") {
+						t.Errorf("the answer is %s", text)
+					}
+				})
+			})
 		}
 	}
 }

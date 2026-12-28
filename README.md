@@ -312,6 +312,8 @@ go run ./cmd/permit-mcp version
 | `internal/oauth` | Verifies the access token of a request, gives the tools the signed-in caller and its scopes, and writes the challenge for a missing scope |
 | `internal/logging` | The loggers of the commands, which redact credentials, and `Secret`, the type that keeps one out of logs |
 | `internal/tracing` | Starts the OpenTelemetry traces and sends them to a collector when there is one |
+| `internal/standin` | Local servers that take the place of the Permit API and the PDP, for the tests and the evaluation |
+| `internal/eval` | Measures how well a model works with the tools. [CONTRIBUTING.md](CONTRIBUTING.md) says how to run it |
 | `docs` | The pages above, and the tests that check every Markdown page. `tools.md` is generated |
 | `deploy/keycloak` | A Keycloak realm for Permit on-prem or local, and [how to set it up](deploy/keycloak/README.md) |
 | `tools` | A Go module of its own for the checks: the commands in `cmd`, the tests of the CI scripts in `ci`, and the pinned versions of tools |

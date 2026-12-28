@@ -197,16 +197,23 @@ func TestAnInterruptedRunIsReported(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var stdout strings.Builder
 	file := filepath.Join(t.TempDir(), "report.json")
+	var before eval.Report
 	var kept []eval.Trial
 	code := run(ctx, []string{"-max-usd", "5", "-report", file},
 		func(string) string { return fakeKey },
 		&stdout, writeFunc(func(p []byte) {
+			if before.Stopped == "" {
+				before = readReport(t, file)
+			}
 			// The first line of progress. A process that is killed here has the trial on disk.
 			if strings.Contains(string(p), " run 1/3: ") {
 				kept = readReport(t, file).Trials
 				cancel()
 			}
 		}))
+	if before.Stopped != "the run did not end" || len(before.Trials) != 0 {
+		t.Errorf("before the first request, the report was %+v", before)
+	}
 	if len(kept) != 1 {
 		t.Errorf("the report had %d trials when the first one ended", len(kept))
 	}
@@ -230,6 +237,10 @@ func (f writeFunc) Write(p []byte) (int, error) {
 func TestWhatTheCommandDoesNotTake(t *testing.T) {
 	requests := fakeModel(t, http.StatusOK, answer)
 	missing := filepath.Join(t.TempDir(), "no", "report.json")
+	paid := filepath.Join(t.TempDir(), "paid.json")
+	if err := os.WriteFile(paid, []byte("paid for"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for name, tt := range map[string]struct {
 		key  string
 		args []string
@@ -251,6 +262,9 @@ func TestWhatTheCommandDoesNotTake(t *testing.T) {
 		"a report that cannot be written": {
 			fakeKey, []string{"-max-usd", "5", "-report", missing}, 1, "report.json",
 		},
+		"a report that is there": {
+			fakeKey, []string{"-max-usd", "5", "-report", paid}, 2, "paid.json is there already",
+		},
 		"the key as a flag": {
 			fakeKey, []string{"-max-usd", "5", "-model", fakeKey}, 1, "no price",
 		},
@@ -263,6 +277,9 @@ func TestWhatTheCommandDoesNotTake(t *testing.T) {
 	}
 	if requests.Load() != 0 {
 		t.Errorf("they sent %d requests", requests.Load())
+	}
+	if kept, err := os.ReadFile(paid); err != nil || string(kept) != "paid for" {
+		t.Errorf("the report that was there is %q now: %v", kept, err)
 	}
 }
 

@@ -744,10 +744,7 @@ func TestPlanOfAResourceTypeIsForOneState(t *testing.T) {
 // organization, whose key is "k" here, and the text in the path.
 func TestPlanReplacesAResourceType(t *testing.T) {
 	t.Parallel()
-	const (
-		projectAt = "/v2/projects/shop"
-		project   = `{"id": "p1", "key": "store", "urn_namespace": null}`
-	)
+	const project = `{"id": "p1", "key": "store", "urn_namespace": null}`
 	named := func(urn string) planned {
 		answers := typeAnswers()
 		answers[typeAt] = strings.Replace(aType, "prn:acme:shop:doc", urn, 1)

@@ -31,7 +31,8 @@ import (
 )
 
 // permit stands in for the Permit API of a test that writes. A read gets what now has for its path,
-// with its query or without it. There is nothing at any other path.
+// with its query or without it, and with the keys of the project and the environment. There is
+// nothing at any other path.
 type permit struct {
 	t *testing.T
 	// write answers the write, after which a read gets what then has. Without it, that is a 200.
@@ -41,7 +42,7 @@ type permit struct {
 	mu    sync.Mutex
 	now   planned
 	reads []string
-	// writes are the method, the path with the query and the body of each.
+	// writes are the method, the path with the query and the body of each, as they were sent.
 	writes []string
 }
 
@@ -65,19 +66,20 @@ func (p *permit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `{}`)
 		return
 	}
+	uri, path := byKeys.Replace(r.RequestURI), byKeys.Replace(r.URL.EscapedPath())
 	p.mu.Lock()
-	answer, found := p.now[r.RequestURI]
+	answer, found := p.now[uri]
 	if !found {
-		answer, found = p.now[r.URL.EscapedPath()]
+		answer, found = p.now[path]
 	}
 	// Permit takes an id with dashes and without them.
 	for at, other := range p.now {
-		if !found && asPermit(at) == asPermit(r.URL.EscapedPath()) {
+		if !found && asPermit(at) == asPermit(path) {
 			answer, found = other, true
 		}
 	}
-	session := r.URL.Path == "/v2/members/me" || r.URL.Path == "/v2/api-key/scope" ||
-		r.URL.Path == "/v2/orgs/active/org"
+	session := path == "/v2/members/me" || path == "/v2/api-key/scope" ||
+		path == "/v2/orgs/active/org"
 	if !session {
 		p.reads = append(p.reads, r.RequestURI)
 	}
@@ -85,8 +87,8 @@ func (p *permit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch status := 0; {
 	case !found && session:
 		api(w, r)
-	case !found && r.URL.Path == environmentAt:
-		_, _ = io.WriteString(w, `{"key": "prod"}`)
+	case !found && path == environmentAt:
+		_, _ = io.WriteString(w, anEnvironment)
 	case !found:
 		http.NotFound(w, r)
 	default:
@@ -207,12 +209,14 @@ const (
 	// rename is the change that most of these tests make: an update of the role editor.
 	rename = `{"role_id": "editor", "body": {"name": "Writer"}}`
 	// renamed is the write that it is.
-	renamed = `PATCH ` + schemaAt + `/roles/editor {"name":"Writer"}`
+	renamed = `PATCH ` + writeAt + `/roles/editor {"name":"Writer"}`
 	// share gives that role one more permission. It takes nothing away, so it is a change of the
 	// policy, and goes on without a question when the client cannot ask.
 	share = `{"role_id": "editor", "body": {"permissions": ["doc:share"]}}`
 	// shared is the write that it is.
-	shared = `POST ` + schemaAt + `/roles/editor/permissions {"permissions":["doc:share"]}`
+	shared = `POST ` + writeAt + `/roles/editor/permissions {"permissions":["doc:share"]}`
+	// writeAt is where a write of the schema goes. It has the ids whatever the arguments have.
+	writeAt = `/v2/schema/` + shopID + `/` + prodID
 	// newTenant is what create_tenant takes. Nobody has to confirm it, so one call does all of it.
 	// With a question in between, the call with the answer would check first what the test spoils.
 	newTenant = `{"body": {"key": "acme", "name": "Acme"}}`
@@ -394,10 +398,12 @@ func TestApplyNeedsTheScopeOfItsTier(t *testing.T) {
 }
 
 // TestApplyForASuperuser has a plan that is good, as the superuser had it before they became one.
+// Nobody is asked about a change that is refused.
 func TestApplyForASuperuser(t *testing.T) {
 	t.Parallel()
 	p := &permit{now: roleAnswers(aRole)}
 	b, made := applyBench(t, p)
+	questions := b.asked(agrees)
 	planned := b.plan("update_role", rename)
 	p.change("/v2/members/me", `{"id": "`+memberID+`", "is_superuser": true, "grants": [`+
 		grantOf("org", "admin", orgA, "", "")+`]}`)
@@ -406,6 +412,9 @@ func TestApplyForASuperuser(t *testing.T) {
 	// The list of projects is what opens the session of a superuser.
 	wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, rename),
 		refusal{want, audit.Refused}, true)
+	if len(*questions) > 0 {
+		t.Errorf("a person was asked %d times", len(*questions))
+	}
 }
 
 // TestApplyRefusesAnotherState changes what Permit has between the plan and its apply.
@@ -570,8 +579,9 @@ func TestApplyThatPermitDoesNotMake(t *testing.T) {
 			text, failed := b.call(planned.ApplyWith, applyIn(planned, rename))
 			checkEnded(t, b, text, failed, tt.want)
 			read, written := p.sent()
-			// It reads before it asks a person and after their answer. Only a success is read back.
-			if len(read) != 2 || !slices.Equal(written, []string{renamed}) || made.count() != 1 {
+			// It reads the environment and the role before it asks a person and after their answer.
+			// Only a success is read back.
+			if len(read) != 4 || !slices.Equal(written, []string{renamed}) || made.count() != 1 {
 				t.Errorf("it read %q, wrote %q and claimed %d plans", read, written, made.count())
 			}
 		})
@@ -717,23 +727,29 @@ func answered(status int, wait, text string) *http.Response {
 	}
 }
 
-// TestApplyWhilePermitIsBusy has a second read of the state that is told to wait. A plan can expire
+// TestApplyWhilePermitIsBusy has a read before the write that is told to wait. A plan can expire
 // while it does, and what was read before it can be old by then.
 func TestApplyWhilePermitIsBusy(t *testing.T) {
 	t.Parallel()
 	const remove = `{"role_id": "editor"}`
+	busy := refusal{"The Permit API allows no more requests now.", audit.Limited}
 	for name, tt := range map[string]struct {
 		operation, arguments, busy, wait string
-		left                             time.Duration
-		want                             refusal
+		// before is how many requests to busy are answered first.
+		before int
+		left   time.Duration
+		want   refusal
 	}{
 		"the plan expires": {
-			"create_tenant", newTenant, "/tenants/acme", "5", time.Second,
+			"create_tenant", newTenant, "/tenants/acme", "5", 0, time.Second,
 			refusal{string(errPlanExpired), audit.InvalidInput},
 		},
 		"the state gets old": {
-			"delete_role", remove, "/role_assignments/detailed", "55", plan.Lifetime,
-			refusal{"The Permit API allows no more requests now.", audit.Limited},
+			"delete_role", remove, "/role_assignments/detailed", "55", 0, plan.Lifetime, busy,
+		},
+		// The first one opens the session, and this one comes after the state.
+		"the state gets old after it was read": {
+			"create_tenant", newTenant, "/orgs/active/org", "55", 1, plan.Lifetime, busy,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -743,8 +759,12 @@ func TestApplyWhilePermitIsBusy(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				b.t = t
 				var applying bool
+				before := tt.before
 				b.through(subjects{}, hooked{inProcess{p}, func(r *http.Request) *http.Response {
 					if !applying || !strings.HasSuffix(r.URL.Path, tt.busy) {
+						return nil
+					}
+					if before--; before >= 0 {
 						return nil
 					}
 					applying = false
@@ -779,6 +799,102 @@ func TestApplyAfterTheMemberLeft(t *testing.T) {
 	applying = true
 	wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, newTenant),
 		refusal{"organization", audit.Refused}, true)
+}
+
+// TestApplyInAnotherOrganization has a member who loses the grant after the last look at the
+// organization. The Permit API then runs the write in their other one, which has a role with the
+// same key in an environment with the same key.
+func TestApplyInAnotherOrganization(t *testing.T) {
+	t.Parallel()
+	p := &permit{now: roleAnswers(aRole)}
+	p.write = func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == schemaAt+"/roles/editor" {
+			t.Error("the role of the other organization has another name now")
+			answering(http.StatusOK, `{}`)(w, r)
+			return
+		}
+		answering(http.StatusNotFound, `{"message": "planted"}`)(w, r)
+	}
+	b, _ := applyBench(t, p)
+	planned := b.plan("update_role", rename)
+	text, failed := b.call(planned.ApplyWith, applyIn(planned, rename))
+	checkEnded(t, b, text, failed, refusal{
+		"Permit has nothing there that you can see.", audit.InvalidInput,
+	})
+}
+
+// TestApplyWithoutItsEnvironment has an environment that is gone since the plan, and answers that
+// do not say which one it is. Its keys alone are not enough to write.
+func TestApplyWithoutItsEnvironment(t *testing.T) {
+	t.Parallel()
+	bad := refusal{"Permit cannot be reached at the moment.", audit.Unavailable}
+	for name, tt := range map[string]struct {
+		answer string
+		want   refusal
+	}{
+		"it is gone": {
+			"404", refusal{"Permit has nothing there that you can see.", audit.InvalidInput},
+		},
+		"it has no id":            {`{"project_id": "` + shopID + `", "key": "prod"}`, bad},
+		"its project has no id":   {`{"id": "` + prodID + `", "key": "prod"}`, bad},
+		"it has keys and no ids":  {`{"id": "prod", "project_id": "shop"}`, bad},
+		"it is of somewhere else": {strings.Replace(anEnvironment, orgA, orgB, 1), bad},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := &permit{now: roleAnswers(aRole)}
+			b, made := applyBench(t, p)
+			planned := b.plan("create_tenant", newTenant)
+			p.change(environmentAt, tt.answer)
+			wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, newTenant), tt.want,
+				true)
+		})
+	}
+}
+
+// TestApplyRecordsWhatItChanges has keys in the call. The record has none of them, and the ids of
+// what they name, once each.
+func TestApplyRecordsWhatItChanges(t *testing.T) {
+	t.Parallel()
+	const (
+		danaID = "10a00000-0000-4000-8000-000000000001"
+		leeID  = "10a00000-0000-4000-8000-000000000002"
+	)
+	for name, tt := range map[string]struct {
+		operation, arguments string
+		want                 []string
+	}{
+		"by its key": {"update_role", rename, []string{roleID}},
+		"by its id": {
+			"update_role", strings.Replace(rename, "editor", roleID, 1), []string{roleID},
+		},
+		"many": {
+			"bulk_delete_users", `{"body": {"idents": ["dana", "nobody", "lee"]}}`,
+			[]string{danaID, leeID},
+		},
+		"nothing that is there": {"create_tenant", newTenant, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			answers := roleAnswers(aRole)
+			answers[schemaAt+"/roles/"+roleID] = aRole
+			answers[factsAt+"/users/dana"] = `{"id": "` + danaID + `", "key": "dana"}`
+			answers[factsAt+"/users/lee"] = `{"id": "` + leeID + `", "key": "lee"}`
+			b, _ := applyBench(t, &permit{now: answers})
+			b.apply(b.plan(tt.operation, tt.arguments), tt.arguments)
+			targets, _ := b.lastRecord()["target_ids"].([]any)
+			var got []string
+			for _, target := range targets {
+				got = append(got, text(target))
+			}
+			want := append([]string{orgA, shopID, prodID}, tt.want...)
+			slices.Sort(got)
+			slices.Sort(want)
+			if !slices.Equal(got, want) {
+				t.Errorf("the targets are %q, want %q", got, want)
+			}
+		})
+	}
 }
 
 // TestApplyAgain has a client that lost the answer to its apply and repeats the call. It must not
@@ -890,8 +1006,8 @@ func TestApplyGoesOnWithoutItsClient(t *testing.T) {
 		outcome audit.Outcome
 		reads   int
 	}{
-		"a success": {200, audit.OK, 3}, "a refusal": {409, audit.InvalidInput, 2},
-		"nobody knows": {500, audit.Unknown, 2},
+		"a success": {200, audit.OK, 5}, "a refusal": {409, audit.InvalidInput, 4},
+		"nobody knows": {500, audit.Unknown, 4},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -973,7 +1089,7 @@ func TestApplyWritesWhatWasPlanned(t *testing.T) {
 	p.change(schemaAt+"/roles/"+roleID, aRole)
 	planned := b.plan("update_role", arguments)
 	b.apply(planned, arguments)
-	const want = `PATCH ` + schemaAt + `/roles/` + roleID +
+	const want = `PATCH ` + writeAt + `/roles/` + roleID +
 		` {"attributes":{"big":9007199254740993,` +
 		`"huge":123456789012345678901234567890,"none":null,"tenth":0.10,` +
 		`"text":"\u003cé\u003e","whole":1}}`

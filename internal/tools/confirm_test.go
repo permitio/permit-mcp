@@ -129,6 +129,72 @@ func TestApplyAsksAPerson(t *testing.T) {
 	}
 }
 
+// TestTheQuestionSaysWhere has the project and the environment by their keys and by their ids, in
+// which no person reads what they are.
+func TestTheQuestionSaysWhere(t *testing.T) {
+	t.Parallel()
+	ids := strings.NewReplacer(`"shop"`, `"`+shopID+`"`, `"prod"`, `"`+prodID+`"`)
+	for name, tt := range map[string]struct {
+		operation, arguments string
+		byID                 bool
+		project              string
+		// want is what the question says of the project, or nothing when nobody is asked.
+		want string
+		// looked is how often the project is read.
+		looked int
+		// unread says that the question warns of an id that nobody can read.
+		unread bool
+	}{
+		"by their keys": {"update_role", rename, false, aProject, `"shop"`, 0, false},
+		"by their ids":  {"update_role", rename, true, aProject, `"The shop", "shop"`, 1, false},
+		"a project that they cannot see": {
+			"update_role", rename, true, "404", `"` + shopID + `"`, 1, true,
+		},
+		"without a question": {"create_tenant", newTenant, true, aProject, "", 0, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			answers := roleAnswers(aRole)
+			answers[projectAt] = tt.project
+			p := &permit{now: answers}
+			b, _ := applyBench(t, p)
+			questions := b.asked(agrees)
+			in := planIn(tt.operation, tt.arguments)
+			if sent, _ := in["arguments"].(json.RawMessage); tt.byID {
+				in["arguments"] = json.RawMessage(ids.Replace(string(sent)))
+			}
+			var planned planOutput
+			text, failed := b.call(toolPlan, in)
+			if err := json.Unmarshal([]byte(text), &planned); failed || err != nil {
+				t.Fatalf("the plan is %q", text)
+			}
+			in["plan_id"] = planned.PlanID
+			if text, failed = b.call(planned.ApplyWith, in); failed {
+				t.Fatalf("the answer is %q", text)
+			}
+			read, _ := p.sent()
+			looked := slices.DeleteFunc(read, func(path string) bool {
+				return byKeys.Replace(path) != projectAt
+			})
+			if len(looked) != tt.looked {
+				t.Errorf("it read the project %d times, want %d", len(looked), tt.looked)
+			}
+			if tt.want == "" {
+				if len(*questions) > 0 {
+					t.Errorf("somebody was asked %q", (*questions)[0].Message)
+				}
+				return
+			}
+			question := (*questions)[0].Message
+			if !strings.Contains(question, "\nProject: "+tt.want+
+				"\nEnvironment: \"Production\", \"prod\"\n") ||
+				strings.Contains(question, "\n"+textIDs+"\n") != tt.unread {
+				t.Errorf("the question is\n%s", question)
+			}
+		})
+	}
+}
+
 // checkForm checks that a question is about the operation and has one field to fill in, which has
 // no value before that.
 func checkForm(t *testing.T, form *mcp.ElicitParams, operation string) {
@@ -670,24 +736,9 @@ func TestAClientThatGivesUpTheQuestion(t *testing.T) {
 	wantNothingWritten(t, p, made)
 }
 
-// TestASuperuserIsNotAsked has a plan of one who became a superuser after it.
-func TestASuperuserIsNotAsked(t *testing.T) {
-	t.Parallel()
-	p := &permit{now: roleAnswers(aRole)}
-	b, made := applyBench(t, p)
-	questions := b.asked(agrees)
-	planned := b.plan("update_role", rename)
-	p.change("/v2/members/me", `{"id": "`+memberID+`", "is_superuser": true, "grants": [`+
-		grantOf("org", "admin", orgA, "", "")+`]}`)
-	p.change("/v2/projects", `[]`)
-	if text, failed := b.call(planned.ApplyWith, applyIn(planned, rename)); !failed ||
-		!strings.Contains(text, "superuser") || len(*questions) > 0 {
-		t.Errorf("the answer is %q, after %d questions", text, len(*questions))
-	}
-	wantNothingWritten(t, p, made)
-}
-
-// TestTheTicketOfAQuestion checks what the state of a request holds, and what it is for.
+// TestTheTicketOfAQuestion checks what the state of a request holds, and what it is for: the
+// project and the environment with these ids, and no other that has their keys by the time of the
+// answer.
 func TestTheTicketOfAQuestion(t *testing.T) {
 	t.Parallel()
 	p := &permit{now: roleAnswers(aRole)}
@@ -698,7 +749,8 @@ func TestTheTicketOfAQuestion(t *testing.T) {
 	b.apply(planned, rename)
 	want := b.ticket(planned, rename)
 	planned.PlanID = state
-	arguments, _ := planIn("update_role", rename)["arguments"].(json.RawMessage)
+	arguments := json.RawMessage(`{"proj_id": "` + shopID + `", "env_id": "` + prodID + `", ` +
+		strings.TrimPrefix(rename, "{"))
 	got, err := ticketFor(plan.PurposeConfirm, state, arguments, b.binding(planned))
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("the ticket is %+v (%v), want that of the plan, %+v", got, err, want)

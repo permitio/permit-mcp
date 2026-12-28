@@ -318,13 +318,23 @@
     ],
     "result": {
       "changes": [
+        {"path": "action_groups", "after": {}},
+        {"path": "actions.read.id", "after": "10800000-0000-4000-8000-000000000003"},
+        {"path": "actions.read.key", "after": "read"},
         {"path": "actions.read.name", "after": "Read"},
+        {"path": "attributes.total.id", "after": "10c00000-0000-4000-8000-000000000003"},
+        {"path": "attributes.total.key", "after": "total"},
         {"path": "attributes.total.type", "after": "number"},
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+        {"path": "id", "after": "10500000-0000-4000-8000-000000000003"},
         {"path": "key", "after": "invoice"},
         {"path": "name", "after": "Invoice"},
         {"path": "relations.parent.resource", "after": "folder"},
+        {"path": "roles.viewer.id", "after": "10600000-0000-4000-8000-000000000003"},
+        {"path": "roles.viewer.key", "after": "viewer"},
         {"path": "roles.viewer.name", "after": "Viewer"},
         {"path": "roles.viewer.permissions", "added": ["read"]},
+        {"path": "updated_at", "after": "2026-01-02T03:04:05Z"},
         {"path": "urn", "after": "prn:standin:shop:invoice"}
       ]
     }

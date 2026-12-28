@@ -3,6 +3,7 @@ package tools
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -232,6 +233,84 @@ func TestAdminChangeWithoutAPerson(t *testing.T) {
 		false)
 	if got := b.lastRecord()["confirmation"]; got != string(audit.CannotAsk) {
 		t.Errorf("the record has the confirmation %v", got)
+	}
+}
+
+// TestApplyNeedsTheID has a project, an environment or a scope of a policy guard that is gone since
+// the plan, and answers that do not say which one it is. Its key alone is not enough to write. When
+// the plan was made from it, the client may only repeat a call that has deleted it.
+func TestApplyNeedsTheID(t *testing.T) {
+	t.Parallel()
+	const newOne = `{"key": "new", "name": "New"}`
+	outdated := refusal{string(errPlanOutdated), audit.InvalidInput}
+	nothing := refusal{"Permit has nothing there that you can see.", audit.InvalidInput}
+	noAccess := refusal{"You have no access to this at Permit.", audit.Refused}
+	const inProd = `"proj_id": "shop", "env_id": "prod"`
+	for operation, tt := range map[string]struct {
+		at, arguments string
+		gone          refusal
+	}{
+		"delete_project":     {projectAt, `{"proj_id": "shop"}`, outdated},
+		"delete_environment": {environmentAt, `{` + inProd + `}`, outdated},
+		deleteGuard:          {guardAt, `{"policy_guard_scope_id": "guard"}`, outdated},
+		"create_environment": {projectAt, `{"proj_id": "shop", "body": ` + newOne + `}`, nothing},
+		"copy_environment_async": {
+			environmentAt,
+			`{` + inProd + `, "body": {"target_env": {"new": ` + newOne + `}}}`,
+			nothing,
+		},
+		"update_role": {
+			environmentAt,
+			`{` + inProd + `, "role_id": "editor", "body": {"name": "Writer"}}`,
+			nothing,
+		},
+	} {
+		for answer, want := range map[string]refusal{
+			"403":                                noAccess,
+			"404":                                tt.gone,
+			`{"key": "one"}`:                     {"Permit cannot be reached", audit.Unavailable},
+			`{"id": "one", "project_id": "one"}`: {"Permit cannot be reached", audit.Unavailable},
+		} {
+			t.Run(operation+" "+answer, func(t *testing.T) {
+				t.Parallel()
+				p := &permit{now: roleAnswers(aRole)}
+				maps.Copy(p.now, planned{
+					projectAt: aProject, environmentAt: anEnvironment,
+					environmentAt + "/stats":         `{"id": "` + prodID + `", "stats": {}}`,
+					guardAt:                          `{"id": "` + guardID + `", "key": "guard"}`,
+					projectAt + "/envs?per_page=100": `[]`,
+					guardAt + "/rules?per_page=100":  `[]`,
+				})
+				b, made := applyBench(t, p)
+				out := b.planInOrg(operation, tt.arguments)
+				p.change(tt.at, answer)
+				in := inOrg(operation, tt.arguments)
+				in["plan_id"] = out.PlanID
+				wantRefusal(t, b, p, made, out.ApplyWith, in, want, true)
+			})
+		}
+	}
+}
+
+// TestAdminQuestionNamesTheProject has the id of a project, in which no person reads what it is.
+func TestAdminQuestionNamesTheProject(t *testing.T) {
+	t.Parallel()
+	const (
+		operation = "create_environment"
+		arguments = `{"proj_id": "` + shopID + `", "body": {"key": "new", "name": "New"}}`
+	)
+	b, _ := applyBench(t, &permit{now: planned{projectAt: aProject}})
+	questions := b.asked(agrees)
+	out := b.planInOrg(operation, arguments)
+	in := inOrg(operation, arguments)
+	in["plan_id"] = out.PlanID
+	if text, failed := b.call(out.ApplyWith, in); failed || len(*questions) != 1 {
+		t.Fatalf("the answer is %q after %d questions", text, len(*questions))
+	}
+	question := (*questions)[0].Message
+	if !strings.Contains(question, "\nProject: \"The shop\", \"shop\"\n") ||
+		strings.Contains(question, textIDs) {
+		t.Errorf("the question is\n%s", question)
 	}
 }
 

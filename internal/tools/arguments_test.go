@@ -271,9 +271,12 @@ func TestEveryReadCanBeRequested(t *testing.T) {
 				hasPage = true
 			case parameter.Name == pageSizeParameter:
 				hasSize = true
-				var schema struct{ Maximum int }
+				var schema struct{ Default, Maximum int }
 				if json.Unmarshal(parameter.Schema, &schema) != nil || schema.Maximum == 0 {
 					t.Errorf("%s: per_page has no maximum", operation.ID)
+				}
+				if schema.Default != defaultPageSize {
+					t.Errorf("%s: per_page is %d by default", operation.ID, schema.Default)
 				}
 				if schema.Maximum > maxPageSize {
 					large = append(large, operation.ID)

@@ -161,14 +161,14 @@
     "requests": [
       {
         "method": "PATCH",
-        "path": "/v2/projects/shop/envs/staging",
+        "path": "/v2/projects/shop/envs/prod",
         "body": {
           "name": "Pre-production",
           "custom_branch_name": "release",
           "settings": {"beta": true}
         },
         "answer": {
-          "key": "staging",
+          "key": "prod",
           "id": "10300000000040008000000000000003",
           "organization_id": "aaaaaaaa00004000800000000000000a",
           "project_id": "10100000000040008000000000000001",
@@ -179,9 +179,9 @@
       },
       {
         "method": "GET",
-        "path": "/v2/projects/shop/envs/staging",
+        "path": "/v2/projects/shop/envs/prod",
         "answer": {
-          "key": "staging",
+          "key": "prod",
           "id": "10300000000040008000000000000003",
           "organization_id": "aaaaaaaa00004000800000000000000a",
           "project_id": "10100000000040008000000000000001",
@@ -197,7 +197,7 @@
     "result": {
       "changes": [
         {"path": "custom_branch_name", "before": "staging-policy", "after": "release"},
-        {"path": "name", "before": "Staging", "after": "Pre-production"}
+        {"path": "name", "before": "Production", "after": "Pre-production"}
       ],
       "not_compared": ["settings"],
       "note": "Permit made the change. Decisions can still come from the old data for a short time, because the PDP gets a change a little later. Permit does not show the fields in not_compared, so nobody can tell from here what they have now."
@@ -206,10 +206,10 @@
   {
     "operation": "delete_environment",
     "requests": [
-      {"method": "DELETE", "path": "/v2/projects/shop/envs/staging", "status": 204},
+      {"method": "DELETE", "path": "/v2/projects/shop/envs/prod", "status": 204},
       {
         "method": "GET",
-        "path": "/v2/projects/shop/envs/staging",
+        "path": "/v2/projects/shop/envs/prod",
         "status": 404,
         "answer": {"message": "planted"}
       }
@@ -218,8 +218,8 @@
       "changes": [
         {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
         {"path": "id", "before": "10300000000040008000000000000003"},
-        {"path": "key", "before": "staging"},
-        {"path": "name", "before": "Staging"},
+        {"path": "key", "before": "prod"},
+        {"path": "name", "before": "Production"},
         {"path": "updated_at", "before": "2026-02-03T04:05:06Z"}
       ]
     }

@@ -176,14 +176,16 @@ the operation can do, not by the HTTP method: `read` changes nothing, `data_writ
 tenants, role assignments and other data, `policy_write` changes what the policy allows, `delete`
 removes something, also as a side effect, and `admin` is for the organization, its projects,
 environments, members and keys. `Fields` lists what a caller needs of the answer, and never a
-secret. A second person reviews each entry. The operation needs a wire case too, as below.
+secret. Of the answer to a write, the tools show only the `task_id`, and else what a read has
+afterwards. A second person reviews each entry. The operation needs a wire case too, as below.
 
 `spec-drift.yml` compares the published specifications with the pins every Tuesday, or when started
 by hand. It compares what the generator makes of them, so what that leaves out does not count, such
 as examples, titles and the descriptions of operations, and of the PDP the highest version and only
 the paths of the catalog. It lists the operations added, removed or changed in one issue: it updates
-the open one, or else opens one. It never changes a pin or closes the issue. Differences do not fail
-the run; a specification that cannot be fetched or read does, and the run then posts to Slack.
+the open one, with a comment when the list has changed, or else opens one. It never changes a pin or
+closes the issue. Differences do not fail the run; a specification that cannot be fetched or read
+does, and the run then posts to Slack.
 
 ## Wire cases
 
@@ -263,7 +265,7 @@ go run ./internal/eval/run -max-usd 30 -report report.json > report.md
 | `-runs` | `3` | How often each task runs on each surface |
 | `-max-usd` | none | The most that the run may cost. A run that calls a model needs it |
 | `-tasks` | all | The ids of the tasks to run, separated by commas |
-| `-report` | none | A file for the whole report, as JSON, saved after every trial. Until the run ends, it says that the run did not end |
+| `-report` | none | A new file for the whole report, as JSON, saved after every trial. Until the run ends, it says that the run did not end |
 
 `-max-usd` bounds the cost. Before each request, the run counts it at the most that it can cost,
 and stops if that could take the run over the bound. It then writes the report of what ran, says

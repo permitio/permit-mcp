@@ -36,6 +36,8 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: Compare the specifications
+        # Less than the job has: GitHub cancels a job that takes too long, and then nothing is posted.
+        timeout-minutes: 10
         env:
           GH_TOKEN: ${{ github.token }}
         run: .github/scripts/allow-findings.sh .github/scripts/spec-drift.sh

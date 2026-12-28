@@ -114,10 +114,11 @@ type Entry struct {
 	Tier    Tier
 	// Description says in a sentence or two what the operation does, for the model that chooses it.
 	Description string
-	// Fields are the fields of the answer that a caller gets to see, and no others. Each is a path
-	// from the answer, or from one item of a list, with dots between the names, such as "key" or
-	// "roles.key"; an array on the way stands for each of its items. A "*" stands for every key of
-	// a map, as in "actions.*.name". A path ends at a value that is no object. One that ends in
+	// Fields are the fields of the answer that a caller gets to see, and no others. Of the answer
+	// to a write, the tools show only the task_id, and else what a read has afterwards. Each is a
+	// path from the answer, or from one item of a list, with dots between the names, such as "key"
+	// or "roles.key"; an array on the way stands for each of its items. A "*" stands for every key
+	// of a map, as in "actions.*.name". A path ends at a value that is no object. One that ends in
 	// ".*" takes everything below it, which is for data of the customer that has no schema.
 	Fields []string
 	// Refused are the arguments of the operation that this server never sends: the name of a

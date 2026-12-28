@@ -164,7 +164,7 @@
       "resource_type": "document",
       "resource_key": "report",
       "tenant": "acme",
-      "note": "The cloud PDP of Permit evaluates no ABAC rules and no custom Rego. Where a policy has those, a PDP that the organization runs itself can answer otherwise, in both directions."
+      "note": "When the cloud PDP of Permit answers, it evaluates no ABAC rules and no custom Rego. Where a policy has those, a PDP that the organization runs itself can answer otherwise, in both directions."
     }
   },
   {
@@ -234,7 +234,7 @@
           "tenant": "globex"
         }
       ],
-      "note": "The cloud PDP of Permit evaluates no ABAC rules and no custom Rego. Where a policy has those, a PDP that the organization runs itself can answer otherwise, in both directions. A denial can also mean that the user, action, resource type or tenant does not exist, that the resource is in another tenant, or that the PDP could not work the answer out. Check the keys before you rely on it. Without a resource_key only roles in the tenant count, and roles on single resources do not."
+      "note": "When the cloud PDP of Permit answers, it evaluates no ABAC rules and no custom Rego. Where a policy has those, a PDP that the organization runs itself can answer otherwise, in both directions. A denial can also mean that the user, action, resource type, resource or tenant does not exist, that the resource is in another tenant, or that the PDP could not work the answer out. Check the keys before you rely on it. Without a resource_key only roles in the tenant count, and roles on single resources do not."
     }
   }
 ]
