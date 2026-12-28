@@ -136,6 +136,12 @@ func schemaRoleList(role []string) []string {
 	return shown
 }
 
+// schemaConditionsForm says how conditions are written, for which the specification has no schema.
+const schemaConditionsForm = `conditions look like {"allOf": [{"user.location": {"equals": ` +
+	`"us"}}]}. Each condition has one attribute that exists, with user., resource. or tenant. ` +
+	"before its key, and one operator, such as equals, not-equals, in, contains, greater-than or " +
+	"array_contains. allOf, anyOf and not combine them."
+
 // schemaRuleChange returns what a write does to one of the derived role rules of a role. Two of
 // them are the same when they start from the same role over the same relation.
 func schemaRuleChange(kind Kind) *Change {
@@ -274,7 +280,8 @@ var schemaEntries = map[string]Entry{
 		Description: "Creates a user set or a resource set from conditions on attributes. It " +
 			"gives no access by itself: assign_set_permissions allows a user set an action on a " +
 			"resource set. Take the ids for parent_id and resource_id from list_condition_sets " +
-			"and list_resources: a plan takes no keys there.",
+			"and list_resources: a plan takes no keys there. Permit refuses a new set without " +
+			"conditions. " + schemaConditionsForm,
 		Fields: schemaConditionSetFields,
 		Effects: "Permit also stores conditions that it cannot make a policy from. Then the set " +
 			"has no effect, and get_condition_set says why in render_issue, a little after the " +
@@ -302,7 +309,7 @@ var schemaEntries = map[string]Entry{
 		Description: "Changes the name, description, conditions or parent of a condition set. " +
 			"Its key, type and resource cannot change. parent_id takes an id: a plan takes no " +
 			"key there. assign_set_permissions and unassign_set_permissions change the rules " +
-			"that name it.",
+			"that name it. " + schemaConditionsForm,
 		Fields: schemaConditionSetFields,
 		Effects: "conditions replaces all conditions of the set. That changes which users or " +
 			"resource instances it matches, and so who has access through every rule that names " +
@@ -362,8 +369,9 @@ var schemaEntries = map[string]Entry{
 		Tier:    TierPolicyWrite,
 		Description: "Creates an empty group in a tenant. A group is a resource instance of a " +
 			"type that has a member role; its members get the roles that the group has. " +
-			"assign_user_to_group adds users, assign_role_to_group roles. Name the type, which " +
-			"is group when it is left out, and the tenant by their keys.",
+			"assign_user_to_group adds users, assign_role_to_group roles. group_instance_key is " +
+			"the key alone, without the type. Name the type, which is group when it is left out, " +
+			"and the tenant by their keys.",
 		Fields: schemaGroupWriteFields,
 		Effects: "Creates the resource instance of the group. Creates the resource type as well, " +
 			"with the actions read, write, delete and update, when there is none with that key. " +
