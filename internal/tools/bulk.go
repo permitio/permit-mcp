@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"sync"
@@ -312,7 +313,8 @@ func together(items []item) part {
 
 // atOnce calls f for each number below count, for at most maxReads of them at once, and returns
 // when no call runs any more. The first error ends the others and is the one that it returns. A
-// panic of f comes out of atOnce, where the guard of the server covers it.
+// panic of f comes out of atOnce as a workerPanic, also after an error, and the guard of the server
+// covers it.
 func atOnce(ctx context.Context, count int, f func(ctx context.Context, i int) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -321,11 +323,11 @@ func atOnce(ctx context.Context, count int, f func(ctx context.Context, i int) e
 		next     atomic.Int64
 		once     sync.Once
 		first    error
-		panicked any
+		panicked atomic.Pointer[workerPanic]
 	)
-	end := func(err error, with any) {
+	end := func(err error) {
 		once.Do(func() {
-			first, panicked = err, with
+			first = err
 			next.Store(int64(count))
 			cancel()
 		})
@@ -333,20 +335,28 @@ func atOnce(ctx context.Context, count int, f func(ctx context.Context, i int) e
 	for range min(count, maxReads) {
 		running.Go(func() {
 			defer func() {
-				if with := recover(); with != nil {
-					end(nil, with)
+				if recover() != nil {
+					panicked.CompareAndSwap(nil, &workerPanic{debug.Stack()})
+					end(nil)
 				}
 			}()
 			for i := next.Add(1) - 1; i < int64(count); i = next.Add(1) - 1 {
 				if err := f(ctx, int(i)); err != nil {
-					end(err, nil)
+					end(err)
 				}
 			}
 		})
 	}
 	running.Wait()
-	if panicked != nil {
-		panic(panicked)
+	if with := panicked.Load(); with != nil {
+		panic(with)
 	}
 	return first
 }
+
+// workerPanic is what a panic on a goroutine of atOnce comes out as. That goroutine is gone then,
+// and its stack is what leads to the mistake.
+type workerPanic struct{ stack []byte }
+
+// Stack returns the stack of the goroutine that panicked.
+func (p *workerPanic) Stack() []byte { return p.stack }
