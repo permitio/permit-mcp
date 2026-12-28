@@ -158,27 +158,27 @@ func TestRequest(t *testing.T) {
 	}{
 		"nothing but the path": {
 			`{"env_id": "e"}`,
-			[]string{"v2", orgA, "e", "things", ""},
+			[]string{"v2", orgASent, "e", "things", ""},
 			url.Values{"per_page": {"30"}},
 		},
 		"text that means something in a URL": {
 			`{"env_id": "../%2e?a=b", "of": "a&b=c"}`,
-			[]string{"v2", orgA, "../%2e?a=b", "things", ""},
+			[]string{"v2", orgASent, "../%2e?a=b", "things", ""},
 			url.Values{"of": {"a&b=c"}, "per_page": {"30"}},
 		},
 		"the name of another parameter": {
 			`{"env_id": "{org_id}"}`,
-			[]string{"v2", orgA, "{org_id}", "things", ""},
+			[]string{"v2", orgASent, "{org_id}", "things", ""},
 			url.Values{"per_page": {"30"}},
 		},
 		"an organization of the client": {
 			`{"env_id": "e", "org_id": "` + orgB + `"}`,
-			[]string{"v2", orgA, "e", "things", ""},
+			[]string{"v2", orgASent, "e", "things", ""},
 			url.Values{"per_page": {"30"}},
 		},
 		"numbers": {
 			`{"env_id": 1e21, "of": [12345678901234568, 0.0000001, 2.50, -3, 1e21], "per_page": 7}`,
-			[]string{"v2", orgA, big, "things", ""},
+			[]string{"v2", orgASent, big, "things", ""},
 			url.Values{
 				"of":       {"12345678901234568", "0.0000001", "2.5", "-3", big},
 				"per_page": {"7"},
@@ -186,12 +186,12 @@ func TestRequest(t *testing.T) {
 		},
 		"booleans and null": {
 			`{"env_id": true, "of": [true, null, false]}`,
-			[]string{"v2", orgA, "true", "things", ""},
+			[]string{"v2", orgASent, "true", "things", ""},
 			url.Values{"of": {"true", "false"}, "per_page": {"30"}},
 		},
 		"a parameter of null": {
 			`{"env_id": "e", "of": null, "per_page": null}`,
-			[]string{"v2", orgA, "e", "things", ""},
+			[]string{"v2", orgASent, "e", "things", ""},
 			url.Values{"per_page": {"30"}},
 		},
 		"no path argument": {`{}`, nil, nil},
@@ -238,7 +238,7 @@ func TestRequestGivesTheOrganizationInTheQueryToo(t *testing.T) {
 	_, query, err := request(catalog.Operation{
 		Path: "/v2/things", Parameters: []catalog.Parameter{{Name: "org_id", In: "query"}},
 	}, map[string]any{"org_id": orgB}, orgA)
-	if err != nil || !reflect.DeepEqual(query, url.Values{"org_id": {orgA}}) {
+	if err != nil || !reflect.DeepEqual(query, url.Values{"org_id": {orgASent}}) {
 		t.Errorf("got %v, %v", query, err)
 	}
 }
@@ -283,7 +283,7 @@ func TestEveryReadCanBeRequested(t *testing.T) {
 			t.Errorf("%s: page is %v and per_page %v", operation.ID, hasPage, hasSize)
 		}
 		segments, _, err := request(operation, arguments, orgA)
-		want := strings.ReplaceAll(operation.Path, "{org_id}", orgA)
+		want := strings.ReplaceAll(operation.Path, "{org_id}", orgASent)
 		want = regexp.MustCompile(`{\w+}`).ReplaceAllString(want, "a value")
 		if got := "/" + strings.Join(segments, "/"); err != nil || got != want {
 			t.Errorf("%s: %s gives %s, %v", operation.ID, operation.Path, got, err)

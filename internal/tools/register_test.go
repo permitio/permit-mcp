@@ -32,9 +32,11 @@ import (
 )
 
 const (
-	orgA   = "aaaaaaaa-0000-4000-8000-00000000000a"
-	orgB   = "bbbbbbbb-0000-4000-8000-00000000000b"
-	secret = "planted-secret"
+	orgA = "aaaaaaaa-0000-4000-8000-00000000000a"
+	// orgASent is orgA as a request to the Permit API has it.
+	orgASent = "aaaaaaaa00004000800000000000000a"
+	orgB     = "bbbbbbbb-0000-4000-8000-00000000000b"
+	secret   = "planted-secret"
 )
 
 // lockedBuffer is a buffer that the goroutines of a server share with the test.

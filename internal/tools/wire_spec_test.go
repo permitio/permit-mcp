@@ -289,7 +289,7 @@ func (s specification) checkRead(one wireCase, passed map[string]bool) error {
 		return errors.New("the arguments are no object")
 	}
 	var problems []error
-	path, query := map[string]string{"org_id": orgA}, url.Values{}
+	path, query := map[string]string{"org_id": orgASent}, url.Values{}
 	// Each argument has a value of its own, so that one in the place of another is seen.
 	used, known := map[string]string{}, map[string]bool{}
 	for _, parameter := range e.Parameters {
