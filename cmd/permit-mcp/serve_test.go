@@ -221,6 +221,34 @@ func planRename(t *testing.T, session *mcp.ClientSession) func() (string, bool) 
 	}
 }
 
+// planDelete plans a delete, whose scope the tokens of the tests do not grant. The client is told
+// which scopes to ask for, and where.
+func planDelete(t *testing.T, client *http.Client) {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, testMCPURL,
+		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{`+
+			`"name":"plan_change","arguments":{"operation":"delete_role"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Mcp-Protocol-Version", "2025-11-25")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = response.Body.Close(); err != nil {
+		t.Error(err)
+	}
+	const want = `Bearer error="insufficient_scope", resource_metadata="https://mcp.example.test/` +
+		`.well-known/oauth-protected-resource/mcp", scope="permit:read permit:data:write permit:delete"`
+	got := response.Header.Get("WWW-Authenticate")
+	if response.StatusCode != http.StatusForbidden || got != want {
+		t.Errorf("the plan of a delete is answered with %s and %q", response.Status, got)
+	}
+}
+
 // newPDP returns the URL of a stand-in for the PDP, which allows what is asked with the key of the
 // environment.
 func newPDP(t *testing.T) string {
@@ -549,9 +577,9 @@ func TestHTTPWhileValkeyIsDown(t *testing.T) {
 		t.Error("the server connects to Valkey before it has something to ask")
 	}
 
+	member := proxy(address, provider.token(t, testMCPURL, "a-client"))
 	session, err := connect(t, &mcp.StreamableClientTransport{
-		Endpoint:   testMCPURL,
-		HTTPClient: proxy(address, provider.token(t, testMCPURL, "a-client")),
+		Endpoint: testMCPURL, HTTPClient: member,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -566,6 +594,7 @@ func TestHTTPWhileValkeyIsDown(t *testing.T) {
 		len(writes()) > 0 {
 		t.Errorf("the plan is applied: %s, with the writes %q", text, writes())
 	}
+	planDelete(t, member)
 	if err := session.Close(); err != nil {
 		t.Error(err)
 	}
