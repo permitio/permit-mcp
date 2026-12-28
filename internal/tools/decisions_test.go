@@ -17,6 +17,7 @@ import (
 	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -568,7 +569,7 @@ func TestDecisionInput(t *testing.T) {
 }
 
 // TestNoDecision has a PDP that gives none, which no tool may show as a denial. It runs on the
-// clock of synctest, which jumps to the deadline when the PDP is down or slow.
+// clock of synctest, which jumps to the deadline when the PDP is slow.
 func TestNoDecision(t *testing.T) {
 	const unknown = "nothing is known"
 	status := func(code int, header http.Header) func(sent) (int, http.Header, string) {
@@ -608,9 +609,20 @@ func TestNoDecision(t *testing.T) {
 					d := newDecisions(t, false)
 					d.decide = tt.decide
 					if name == "down" {
-						d.pdp.Close()
+						// A connection in memory would wait. The loopback interface refuses it.
+						gone := httptest.NewServer(nil)
+						gone.Close()
+						pdp, err := permitapi.NewPDP(gone.URL, gone.Client())
+						if err != nil {
+							t.Fatal(err)
+						}
+						d.registry.deps.PDP = pdp
 					}
+					begun := time.Now()
 					result, text := d.use(tool, arguments)
+					if took := time.Since(begun); name == "down" && took != 0 {
+						t.Errorf("the PDP refused no connection: the call took %s", took)
+					}
 					if result != nil || !strings.Contains(text, tt.text) ||
 						!strings.Contains(text, "this is not a denial") {
 						t.Errorf("got %q, %v", text, result)
