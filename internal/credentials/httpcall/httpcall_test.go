@@ -90,6 +90,35 @@ func TestTheDeadlineCoversTheWholeAnswer(t *testing.T) {
 	}
 }
 
+// TestACanceledRequestSaysSo cancels a request with a cause, as the SDK does with a call when its
+// client is gone. Over HTTP/1, net/http returns that cause and not that the request was canceled,
+// and io.EOF looks like the end of the body.
+func TestACanceledRequestSaysSo(t *testing.T) {
+	for name, begin := range map[string]string{"before the answer": "", "in its body": "{"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				server := httptest.NewTestServer(t, http.HandlerFunc(
+					func(w http.ResponseWriter, r *http.Request) {
+						if begin != "" {
+							_, _ = io.WriteString(w, begin)
+							_ = http.NewResponseController(w).Flush()
+						}
+						<-r.Context().Done()
+					}))
+				ctx, cancel := context.WithCancelCause(t.Context())
+				go func() {
+					synctest.Wait()
+					cancel(io.EOF)
+				}()
+				if _, _, err := call(ctx, t, server.Client(), server.URL); !errors.Is(
+					err, context.Canceled) {
+					t.Errorf("the error is %v", err)
+				}
+			})
+		})
+	}
+}
+
 // TestErrorsSayWhy checks that an operator can see why nothing was reached.
 func TestErrorsSayWhy(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
@@ -123,6 +152,22 @@ func TestErrorsSayWhy(t *testing.T) {
 				t.Errorf("the error holds the URL: %v", err)
 			}
 		})
+	}
+}
+
+// TestAnAddressThatDoesNotAnswerIsNamed has a client that gives up connecting before the deadline
+// of the request. The operator has to see which address that was.
+func TestAnAddressThatDoesNotAnswerIsNamed(t *testing.T) {
+	client := &http.Client{Transport: &http.Transport{DialContext: func(
+		ctx context.Context, network, address string,
+	) (net.Conn, error) {
+		ctx, cancel := context.WithDeadline(ctx, time.Now())
+		defer cancel()
+		return new(net.Dialer).DialContext(ctx, network, address)
+	}}}
+	_, _, err := call(t.Context(), t, client, "http://127.0.0.1:1")
+	if err == nil || err.Error() != "dial tcp 127.0.0.1:1: i/o timeout" {
+		t.Errorf("the error is %v", err)
 	}
 }
 

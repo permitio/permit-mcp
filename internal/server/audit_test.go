@@ -238,7 +238,7 @@ func slowAPI(t *testing.T, log *audit.Log) (tools.Deps, <-chan struct{}) {
 			asked <- struct{}{}
 			<-r.Context().Done()
 			time.Sleep(50 * time.Millisecond)
-			return nil, r.Context().Err()
+			return nil, context.Cause(r.Context()) // As net/http does over HTTP/1.
 		})})
 	if err != nil {
 		t.Fatal(err)
