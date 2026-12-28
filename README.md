@@ -54,13 +54,21 @@ organization together 600, 100 of them at once. A call may take 80 seconds.
 
 Over HTTP there is a limit on all requests of a caller too, whatever they ask for: 600 in a minute,
 in bursts of up to 200, and no more than 20 that are being served. The server answers
-`429 Too Many Requests` to the others before it reads them, and logs `too many requests` with the
-member and the client at most once a minute. Every replica counts for itself. The headers of a
-request can have 64 KiB, and its body as well.
+`429 Too Many Requests` to the others before it reads them. Every replica counts for itself. The
+headers of a request can have 64 KiB, and its body as well.
 
-The server also refuses a request before it reads it when the access token is not valid or does not
-grant `permit:read`. It logs `refused an access token` with the reason, up to 60 times a minute for
-each reason. A request that is refused before it is read has no record.
+A request over HTTP that is refused before the server knows which tool it calls has no `tool call`
+record. The log has one of these instead:
+
+- `refused an access token`, with the reason, when the token is not valid or does not grant
+  `permit:read`: up to 60 times a minute for each reason.
+- `refused a request`, with the reason, the member and the client, when there are too many requests,
+  when the body is too long, does not arrive in full or is not one JSON-RPC message, and when the
+  protocol version is not served or a header does not match the body: at most once a minute for each
+  reason and caller.
+
+Other refusals have no line in the log, such as those of an HTTP method, of an `Accept` or
+`Content-Type` header, or of an MCP method that the server does not have.
 
 ## Container image
 

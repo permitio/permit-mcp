@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"testing/synctest"
 	"time"
 
@@ -38,6 +40,132 @@ func (u unread) Read([]byte) (int, error) {
 	return 0, io.EOF
 }
 
+// sendAs has h answer a request of member.
+func sendAs(
+	t *testing.T, h http.Handler, member, method string, header http.Header, body io.Reader,
+) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequestWithContext(t.Context(), method, publicURL, body)
+	r.Header = header.Clone()
+	r.Header.Set("Authorization", "Bearer "+member)
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Accept", "application/json, text/event-stream")
+	answer := httptest.NewRecorder()
+	h.ServeHTTP(answer, r)
+	return answer
+}
+
+const ping = `{"jsonrpc":"2.0","id":1,"method":"ping"}`
+
+// refusal is a line of the log for a request that is refused before anybody knows what it asks for.
+type refusal struct{ Level, Msg, Member, Reason string }
+
+// refusals returns those lines.
+func refusals(t *testing.T, logs *lockedBuffer) []refusal {
+	t.Helper()
+	var found []refusal
+	for line := range strings.Lines(logs.String()) {
+		var record refusal
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Msg == "refused a request" {
+			found = append(found, record)
+		}
+	}
+	return found
+}
+
+// TestRefusalsAreLogged checks that the log says who sends requests that cannot be read or served,
+// and why they are refused. It says so once, as the requests that follow would flood the log.
+func TestRefusalsAreLogged(t *testing.T) {
+	const tooLong = 64<<10 + 1
+	for name, tt := range map[string]struct {
+		header http.Header
+		body   func() io.Reader
+		status int
+		reason string
+	}{
+		"a body that is too long": {
+			body:   func() io.Reader { return strings.NewReader(strings.Repeat(" ", tooLong)) },
+			status: http.StatusRequestEntityTooLarge, reason: "the body is too long",
+		},
+		"a body that breaks off": {
+			body: func() io.Reader {
+				return io.MultiReader(strings.NewReader("{"), iotest.ErrReader(io.ErrUnexpectedEOF))
+			},
+			reason: "the body did not arrive in full",
+		},
+		"no JSON": {
+			body:   func() io.Reader { return strings.NewReader("planted") },
+			reason: "the body is not one JSON value",
+		},
+		"more than one value": {
+			body:   func() io.Reader { return strings.NewReader(ping + ping) },
+			reason: "the body is not one JSON value",
+		},
+		"a batch": {
+			body:   func() io.Reader { return strings.NewReader("[" + ping + "," + ping + "]") },
+			reason: "the body is not one JSON-RPC message",
+		},
+		"no message": {
+			body:   func() io.Reader { return strings.NewReader(`{"planted":1}`) },
+			reason: "the body is not one JSON-RPC message",
+		},
+		"a version that is not served": {
+			header: versioned("2025-06-18"),
+			body:   func() io.Reader { return strings.NewReader(ping) },
+			reason: "unsupported protocol version",
+		},
+		"a header that names another method": {
+			header: versioned(legacy, "Mcp-Method", "planted"),
+			body:   func() io.Reader { return strings.NewReader(ping) },
+			reason: "header mismatch: Mcp-Method or Mcp-Name does not match the body",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s, log, logs := audited()
+				h, err := server.NewHTTPServer(s, config(server.HTTPConfig{Audit: log}),
+					server.Auth{Protect: signInByToken})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tt.header == nil {
+					tt.header = versioned(legacy)
+				}
+				if tt.status == 0 {
+					tt.status = http.StatusBadRequest
+				}
+				refuse := func(member string) {
+					t.Helper()
+					got := sendAs(t, h.Handler(), member, http.MethodPost, tt.header, tt.body())
+					if got.Code != tt.status {
+						t.Errorf("status %d, want %d: %s", got.Code, tt.status, got.Body)
+					}
+				}
+				refuse("dana")
+				refuse("dana")
+				refuse("eve")
+				time.Sleep(time.Minute)
+				refuse("dana")
+
+				want := []refusal{
+					{"WARN", "refused a request", "dana", tt.reason},
+					{"WARN", "refused a request", "eve", tt.reason},
+					{"WARN", "refused a request", "dana", tt.reason},
+				}
+				if got := refusals(t, logs); !slices.Equal(got, want) {
+					t.Errorf("the log has %q, want %q", got, want)
+				}
+				if strings.Contains(logs.String(), "planted") {
+					t.Errorf("the log has what the client sent: %s", logs)
+				}
+			})
+		})
+	}
+}
+
 // TestACallerHasALimitOfRequests checks that every request of a caller counts, whatever it asks
 // for, and that one over the limit is refused before its body is read.
 func TestACallerHasALimitOfRequests(t *testing.T) {
@@ -51,15 +179,8 @@ func TestACallerHasALimitOfRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	send := func(member, method string, body io.Reader) *httptest.ResponseRecorder {
-		r := httptest.NewRequestWithContext(t.Context(), method, publicURL, body)
-		r.Header = versioned(legacy, "Authorization", "Bearer "+member,
-			"Content-Type", "application/json", "Accept", "application/json, text/event-stream")
-		answer := httptest.NewRecorder()
-		h.Handler().ServeHTTP(answer, r)
-		return answer
+		return sendAs(t, h.Handler(), member, method, versioned(legacy), body)
 	}
-
-	const ping = `{"jsonrpc":"2.0","id":1,"method":"ping"}`
 	for _, tt := range []struct {
 		method, body string
 		status       int
@@ -83,13 +204,12 @@ func TestACallerHasALimitOfRequests(t *testing.T) {
 		t.Errorf("another member is limited too: status %d", got.Code)
 	}
 
-	// It is written once, as the requests that follow would flood the log.
-	var record struct{ Level, Msg, Member string }
-	if err := json.Unmarshal([]byte(logs.String()), &record); err != nil {
-		t.Fatalf("%v: %s", err, logs)
+	want := []refusal{
+		{"WARN", "refused a request", "dana", "the body is not one JSON value"},
+		{"WARN", "refused a request", "dana", "too many requests"},
 	}
-	if record.Level != "WARN" || record.Msg != "too many requests" || record.Member != "dana" {
-		t.Errorf("the record is %s", logs)
+	if got := refusals(t, logs); !slices.Equal(got, want) {
+		t.Errorf("the log has %q, want %q", got, want)
 	}
 }
 

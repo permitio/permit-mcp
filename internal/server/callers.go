@@ -6,29 +6,25 @@ import (
 	"sync"
 	"time"
 
-	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/limits"
 )
-
-// reported is how often it is logged that the requests of one caller are refused.
-var reported = limits.Limit{PerMinute: 1, Burst: 1}
 
 // callers bounds the requests of each caller, so that none of them can use up the memory and the
 // time that this replica has for all. The limits of the tools do not do that: they count only calls
 // of tools, and only once a call has been read and decoded.
 type callers struct {
-	requests, reports *limits.Limiter
-	atOnce            int
-	log               *audit.Log
+	requests *limits.Limiter
+	atOnce   int
+	refused  *refusals
 
 	mu      sync.Mutex
 	serving map[string]int // how many requests are being served, by the key of their caller
 }
 
-func newCallers(cfg HTTPConfig) *callers {
+func newCallers(cfg HTTPConfig, refused *refusals) *callers {
 	return &callers{
-		requests: limits.New(cfg.CallerRequests), reports: limits.New(reported),
-		atOnce: cfg.CallerRequestsAtOnce, log: cfg.Audit, serving: map[string]int{},
+		requests: limits.New(cfg.CallerRequests), atOnce: cfg.CallerRequestsAtOnce,
+		refused: refused, serving: map[string]int{},
 	}
 }
 
@@ -40,9 +36,7 @@ func (c *callers) bound(next http.Handler) http.Handler {
 		caller := signedIn(r)
 		key := caller.Key()
 		if wait := c.begin(key); wait > 0 {
-			if c.reports.Take(key) == 0 {
-				c.log.TooManyRequests(r.Context(), caller)
-			}
+			c.refused.add(r.Context(), caller, "too many requests")
 			// Rounded up, so that a request that waits this long is not too early.
 			seconds := int((wait + time.Second - 1) / time.Second)
 			w.Header().Set("Retry-After", strconv.Itoa(seconds))

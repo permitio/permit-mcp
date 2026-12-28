@@ -50,8 +50,9 @@ func NewHTTPServer(s *mcp.Server, cfg HTTPConfig, auth Auth) (*HTTPServer, error
 
 	h := &HTTPServer{cfg: cfg}
 	// The body is read only after the caller is known and has a request left.
-	protected := auth.Protect(newCallers(cfg).bound(gate(
-		cfg.MaxRequestBodyBytes, cfg.Audit, h.transport(s, true), h.transport(s, false))))
+	refused := newRefusals(cfg.Audit)
+	protected := auth.Protect(newCallers(cfg, refused).bound(gate(
+		cfg.MaxRequestBodyBytes, refused, h.transport(s, true), h.transport(s, false))))
 	if protected == nil {
 		return nil, errors.New("server: Auth.Protect returned no handler")
 	}

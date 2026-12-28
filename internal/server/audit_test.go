@@ -123,6 +123,9 @@ func TestEachCallOverHTTPHasOneRecord(t *testing.T) {
 				t.Errorf("the outcomes are %q, want %q; the answer is %d %s",
 					got, tt.want, answer.status, answer.body)
 			}
+			if got := refusals(t, logs); got != nil {
+				t.Errorf("the log has %q besides the record", got)
+			}
 		})
 	}
 }

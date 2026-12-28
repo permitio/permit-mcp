@@ -14,14 +14,14 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
 
 // gate reads the body of a POST before the SDK does, up to limit bytes. It refuses what the server
 // does not serve, and gives a call that asks for its progress to stream, and everything else to
-// plain. A call of a tool gets its audit record, whoever refuses it.
-func gate(limit int64, log *audit.Log, plain, stream http.Handler) http.Handler {
+// plain. A call of a tool gets its audit record, whoever refuses it, and what the gate refuses
+// besides goes to refused.
+func gate(limit int64, refused *refusals, plain, stream http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			plain.ServeHTTP(w, r) // The SDK answers 405.
@@ -29,20 +29,21 @@ func gate(limit int64, log *audit.Log, plain, stream http.Handler) http.Handler 
 		}
 		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if err != nil {
-			status := http.StatusBadRequest
+			status, reason := http.StatusBadRequest, "the body did not arrive in full"
 			if tooLarge := new(http.MaxBytesError); errors.As(err, &tooLarge) {
-				status = http.StatusRequestEntityTooLarge
+				status, reason = http.StatusRequestEntityTooLarge, "the body is too long"
 			}
+			refused.add(r.Context(), signedIn(r), reason)
 			http.Error(w, http.StatusText(status), status)
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		// The SDK decodes with this function too, so both see the same call. A body that is not
-		// one message, such as a batch, has none.
-		message, _ := jsonrpc.DecodeMessage(body)
+		// The SDK decodes with this function too, so both see the same call.
+		message, err := jsonrpc.DecodeMessage(body)
 		call, _ := message.(*jsonrpc.Request)
-		if call != nil && call.Method == "tools/call" {
-			ctx, pending := log.Follow(r.Context(), signedIn(r))
+		callsTool := call != nil && call.Method == "tools/call"
+		if callsTool {
+			ctx, pending := refused.log.Follow(r.Context(), signedIn(r))
 			pending.Read(ctx, call)
 			// The handlers of the SDK return once the call is over.
 			defer pending.Close(ctx)
@@ -55,15 +56,25 @@ func gate(limit int64, log *audit.Log, plain, stream http.Handler) http.Handler 
 			// later, which have no initialize, and the SDK tells its client so.
 			r.Header.Del("Mcp-Protocol-Version")
 		}
-		if refusal := refuse(r.Header, call); refusal != nil {
-			writeRefusal(w, call, refusal)
-			return
-		}
-		// DecodeMessage, and so the SDK, passes over what follows the first value of a body.
-		if !json.Valid(body) {
-			writeRefusal(w, call, &jsonrpc.Error{
+		refusal := refuse(r.Header, call)
+		switch {
+		case refusal != nil:
+		case !json.Valid(body):
+			// DecodeMessage, and so the SDK, passes over what follows the first value of a body.
+			refusal = &jsonrpc.Error{
 				Code: jsonrpc.CodeParseError, Message: "the body is not one JSON value",
-			})
+			}
+		case err != nil:
+			// A batch is one of these. The SDK would refuse them too, and log nothing.
+			refusal = &jsonrpc.Error{
+				Code: jsonrpc.CodeInvalidRequest, Message: "the body is not one JSON-RPC message",
+			}
+		}
+		if refusal != nil {
+			if !callsTool {
+				refused.add(r.Context(), signedIn(r), refusal.Message)
+			}
+			writeRefusal(w, call, refusal)
 			return
 		}
 		if wantsProgress(call) {
@@ -85,7 +96,7 @@ func signedIn(r *http.Request) *oauth.Caller {
 }
 
 // refuse returns why a request with this header and this call is not served, or nil. The call is
-// nil when the body is not one request.
+// nil when the body is not one request. The message of the error is a fixed text.
 func refuse(header http.Header, call *jsonrpc.Request) *jsonrpc.Error {
 	versions := header.Values("Mcp-Protocol-Version")
 	switch {
