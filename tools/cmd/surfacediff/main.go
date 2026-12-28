@@ -294,11 +294,20 @@ func (c *changes) properties(path string, before, after map[string]any, dir dire
 	}
 }
 
-// property compares two schemas of a property. A schema may be true or false, which takes every
-// value or none.
+// schemaOf returns a schema as an object, and whether it is one. A schema may also be true, which
+// takes every value as an empty object does, or false, which takes none.
+func schemaOf(value any) (map[string]any, bool) {
+	if value == true {
+		return map[string]any{}, true
+	}
+	schema, ok := value.(map[string]any)
+	return schema, ok
+}
+
+// property compares two schemas of a property.
 func (c *changes) property(path string, old, cur any, dir direction) {
-	before, beforeIsObject := old.(map[string]any)
-	after, afterIsObject := cur.(map[string]any)
+	before, beforeIsObject := schemaOf(old)
+	after, afterIsObject := schemaOf(cur)
 	switch {
 	case beforeIsObject && afterIsObject:
 		c.schema(path, before, after, dir)
@@ -322,6 +331,9 @@ func (c *changes) required(path string, was, is bool, dir direction) {
 }
 
 func (c *changes) types(path string, old, cur []string, dir direction) {
+	if slices.Equal(old, cur) {
+		return // They are only written in another way.
+	}
 	// A value of an old type is refused unless a new type takes it too.
 	narrowed := !covers(cur, old)
 	c.add(narrowed || dir == output, "%s: type changed from %s to %s", path, anyOf(old), anyOf(cur))
@@ -395,8 +407,8 @@ func (c *changes) enum(path string, old, cur any, dir direction) {
 // nested compares the value of a keyword that holds a schema. Where one side holds none, the
 // keyword only limits values, so adding it breaks a sender and dropping it breaks a reader.
 func (c *changes) nested(path, key, parent string, old, cur any, dir direction) {
-	before, beforeIsSchema := old.(map[string]any)
-	after, afterIsSchema := cur.(map[string]any)
+	before, beforeIsSchema := schemaOf(old)
+	after, afterIsSchema := schemaOf(cur)
 	switch {
 	case beforeIsSchema && afterIsSchema:
 		c.schema(path, before, after, dir)

@@ -186,6 +186,13 @@ func TestSurfaceChanges(t *testing.T) {
 	}
 	r.script(env, "surface-changes.sh", with).want(t, 0, "BREAKING      whoami: removed")
 
+	// What the base got since this branch left it is no change of this branch.
+	r.git("checkout", "--quiet", "-b", "base", with)
+	r.write(file, snapshot("planted"), 0o600)
+	r.commit()
+	r.git("checkout", "--quiet", "trunk")
+	r.script(env, "surface-changes.sh", "base").want(t, 0, "Changes of what clients see: none.")
+
 	r.script(env, "surface-changes.sh", "no-such-commit").want(t, 2, "there is no commit")
 	r.script(env, "surface-changes.sh", "--help").want(t, 2, "there is no commit")
 	r.script(env, "surface-changes.sh").want(t, 2, "usage")
