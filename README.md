@@ -190,7 +190,8 @@ confirmation and trace id, and nothing of its input or result. The outcome is `o
 `invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled`, `failed` or
 `unknown`, for a write of which nobody knows whether Permit carried it out. The operation in the
 record of `read`, `describe_operation`, `plan_change` and the apply tools is the one that the call
-names, once it is known to exist.
+names, once it is known to exist. A call with `missing_scope` ends before that, and its record has
+the operation of the tool, such as `catalog.plan`.
 
 Three more outcomes are about the question to a person: `asked` for a call that ended with the
 question, `declined` when they said no, and `dismissed` when they closed it or gave no answer that
