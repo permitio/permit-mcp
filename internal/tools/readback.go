@@ -218,6 +218,10 @@ func (r reader) has(
 	if covers(value, planned.After, isData) {
 		return true
 	}
+	// A setting that is left out is off, and Permit shows it as false.
+	if planned.Before == true && planned.After == nil && value == false && !isData {
+		return true
+	}
 	// Permit takes an id where it shows a key, or an object with both. What it found the object by
 	// is there in one of these forms.
 	for _, by := range r.write.Change.Before.With {

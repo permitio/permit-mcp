@@ -97,6 +97,12 @@ func TestApplyConfirms(t *testing.T) {
 			`{"permissions": ["doc:own", "doc:share", "doc:edit", "doc:own"], "extends": []}`,
 			[]string{"extends", "permissions"},
 		},
+		"a setting that is left out, which is then false": {
+			map[string]string{"granted_to": `{"when": {"no_direct_roles_on_object": true}}`},
+			map[string]string{"granted_to": `{"when": {"no_direct_roles_on_object": false}}`},
+			`{"granted_to": {"when": {}}}`,
+			[]string{"granted_to.when.no_direct_roles_on_object"},
+		},
 		"an object that is merged, with a list in another order and what Permit adds": {
 			map[string]string{"granted_to": `{"when": {"no_direct_roles_on_object": true},
 				"users_with_role": []}`},
@@ -244,6 +250,22 @@ func TestApplyDoesNotConfirm(t *testing.T) {
 				t.Errorf("the result is %+v, want %q not confirmed", out, tt.missing)
 			}
 		})
+	}
+}
+
+// TestApplyTellsDataFromSettings has an attribute that should be gone and is false. Only a setting
+// of Permit is false when it is left out.
+func TestApplyTellsDataFromSettings(t *testing.T) {
+	t.Parallel()
+	flag := func(value string) planned {
+		return roleAnswers(
+			with(t, aRole, map[string]string{"attributes": `{"flag": ` + value + `}`}),
+		)
+	}
+	out := applied(t, "update_role", `{"role_id": "editor", "body": {"attributes": {}}}`,
+		flag("true"), flag("false"))
+	if !slices.Equal(out.NotConfirmed, []string{"attributes.flag"}) {
+		t.Errorf("the result is %+v", out)
 	}
 }
 
