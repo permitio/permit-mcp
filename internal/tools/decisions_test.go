@@ -406,6 +406,42 @@ func TestCheckDenied(t *testing.T) {
 	}
 }
 
+// TestNoResourceKey asks about a type. Roles on single resources do not count then, which a denial
+// and a list have to say.
+func TestNoResourceKey(t *testing.T) {
+	aboutType := aQuestion()
+	delete(aboutType, "resource_key")
+	for name, tt := range map[string]struct {
+		tool, answer string
+		fields       map[string]any
+		note         string
+	}{
+		"an allow": {"check", `{"allow": true}`, aboutType, noteCloudPDP},
+		"a denial": {
+			"check", `{"allow": false}`, aboutType,
+			noteCloudPDP + " " + noteDenied + " " + noteNoKey,
+		},
+		"a denial with a key beside an allow without": {
+			"check_bulk", `{"allow": [{"allow": false}, {"allow": true}]}`,
+			map[string]any{"questions": []any{aQuestion(), aboutType}},
+			noteCloudPDP + " " + noteDenied,
+		},
+		"a list": {
+			"who_can", `{"users": {"u": []}}`,
+			map[string]any{"action": "read", "resource_type": "doc", "tenant": "default"},
+			noteLeftOut + " " + noteNoKey,
+		},
+	} {
+		d := newDecisions(t, false)
+		d.answer(tt.answer)
+		result, text := d.use(tt.tool, in(tt.fields))
+		if result == nil {
+			t.Fatalf("%s: %s", name, text)
+		}
+		expect(t, result, map[string]string{"note": quoted(tt.note)})
+	}
+}
+
 // TestCheckBulk has as many questions as fit, of which some are denied.
 func TestCheckBulk(t *testing.T) {
 	for _, count := range []int{1, maxQuestions} {
@@ -435,7 +471,7 @@ func TestCheckBulk(t *testing.T) {
 			}
 			note := noteCloudPDP
 			if denied {
-				note += " " + noteDenied
+				note += " " + noteDenied + " " + noteNoKey
 			}
 			expect(t, result, map[string]string{
 				"answers": "[" + strings.Join(want, ",") + "]", "note": quoted(note),
@@ -556,8 +592,8 @@ func TestNoDecision(t *testing.T) {
 		"a redirect": {
 			status(302, http.Header{"Location": {"/planted"}}), "unavailable", unknown,
 		},
-		"401": {status(401, nil), "unavailable", "did not accept the API key"},
-		"403": {status(403, nil), "unavailable", "did not accept the API key"},
+		"401": {status(401, nil), "unavailable", "only the key that it was started with"},
+		"403": {status(403, nil), "unavailable", "only the key that it was started with"},
 		"429 with a time": {
 			status(429, http.Header{"Retry-After": {"7"}}), "limited", "Try again in 7 seconds",
 		},

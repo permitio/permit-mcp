@@ -7,7 +7,7 @@
 
 Version 2.0 will be a [Model Context Protocol](https://modelcontextprotocol.io) server for
 [Permit.io](https://permit.io), written from scratch in Go. So far the `permit-mcp` command serves
-MCP over HTTP and over stdio, with these tools, none of which changes anything:
+MCP over HTTP and over stdio, with these tools, none of which changes data or policies:
 
 | Tool | What it does |
 | --- | --- |
@@ -62,8 +62,20 @@ write access to the environment, and in some older environments only to one with
 Reading is not enough. A server whose own API key is one of that very environment uses it, and gets
 none.
 
-A key that the server got is kept in memory for 5 minutes, so a member who loses the access can go
-on asking for up to that long.
+A key that the server got is used for up to 5 minutes, so a member who loses the access can go on
+asking for that long.
+
+A PDP that you run yourself accepts only the key that it was started with, so it answers for one
+environment. For `http`, start it with the key that the Permit API gives for that environment at
+`GET /v2/api-key/{project}/{environment}`. A Nexus PDP does not accept the API key of an
+environment, so it does not work with `http`.
+
+The tools send no attributes and no context. A PDP that evaluates ABAC rules uses the attributes
+that Permit has, so an application that sends its own can get another answer.
+
+Permit shows the decisions in its audit log, and counts the users that they are about as
+[monthly active users](https://docs.permit.io/manage-your-account/workspace-usage/), which plans
+limit.
 
 The cloud PDP [limits the requests](https://docs.permit.io/concepts/pdp/cloud-pdp-capabilities/) from
 one IP address in a minute. All callers of one server share those limits.

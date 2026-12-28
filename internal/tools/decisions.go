@@ -35,9 +35,11 @@ const (
 	noteCloudPDP = "The cloud PDP of Permit evaluates no ABAC rules and no custom Rego. Where a" +
 		" policy has those, a PDP that the organization runs itself can answer otherwise, in" +
 		" both directions."
-	noteDenied = "The PDP also denies when the user, action, resource type, resource or tenant" +
-		" does not exist, and when it could not work the answer out. Check the spelling before" +
-		" you rely on a denial."
+	noteDenied = "A denial can also mean that the user, action, resource type or tenant does not" +
+		" exist, that the resource is in another tenant, or that the PDP could not work the" +
+		" answer out. Check the keys before you rely on it."
+	noteNoKey = "Without a resource_key only roles in the tenant count, and roles on single" +
+		" resources do not."
 	noteLeftOut = "This leaves out what only ABAC rules or custom Rego allow, whichever PDP" +
 		" answers."
 	noteNoUsers = "An empty list is not certain: the PDP answers the same when something that" +
@@ -93,8 +95,8 @@ func (p place) open(ctx context.Context, c *call) (*permitapi.Decider, error) {
 type about struct {
 	Action       string `json:"action"                 jsonschema:"The key of the action, such as read"`
 	ResourceType string `json:"resource_type"          jsonschema:"The key of the type of the resource, such as document"`
-	ResourceKey  string `json:"resource_key,omitempty" jsonschema:"The key of one resource. Leave it out to ask about the type as such."`
-	Tenant       string `json:"tenant"                 jsonschema:"The key of the tenant. An environment without tenants of its own has one with the key \"default\"."`
+	ResourceKey  string `json:"resource_key,omitempty" jsonschema:"The key of one resource. Leave it out to ask about every resource of the type. Then only roles in the tenant count, and roles on single resources do not."`
+	Tenant       string `json:"tenant"                 jsonschema:"The key of the tenant that the resource is in. The PDP does not check that, so look it up when you do not know it. An environment without tenants of its own has one with the key \"default\"."`
 }
 
 func (a about) resource() permitapi.Resource {
@@ -178,7 +180,7 @@ type whoCanOutput struct {
 
 type whoCanUser struct {
 	User      string                `json:"user"       jsonschema:"The key of the user"`
-	GrantedBy []permitapi.RoleGrant `json:"granted_by" jsonschema:"The roles, and the resources that they are on, that let the user"`
+	GrantedBy []permitapi.RoleGrant `json:"granted_by" jsonschema:"The roles, and the resources that they are on, that let the user. A role can come as type#key: __tenant#admin is the role admin in the tenant."`
 }
 
 type whatCanInput struct {
@@ -209,8 +211,8 @@ func checkTool() definition[checkInput, checkOutput] {
 		title: "Check a permission",
 		description: "Asks Permit whether a user may do an action on a resource, or on a type of" +
 			" resource, in a tenant. user is whom the question is about, not who asks. Get" +
-			" project and environment from whoami. It changes nothing. A change to roles or" +
-			" policies takes a while to reach the PDP, which answers.",
+			" project and environment from whoami. It changes no data and no policy. A change to" +
+			" roles or policies takes a while to reach the PDP, which answers.",
 		scope: oauth.ScopeRead, operation: "decision.check", tier: catalog.TierDecide,
 		idempotent: true,
 		targets:    func(in checkInput) []string { return in.targets() },
@@ -233,6 +235,9 @@ func runCheck(ctx context.Context, c *call, in checkInput) (checkOutput, error) 
 	out := checkOutput{Allowed: allowed, question: in.question, Note: noteCloudPDP}
 	if !allowed {
 		out.Note += " " + noteDenied
+		if in.ResourceKey == "" {
+			out.Note += " " + noteNoKey
+		}
 	}
 	return out, nil
 }
@@ -244,8 +249,10 @@ func checkBulkTool() definition[checkBulkInput, checkBulkOutput] {
 		title: "Check many permissions",
 		description: "Asks Permit up to 100 questions like those of check at once, and answers" +
 			" them in the order asked. In each, user is whom the question is about, not who" +
-			" asks. Get project and environment from whoami. It changes nothing. A change to" +
-			" roles or policies takes a while to reach the PDP, which answers.",
+			" asks. Get project and environment from whoami. It changes no data and no policy," +
+			" but Permit counts each user asked about as active in this month, which plans" +
+			" limit. A change to roles or policies takes a while to reach the PDP, which" +
+			" answers.",
 		scope: oauth.ScopeRead, operation: "decision.check_bulk", tier: catalog.TierDecide,
 		idempotent: true,
 		targets:    func(in checkBulkInput) []string { return in.targets() },
@@ -284,6 +291,11 @@ func runCheckBulk(ctx context.Context, c *call, in checkBulkInput) (checkBulkOut
 	if slices.Contains(allowed, false) {
 		out.Note += " " + noteDenied
 	}
+	if slices.ContainsFunc(out.Answers, func(answer bulkAnswer) bool {
+		return !answer.Allowed && answer.ResourceKey == ""
+	}) {
+		out.Note += " " + noteNoKey
+	}
 	return out, nil
 }
 
@@ -294,8 +306,8 @@ func whoCanTool() definition[whoCanInput, whoCanOutput] {
 		title: "Who can do it",
 		description: "Lists the users who may do an action on a resource, or on a type of" +
 			" resource, in a tenant, with the roles that let them. At most 100 users are" +
-			" listed. Get project and environment from whoami. It changes nothing. A change to" +
-			" roles or policies takes a while to reach the PDP, which answers.",
+			" listed. Get project and environment from whoami. It changes no data and no policy." +
+			" A change to roles or policies takes a while to reach the PDP, which answers.",
 		scope: oauth.ScopeRead, operation: "decision.who_can", tier: catalog.TierDecide,
 		idempotent: true,
 		targets:    func(in whoCanInput) []string { return in.targets() },
@@ -331,6 +343,9 @@ func runWhoCan(ctx context.Context, c *call, in whoCanInput) (whoCanOutput, erro
 	var tooLong bool
 	out.Users, tooLong = fitting(out.Users)
 	out.Cut = out.Cut || tooLong
+	if in.ResourceKey == "" {
+		out.Note += " " + noteNoKey
+	}
 	if len(found) == 0 {
 		out.Note += " " + noteNoUsers
 	}
@@ -348,8 +363,8 @@ func whatCanTool() definition[whatCanInput, whatCanOutput] {
 		description: "Lists what a user may do: the tenants and resources where they have" +
 			" permissions, with those and their roles. user is whom the question is about, not" +
 			" who asks. At most 50 of them are listed. Get project and environment from whoami." +
-			" It changes nothing. A change to roles or policies takes a while to reach the PDP," +
-			" which answers.",
+			" It changes no data and no policy. A change to roles or policies takes a while to" +
+			" reach the PDP, which answers.",
 		scope: oauth.ScopeRead, operation: "decision.what_can", tier: catalog.TierDecide,
 		idempotent: true,
 		targets:    func(in whatCanInput) []string { return in.targets() },
@@ -440,9 +455,9 @@ func explainDecision(err error) (outcome audit.Outcome, text string, ok bool) {
 	case decided && (failed.Status == http.StatusUnauthorized ||
 		failed.Status == http.StatusForbidden):
 		return audit.Unavailable, "The PDP did not accept the API key of the environment, so" +
-			" there is no decision: this is not a denial. Try again, which gets the key anew." +
-			" If it goes on, tell whoever runs the server: a PDP that they run themselves" +
-			" answers for its own environment only.", true
+			" there is no decision: this is not a denial. Try again once. If it goes on, tell" +
+			" whoever runs the server: a PDP that they run themselves accepts only the key that" +
+			" it was started with.", true
 	case decided && errors.Is(err, httpcall.ErrTooLong):
 		return audit.InvalidInput, "The answer of the PDP is too long to be read, so there is" +
 			" no decision: this is not a denial. Ask a narrower question: give a resource_key to" +
@@ -457,8 +472,8 @@ func explainDecision(err error) (outcome audit.Outcome, text string, ok bool) {
 				" Reading is not enough. Ask an administrator of the organization for the access.",
 			true
 	case errors.Is(err, permitapi.ErrEnvironmentNotFound):
-		return audit.Refused, "The organization has no such project or environment, so there is" +
-			" no decision: this is not a denial. Call whoami to see the projects and" +
+		return audit.Refused, "There is no such project or environment that you can see, so" +
+			" there is no decision: this is not a denial. Call whoami to see the projects and" +
 			" environments and their keys.", true
 	}
 	return "", "", false
