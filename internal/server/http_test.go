@@ -146,6 +146,12 @@ func call(version string) string {
 		`"params":{"name":"planted","arguments":{}` + meta + `}}`
 }
 
+// tracked is a call of 2025-11-25 whose client asks to be told of the progress.
+func tracked() string {
+	return strings.Replace(call(legacy), `"arguments":{}`,
+		`"arguments":{},"_meta":{"progressToken":"p"}`, 1)
+}
+
 func versioned(version string, more ...string) http.Header {
 	header := http.Header{"Mcp-Protocol-Version": {version}}
 	if version == latest {
@@ -171,7 +177,7 @@ func planted() (*server.Server, *atomic.Int64) {
 
 // TestEndpoint checks who gets through to a tool.
 func TestEndpoint(t *testing.T) {
-	cfg := server.HTTPConfig{AllowedHosts: []string{"internal.example:8080"}}
+	cfg := server.HTTPConfig{AllowedHosts: []string{"Internal.example:8080"}}
 	origin := func(origin string) http.Header { return versioned(legacy, "Origin", origin) }
 	tests := []struct {
 		name    string
@@ -248,6 +254,9 @@ func TestEndpoint(t *testing.T) {
 			if res.status != tt.status || ran.Load() != tt.runs {
 				t.Errorf("status %d and %d runs, want %d and %d: %s",
 					res.status, ran.Load(), tt.status, tt.runs, res.body)
+			}
+			if strings.Count(res.body, "\n") > 1 {
+				t.Errorf("a request has more than one answer: %q", res.body)
 			}
 			if id := res.header.Get("Mcp-Session-Id"); id != "" {
 				t.Errorf("the server is stateless, but it started the session %s", id)
@@ -569,10 +578,10 @@ func TestReplicas(t *testing.T) {
 }
 
 // TestDefaultPorts checks that a client may send the default port of the scheme in Host or leave it
-// out. The settings refuse a URL that names it.
+// out, and in any case. The settings refuse a URL that names it.
 func TestDefaultPorts(t *testing.T) {
 	s, _ := planted()
-	base := listen(t, s, server.HTTPConfig{PublicURL: "https://" + publicHost + "/mcp"})
+	base := listen(t, s, server.HTTPConfig{PublicURL: "https://MCP.example/mcp"})
 	for host, status := range map[string]int{
 		publicHost: 200, publicHost + ":443": 200, publicHost + ":80": 403,
 	} {

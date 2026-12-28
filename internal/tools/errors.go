@@ -125,12 +125,13 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 		return audit.Refused, "You have access to no organization at Permit. Create one in the" +
 			" Permit dashboard, or ask an administrator of an organization to invite you."
 	case errors.Is(err, permitapi.ErrOrganizationNotActive):
-		return audit.Refused, "Permit does not let you use your organization at the moment. That" +
-			" can be so for a while after your access has changed. Try again in a minute, and ask" +
-			" an administrator of the organization when it goes on."
+		return audit.Refused, "Permit lists a grant of yours in the organization, but does not" +
+			" let you use it at the moment. That can be so for a while after your access has" +
+			" changed, or because the organization was deleted. Try again in a minute, and ask an" +
+			" administrator of the organization when it goes on."
 	case errors.Is(err, permitapi.ErrOrganizationNotGranted) && apiKey:
-		return audit.Refused, "The API key of this server is for another organization. Leave" +
-			" organization_id out to use the one of the key."
+		return audit.Refused, "The API key of this server is for one organization only, and" +
+			" organization_id is not its id. Leave organization_id out to use it."
 	case errors.Is(err, permitapi.ErrOrganizationNotGranted):
 		return audit.Refused, "You have no access to this organization. Call whoami without" +
 			" organization_id to see the ids of those that you can use, or ask an administrator" +

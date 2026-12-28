@@ -806,8 +806,10 @@ func TestApplyAfterTheMemberLeft(t *testing.T) {
 			}})
 			planned := b.plan("create_tenant", newTenant)
 			applying = true
-			wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, newTenant),
-				refusal{"You have no access to this organization.", audit.Refused}, true)
+			wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, newTenant), refusal{
+				"Permit lists a grant of yours in the organization, but does not let you use it",
+				audit.Refused,
+			}, true)
 		})
 	}
 }

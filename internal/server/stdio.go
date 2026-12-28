@@ -45,18 +45,17 @@ func ServeStdio(
 ) error {
 	lines := bufio.NewScanner(in)
 	lines.Buffer(nil, mcp.DefaultMaxLineLength)
-	// The connection outlives ctx, until the calls in flight are answered.
-	alive, hangUp := context.WithCancel(context.WithoutCancel(ctx))
+	alive, hangUp := context.WithCancel(ctx)
 	defer hangUp()
 	connection, pending := log.Follow(alive, nil, oauth.Gateway{})
-	// It takes the calls that never began for refused ones, unless hangUp was called.
+	// It takes the calls that never began for refused ones, unless alive has ended by then.
 	defer pending.Close(connection)
 	open := &calls{
 		open: map[jsonrpc.ID]bool{}, changed: make(chan struct{}, 1), pending: pending,
 	}
 	input := &messages{
-		read: make(chan []byte), calls: open, stop: ctx.Done(),
-		ended: make(chan error, 1), release: make(chan struct{}),
+		read: make(chan []byte), calls: open, ended: make(chan error, 1),
+		release: make(chan struct{}),
 	}
 	session, err := s.Connect(connection, &mcp.IOTransport{
 		Reader: io.NopCloser(input),
@@ -85,16 +84,14 @@ func ServeStdio(
 	case <-ctx.Done():
 	}
 
-	drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), stdioDrain)
-	defer cancel()
 	// A client ends ctx with a signal when it waits no longer, and soon kills the process. The
 	// calls are canceled before that, so that they leave their audit records.
-	defer context.AfterFunc(ctx, cancel)()
+	drain, cancel := context.WithTimeout(ctx, stdioDrain)
+	defer cancel()
 	answered, broken := open.wait(drain.Done())
-	// The SDK learns now that there is no more input, and cancels the calls that still run.
+	// The SDK learns now that there is no more input. It cancels the calls that still run, and ends
+	// the session once they have returned.
 	close(input.release)
-	// Close fails only where closing in or out does, which the wrappers never do.
-	go func() { _ = session.Close() }()
 	// It does not matter what lost is by now: it can be about the answer to a call that its client
 	// has canceled, and nobody waits for that one.
 	returned := true
@@ -111,8 +108,7 @@ func ServeStdio(
 		// The last answer can have been on its way out when the time was over.
 		answered, broken = open.state()
 	}
-	// A call can come at the moment of the signal, too late to be waited for.
-	if !answered || ctx.Err() != nil {
+	if !answered {
 		hangUp()
 	}
 	switch {
@@ -132,10 +128,9 @@ func ServeStdio(
 type messages struct {
 	read    chan []byte // the lines, once each is checked
 	calls   *calls
-	stop    <-chan struct{} // closed when no further message is to be taken
-	ended   chan error      // gets why there are no more messages, nil at the end of the stream
-	release chan struct{}   // closed when the SDK may be told that there are none
-	rest    []byte          // of the line that is being read
+	ended   chan error    // gets why there are no more messages, nil at the end of the stream
+	release chan struct{} // closed when no further message is taken, and the SDK may be told so
+	rest    []byte        // of the line that is being read
 }
 
 // Read reads the next message. After the last one it waits to be released: once the SDK learns
@@ -157,13 +152,6 @@ func (m *messages) Read(p []byte) (int, error) {
 // its own, as nothing ends a read of the stdin of a process: Read has to return without it.
 func (m *messages) scan(ctx context.Context, lines *bufio.Scanner) {
 	for lines.Scan() {
-		select {
-		case <-m.stop:
-			return
-		case <-m.release:
-			return
-		default:
-		}
 		line := bytes.TrimSpace(lines.Bytes())
 		if len(line) == 0 {
 			continue

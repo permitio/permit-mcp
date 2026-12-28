@@ -19,6 +19,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -372,6 +373,23 @@ func TestAResultCanGrow(t *testing.T) {
 		if strings.Contains(string(schema), `"additionalProperties":false`) {
 			t.Errorf("%s allows no other fields in its result: %s", tool.Name, schema)
 		}
+	}
+}
+
+// TestAResultWithAMapCanGrow has objects that are the values of a map, which no tool returns yet.
+func TestAResultWithAMapCanGrow(t *testing.T) {
+	schema, err := jsonschema.For[map[string]output](nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowMore(schema)
+	got, err := json.Marshal(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(got), `"additionalProperties":false`) ||
+		!strings.Contains(string(got), `"text"`) {
+		t.Errorf("the schema is %s", got)
 	}
 }
 
@@ -875,7 +893,8 @@ func TestExplain(t *testing.T) {
 		"none granted":   {permitapi.ErrNoOrganization, false, audit.Refused, "to invite you"},
 		"not granted":    {permitapi.ErrOrganizationNotGranted, false, audit.Refused, "whoami"},
 		"not active yet": {permitapi.ErrOrganizationNotActive, false, audit.Refused, "in a minute"},
-		"not of the key": {permitapi.ErrOrganizationNotGranted, true, audit.Refused, "API key"},
+		// It can be the one of the key too, given by its key or name.
+		"not of the key": {permitapi.ErrOrganizationNotGranted, true, audit.Refused, "not its id"},
 		"several organizations": {
 			&permitapi.ChooseOrganizationError{Organizations: []uuid.UUID{uuid.MustParse(orgA)}},
 			false, audit.InvalidInput, "organization_id",
@@ -981,7 +1000,8 @@ func TestOperatorsSeeWhy(t *testing.T) {
 		"a refused sign-in":  {fmt.Errorf("%w: "+host, permitapi.ErrCredentialRefused), host},
 		"a member with none": {permitapi.ErrSignInFirst, "its audience or issuer is set up wrong"},
 		"a status without a meaning": {
-			fmt.Errorf("planted: %w", &permitapi.StatusError{Code: 409}), "the status 409",
+			fmt.Errorf("planted: %w", &permitapi.StatusError{Code: 409}),
+			`"reason":"the Permit API answered with the status 409"`,
 		},
 		"a limit of the Permit API": {&permitapi.StatusError{Code: 429}, "the status 429"},
 		// Its text could hold what the call was about, so the log has only its type.
@@ -1004,5 +1024,19 @@ func TestOperatorsSeeWhy(t *testing.T) {
 				t.Errorf("the log is %s", logs)
 			}
 		})
+	}
+}
+
+// TestARefusalIsNotForOperators has the Permit API refuse something to the member who asked for it.
+func TestARefusalIsNotForOperators(t *testing.T) {
+	b := newBench(t, false, nil)
+	add(b.registry, planted(func(context.Context, *call, input) (output, error) {
+		return output{}, &permitapi.StatusError{Code: http.StatusForbidden}
+	}))
+	if text, failed := b.call("planted", input{}); !failed || !strings.Contains(text, "no access") {
+		t.Errorf("the user sees %q", text)
+	}
+	if logs := b.logs.String(); len(b.records()) != 1 || strings.Count(logs, "\n") != 1 {
+		t.Errorf("the log has more than the record of the call: %s", logs)
 	}
 }
