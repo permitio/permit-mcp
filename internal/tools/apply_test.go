@@ -199,6 +199,9 @@ const (
 	rename = `{"role_id": "editor", "body": {"name": "Writer"}}`
 	// renamed is the write that it is.
 	renamed = `PATCH ` + schemaAt + `/roles/editor {"name":"Writer"}`
+	// newTenant is what create_tenant takes. Nobody has to confirm it, so one call does all of it.
+	// With a question in between, the call with the answer would check first what the test spoils.
+	newTenant = `{"body": {"key": "acme", "name": "Acme"}}`
 )
 
 // aRenamedRole is aRole after that change.
@@ -696,7 +699,7 @@ func TestApplyWhilePermitIsBusy(t *testing.T) {
 		want                             refusal
 	}{
 		"the plan expires": {
-			"update_role", rename, "/roles/editor", "5", time.Second,
+			"create_tenant", newTenant, "/tenants/acme", "5", time.Second,
 			refusal{string(errPlanExpired), audit.InvalidInput},
 		},
 		"the state gets old": {
@@ -733,8 +736,7 @@ func TestApplyWhilePermitIsBusy(t *testing.T) {
 // the plan creates is not there either, so the state is the same.
 func TestApplyAfterTheMemberLeft(t *testing.T) {
 	t.Parallel()
-	const create = `{"body": {"key": "auditor", "name": "Auditor"}}`
-	p := &permit{now: roleAnswers(aRole)}
+	p := &permit{}
 	b, made := applyBench(t, p)
 	var applying, left bool
 	b.through(subjects{}, hooked{inProcess{p}, func(r *http.Request) *http.Response {
@@ -744,9 +746,9 @@ func TestApplyAfterTheMemberLeft(t *testing.T) {
 		}
 		return answered(http.StatusOK, "", `{"id": "`+orgB+`", "key": "k", "name": "n"}`)
 	}})
-	planned := b.plan("create_role", create)
+	planned := b.plan("create_tenant", newTenant)
 	applying = true
-	wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, create),
+	wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, newTenant),
 		refusal{"organization", audit.Refused}, true)
 }
 
