@@ -1196,8 +1196,8 @@ var schemaEntries = map[string]Entry{
 		Description: "Deletes an attribute that users can have. A built-in attribute cannot be " +
 			"deleted.",
 		Effects: "The user sets whose conditions use the attribute stay, and so do the condition " +
-			"set rules that name them. Such a condition is then about an attribute that is no " +
-			"longer declared. update_condition_set changes it.",
+			"set rules that name them. These rules can go on giving access to users who have a " +
+			"value for the attribute. update_condition_set changes such a condition.",
 		Change: schemaUserAttributeDelete(),
 	},
 }
