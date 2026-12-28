@@ -30,6 +30,10 @@ const writeTime = 20 * time.Second
 // no more, as nobody could apply one that needs it.
 const stateTime = 10 * time.Second
 
+// confirmTime is what the last look at the organization has, which comes after the state and before
+// the write. The state must not get old while Permit is busy.
+const confirmTime = 5 * time.Second
+
 // The ends of the texts of an apply that did not change anything.
 const (
 	// planAgain is for one that claimed its plan, so no other call did.
@@ -178,7 +182,10 @@ func runApply(
 		return applyOutput{}, err
 	}
 	// In another organization there can be nothing either where a plan creates something.
-	if err = session.Confirm(ctx); err != nil {
+	confirming, stop := context.WithTimeout(ctx, confirmTime)
+	err = session.Confirm(confirming)
+	stop()
+	if err != nil {
 		return applyOutput{}, err
 	}
 	if err = claim(ctx, c, ticket); err != nil {

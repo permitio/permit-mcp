@@ -707,23 +707,29 @@ func answered(status int, wait, text string) *http.Response {
 	}
 }
 
-// TestApplyWhilePermitIsBusy has a second read of the state that is told to wait. A plan can expire
+// TestApplyWhilePermitIsBusy has a read before the write that is told to wait. A plan can expire
 // while it does, and what was read before it can be old by then.
 func TestApplyWhilePermitIsBusy(t *testing.T) {
 	t.Parallel()
 	const remove = `{"role_id": "editor"}`
+	busy := refusal{"The Permit API allows no more requests now.", audit.Limited}
 	for name, tt := range map[string]struct {
 		operation, arguments, busy, wait string
-		left                             time.Duration
-		want                             refusal
+		// before is how many requests to busy are answered first.
+		before int
+		left   time.Duration
+		want   refusal
 	}{
 		"the plan expires": {
-			"create_tenant", newTenant, "/tenants/acme", "5", time.Second,
+			"create_tenant", newTenant, "/tenants/acme", "5", 0, time.Second,
 			refusal{string(errPlanExpired), audit.InvalidInput},
 		},
 		"the state gets old": {
-			"delete_role", remove, "/role_assignments/detailed", "55", plan.Lifetime,
-			refusal{"The Permit API allows no more requests now.", audit.Limited},
+			"delete_role", remove, "/role_assignments/detailed", "55", 0, plan.Lifetime, busy,
+		},
+		// The first one opens the session, and this one comes after the state.
+		"the state gets old after it was read": {
+			"create_tenant", newTenant, "/orgs/active/org", "55", 1, plan.Lifetime, busy,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -733,8 +739,12 @@ func TestApplyWhilePermitIsBusy(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				b.t = t
 				var applying bool
+				before := tt.before
 				b.through(subjects{}, hooked{inProcess{p}, func(r *http.Request) *http.Response {
 					if !applying || !strings.HasSuffix(r.URL.Path, tt.busy) {
+						return nil
+					}
+					if before--; before >= 0 {
 						return nil
 					}
 					applying = false
