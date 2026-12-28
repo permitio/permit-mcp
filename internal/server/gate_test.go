@@ -19,6 +19,7 @@ import (
 
 // answer is what a response of the server says.
 type answer struct {
+	ID    int64 `json:"id"`
 	Error *struct {
 		Code int64 `json:"code"`
 		Data struct {
@@ -68,6 +69,7 @@ func TestHeadersMatchTheBody(t *testing.T) {
 		name    string
 		version string
 		header  http.Header
+		body    string // a call of the tool when it is empty
 		refused bool
 	}{
 		{name: "no Mcp-Name", version: legacy, header: named(legacy)},
@@ -99,6 +101,12 @@ func TestHeadersMatchTheBody(t *testing.T) {
 			header:  of(legacy, "tools/call", "tools/list"),
 			refused: true,
 		},
+		{
+			name:    "a name for what has none",
+			version: legacy,
+			header:  named(legacy, "other"),
+			body:    ping,
+		},
 		{name: "the name", version: latest, header: named(latest, "planted")},
 		{name: "the name in Base64", version: latest, header: named(latest, base64Name("planted"))},
 		{name: "another name", version: latest, header: named(latest, "other"), refused: true},
@@ -107,15 +115,19 @@ func TestHeadersMatchTheBody(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.version+" "+tt.name, func(t *testing.T) {
+			body, runs := call(tt.version), int64(1)
+			if tt.body != "" {
+				body, runs = tt.body, 0
+			}
 			s, ran := planted()
 			res := send(t, listen(t, s, server.HTTPConfig{}),
-				request{header: tt.header, body: call(tt.version)})
+				request{header: tt.header, body: body})
 			if tt.refused {
-				if res.status != 400 || parse(res).code() != mcp.CodeHeaderMismatch ||
-					ran.Load() != 0 {
+				if got := parse(res); res.status != 400 || got.ID != 1 ||
+					got.code() != mcp.CodeHeaderMismatch || ran.Load() != 0 {
 					t.Errorf("status %d, %d runs: %s", res.status, ran.Load(), res.body)
 				}
-			} else if res.status != 200 || ran.Load() != 1 {
+			} else if res.status != 200 || ran.Load() != runs {
 				t.Errorf("status %d, %d runs: %s", res.status, ran.Load(), res.body)
 			}
 		})
@@ -204,6 +216,12 @@ func TestVersions(t *testing.T) {
 			body:     call(legacy) + call(legacy),
 			status:   400,
 			code:     jsonrpc.CodeParseError,
+		},
+		{
+			name:     "an answer, although the server asked nothing",
+			versions: []string{legacy},
+			body:     `{"jsonrpc":"2.0","id":1,"result":{}}`,
+			status:   202,
 		},
 	}
 	for _, tt := range tests {
