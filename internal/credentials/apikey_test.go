@@ -21,6 +21,9 @@ func TestAPIKeyGivesTheKey(t *testing.T) {
 	if err != nil || got.Reveal() != fakeKey {
 		t.Errorf("the credential is %q, %v", got.Reveal(), err)
 	}
+	if source.Refused(nil, got) {
+		t.Error("there is another key")
+	}
 	if text := fmt.Sprintf("%v %+v %#v", source, source, source); strings.Contains(text, "FAKE") {
 		t.Errorf("printing the source shows the key: %s", text)
 	}

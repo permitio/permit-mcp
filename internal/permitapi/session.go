@@ -11,6 +11,7 @@ import (
 	"uuid"
 
 	"github.com/permitio/permit-mcp/v2/internal/credentials/httpcall"
+	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
 
@@ -34,7 +35,8 @@ const maxNamed = 20
 //
 // Open a session for each tool call and do not keep it. When the member loses the grant in the
 // organization, the Permit API runs a request in another organization of theirs and does not say
-// so, and only opening a session finds that out.
+// so. Opening a session finds that out. After that, an answer that names another organization is
+// refused, but a request that changes something has done so by then.
 type Session struct {
 	Account
 
@@ -121,7 +123,8 @@ func (c *Client) Open(
 // openAPIKey takes the organization from the scope of the API key. A key has only one.
 func (s *Session) openAPIKey(ctx context.Context) error {
 	var scope Grant
-	err := s.Read(ctx, &scope, nil, "v2", "api-key", "scope")
+	// The scope names the organization of the key, whichever one was asked for.
+	err := s.readIn(ctx, uuid.Nil(), &scope, nil, "v2", "api-key", "scope")
 	switch {
 	case hasStatus(err, http.StatusForbidden):
 		return fmt.Errorf("%w: it is not an API key", ErrCredentialRefused)
@@ -332,15 +335,49 @@ func (a *Account) send(
 	if !a.allows(method, segments) {
 		return ErrSuperuser
 	}
-	token, err := a.client.credentials.Token(ctx, a.caller)
+	answer, token, err := a.request(ctx, method, organization, query, segments)
+	if err == nil && answer.Status == http.StatusUnauthorized &&
+		a.client.credentials.Refused(a.caller, token) {
+		// The Permit API refuses a token before its end when it was revoked. It has done nothing
+		// for the request then, so the request may be sent again, whatever it is.
+		answer, _, err = a.request(ctx, method, organization, query, segments)
+	}
 	if err != nil {
 		return err
+	}
+	if answer.Status < 200 || answer.Status > 299 {
+		return &StatusError{
+			Code: answer.Status, ErrorCode: errorCode(answer.Body), RetryAfter: answer.RetryAfter,
+		}
+	}
+	if organization != uuid.Nil() && !isOf(organization, answer.Body) {
+		return fmt.Errorf("%w: the Permit API answered for another organization than the one of"+
+			" the session", ErrUnavailable)
+	}
+	if json.Unmarshal(answer.Body, out) != nil {
+		// The error of the decoder can quote the answer.
+		return fmt.Errorf("%w: the answer of the Permit API cannot be read", ErrUnavailable)
+	}
+	return nil
+}
+
+// request sends one request, and returns the answer to it and the credential that it had.
+func (a *Account) request(
+	ctx context.Context,
+	method string,
+	organization uuid.UUID,
+	query url.Values,
+	segments []string,
+) (httpcall.Answer, logging.Secret, error) {
+	token, err := a.client.credentials.Token(ctx, a.caller)
+	if err != nil {
+		return httpcall.Answer{}, token, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, a.client.timeout)
 	defer cancel()
 	req, err := a.client.newRequest(ctx, method, segments, query, nil)
 	if err != nil {
-		return err
+		return httpcall.Answer{}, token, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token.Reveal())
@@ -350,22 +387,37 @@ func (a *Account) send(
 	answer, err := httpcall.Do(a.client.http, req, "Permit API "+req.Method, maxAnswerBytes)
 	switch {
 	case httpcall.ConnectionFailed(err), errors.Is(err, httpcall.ErrNoAnswer):
-		return fmt.Errorf("%w: %w", errConnection, err)
+		err = fmt.Errorf("%w: %w", errConnection, err)
 	case errors.Is(err, httpcall.ErrTooLong):
-		return fmt.Errorf("%w: %w", ErrTooLong, err)
+		err = fmt.Errorf("%w: %w", ErrTooLong, err)
 	case err != nil:
-		return fmt.Errorf("%w: the request to the Permit API failed: %w", ErrUnavailable, err)
+		err = fmt.Errorf("%w: the request to the Permit API failed: %w", ErrUnavailable, err)
 	}
-	if answer.Status < 200 || answer.Status > 299 {
-		return &StatusError{
-			Code: answer.Status, ErrorCode: errorCode(answer.Body), RetryAfter: answer.RetryAfter,
+	return answer, token, err
+}
+
+// isOf reports whether everything that an answer is about is of organization, as far as the answer
+// says: an object, each item of a list, and each item of a page, which has them in data.
+func isOf(organization uuid.UUID, answer []byte) bool {
+	type item struct {
+		OrganizationID *string `json:"organization_id"`
+	}
+	var page struct {
+		item
+		Data []item `json:"data"`
+	}
+	var items []item
+	// An answer is one or the other at most. What has another form names no organization.
+	_ = json.Unmarshal(answer, &page)
+	_ = json.Unmarshal(answer, &items)
+	items = append(append(items, page.Data...), page.item)
+	return !slices.ContainsFunc(items, func(i item) bool {
+		if i.OrganizationID == nil {
+			return false
 		}
-	}
-	if json.Unmarshal(answer.Body, out) != nil {
-		// The error of the decoder can quote the answer.
-		return fmt.Errorf("%w: the answer of the Permit API cannot be read", ErrUnavailable)
-	}
-	return nil
+		id, err := uuid.Parse(*i.OrganizationID)
+		return err != nil || id != organization
+	})
 }
 
 // hasStatus reports whether err is an answer of the Permit API with that status.

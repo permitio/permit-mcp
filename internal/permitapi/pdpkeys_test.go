@@ -62,6 +62,8 @@ func (byCaller) Token(_ context.Context, caller *oauth.Caller) (logging.Secret, 
 	return logging.NewSecret(callerToken(caller)), nil
 }
 
+func (byCaller) Refused(*oauth.Caller, logging.Secret) bool { return false }
+
 func callerToken(caller *oauth.Caller) string {
 	if caller == nil {
 		return tokenOf("server")
@@ -732,17 +734,15 @@ func TestTheKeyOfTheServer(t *testing.T) {
 // TestTheKeyOfTheServerNeedsTheIDs has lookups that do not say that it is the environment of the
 // key. The key of the environment is then fetched.
 func TestTheKeyOfTheServerNeedsTheIDs(t *testing.T) {
-	a, b := quoted(orgA), quoted(orgB)
-	project, environment := quoted(shop), quoted(shopProd)
+	a, project, environment := quoted(orgA), quoted(shop), quoted(shopProd)
 	for name, body := range map[string]string{
-		"another organization": environmentAnswer(b, project, environment),
-		"no organization":      environmentAnswer("null", project, environment),
-		"another project":      environmentAnswer(a, quoted(blog), environment),
-		"no project":           environmentAnswer(a, "null", environment),
-		"another environment":  environmentAnswer(a, project, quoted(shopStaging)),
-		"no environment":       environmentAnswer(a, project, "null"),
-		"nothing":              "{}",
-		"null":                 "null",
+		"no organization":     environmentAnswer("null", project, environment),
+		"another project":     environmentAnswer(a, quoted(blog), environment),
+		"no project":          environmentAnswer(a, "null", environment),
+		"another environment": environmentAnswer(a, project, quoted(shopStaging)),
+		"no environment":      environmentAnswer(a, project, "null"),
+		"nothing":             "{}",
+		"null":                "null",
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, server := newServerStage(t, project, environment)
@@ -774,6 +774,9 @@ func TestAFailedLookupUsesNoKey(t *testing.T) {
 		"429":        {429, answerMarker, ErrUnavailable},
 		"500":        {500, answerMarker, ErrUnavailable},
 		"unreadable": {200, "<html>" + answerMarker, ErrUnavailable},
+		"another organization": {
+			200, environmentAnswer(quoted(orgB), quoted(shop), quoted(shopProd)), ErrUnavailable,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s, server := newServerStage(t, quoted(shop), quoted(shopProd))

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 
@@ -95,6 +96,8 @@ func (subjects) Token(_ context.Context, caller *oauth.Caller) (logging.Secret, 
 	}
 	return logging.NewSecret(caller.Subject), nil
 }
+
+func (subjects) Refused(*oauth.Caller, logging.Secret) bool { return false }
 
 func member(subject string, scopes ...string) *oauth.Caller {
 	if scopes == nil {
@@ -427,6 +430,27 @@ func TestOneRecordPerCall(t *testing.T) {
 	}
 }
 
+// TestAToolIsCheckedAgainstItsOwnScope has a tool that asks for another scope than all others do.
+func TestAToolIsCheckedAgainstItsOwnScope(t *testing.T) {
+	writes := planted(answers)
+	writes.scope, writes.tier = oauth.ScopeDataWrite, catalog.TierDataWrite
+	for outcome, caller := range map[string]*oauth.Caller{
+		"missing_scope": member("dana", oauth.ScopeRead),
+		"ok":            member("dana", oauth.ScopeDataWrite),
+	} {
+		b := newBench(t, false, api)
+		add(b.registry, writes)
+		b.caller = caller
+		text, failed := b.call("planted", input{})
+		if failed != (outcome != "ok") || strings.Contains(text, oauth.ScopeDataWrite) != failed {
+			t.Errorf("with %q the answer is %q", caller.Scopes, text)
+		}
+		if got := b.records(); len(got) != 1 || got[0]["outcome"] != outcome {
+			t.Errorf("with %q the records are %v, want %q", caller.Scopes, got, outcome)
+		}
+	}
+}
+
 // TestAnInvalidResultIsAFailure has a tool whose result does not fit its schema, which the SDK
 // finds out after the tool is done.
 func TestAnInvalidResultIsAFailure(t *testing.T) {
@@ -453,31 +477,24 @@ func TestAnInvalidResultIsAFailure(t *testing.T) {
 
 // TestACancelledCall has a client that gives up a call that runs.
 func TestACancelledCall(t *testing.T) {
-	b := newBench(t, false, nil)
-	running := make(chan struct{})
-	ended := make(chan struct{})
-	add(b.registry, planted(func(ctx context.Context, _ *call, _ input) (output, error) {
-		defer close(ended)
-		close(running)
-		<-ctx.Done()
-		return output{}, fmt.Errorf("%w: %w", permitapi.ErrUnavailable, ctx.Err())
-	}))
-	ctx, cancel := context.WithCancel(t.Context())
-	go func() {
-		<-running
-		cancel()
-	}()
-	_, err := b.session().CallTool(ctx, &mcp.CallToolParams{Name: "planted"})
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("the error is %v", err)
-	}
-	<-ended
-	for begun := time.Now(); len(b.records()) == 0 && time.Since(begun) < 5*time.Second; {
-		time.Sleep(time.Millisecond)
-	}
-	if records := b.records(); len(records) != 1 || records[0]["outcome"] != "canceled" {
-		t.Errorf("the records are %v", records)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, false, nil)
+		ctx, giveUp := context.WithCancel(t.Context())
+		defer giveUp()
+		add(b.registry, planted(func(ctx context.Context, _ *call, _ input) (output, error) {
+			giveUp()
+			<-ctx.Done()
+			return output{}, fmt.Errorf("%w: %w", permitapi.ErrUnavailable, ctx.Err())
+		}))
+		_, err := b.session().CallTool(ctx, &mcp.CallToolParams{Name: "planted"})
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("the error is %v", err)
+		}
+		synctest.Wait() // The client does not wait for the call to end.
+		if records := b.records(); len(records) != 1 || records[0]["outcome"] != "canceled" {
+			t.Errorf("the records are %v", records)
+		}
+	})
 }
 
 // TestACallHasADeadline has a tool that would wait for as long as it may. Its call is to be
@@ -526,82 +543,87 @@ func TestTheModeIsNotGuessed(t *testing.T) {
 }
 
 func TestACallerHasALimit(t *testing.T) {
-	b := newBench(t, false, api)
-	b.registry.callers = limits.New(limits.Limit{PerMinute: 1, Burst: 2})
-	ran := 0
-	add(b.registry, planted(func(context.Context, *call, input) (output, error) {
-		ran++
-		return output{}, nil
-	}))
-	b.call("planted", input{})
-	// What the SDK refuses counts too.
-	b.call("no such tool", input{})
-	for _, tool := range []string{"planted", "no such tool"} {
-		text, failed := b.call(tool, input{})
-		if !failed || !strings.Contains(text, "Try again in 60 seconds") {
-			t.Errorf("%s over the limit gave %q", tool, text)
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, false, api)
+		b.registry.callers = limits.New(limits.Limit{PerMinute: 1, Burst: 2})
+		ran := 0
+		add(b.registry, planted(func(context.Context, *call, input) (output, error) {
+			ran++
+			return output{}, nil
+		}))
+		b.call("planted", input{})
+		// What the SDK refuses counts too.
+		b.call("no such tool", input{})
+		for _, tool := range []string{"planted", "no such tool"} {
+			text, failed := b.call(tool, input{})
+			if !failed || !strings.Contains(text, "Try again in 60 seconds") {
+				t.Errorf("%s over the limit gave %q", tool, text)
+			}
 		}
-	}
-	b.caller = member("eve")
-	if text, failed := b.call("planted", input{}); failed {
-		t.Errorf("another caller is limited too: %s", text)
-	}
-	// The same subject at another issuer is another member.
-	b.caller = member("dana")
-	b.caller.Issuer = "https://other.test"
-	if text, failed := b.call("planted", input{}); failed {
-		t.Errorf("the member of another issuer is limited too: %s", text)
-	}
-	if ran != 3 {
-		t.Errorf("the tool ran %d times, want 3", ran)
-	}
-	var outcomes []any
-	for _, record := range b.records() {
-		outcomes = append(outcomes, record["outcome"])
-	}
-	if got := fmt.Sprint(outcomes); got != "[ok unknown_tool limited limited ok ok]" {
-		t.Errorf("the outcomes are %s", got)
-	}
+		b.caller = member("eve")
+		if text, failed := b.call("planted", input{}); failed {
+			t.Errorf("another caller is limited too: %s", text)
+		}
+		// The same subject at another issuer is another member.
+		b.caller = member("dana")
+		b.caller.Issuer = "https://other.test"
+		if text, failed := b.call("planted", input{}); failed {
+			t.Errorf("the member of another issuer is limited too: %s", text)
+		}
+		if ran != 3 {
+			t.Errorf("the tool ran %d times, want 3", ran)
+		}
+		var outcomes []any
+		for _, record := range b.records() {
+			outcomes = append(outcomes, record["outcome"])
+		}
+		if got := fmt.Sprint(outcomes); got != "[ok unknown_tool limited limited ok ok]" {
+			t.Errorf("the outcomes are %s", got)
+		}
+	})
 }
 
 // TestAnOrganizationHasALimit checks that an organization has one limit for all its members, that
 // it takes nothing from another one, and that a caller without access cannot use it up.
 func TestAnOrganizationHasALimit(t *testing.T) {
-	b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") == "Bearer stranger" && r.URL.Path == "/v2/members/me" {
-			_, _ = io.WriteString(w, `{"is_superuser": false, "grants": []}`)
-			return
-		}
-		api(w, r)
-	})
-	b.registry.organizations = limits.New(limits.Limit{PerMinute: 1, Burst: 2})
-	add(b.registry, planted(opens))
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") == "Bearer stranger" &&
+				r.URL.Path == "/v2/members/me" {
+				_, _ = io.WriteString(w, `{"is_superuser": false, "grants": []}`)
+				return
+			}
+			api(w, r)
+		})
+		b.registry.organizations = limits.New(limits.Limit{PerMinute: 1, Burst: 2})
+		add(b.registry, planted(opens))
 
-	b.caller = member("stranger")
-	for range 5 {
-		if text, failed := b.call("planted", input{orgA}); !failed {
-			t.Fatalf("a stranger got %s", text)
+		b.caller = member("stranger")
+		for range 5 {
+			if text, failed := b.call("planted", input{orgA}); !failed {
+				t.Fatalf("a stranger got %s", text)
+			}
 		}
-	}
-	for _, subject := range []string{"dana", "eve"} {
-		b.caller = member(subject)
-		if text, failed := b.call("planted", input{orgA}); failed {
-			t.Errorf("%s got %s", subject, text)
+		for _, subject := range []string{"dana", "eve"} {
+			b.caller = member(subject)
+			if text, failed := b.call("planted", input{orgA}); failed {
+				t.Errorf("%s got %s", subject, text)
+			}
 		}
-	}
-	text, failed := b.call("planted", input{orgA})
-	if !failed || !strings.Contains(text, "organization") ||
-		!strings.Contains(text, "Try again in 60 seconds") {
-		t.Errorf("a call over the limit of the organization gave %q", text)
-	}
-	records := b.records()
-	if last := records[len(records)-1]; last["outcome"] != "limited" ||
-		last["organization"] != orgA {
-		t.Errorf("the record is %v", last)
-	}
-	if text, failed := b.call("planted", input{orgB}); failed {
-		t.Errorf("another organization is limited too: %s", text)
-	}
+		text, failed := b.call("planted", input{orgA})
+		if !failed || !strings.Contains(text, "organization") ||
+			!strings.Contains(text, "Try again in 60 seconds") {
+			t.Errorf("a call over the limit of the organization gave %q", text)
+		}
+		records := b.records()
+		if last := records[len(records)-1]; last["outcome"] != "limited" ||
+			last["organization"] != orgA {
+			t.Errorf("the record is %v", last)
+		}
+		if text, failed := b.call("planted", input{orgB}); failed {
+			t.Errorf("another organization is limited too: %s", text)
+		}
+	})
 }
 
 func TestExplain(t *testing.T) {
@@ -613,8 +635,11 @@ func TestExplain(t *testing.T) {
 		outcome audit.Outcome
 		text    string
 	}{
-		"no caller":      {oauth.ErrNoCaller, false, audit.Refused, "Sign in"},
-		"a new member":   {permitapi.ErrSignInFirst, false, audit.Refused, "Permit dashboard"},
+		"no caller":    {oauth.ErrNoCaller, false, audit.Refused, "Sign in"},
+		"a new member": {permitapi.ErrSignInFirst, false, audit.Refused, "Permit dashboard"},
+		"a revoked token": {
+			permitapi.ErrSignInFirst, false, audit.Refused, "sign in to this server again",
+		},
 		"a superuser":    {permitapi.ErrSuperuser, false, audit.Refused, "superuser can only read"},
 		"no credential":  {permitapi.ErrCredentialRefused, false, audit.Refused, "Sign in again"},
 		"a refused key":  {permitapi.ErrCredentialRefused, true, audit.Refused, "PERMIT_API_KEY"},
@@ -683,16 +708,30 @@ func TestTheRecordNamesTheOperation(t *testing.T) {
 // TestOperatorsSeeWhy checks that the reason of a failure that a user does not see is logged, with
 // the trace of its call.
 func TestOperatorsSeeWhy(t *testing.T) {
-	b := newBench(t, false, nil)
-	add(b.registry, planted(func(context.Context, *call, input) (output, error) {
-		return output{}, fmt.Errorf("%w: dial internal-host.example", permitapi.ErrUnavailable)
-	}))
-	if text, _ := b.call("planted", input{}); strings.Contains(text, "internal-host") {
-		t.Errorf("the user sees %q", text)
-	}
-	logs := b.logs.String()
-	trace, _ := b.records()[0]["trace_id"].(string)
-	if !strings.Contains(logs, "internal-host.example") || strings.Count(logs, trace) != 2 {
-		t.Errorf("the log is %s", logs)
+	const host = "internal-host.example"
+	for name, tt := range map[string]struct {
+		err error
+		// says is in the log and not in the answer.
+		says string
+	}{
+		"unavailable":        {fmt.Errorf("%w: dial "+host, permitapi.ErrUnavailable), host},
+		"a refused sign-in":  {fmt.Errorf("%w: "+host, permitapi.ErrCredentialRefused), host},
+		"a member with none": {permitapi.ErrSignInFirst, "its audience or issuer is set up wrong"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, false, nil)
+			add(b.registry, planted(func(context.Context, *call, input) (output, error) {
+				return output{}, tt.err
+			}))
+			if text, failed := b.call("planted", input{}); !failed ||
+				strings.Contains(text, tt.says) {
+				t.Errorf("the user sees %q", text)
+			}
+			logs := b.logs.String()
+			trace, _ := b.records()[0]["trace_id"].(string)
+			if !strings.Contains(logs, tt.says) || strings.Count(logs, trace) != 2 {
+				t.Errorf("the log is %s", logs)
+			}
+		})
 	}
 }

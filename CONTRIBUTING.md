@@ -176,7 +176,9 @@ requests that the server has to send, the answer of the stand-in and the result 
 
 A case leaves out what the tests expect of each one: the three requests that open the session and,
 in the result of a read, `operation` and `organization_id`. A list that is read without `per_page`
-is asked for with 30, so that goes into the `query` of its request.
+is asked for with 30, so that goes into the `query` of its request. An `organization_id` in an answer
+is `aaaaaaaa-0000-4000-8000-00000000000a`, the organization of the session, as the server refuses
+the answer of another one.
 
 Write a case from the pinned specification, not from what the server sends or returns. The tests
 check that:

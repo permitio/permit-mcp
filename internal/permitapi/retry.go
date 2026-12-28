@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"net/http"
 	"net/url"
 	"time"
+	"uuid"
 )
 
 // errConnection says that there was no connection to the Permit API, or that it ended before the
@@ -20,8 +22,19 @@ var errConnection = fmt.Errorf("%w: the connection to the Permit API failed", Er
 // then a second. When that would last until the deadline of ctx, it returns the error at once
 // instead.
 func (s *Session) Read(ctx context.Context, out any, query url.Values, segments ...string) error {
+	return s.readIn(ctx, s.organization.ID, out, query, segments...)
+}
+
+// readIn does for Read what send does for Get: without an organization when it is the nil UUID.
+func (a *Account) readIn(
+	ctx context.Context,
+	organization uuid.UUID,
+	out any,
+	query url.Values,
+	segments ...string,
+) error {
 	for _, about := range []time.Duration{500 * time.Millisecond, time.Second} {
-		err := s.Get(ctx, out, query, segments...)
+		err := a.send(ctx, http.MethodGet, organization, out, query, segments...)
 		status, answered := errors.AsType[*StatusError](err)
 		// The statuses that make the Permit API unavailable are the ones to try again after.
 		if !errors.Is(err, errConnection) && (!answered || !errors.Is(status, ErrUnavailable)) {
@@ -41,5 +54,5 @@ func (s *Session) Read(ctx context.Context, out any, query url.Values, segments 
 			return fmt.Errorf("%w: waiting to try again: %w", ErrUnavailable, ctx.Err())
 		}
 	}
-	return s.Get(ctx, out, query, segments...)
+	return a.send(ctx, http.MethodGet, organization, out, query, segments...)
 }

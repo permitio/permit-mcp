@@ -2,15 +2,19 @@ package server_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -85,15 +89,15 @@ var oneShot = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 
 func send(t *testing.T, base string, r request) response {
 	t.Helper()
-	res, err := do(t.Context(), base, r)
+	res, err := do(t.Context(), oneShot, base, r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return res
 }
 
-// do is send for a goroutine of a test, which may not end the test.
-func do(ctx context.Context, base string, r request) (response, error) {
+// do sends a request with client.
+func do(ctx context.Context, client *http.Client, base string, r request) (response, error) {
 	if r.method == "" {
 		r.method = http.MethodPost
 	}
@@ -117,7 +121,7 @@ func do(ctx context.Context, base string, r request) (response, error) {
 			req.Header.Add(name, value)
 		}
 	}
-	res, err := oneShot.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return response{}, err
 	}
@@ -163,17 +167,8 @@ func planted() (*mcp.Server, *atomic.Int64) {
 
 // TestEndpoint checks who gets through to a tool.
 func TestEndpoint(t *testing.T) {
-	cfg := server.HTTPConfig{
-		AllowedHosts:   []string{"internal.example:8080"},
-		AllowedOrigins: []string{"https://app.example"},
-	}
-	origin := func(origins ...string) http.Header {
-		header := versioned(legacy)
-		for _, o := range origins {
-			header.Add("Origin", o)
-		}
-		return header
-	}
+	cfg := server.HTTPConfig{AllowedHosts: []string{"internal.example:8080"}}
+	origin := func(origin string) http.Header { return versioned(legacy, "Origin", origin) }
 	tests := []struct {
 		name    string
 		request request
@@ -197,6 +192,11 @@ func TestEndpoint(t *testing.T) {
 			status:  403,
 		},
 		{
+			name:    "another host and no token",
+			request: request{host: "evil.example", header: versioned(legacy, "Authorization", "")},
+			status:  403,
+		},
+		{
 			name:    "the host with a port that is not listed",
 			request: request{host: publicHost + ":9", header: versioned(legacy)},
 			status:  403,
@@ -212,27 +212,17 @@ func TestEndpoint(t *testing.T) {
 			status:  200, runs: 1,
 		},
 		{
-			name:    "an allowed origin",
+			name:    "an origin",
 			request: request{header: origin("https://app.example")},
-			status:  200, runs: 1,
-		},
-		{
-			name:    "another origin",
-			request: request{header: origin("https://evil.example")},
 			status:  403,
 		},
 		{
-			name:    "the origin of the public URL, which is not listed",
+			name:    "the origin of the public URL",
 			request: request{header: origin("http://" + publicHost)},
 			status:  403,
 		},
 		{name: "an opaque origin", request: request{header: origin("null")}, status: 403},
 		{name: "an empty origin", request: request{header: origin("")}, status: 403},
-		{
-			name:    "two origins",
-			request: request{header: origin("https://app.example", "https://evil.example")},
-			status:  403,
-		},
 		{
 			name:    "GET",
 			request: request{method: http.MethodGet, header: versioned(legacy)},
@@ -335,6 +325,11 @@ func TestNewHTTPServerRefuses(t *testing.T) {
 		},
 		{name: "no URL", cfg: server.HTTPConfig{PublicURL: "%"}, want: "PublicURL"},
 		{
+			name: "a URL with an escaped character",
+			cfg:  server.HTTPConfig{PublicURL: "https://a/m%20cp"},
+			want: "PublicURL",
+		},
+		{
 			name: "the path of a probe",
 			cfg:  server.HTTPConfig{PublicURL: "https://a/readyz"},
 			want: "path",
@@ -353,16 +348,6 @@ func TestNewHTTPServerRefuses(t *testing.T) {
 			name: "an empty host",
 			cfg:  server.HTTPConfig{AllowedHosts: []string{""}},
 			want: "AllowedHosts",
-		},
-		{
-			name: "any origin",
-			cfg:  server.HTTPConfig{AllowedOrigins: []string{"*"}},
-			want: "AllowedOrigins",
-		},
-		{
-			name: "an origin with a path",
-			cfg:  server.HTTPConfig{AllowedOrigins: []string{"https://a/"}},
-			want: "AllowedOrigins",
 		},
 		{
 			name: "a limit below zero",
@@ -433,11 +418,6 @@ func TestNewHTTPServerRefuses(t *testing.T) {
 			name: "a host with a port out of range",
 			cfg:  server.HTTPConfig{AllowedHosts: []string{"a:99999"}},
 			want: "AllowedHosts",
-		},
-		{
-			name: "origins by a pattern",
-			cfg:  server.HTTPConfig{AllowedOrigins: []string{"https://*.example.com"}},
-			want: "AllowedOrigins",
 		},
 		{
 			name: "a Protect that returns no handler",
@@ -549,38 +529,76 @@ func TestReplicas(t *testing.T) {
 }
 
 // TestDefaultPorts checks that a URL may name the default port of its scheme, which clients leave
-// out of Host and Origin.
+// out of Host, and that a client may send it whether or not the URL names it.
 func TestDefaultPorts(t *testing.T) {
-	cfg := server.HTTPConfig{
-		PublicURL:      "https://" + publicHost + ":443/mcp",
-		AllowedOrigins: []string{"https://app.example:443", "http://[::1]:80"},
-	}
-	tests := []struct {
-		host, origin string
-		status       int
-	}{
-		{host: publicHost, status: 200},
-		{host: publicHost + ":443", status: 200},
-		{host: publicHost + ":80", status: 403},
-		{host: publicHost, origin: "https://app.example", status: 200},
-		{host: publicHost, origin: "http://[::1]", status: 200},
-		{host: publicHost, origin: "http://app.example", status: 403},
-	}
 	s, _ := planted()
-	// A client may send the default port whether or not the URL names it.
-	for _, url := range []string{cfg.PublicURL, "https://" + publicHost + "/mcp"} {
-		cfg.PublicURL = url
-		base := listen(t, s, cfg)
-		for _, tt := range tests {
-			header := versioned(legacy)
-			if tt.origin != "" {
-				header.Set("Origin", tt.origin)
-			}
-			res := send(t, base, request{host: tt.host, header: header, body: call(legacy)})
-			if res.status != tt.status {
-				t.Errorf("%s: Host %s, Origin %s: status %d, want %d", url, tt.host, tt.origin,
-					res.status, tt.status)
+	for _, port := range []string{"", ":443"} {
+		url := "https://" + publicHost + port + "/mcp"
+		base := listen(t, s, server.HTTPConfig{PublicURL: url})
+		for host, status := range map[string]int{
+			publicHost: 200, publicHost + ":443": 200, publicHost + ":80": 403,
+		} {
+			res := send(t, base, request{
+				host: host, header: versioned(legacy), body: call(legacy),
+			})
+			if res.status != status {
+				t.Errorf("%s: Host %s: status %d, want %d", url, host, res.status, status)
 			}
 		}
 	}
+}
+
+// TestRefusedHostsAreLogged checks that the log says which settings to look at when the server
+// refuses every request, as it does with a wrong URL. The probes do not show that.
+func TestRefusedHostsAreLogged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := planted()
+		logs := new(lockedBuffer)
+		h := newHTTPServer(t, s, server.HTTPConfig{
+			Logger: slog.New(slog.NewJSONHandler(logs, nil)),
+		}).Handler()
+		refuse := func(host string, header http.Header) {
+			t.Helper()
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, publicURL, nil)
+			r.Host, r.Header = host, header
+			answer := httptest.NewRecorder()
+			h.ServeHTTP(answer, r)
+			if answer.Code != http.StatusForbidden {
+				t.Errorf("status %d: %s", answer.Code, answer.Body)
+			}
+		}
+		type line struct{ Level, Msg, Reason, Host string }
+		wrongHost := line{
+			"WARN", "refused a request", "the Host header is neither that of PERMIT_MCP_URL nor " +
+				"one of PERMIT_MCP_ALLOWED_HOSTS", "wrong.example",
+		}
+		long := wrongHost
+		long.Host = strings.Repeat("x", 100)
+		webPage := line{
+			"WARN", "refused a request", "it has an Origin header, so it comes from a web page", "",
+		}
+
+		for range 2 {
+			refuse(wrongHost.Host, http.Header{})
+			refuse("another.example", http.Header{})
+			refuse(publicHost, http.Header{"Origin": {"https://planted.example"}})
+		}
+		time.Sleep(time.Minute)
+		refuse(long.Host+"planted", http.Header{})
+
+		var got []line
+		for text := range strings.Lines(logs.String()) {
+			var record line
+			if err := json.Unmarshal([]byte(text), &record); err != nil {
+				t.Fatal(err)
+			}
+			got = append(got, record)
+		}
+		if want := []line{wrongHost, webPage, long}; !slices.Equal(got, want) {
+			t.Errorf("the log has %q, want %q", got, want)
+		}
+		if strings.Contains(logs.String(), "planted") {
+			t.Errorf("the log has more of what the client sent: %s", logs)
+		}
+	})
 }

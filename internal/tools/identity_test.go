@@ -149,8 +149,8 @@ var (
 	separator = regexp.MustCompile(`[^a-z0-9]+`)
 	// userSet is a user set, which is a group in a policy and not a user.
 	userSet  = regexp.MustCompile(`user_?sets?(_|$)`)
-	identity = regexp.MustCompile(`user|request[eo]r|subject|principal|caller|impersonat` +
-		`|on_?behalf|(^|_)act(or|ing)|(^|_)(act|run)_?as(_|$)`)
+	identity = regexp.MustCompile(`user|member|request[eo]r|subject|principal|caller|impersonat` +
+		`|on_?behalf|(^|_)act(or|ing)|(^|_)(act|run)_?as(_|$)|(^|_)e?mail|(^|_)sub(_|$)`)
 )
 
 // namesIdentity reports whether the name of an input is one for an acting identity, in any case
@@ -402,7 +402,8 @@ func TestNamesIdentity(t *testing.T) {
 		"user_settings", "user_set_user", "requester", "requestor", "requesterId", "subject",
 		"subject_id", "actor", "actorId", "actors", "acting_as", "act_as", "run_as",
 		"on_behalf_of", "onBehalfOf", "onbehalfof", "impersonate", "impersonated", "caller",
-		"principal",
+		"principal", "member", "members", "member_id", "memberId", "email", "e-mail", "eMail",
+		"email_address", "contact_email", "sub", "sub_id", "jwt_sub",
 	} {
 		if !namesIdentity(name) {
 			t.Errorf("%s is not reported", name)
@@ -411,7 +412,7 @@ func TestNamesIdentity(t *testing.T) {
 	for _, name := range []string{
 		"user_set", "user_sets", "userSet", "userset", "user_set_key", "userSetId",
 		"resource", "resource_set", "role", "tenant", "action", "transaction", "relation", "object",
-		"attributes", "factor", "contact_address", "run_assertions",
+		"attributes", "factor", "contact_address", "run_assertions", "subscription", "subtype",
 	} {
 		if namesIdentity(name) {
 			t.Errorf("%s is reported", name)
@@ -425,6 +426,7 @@ var allowedIdentityParameters = []string{
 	"actor_display_name", // Filters the history by who did something.
 	"actor_id",           // Filters the history by the same, given by id.
 	"actor_type",         // Filters the history by the same: a member, a user or an API key.
+	"member_id",          // The member to get.
 	"subject",            // Filters relationship tuples by the resource instance on their left.
 	"subject_type",       // Filters relationship tuples by the type of that instance.
 	"user",               // Filters role assignments by the users who have them.
