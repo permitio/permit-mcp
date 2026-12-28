@@ -33,7 +33,6 @@ func build(t *testing.T) string {
 // TestBinary builds the command and runs it as a user does, so that the exit codes and the
 // streams are those of the process.
 func TestBinary(t *testing.T) {
-	t.Parallel()
 	binary := build(t)
 	tests := []struct {
 		name       string
@@ -92,8 +91,11 @@ func TestBinary(t *testing.T) {
 // TestStdioOutlivesItsClient has a client that is gone before its calls have ended. A write to the
 // real stdout, when nobody reads it, ends a process by SIGPIPE unless it handles that, and calls
 // that still run then leave no audit record.
+//
+// It is not parallel, because no other process may be started while it runs. Until a new process
+// executes its program, it has a copy of each open file of this one, such as the end of stdout that
+// this test closes, and a write to stdout succeeds for as long as that is open.
 func TestStdioOutlivesItsClient(t *testing.T) {
-	t.Parallel()
 	const calls = 3
 	reached, gone := make(chan struct{}, calls), make(chan struct{})
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
