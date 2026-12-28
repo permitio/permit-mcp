@@ -14,9 +14,10 @@ organizations, projects and environments within reach.
 
 `permit-mcp stdio` serves the one client that starts it, and acts with a Permit API key.
 `permit-mcp http` serves callers who sign in at an identity provider, and acts as each of them. It
-answers `/livez` and `/readyz` for probes, and expects a proxy in front of it that ends TLS. After
-SIGTERM it finishes the calls in flight and sends the last traces, which can take 131 seconds: let
-a container run that long.
+answers `/livez` and `/readyz` for probes, and expects a proxy in front of it that ends TLS. It does
+not serve web pages: a request with an `Origin` header, which a browser adds, gets `403 Forbidden`.
+After SIGTERM it finishes the calls in flight and sends the last traces, which can take 131 seconds:
+let a container run that long.
 
 The settings are environment variables. Each is required, unless it has a default or is optional.
 
@@ -62,6 +63,9 @@ record. The log has one of these instead:
 
 - `refused an access token`, with the reason, when the token is not valid or does not grant
   `permit:read`: up to 60 times a minute for each reason.
+- `refused a request`, with the reason and the `Host`, when that is not the one of `PERMIT_MCP_URL`
+  or in `PERMIT_MCP_ALLOWED_HOSTS`, and with the reason alone when the request has an `Origin`: at
+  most once a minute for each of the two.
 - `refused a request`, with the reason, the member and the client, when there are too many requests,
   when the body is too long, does not arrive in full or is not one JSON-RPC message, and when the
   protocol version is not served or a header does not match the body: at most once a minute for each
