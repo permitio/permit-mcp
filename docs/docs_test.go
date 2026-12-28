@@ -31,7 +31,9 @@ var (
 	codeSpan = regexp.MustCompile("`(?:[^`\n]|\n[^`\n])+`")
 	link     = regexp.MustCompile(`\]\(([^)\s]+)\)`)
 	scheme   = regexp.MustCompile(`^[a-z]+:`)
-	setting  = regexp.MustCompile(`^([A-Z_]+)=(\S+)$`)
+	// exampleKey is a value of PERMIT_API_KEY that an example may have.
+	exampleKey = regexp.MustCompile(`^(permit_key_FAKE\w*|\$\{(env:)?PERMIT_API_KEY\})$`)
+	setting    = regexp.MustCompile(`^([A-Z_]+)=(\S*)$`)
 )
 
 // split returns the lines of a page, with those of its code blocks left empty, and the blocks. A
@@ -133,8 +135,8 @@ func stdioNames() []string {
 	return names
 }
 
-// checkJSON returns what is wrong with a JSON example. When it configures an MCP client, the client
-// has to start the server with variables that it reads, and with no key that could be a real one.
+// checkJSON returns what is wrong with a JSON example. When it has an MCP client start a server,
+// that has to be permit-mcp stdio, with variables that it reads and no key that may be a real one.
 func checkJSON(text string) []string {
 	var example any
 	if err := json.Unmarshal([]byte(text), &example); err != nil {
@@ -145,7 +147,9 @@ func checkJSON(text string) []string {
 	}
 	var client struct {
 		Servers map[string]struct {
-			Env map[string]string `json:"env"`
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     map[string]string `json:"env"`
 		} `json:"mcpServers"`
 	}
 	if err := json.Unmarshal([]byte(text), &client); err != nil {
@@ -153,14 +157,20 @@ func checkJSON(text string) []string {
 	}
 	var found []string
 	for _, server := range client.Servers {
-		for name, value := range server.Env {
+		if server.Command == "" {
+			continue // It runs elsewhere.
+		}
+		if !slices.Equal(server.Args, []string{"stdio"}) {
+			found = append(found, "the client starts the server not with stdio alone")
+		}
+		for name := range server.Env {
 			if !slices.Contains(stdioNames(), name) {
 				found = append(found, "permit-mcp stdio does not read "+name)
 			}
-			if name == config.APIKey && !strings.HasPrefix(value, "permit_key_FAKE") &&
-				!strings.HasPrefix(value, "${") {
-				found = append(found, name+" is neither permit_key_FAKE... nor a reference")
-			}
+		}
+		if !exampleKey.MatchString(server.Env[config.APIKey]) {
+			found = append(found, config.APIKey+" is neither permit_key_FAKE... nor a reference"+
+				" to the variable of that name")
 		}
 	}
 	return found
@@ -179,12 +189,16 @@ var base = map[string]string{
 }
 
 // checkSettings returns what is wrong with a block of NAME=value lines for permit-mcp http, and
-// nothing for any other block. One without PERMIT_MCP_URL has only some settings, and is read over
-// the base.
+// nothing for any other block. One with neither the URL nor the secret of the server has only some
+// settings, and is read over the base.
 func checkSettings(text string) []string {
 	settings := map[string]string{}
 	for line := range strings.Lines(text) {
-		m := setting.FindStringSubmatch(strings.TrimSpace(line))
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		m := setting.FindStringSubmatch(line)
 		if m == nil {
 			return nil
 		}
@@ -194,7 +208,7 @@ func checkSettings(text string) []string {
 	if !slices.ContainsFunc(names, isPermit) {
 		return nil
 	}
-	if settings[config.MCPURL] == "" {
+	if settings[config.MCPURL] == "" && settings[config.ClientSecret] == "" {
 		all := maps.Clone(base)
 		maps.Copy(all, settings)
 		settings = all
@@ -273,8 +287,9 @@ func TestPages(t *testing.T) {
 
 // TestCheck shows that each check fails when it should, and only then.
 func TestCheck(t *testing.T) {
-	client := func(env string) string {
-		return "```json\n" + `{"mcpServers": {"permit": {"env": {` + env + "}}}}\n```"
+	client := func(arg, env string) string {
+		return "```json\n" + `{"mcpServers": {"permit": {"command": "/a", "args": ["` + arg +
+			`"], "env": {` + env + "}}}}\n```"
 	}
 	for name, tt := range map[string]struct{ page, want string }{
 		"file":             {"[a](other.md) [b](../LICENSE) [c](../docs)", ""},
@@ -293,15 +308,21 @@ func TestCheck(t *testing.T) {
 		"JSON":             {"```json\n[1]\n```", ""},
 		"broken JSON":      {"\n```json\n{\"a\": 1,}\n```", "docs/page.md:2: this is not one JSON"},
 		"two values":       {"```json\n{}\n{}\n```", "not one JSON value"},
-		"fake key":         {client(`"PERMIT_API_KEY": "permit_key_FAKE1"`), ""},
-		"reference":        {client(`"PERMIT_API_KEY": "${env:PERMIT_API_KEY}"`), ""},
-		"literal key":      {client(`"PERMIT_API_KEY": "permit_key_1"`), "nor a reference"},
-		"unknown variable": {client(`"PERMIT_KEY": "a"`), "does not read PERMIT_KEY"},
+		"fake key":         {client("stdio", `"PERMIT_API_KEY": "permit_key_FAKE1"`), ""},
+		"reference":        {client("stdio", `"PERMIT_API_KEY": "${env:PERMIT_API_KEY}"`), ""},
+		"literal key":      {client("stdio", `"PERMIT_API_KEY": "permit_key_1"`), "nor a ref"},
+		"unknown variable": {client("stdio", `"PERMIT_KEY": "a"`), "does not read PERMIT_KEY"},
+		"other reference":  {client("stdio", `"PERMIT_API_KEY": "${PERMIT_KEY}"`), "nor a ref"},
+		"no key":           {client("stdio", ""), "PERMIT_API_KEY is neither"},
+		"other command":    {client("http", `"PERMIT_API_KEY": "permit_key_FAKE"`), "not with"},
+		"over HTTP":        {"```json\n{\"mcpServers\": {\"a\": {\"url\": \"b\"}}}\n```", ""},
 
 		"some settings":    {"```sh\nPERMIT_MCP_LISTEN=0.0.0.0:8080\n```", ""},
 		"refused setting":  {"```sh\nPERMIT_MCP_ISSUER=a\n```", "refuses these settings"},
 		"unknown setting":  {"```sh\nPERMIT_MCP_HOST=a\n```", "does not read PERMIT_MCP_HOST"},
 		"not all settings": {"```sh\nPERMIT_MCP_URL=https://a.example/mcp\n```", "is not set"},
+		"without the URL":  {"```sh\nPERMIT_MCP_CLIENT_SECRET=a\n```", "PERMIT_MCP_URL is not set"},
+		"with a comment":   {"```sh\n# a\n\nPERMIT_MCP_HOST=\n```", "not read PERMIT_MCP_HOST"},
 		"a script":         {"```sh\nPERMIT_MCP_ISSUER=a\necho done\n```", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -318,5 +339,29 @@ func TestCheck(t *testing.T) {
 				t.Errorf("want %q, got %q", tt.want, all)
 			}
 		})
+	}
+}
+
+// TestSettingsTable checks that the table of settings has every variable that the server reads, and
+// no other one of Permit.
+func TestSettingsTable(t *testing.T) {
+	page, err := os.ReadFile("operating.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed []string
+	for _, m := range regexp.MustCompile("(?m)^\\| `(PERMIT_\\w+)` \\|").
+		FindAllStringSubmatch(string(page), -1) {
+		listed = append(listed, m[1])
+	}
+	read := stdioNames()
+	_, _ = config.HTTP(func(name string) string { // It fails, as it gets no settings.
+		read = append(read, name)
+		return ""
+	})
+	slices.Sort(listed)
+	slices.Sort(read)
+	if read = slices.Compact(read); !slices.Equal(listed, read) {
+		t.Errorf("the table has %q, and the server reads %q", listed, read)
 	}
 }

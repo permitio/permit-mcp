@@ -48,14 +48,16 @@ that it does not get into the history of your shell:
 printf 'Permit API key: ' && read -rs PERMIT_API_KEY && export PERMIT_API_KEY
 ```
 
-Then quit the client if it is running, and start it from the same shell, with `claude`, `cursor .` or
-`code .`. With Permit on-prem, also put `PERMIT_API_URL` and `PERMIT_PDP_URL` into the `env` of the
-examples: the [settings](docs/operating.md#settings) say what they are.
+Quit the client if it is running. Once you have added the server to it as below, go to the folder of
+your project in the same shell, and start it there with `claude`, `cursor .` or `code .`. With
+Permit on-prem, also put `PERMIT_API_URL` and `PERMIT_PDP_URL` into the `env` of the examples: the
+[settings](docs/operating.md#settings) say what they are.
 
 ### Claude Code
 
-Put this into `.mcp.json` in the folder of your project. That file is meant to be shared, and has only
-the name of the variable. See [its documentation](https://code.claude.com/docs/en/mcp).
+Put this into `.mcp.json` in the folder of your project. It has only the name of the variable, so it
+can be shared, but others need the path of their own command. See [its
+documentation](https://code.claude.com/docs/en/mcp).
 
 ```json
 {
@@ -146,7 +148,8 @@ runs the server knows both. No API key is involved: the client opens your browse
   says. Claude connects from the internet, so this works only when the server can be reached there.
 - **Cursor** and **VS Code**: put the server into the same file as above.
 
-Signing in for `permit:read` lets the agent read. For changes, add [more
+Signing in for `permit:read` lets the agent read. For changes, whoever runs the server has to have
+[turned them on](docs/operating.md#turning-on-changes). Then add [more
 scopes](docs/operating.md#scopes) to `scopes` and sign in again. Claude Code takes one text, such as
 `"permit:read permit:data:write"`, and Cursor a list. The documentation of VS Code names no setting
 for them.
@@ -205,12 +208,15 @@ for them.
   along with it, and changes nothing. Then `apply_data_change`, `apply_policy_change`,
   `apply_delete` or `apply_admin_change` applies that plan, once and within five minutes.
 
-**The server asks you before a change that matters**, with a form that your client shows: a change of
-the policy or of who has access, a delete, and a change of projects, environments, members and policy
-guards. A client that cannot show the form gets no delete, no update of a role and none of the last
-kind, and [changes the rest without that question](docs/security-model.md#who-is-asked-to-confirm).
-So have it ask you before it calls an apply tool. On 2026-12-27, the documentation of Claude Code,
-Cursor and VS Code said that they show such forms. That of Claude Desktop did not mention it.
+**The server asks you before a change that matters**, with a form that your client shows: a change
+of the policy or of who has access, a delete, and a change of projects, environments, members and
+policy guards. A client that cannot show the form can make no change that needs
+[`permit:delete`](docs/operating.md#scopes), such as a delete, taking a role away or an update of a
+role, and none of the last kind, and [changes the rest without that
+question](docs/security-model.md#who-is-asked-to-confirm). So have it ask you before it calls an
+apply tool. On 2026-12-27, the documentation of Claude Code, Cursor and VS Code said that they show
+such forms. That of Claude Desktop did not mention it. Over HTTP the server can ask only a client
+that speaks the version 2026-07-28 of the protocol, and none through the Permit MCP Gateway.
 
 After an error of an apply tool, do as it says and do not repeat the call: a new plan starts from what
 is there now. An operation on many objects takes up to 50 of them in a call. [The security

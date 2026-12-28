@@ -41,8 +41,10 @@ over:
 
 - `PERMIT_API_KEY`, `PERMIT_API_URL` and `PERMIT_PDP_URL` have the same names. With a
   `PERMIT_API_URL` of your own, 2.0 does not start without `PERMIT_PDP_URL`: 1.x asked the PDP of
-  Permit's cloud then. In 2.0 the tools can do what the key can, writes included, so use one with no
-  more access than the agent needs. Only `permit-mcp stdio` takes it.
+  Permit's cloud then. 2.0 takes an `http` URL to another machine only with
+  `PERMIT_MCP_ALLOW_PLAIN_HTTP=true`, also for the PDP. In 2.0 the tools can do what the key can,
+  writes included, so use one with no more access than the agent needs. Only `permit-mcp stdio`
+  takes it.
 - 2.0 does not read `PERMIT_MCP_USER`, `PERMIT_MCP_MODE`, `PERMIT_DISCOVERY_API_KEY`,
   `PERMIT_RESOURCE`, `PERMIT_TENANT` and the settings of Elements. It says nothing when they are set.
 - The command needs a word after it: `permit-mcp stdio` or `permit-mcp http`.
