@@ -184,8 +184,8 @@ func TestReleaseBuild(t *testing.T) {
 	// The settings with which image.sh builds: a program that needs no library of the computer, and
 	// that does not name the folder where it was built.
 	program := filepath.Join(t.TempDir(), "permit-mcp")
-	if err := os.WriteFile(program, []byte(archiveFiles(t,
-		filepath.Join(r.dir, "dist", names[2]))["permit-mcp"]), 0o600); err != nil {
+	files := archiveFiles(t, filepath.Join(r.dir, "dist", names[2]))
+	if err = os.WriteFile(program, []byte(files["permit-mcp"]), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	info, err := buildinfo.ReadFile(program)
@@ -196,7 +196,7 @@ func TestReleaseBuild(t *testing.T) {
 		{Key: "-trimpath", Value: "true"}, {Key: "CGO_ENABLED", Value: "0"},
 	} {
 		if !slices.Contains(info.Settings, want) {
-			t.Errorf("the program was not built with %s=%s: %v", want.Key, want.Value, info.Settings)
+			t.Errorf("not built with %s=%s, but %v", want.Key, want.Value, info.Settings)
 		}
 	}
 	// The path of the machine is no part of the release.

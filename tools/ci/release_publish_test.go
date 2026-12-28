@@ -267,8 +267,12 @@ func TestReleaseOfAnotherBuild(t *testing.T) {
 func TestReleaseLatest(t *testing.T) {
 	programs := newReleasePrograms(t)
 	for name, tt := range map[string]struct{ release, latest string }{
-		"a higher version is public": {`"tag_name":"v2.10.0","draft":false,"prerelease":false`, "false"},
-		"a lower version is public":  {`"tag_name":"v2.8.10","draft":false,"prerelease":false`, "true"},
+		"a higher version is public": {
+			`"tag_name":"v2.10.0","draft":false,"prerelease":false`, "false",
+		},
+		"a lower version is public": {
+			`"tag_name":"v2.8.10","draft":false,"prerelease":false`, "true",
+		},
 		"a higher version is a draft": {
 			`"tag_name":"v2.10.0","draft":true,"prerelease":false`, "true",
 		},
