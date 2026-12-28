@@ -17,12 +17,12 @@ Scripts tested this on Keycloak 26.8.4:
 - In both realms, a member signed in, and their token was exchanged the way the MCP server does it.
 - Keycloak refused a sign-in at `mcp-client` without PKCE or to another address, the device flow,
   self-registration, and an exchange with a wrong secret or for another audience.
+- A refresh token worked only once, also one of `offline_access`. In the realm that existed, it worked
+  twice until **Revoke Refresh Token** was on.
 - Ways around the server were tested on the realm that this one is made from.
 
 This was not tested yet:
 
-- That a refresh token works only once, and the commands of
-  [step 5](#add-to-a-realm-that-exists) as they are now. Both are newer than the tests.
 - The MCP server and the Permit API with this realm. Try the whole setup on a test system first.
 - A real MCP client app, and how it finds the sign-in page of a Keycloak that is served under a path, as
   in `https://permit.example.com/auth`.
