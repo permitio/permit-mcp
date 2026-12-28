@@ -6,9 +6,10 @@ contributing guide. Open an issue before a large change.
 
 ## Setup
 
-You need Go 1.27 or newer (the `toolchain` line of `go.mod` picks the exact release), `jq`, `curl`
-and a Unix shell. On Linux, the race detector also needs a C compiler, and the check of the image
-needs Docker. Install the pinned tools into `bin/` and the Git hooks:
+You need Go 1.27 or newer, `jq`, `curl` and a Unix shell. A Go that is older than the release in the
+`toolchain` line of `go.mod` fetches that release, and a newer one is used as it is. On Linux, the
+race detector also needs a C compiler, and the check of the image needs Docker. Install the pinned
+tools into `bin/` and the Git hooks:
 
 ```sh
 for tool in prek golangci-lint gitleaks trivy buildx cosign; do
@@ -72,7 +73,7 @@ go test ./internal/server -run '^TestSurfaceSnapshot$' -update
 
 On a pull request, CI compares it with the one of the base branch and writes each change to the log
 and the job summary, as BREAKING or non-breaking. A label fails nothing. `surface-changes.sh` prints
-the same for any base.
+the same for any base, compared with the last commit that the branch shares with it.
 
 ### MCP conformance
 
