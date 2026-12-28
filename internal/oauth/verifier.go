@@ -28,6 +28,7 @@ var (
 	errSubject        = errors.New("oauth: the token names no subject")
 	errClient         = errors.New("oauth: the token names no client")
 	errNoExpiry       = errors.New("oauth: the token never expires")
+	errNoReadScope    = errors.New("oauth: the token does not grant " + ScopeRead)
 )
 
 // issuer verifies the tokens of one identity provider.

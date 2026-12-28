@@ -43,7 +43,7 @@ func TestNoToken(t *testing.T) {
 
 func TestMissingScope(t *testing.T) {
 	for _, scope := range []any{
-		nil, "", "openid", ScopeDelete, "permit:reader", "PERMIT:READ",
+		nil, "", "openid", "permit:reader", "PERMIT:READ",
 		[]string{ScopeRead},
 		1,
 		// Only a space separates two scopes (RFC 6749).
@@ -101,6 +101,28 @@ func TestChallenge(t *testing.T) {
 			t.Errorf("%s: the answer is %d %q", tt.scope, answer.Code, answer.Body)
 		}
 	}
+}
+
+// TestATokenWithoutTheScopeToRead has a good token without the scope that every request needs. The
+// challenge also names what the token does grant, as that of a call does, and the log says why the
+// request was refused.
+func TestATokenWithoutTheScopeToRead(t *testing.T) {
+	env := newEnvironment(t, testConfig())
+	token := env.goodToken()
+	token.claims["scope"] = ScopeDelete + " openid " + ScopeDataWrite
+	signed := token.sign(t)
+	answer, reached := env.call(t, "Bearer "+signed)
+	if reached != nil || answer.Code != http.StatusForbidden {
+		t.Errorf("the answer is %d %q", answer.Code, answer.Body)
+	}
+	got := answer.Header().Get("WWW-Authenticate")
+	if !strings.HasSuffix(got, `scope="permit:read permit:data:write permit:delete"`) {
+		t.Errorf("the challenge is %q", got)
+	}
+	if !strings.Contains(env.log.String(), `"reason":"`+errNoReadScope.Error()+`"`) {
+		t.Errorf("the log is %s", env.log)
+	}
+	env.checkSecrecy(t, signed, answer)
 }
 
 // TestProviderDown wants an answer that does not send the client to sign in again: its token may
