@@ -353,10 +353,13 @@ func TestClientsHearThatAToolDeletes(t *testing.T) {
 // A client keeps the schemas that it listed, and may check each result with them.
 func TestAResultCanGrow(t *testing.T) {
 	s := mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
-	Register(s, Deps{})
+	registered := Register(s, Deps{APIKey: true, Changes: &Changes{}})
 	listed, err := (&bench{t: t, server: s}).session().ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(registered) == 0 || len(listed.Tools) != len(registered) {
+		t.Errorf("%d of %d tools are listed", len(listed.Tools), len(registered))
 	}
 	for _, tool := range listed.Tools {
 		schema, err := json.Marshal(tool.OutputSchema)

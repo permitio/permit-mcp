@@ -606,7 +606,7 @@ func TestWireCasesOfDecisionsGiveEveryArgument(t *testing.T) {
 		given[one.Tool] = arguments
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
-	Register(server, Deps{})
+	Register(server, Deps{APIKey: true})
 	listed, err := (&bench{t: t, server: server}).session().ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -616,6 +616,7 @@ func TestWireCasesOfDecisionsGiveEveryArgument(t *testing.T) {
 		if !ok {
 			continue
 		}
+		delete(given, tool.Name)
 		schema, _ := tool.InputSchema.(map[string]any)
 		properties, ok := schema["properties"].(map[string]any)
 		if !ok {
@@ -626,6 +627,9 @@ func TestWireCasesOfDecisionsGiveEveryArgument(t *testing.T) {
 				t.Errorf("no case of %s gives %s", tool.Name, name)
 			}
 		}
+	}
+	for name := range given {
+		t.Errorf("there are cases of %s, which is not listed", name)
 	}
 }
 
