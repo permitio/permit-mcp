@@ -66,6 +66,11 @@ linters:
         - pattern: ^mcp\.AddTool$
           pkg: ^github\.com/modelcontextprotocol/go-sdk/mcp$
           msg: only add of internal/tools registers a tool
+        # When a tool opens a session another way, its call does not count for the limit of the
+        # organization, and the audit record does not name the organization.
+        - pattern: ^permitapi\.Client\.Open$
+          pkg: ^github\.com/permitio/permit-mcp/v2/internal/permitapi$
+          msg: only open of a call opens a session with the Permit API
         # The SDK gives the tools the token of the request itself. The one in the context can be that of
         # another request, as a context outlives the request that it came with.
         - pattern: ^auth\.TokenInfoFromContext$
@@ -111,6 +116,10 @@ linters:
       - path: _test\.go$
         linters: [forbidigo]
         text: only add of internal/tools registers a tool
+      # The tests of the client open sessions with it.
+      - path: ^internal/permitapi/.*_test\.go$
+        linters: [forbidigo]
+        text: only open of a call opens a session with the Permit API
       # A struct tag cannot be split, and this one describes the field to clients.
       - source: jsonschema:"
         linters: [lll]
