@@ -3,6 +3,7 @@
     "operation": "Get_User_Permissions_user_permissions_post",
     "tool": "what_can",
     "arguments": {
+      "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
       "project": "shop",
       "environment": "prod",
       "user": "dana",
@@ -56,6 +57,7 @@
     "operation": "authorized_users_authorized_users_post",
     "tool": "who_can",
     "arguments": {
+      "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
       "project": "shop",
       "environment": "prod",
       "action": "read",
@@ -127,6 +129,7 @@
     "operation": "is_allowed_allowed_post",
     "tool": "check",
     "arguments": {
+      "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
       "project": "shop",
       "environment": "prod",
       "user": "dana",
@@ -168,6 +171,7 @@
     "operation": "is_allowed_bulk_allowed_bulk_post",
     "tool": "check_bulk",
     "arguments": {
+      "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
       "project": "shop",
       "environment": "prod",
       "questions": [

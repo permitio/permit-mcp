@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
@@ -260,7 +259,7 @@ func TestWireCasesCoverEveryOperation(t *testing.T) {
 }
 
 // TestWireCasesSeeAChangedPath changes the path of one operation in a copy of the catalog: the
-// cases of that operation fail, and no others.
+// cases of that operation fail. TestWireCases sees that they and all others pass without that.
 func TestWireCasesSeeAChangedPath(t *testing.T) {
 	t.Parallel()
 	const changed = "get_project"
@@ -292,26 +291,13 @@ func TestWireCasesSeeAChangedPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	decisions, err := loadDecisionCases()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var (
-		running sync.WaitGroup
-		mu      sync.Mutex
-		failed  = map[string]bool{}
-	)
-	for _, one := range slices.Concat(cases, decisions) {
-		running.Go(func() {
-			if runCase(t.Context(), broken, one) != nil {
-				mu.Lock()
-				failed[one.Operation] = true
-				mu.Unlock()
-			}
-		})
-	}
-	running.Wait()
-	if got := slices.Sorted(maps.Keys(failed)); !slices.Equal(got, []string{changed}) {
-		t.Errorf("the cases of %q fail, want those of %s", got, changed)
+	for _, one := range cases {
+		if one.Operation != changed {
+			continue
+		}
+		err := runCase(t.Context(), broken, one)
+		if err == nil || !strings.Contains(err.Error(), "sent api GET /v2/project/") {
+			t.Errorf("%s: %v, want an error that names the changed path", one.title(), err)
+		}
 	}
 }

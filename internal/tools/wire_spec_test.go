@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/permitio/permit-mcp/v2/internal/standin"
 )
@@ -205,7 +206,12 @@ func (s specification) absent(
 		}
 		visit(property, below, path)
 	}
-	if rest, ok := schema["additionalProperties"].(map[string]any); ok {
+	patterns, _ := schema["patternProperties"].(map[string]any)
+	for _, rest := range append(
+		slices.Collect(maps.Values(patterns)), schema["additionalProperties"]) {
+		if _, ok := rest.(map[string]any); !ok {
+			continue
+		}
 		var below []any
 		for _, value := range flat {
 			object, _ := value.(map[string]any)
@@ -300,9 +306,11 @@ func (s specification) checkRead(one wireCase, passed map[string]bool) error {
 			fmt.Sprint(fallback) == fmt.Sprint(value) {
 			problems = append(problems, fmt.Errorf("%s has its default value %v", name, value))
 		}
+		// A boolean has only one value that is not its default.
+		_, boolean := value.(bool)
 		texts := written(value)
 		for _, text := range texts {
-			if other, taken := used[text]; taken {
+			if other, taken := used[text]; taken && !boolean {
 				problems = append(problems,
 					fmt.Errorf("%s and %s have the value %s", other, name, text))
 			}
@@ -445,6 +453,71 @@ func TestWireCasesOfDecisionsFitTheSpecification(t *testing.T) {
 				t.Error(err)
 			}
 		})
+	}
+}
+
+// TestWireCasesOfDecisionsGiveEveryArgument looks at the arguments of the tools. It does not look
+// inside them, such as at the fields of a question.
+func TestWireCasesOfDecisionsGiveEveryArgument(t *testing.T) {
+	t.Parallel()
+	cases, err := loadDecisionCases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	given := map[string]map[string]any{}
+	for _, one := range cases {
+		arguments := given[one.Tool]
+		// This adds to the arguments of the other cases of the tool.
+		if err = json.Unmarshal(one.Arguments, &arguments); err != nil {
+			t.Fatal(err)
+		}
+		given[one.Tool] = arguments
+	}
+	server := mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
+	Register(server, Deps{})
+	listed, err := (&bench{t: t, server: server}).session().ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range listed.Tools {
+		arguments, ok := given[tool.Name]
+		if !ok {
+			continue
+		}
+		schema, _ := tool.InputSchema.(map[string]any)
+		properties, ok := schema["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s has no arguments", tool.Name)
+		}
+		for name := range properties {
+			if _, ok := arguments[name]; !ok {
+				t.Errorf("no case of %s gives %s", tool.Name, name)
+			}
+		}
+	}
+}
+
+// TestANewPropertyIsInNoAnswer adds a property to two schemas below the answer of get_resource:
+// the actions have any key, and the roles those that fit a pattern.
+func TestANewPropertyIsInNoAnswer(t *testing.T) {
+	t.Parallel()
+	cases, err := loadReadCases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases = slices.DeleteFunc(cases, func(one wireCase) bool {
+		return one.Operation != "get_resource"
+	})
+	api := loadSpecification(t, "permit-api.json")
+	for _, name := range []string{"ActionBlockRead", "ResourceRoleRead"} {
+		schema, _ := api.schemas[name].(map[string]any)
+		properties, _ := schema["properties"].(map[string]any)
+		properties["new"] = map[string]any{"type": "string"}
+	}
+	err = api.checkAnswered(api.endpoints["get_resource"], cases)
+	const want = `no answer has ["actions.*.new" "roles.*.new"]`
+	if err == nil || err.Error() != want {
+		t.Errorf("got %v, want %s", err, want)
 	}
 }
 

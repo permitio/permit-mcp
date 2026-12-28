@@ -174,11 +174,15 @@ for one that has none. `reads_*.json` and `decisions.json` hold, per case, the a
 requests that the server has to send, the answer of the stand-in and the result of the tool.
 `refused.json` lists the operations that `read` refuses.
 
+A case leaves out what the tests expect of each one: the three requests that open the session and,
+in the result of a read, `operation` and `organization_id`. A list that is read without `per_page`
+is asked for with 30, so that goes into the `query` of its request.
+
 Write a case from the pinned specification, not from what the server sends or returns. The tests
 check that:
 
-- every parameter that a caller can give is in some case, never with its default value, and no two
-  arguments of a case have the same value;
+- every parameter that a caller can give is in some case. A case of a read gives none its default
+  value, and no two the same value, unless they are booleans;
 - every property that the specification lets an answer have is in an answer of the operation, so that
   it is either shown in a result or left out of it;
 - a list that can come as an array or as a page has a case of each;

@@ -68,7 +68,8 @@ type wireRequest struct {
 // exchange of their token, and the two questions that open their session.
 var sessionRequests = []wireRequest{
 	{To: standin.IDP, Method: http.MethodPost, Path: "/token"},
-	// The server asks who the member is before it takes an organization for theirs.
+	// The server asks who the member is before it takes an organization for theirs, unless the
+	// caller names one.
 	{Method: http.MethodGet, Path: "/v2/members/me", noOrganization: true},
 	{Method: http.MethodGet, Path: "/v2/orgs/active/org"},
 }
@@ -297,6 +298,14 @@ func (w wireCase) checkRequests(got []standin.Request) error {
 	var want []wireRequest
 	if w.refusal == "" {
 		want = slices.Concat(sessionRequests, w.Requests)
+		// An organization that the caller names is in each request to the Permit API.
+		var named struct {
+			OrganizationID string `json:"organization_id"`
+		}
+		if err := json.Unmarshal(w.Arguments, &named); err != nil {
+			return err
+		}
+		want[1].noOrganization = named.OrganizationID == ""
 	}
 	var problems []error
 	for i := range max(len(want), len(got)) {
@@ -430,13 +439,32 @@ func (w wireCase) checkResult(text string, failed bool) error {
 		return errors.New("the result of the case is no object")
 	}
 	if w.Tool == "" {
-		want["operation"], want["organization_id"] = w.Operation, orgA
+		for key, value := range map[string]string{
+			"operation": w.Operation, "organization_id": orgA,
+		} {
+			if _, given := want[key]; given {
+				return fmt.Errorf("the result of the case has %s, which read adds", key)
+			}
+			want[key] = value
+		}
 	}
 	if !reflect.DeepEqual(got, any(want)) {
 		wanted, err := json.Marshal(want)
 		return errors.Join(fmt.Errorf("result %s, want %s", text, wanted), err)
 	}
 	return nil
+}
+
+// TestAWireResultLeavesOutWhatReadAdds has cases that say it themselves, and wrong.
+func TestAWireResultLeavesOutWhatReadAdds(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"operation", "organization_id"} {
+		one := wireCase{Operation: "get_thing", Result: json.RawMessage(`{"` + key + `":"other"}`)}
+		text := `{"operation":"get_thing","organization_id":"` + orgA + `"}`
+		if err := one.checkResult(text, false); err == nil {
+			t.Errorf("a result with %s passes", key)
+		}
+	}
 }
 
 // TestWireCases runs every case.
