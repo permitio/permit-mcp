@@ -84,6 +84,7 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 	input, invalid := errors.AsType[inputError](err)
 	status, answered := errors.AsType[*permitapi.StatusError](err)
 	_, choose := errors.AsType[*permitapi.ChooseOrganizationError](err)
+	_, closed := errors.AsType[*notServedError](err)
 	switch {
 	case limited:
 		return audit.Limited, limit.Error()
@@ -95,6 +96,10 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 	case choose:
 		return audit.InvalidInput, "You have access to several organizations. Call whoami to see" +
 			" them, and then give the organization_id of the one to use."
+	case closed:
+		return audit.Refused, textNotServed
+	case errors.Is(err, errChangesOff):
+		return audit.Refused, textChangesOff
 	case errors.Is(err, oauth.ErrInsufficientScope):
 		// It names the scope and nothing else.
 		return audit.MissingScope, err.Error()

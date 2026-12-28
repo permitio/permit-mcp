@@ -109,6 +109,11 @@ func runWhoami(ctx context.Context, c *call, in whoamiInput) (whoamiOutput, erro
 		out.Note = noteChoose
 		return out, failed
 	}
+	if closed, ok := errors.AsType[*notServedError](err); ok {
+		out, failed := describe(ctx, c, closed.account)
+		out.Note = noteNotServed
+		return out, failed
+	}
 	if err != nil {
 		return whoamiOutput{}, err
 	}

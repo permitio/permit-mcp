@@ -151,6 +151,10 @@ func runApply(
 	if err != nil {
 		return applyOutput{}, err
 	}
+	// Nobody is asked to confirm a change that will not be made.
+	if err = c.registry.mayChange(session); err != nil {
+		return applyOutput{}, err
+	}
 	if session.Superuser() {
 		return applyOutput{}, permitapi.ErrSuperuser
 	}
@@ -192,6 +196,11 @@ func runApply(
 	}
 	// In another organization there can be nothing either where a plan creates something.
 	if err = session.Confirm(ctx); err != nil {
+		return applyOutput{}, err
+	}
+	// Somebody can have turned it off since. Nothing asks again after the claim: a change whose
+	// plan is used up is made and read back.
+	if err = c.registry.mayChange(session); err != nil {
 		return applyOutput{}, err
 	}
 	if err = claim(ctx, c, ticket); err != nil {

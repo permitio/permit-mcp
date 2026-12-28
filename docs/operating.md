@@ -11,6 +11,7 @@ enough; the parts of this page that are about `stdio` too say so.
 - [Through the Permit MCP Gateway](#through-the-permit-mcp-gateway)
 - [Decisions](#decisions)
 - [Turning on changes](#turning-on-changes)
+- [Switches](#switches)
 - [Limits](#limits)
 - [Logs and traces](#logs-and-traces)
 - [Container image](#container-image)
@@ -80,6 +81,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_VALKEY_URL` | `http` | Optional: the [Valkey](https://valkey.io) that the replicas share, such as `valkeys://valkey.example.com:6379`. It holds the counts of their [limits](#limits) and, with `PERMIT_MCP_PLAN_KEYS`, which needs it, the [ids of used plans](#valkey-and-plans). The URL can hold a user and a password, and the number of a database as its path. `valkey` is the scheme without TLS, and `rediss` and `redis` mean the same as the two. It has to be one server, not a cluster |
 | `PERMIT_MCP_GATEWAY_JWKS_URL` | `http` | Optional: where a [Permit MCP Gateway](#through-the-permit-mcp-gateway) publishes its signing keys, such as `https://example.agent.security/.well-known/gateway-jwks.json`. With it, the [record](#logs-and-traces) of a call says which gateway it came through. Without it, the token of a gateway is dropped and nothing is recorded of it |
 | `PERMIT_MCP_PLAN_KEYS` | `http` | Optional: [turns on changes](#turning-on-changes). One or two keys that plans are signed with, of at least 32 characters each, separated by a comma, the current one first. Every replica needs the same ones. They are secrets: make them at random, such as with `openssl rand -base64 32`. `stdio` needs no setting for changes: it can always make them, as far as its API key may |
+| `PERMIT_MCP_SWITCHES_FILE` | `http` | Optional: the path of a JSON file with [switches](#switches) that turn off changes, and say which organizations may use the server, without a restart. Without it changes are not turned off, and every organization may use the server |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. The log shows `[redacted]` in place of the value of a header with `key`, `token`, `secret` or `auth` in its name, and in place of any other value, or segment of the path of the URL, of 16 characters or more. Without a collector no trace leaves the server |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | both | Optional: the proxy for the requests that the server sends to `https` and to `http` URLs, and the hosts that it reaches without one |
@@ -248,6 +250,68 @@ times, each time with the next of these values:
 1. `old,new`
 2. `new,old`
 3. `new`, once five minutes have passed since the last replica restarted with `new,old`
+
+## Switches
+
+`PERMIT_MCP_SWITCHES_FILE` names a JSON file with two switches, which work without a restart. This one
+turns changes off, and lets the members of one organization use the server:
+
+```json
+{
+  "changes": false,
+  "organizations": ["3f1c9a52-7d0e-4b86-9c2f-5a8e1d6b4f70"]
+}
+```
+
+- `changes` says whether changes can be planned and applied. `true` alone does not turn them on:
+  without [`PERMIT_MCP_PLAN_KEYS`](#turning-on-changes) the server only reads, whatever the file says.
+- `organizations` has the ids of the organizations whose members may use the server. `["*"]` stands for
+  every organization, and `[]` for none.
+
+Both fields are required and no other is allowed, so that a typing mistake cannot open the server. The
+file can have up to 64 KiB.
+
+The server reads the file when it starts, and does not start when the file is missing or wrong. Then it
+reads it again every 10 seconds. When the file is missing or wrong then, the last good one holds.
+
+### What a caller sees
+
+- **Changes are off.** `plan_change` and the apply tools refuse, also for a plan that was made before,
+  and nobody is asked to confirm it. The plan is not used up: it works if changes are on again before
+  it expires. The list of tools stays the same, and reading goes on.
+- **The organization is not listed.** Every tool that works in an organization refuses, and says that
+  the server is not open to this one. It does not say which ones are listed. `whoami` still shows the
+  caller's organizations with their ids, so that they can ask you for access, but no projects.
+  `search_operations` and `describe_operation` work in no organization, so they still answer.
+- **One of several organizations is listed.** A member of several still has to say which one a call is
+  for. The server does not take the listed one by itself, as an edit of the list would then move their
+  calls to another organization without telling them. In the listed one, `read` can list all
+  organizations of the member (`list_organizations`), with the plan and the limits of each.
+
+A call asks for the organization when it begins. An apply asks for both switches once more, right
+before it uses up its plan. After that no switch stops it: the write is sent, finished and read back.
+The [record](#logs-and-traces) of a call that a switch refused has the outcome `refused`.
+
+### Editing the file
+
+Each replica reads the file for itself, so for up to 10 seconds one can still do what another refuses.
+
+In Kubernetes, mount the ConfigMap as a folder, and name the file in it. Never mount it with `subPath`:
+such a mount gets no updates. An edit of the ConfigMap gets into each pod at a time of its own, which
+[takes up to two minutes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/#mounted-configmaps-are-updated-automatically)
+unless your cluster is set up differently, and then come the 10 seconds. Changing an annotation of a pod
+has Kubernetes update its files at once. Change it on the pods that run: one in the template of the
+Deployment starts a rollout.
+
+To see that an edit has arrived, look for its line in the log of each replica:
+
+- `the switches are set`, at the level Info, when the server starts and when an edit has arrived. It
+  has `changes`, in `organizations` how many ids are listed, and in `every_organization` whether the
+  list is `["*"]`.
+- `the switches cannot be read, so the last ones hold`, at the level Warn, when the file is missing or
+  wrong. It has the `reason`, and comes once for each reason.
+
+A server whose log has neither line has no switches, such as when the name of the setting is misspelt.
 
 ## Limits
 

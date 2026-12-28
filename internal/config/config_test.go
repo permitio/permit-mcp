@@ -158,6 +158,10 @@ func TestHTTPRefuses(t *testing.T) {
 			"white space around what has a default", config.Listen, ":8080 ",
 			"has white space around it",
 		},
+		{
+			"white space around a path", config.SwitchesFile, "/etc/" + secret + "\n",
+			"has white space around it",
+		},
 		{"a list without an entry", config.Algorithms, " , ", "is not set"},
 		{"plan keys without a store", config.PlanKeys, planKey, "needs PERMIT_MCP_VALKEY_URL"},
 		{"a shared secret", config.Algorithms, "RS256,HS256", "has an entry that is not one of"},
@@ -304,6 +308,21 @@ func TestGatewayJWKSURL(t *testing.T) {
 		if got, err := config.HTTP(getenv(vars)); err != nil || got.GatewayJWKSURL != url {
 			t.Errorf("%q gave %q, %v", url, got.GatewayJWKSURL, err)
 		}
+	}
+}
+
+func TestSwitchesFile(t *testing.T) {
+	for _, path := range []string{"", "/etc/permit-mcp/switches.json", "switches.json"} {
+		vars := valid()
+		vars[config.SwitchesFile] = path
+		if got, err := config.HTTP(getenv(vars)); err != nil || got.SwitchesFile != path {
+			t.Errorf("%q gave %q, %v", path, got.SwitchesFile, err)
+		}
+	}
+	// It is a setting of the HTTP mode, so the other one does not mind a wrong one.
+	vars := map[string]string{config.APIKey: "permit_key_FAKE", config.SwitchesFile: " "}
+	if _, err := config.Stdio(getenv(vars)); err != nil {
+		t.Errorf("stdio reads it: %v", err)
 	}
 }
 

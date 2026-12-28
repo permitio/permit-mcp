@@ -22,6 +22,7 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 	"github.com/permitio/permit-mcp/v2/internal/plan"
 	"github.com/permitio/permit-mcp/v2/internal/server"
+	"github.com/permitio/permit-mcp/v2/internal/switches"
 	"github.com/permitio/permit-mcp/v2/internal/tools"
 	"github.com/permitio/permit-mcp/v2/internal/tracing"
 	"github.com/permitio/permit-mcp/v2/internal/valkey"
@@ -92,6 +93,15 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 			}
 			deps.Changes = &tools.Changes{Plans: signer, Claims: store}
 		}
+	}
+	if settings.SwitchesFile != "" {
+		file, refused := switches.Open(settings.SwitchesFile, logger)
+		if refused != nil {
+			return fmt.Errorf("%s: %w", config.SwitchesFile, refused)
+		}
+		// Not when ctx ends: the switches still count for the last calls, which run after that.
+		defer file.Close()
+		deps.Switches = file
 	}
 	httpServer, err := server.NewHTTPServer(
 		server.New(version(debug.ReadBuildInfo()), deps, logger),

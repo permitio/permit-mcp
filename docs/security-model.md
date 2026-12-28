@@ -50,6 +50,10 @@ Each of these can only take something away from what the member or the API key c
 - **How the server is run.** Over HTTP it has no tool that changes anything until whoever runs it
   [turns changes on](operating.md#turning-on-changes). Over stdio changes are always on, and only a
   key with less access prevents them.
+- **Switches.** Over HTTP, whoever runs the server can [turn changes off and say which organizations
+  may use it](operating.md#switches) while it runs. That is a switch for operators and replaces neither
+  permissions nor scopes: `whoami`, `search_operations` and `describe_operation` still answer a member
+  of an organization that is not listed.
 - **Limits.** The calls of each member and of each organization [are counted](operating.md#limits).
 
 The scopes are no line between giving access and taking it away. `permit:data:write` can give a user a

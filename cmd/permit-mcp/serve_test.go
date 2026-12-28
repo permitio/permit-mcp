@@ -20,6 +20,8 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -388,8 +390,18 @@ func (i *issuer) settings() map[string]string {
 	}
 }
 
+// newSwitches returns the path of a file of switches with this content.
+func newSwitches(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "planted.json")
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 // startHTTP runs the http command. It returns the address that the command logs, and a function
-// that ends it as a signal does and returns its exit code and the rest of its log.
+// that ends it as a signal does and returns its exit code and its log.
 func startHTTP(t *testing.T, vars map[string]string) (string, func() (int, string)) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
@@ -401,13 +413,21 @@ func startHTTP(t *testing.T, vars map[string]string) (string, func() (int, strin
 		_ = stderr.Close() // It never fails.
 	}()
 	lines := bufio.NewReader(logs)
-	first, err := lines.ReadString('\n')
-	if err != nil {
-		t.Fatalf("the command ended before it served: %v", err)
-	}
+	var begun strings.Builder
 	var started struct{ Address, URL string }
-	if err := json.Unmarshal([]byte(first), &started); err != nil || started.URL != testMCPURL {
-		t.Fatalf("the first line of the log is %q (%v)", first, err)
+	// Other lines can come before the one with the address.
+	for started.Address == "" {
+		line, err := lines.ReadString('\n')
+		begun.WriteString(line)
+		if err != nil {
+			t.Fatalf("the command ended before it served: %v, with the log %s", err, &begun)
+		}
+		if err = json.Unmarshal([]byte(line), &started); err != nil {
+			t.Fatalf("a line of the log is %q (%v)", line, err)
+		}
+	}
+	if started.URL != testMCPURL {
+		t.Fatalf("the server is at %q", started.URL)
 	}
 	rest := make(chan string, 1)
 	go func() {
@@ -416,7 +436,7 @@ func startHTTP(t *testing.T, vars map[string]string) (string, func() (int, strin
 	}()
 	return started.Address, func() (int, string) {
 		cancel()
-		return <-code, <-rest
+		return <-code, begun.String() + <-rest
 	}
 }
 
@@ -466,6 +486,7 @@ func TestHTTP(t *testing.T) {
 	}
 	settings[config.APIURL] = newPermitAPI(t)
 	settings[config.PDPURL] = newPDP(t)
+	settings[config.SwitchesFile] = newSwitches(t, `{"changes": true, "organizations": ["*"]}`)
 	address, stop := startHTTP(t, settings)
 
 	for path, want := range map[string]int{
@@ -535,6 +556,9 @@ func TestHTTP(t *testing.T) {
 	if code != exitOK {
 		t.Errorf("exit code %d after the signal, want %d; the log is %s", code, exitOK, logs)
 	}
+	if strings.Count(logs, `"msg":"the switches are set","changes":true`) != 1 {
+		t.Errorf("the log does not say once how the switches are set: %s", logs)
+	}
 	for _, secret := range []string{
 		token, other, testAPIKey, "eyJ", "planted", "dana@", "asked-user",
 	} {
@@ -565,6 +589,82 @@ func TestHTTP(t *testing.T) {
 		[]string{"whoami ", "whoami " + orgB, "read " + orgA, "check " + orgA},
 	) {
 		t.Errorf("the records are of %q: %s", calls, logs)
+	}
+}
+
+// TestHTTPWithSwitches runs a server that could change something, with a file that turns that off
+// and lists the first of two organizations. How the file is read again is tested where that is.
+func TestHTTPWithSwitches(t *testing.T) {
+	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
+	provider := newIssuer(t)
+	settings := provider.settings()
+	apiURL, writes := newUserAPI(t)
+	settings[config.APIURL] = apiURL
+	settings[config.ValkeyURL] = newValkey(t)
+	settings[config.PlanKeys] = "planted-key-of-at-least-32-characters"
+	settings[config.SwitchesFile] = newSwitches(t,
+		`{"changes": false, "organizations": ["`+orgA+`"]}`)
+	address, stop := startHTTP(t, settings)
+	session, err := connect(t, &mcp.StreamableClientTransport{
+		Endpoint: testMCPURL, HTTPClient: proxy(address, provider.token(t, testMCPURL, "a-client")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	callRead(t, session)
+	if names := toolNames(t, session); !slices.Contains(names, "plan_change") ||
+		!slices.Contains(names, "apply_data_change") {
+		t.Errorf("while changes are off the server has the tools %q", names)
+	}
+	for _, tt := range []struct {
+		tool  string
+		input map[string]any
+		want  string
+	}{
+		{
+			"plan_change", map[string]any{
+				"operation": "update_user", "organization_id": orgA, "arguments": map[string]any{
+					"proj_id": "shop", "env_id": "dev", "user_id": "dana",
+					"body": map[string]any{"first_name": "Danielle"},
+				},
+			}, "has turned changes off",
+		},
+		{
+			"read",
+			map[string]any{"operation": "list_projects", "organization_id": orgB},
+			"is not open to this organization",
+		},
+	} {
+		result, err := session.CallTool(t.Context(),
+			&mcp.CallToolParams{Name: tt.tool, Arguments: tt.input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.IsError || !strings.Contains(string(text), tt.want) {
+			t.Errorf("%s answers %s", tt.tool, text)
+		}
+	}
+	if second := callWhoami(
+		t,
+		session,
+		map[string]any{"organization_id": orgB},
+	); second.Note == "" ||
+		len(second.Organizations) != 2 || second.OrganizationID != "" ||
+		second.Projects != nil {
+		t.Errorf("in the organization that is not listed whoami says %+v", second)
+	}
+	if err := session.Close(); err != nil {
+		t.Error(err)
+	}
+	code, logs := stop()
+	if code != exitOK || len(writes()) > 0 || strings.Contains(logs, "planted") ||
+		strings.Count(logs, `"outcome":"refused"`) != 2 {
+		t.Errorf("exit code %d, the writes %q, and the log is %s", code, writes(), logs)
 	}
 }
 
@@ -1069,6 +1169,16 @@ func TestServeRefusesItsSettings(t *testing.T) {
 			"a database that no Valkey has", "http",
 			with(config.ValkeyURL, "valkeys://valkey.example.test/99999999999999999999"),
 			config.ValkeyURL + ": the URL of Valkey must",
+		},
+		{
+			"a file of switches that is missing", "http",
+			with(config.SwitchesFile, filepath.Join(t.TempDir(), "planted.json")),
+			config.SwitchesFile + ": no such file or directory\n",
+		},
+		{
+			"a file of switches that is wrong", "http",
+			with(config.SwitchesFile, newSwitches(t, `{"changes": "planted"}`)),
+			config.SwitchesFile + ": it is not a JSON object",
 		},
 		{
 			"the key of the collector as the address", "http",

@@ -56,6 +56,9 @@ type Deps struct {
 	// Changes is what the tools need that change something. When it is nil the server only reads
 	// and has none of them.
 	Changes *Changes
+	// Switches can turn off changes and close the server to organizations while it runs. When it is
+	// nil nothing is turned off.
+	Switches Switches
 	// APIKey says that the server acts with an API key for one local client, so that nobody signs
 	// in. Without it, a call that has no signed-in caller is refused.
 	APIKey bool

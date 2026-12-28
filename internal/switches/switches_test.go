@@ -1,0 +1,534 @@
+package switches_test
+
+import (
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"testing/synctest"
+	"time"
+	"uuid"
+
+	"github.com/permitio/permit-mcp/v2/internal/switches"
+)
+
+const (
+	idA = "aaaaaaaa-0000-4000-8000-00000000000a"
+	idB = "bbbbbbbb-0000-4000-8000-00000000000b"
+
+	// onlyA is a right file, and setA the line of the log for it.
+	onlyA = `{"changes": true, "organizations": ["` + idA + `"]}`
+	setA  = `level=INFO msg="the switches are set" changes=true organizations=1` +
+		" every_organization=false\n"
+
+	maxSize = 64 << 10
+)
+
+var orgA, orgB = uuid.MustParse(idA), uuid.MustParse(idB)
+
+// log is what a File logs, without the times.
+type log struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (l *log) Write(line []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.Write(line)
+}
+
+// take returns what was logged since the last call.
+func (l *log) take() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	defer l.text.Reset()
+	return l.text.String()
+}
+
+func (l *log) logger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(l, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, attr slog.Attr) slog.Attr {
+			if attr.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return attr
+		},
+	}))
+}
+
+// want checks what was logged since the last call.
+func (l *log) want(t *testing.T, lines string) {
+	t.Helper()
+	if got := l.take(); got != lines {
+		t.Errorf("it logged:\n%swant:\n%s", got, lines)
+	}
+}
+
+func warning(reason string) string {
+	return fmt.Sprintf("level=WARN msg=%q reason=%q\n",
+		"the switches cannot be read, so the last ones hold", reason)
+}
+
+// place returns the path of a file that is not there yet. No log and no error may say it.
+func place(t *testing.T) string {
+	t.Helper()
+	folder := filepath.Join(t.TempDir(), "planted")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(folder, "switches.json")
+}
+
+// put replaces what is at path with a file.
+func put(t *testing.T, path, content string) {
+	t.Helper()
+	remove(t, path)
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func remove(t *testing.T, path string) {
+	t.Helper()
+	if err := os.RemoveAll(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// open opens the switches at path until the test ends.
+func open(t *testing.T, path string) (*switches.File, *log) {
+	t.Helper()
+	logs := new(log)
+	file, err := switches.Open(path, logs.logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(file.Close)
+	return file, logs
+}
+
+// readAgain waits until the file was read once more.
+func readAgain() {
+	time.Sleep(10 * time.Second)
+	synctest.Wait()
+}
+
+// want checks the answers of a file.
+func want(t *testing.T, file *switches.File, changes, a, b bool) {
+	t.Helper()
+	if file.Changes() != changes || file.Serves(orgA) != a || file.Serves(orgB) != b {
+		t.Errorf("changes %t, A %t and B %t, want %t, %t and %t", file.Changes(),
+			file.Serves(orgA), file.Serves(orgB), changes, a, b)
+	}
+}
+
+func TestOpen(t *testing.T) {
+	for name, tt := range map[string]struct {
+		content       string
+		changes, a, b bool
+		logged        string
+	}{
+		"one organization": {
+			onlyA, true, true, false, "changes=true organizations=1 every_organization=false",
+		},
+		"two, as other programs write them": {
+			"\n{\"organizations\":[\"" + strings.ToUpper(idB) + "\",\n\"" + idA +
+				"\"],\"changes\":false}\n",
+			false, true, true, "changes=false organizations=2 every_organization=false",
+		},
+		"everybody": {
+			`{"changes": false, "organizations": ["*"]}`,
+			false, true, true, "changes=false organizations=0 every_organization=true",
+		},
+		"nobody": {
+			`{"changes": true, "organizations": []}`,
+			true, false, false, "changes=true organizations=0 every_organization=false",
+		},
+		"the largest file": {
+			onlyA + strings.Repeat(" ", maxSize-len(onlyA)),
+			true, true, false, "changes=true organizations=1 every_organization=false",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				path := place(t)
+				put(t, path, tt.content)
+				file, logs := open(t, path)
+				want(t, file, tt.changes, tt.a, tt.b)
+				logs.want(t, `level=INFO msg="the switches are set" `+tt.logged+"\n")
+			})
+		})
+	}
+}
+
+// The reasons for which a file is wrong.
+const (
+	notTheFields = `it is not a JSON object with exactly the fields "changes", which is true or` +
+		` false, and "organizations", which is a list of texts`
+	notTheIDs = `"organizations" is neither a list of ids nor "*" alone`
+	tooLarge  = "it is larger than 64 KiB"
+)
+
+// wrong has the content of each file that is wrong, and why it is.
+var wrong = map[string]struct{ content, reason string }{
+	"empty":            {"", notTheFields},
+	"not JSON":         {"planted", notTheFields},
+	"cut off":          {onlyA[:len(onlyA)-1], notTheFields},
+	"null":             {"null", notTheFields},
+	"a list":           {"[" + onlyA + "]", notTheFields},
+	"no changes":       {`{"organizations": ["` + idA + `"]}`, notTheFields},
+	"no organizations": {`{"changes": true}`, notTheFields},
+	"changes null": {
+		`{"changes": null, "organizations": ["` + idA + `"]}`, notTheFields,
+	},
+	"organizations null": {`{"changes": true, "organizations": null}`, notTheFields},
+	"changes as a text": {
+		`{"changes": "planted", "organizations": ["` + idA + `"]}`, notTheFields,
+	},
+	"organizations as a text": {`{"changes": true, "organizations": "*"}`, notTheFields},
+	"a field too many": {
+		`{"changes": true, "organizations": ["*"], "planted": 1}`, notTheFields,
+	},
+	"changes twice": {
+		`{"changes": false, "organizations": ["*"], "changes": true}`, notTheFields,
+	},
+	"organizations twice": {
+		`{"organizations": [], "changes": true, "organizations": ["*"]}`, notTheFields,
+	},
+	"a field in another case": {`{"Changes": true, "organizations": ["*"]}`, notTheFields},
+	"another object after it": {onlyA + onlyA, notTheFields},
+	"something else after it": {onlyA + " planted", notTheFields},
+	"an id that is none":      {`{"changes": true, "organizations": ["planted"]}`, notTheIDs},
+	"an id that is null":      {`{"changes": true, "organizations": [null]}`, notTheIDs},
+	"everybody and an id": {
+		`{"changes": true, "organizations": ["*", "` + idA + `"]}`,
+		notTheIDs,
+	},
+	"everybody twice":            {`{"changes": true, "organizations": ["*", "*"]}`, notTheIDs},
+	"one byte more than allowed": {onlyA + strings.Repeat(" ", maxSize+1-len(onlyA)), tooLarge},
+	"a wrong id after a right one": {
+		`{"changes": true, "organizations": ["` + idA + `", "planted"]}`, notTheIDs,
+	},
+	"the nil UUID": {
+		`{"changes": true, "organizations": ["00000000-0000-0000-0000-000000000000"]}`, notTheIDs,
+	},
+}
+
+// eachWrong runs test in a bubble for each way in which there is no right file at a path. The
+// function that it gets puts that there.
+func eachWrong(
+	t *testing.T, test func(t *testing.T, putWrong func(t *testing.T, path string), reason string),
+) {
+	t.Helper()
+	run := func(name, reason string, putWrong func(*testing.T, string)) {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { test(t, putWrong, reason) })
+		})
+	}
+	for name, tt := range wrong {
+		run(name, tt.reason, func(t *testing.T, path string) {
+			t.Helper()
+			put(t, path, tt.content)
+		})
+	}
+	run("missing", "no such file or directory", remove)
+	run("a folder", "is a directory", func(t *testing.T, path string) {
+		t.Helper()
+		remove(t, path)
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestOpenRefusesAWrongFile(t *testing.T) {
+	eachWrong(t, func(t *testing.T, putWrong func(*testing.T, string), reason string) {
+		path := place(t)
+		putWrong(t, path)
+		logs := new(log)
+		file, err := switches.Open(path, logs.logger())
+		// The whole text is compared, so it has nothing of the content or the path.
+		if err == nil {
+			file.Close()
+			t.Fatal("it is taken")
+		}
+		if file != nil || err.Error() != reason {
+			t.Errorf("the error is %v, want %s", err, reason)
+		}
+		logs.want(t, "")
+	})
+}
+
+func TestTheLastOnesHoldWhileTheFileIsWrong(t *testing.T) {
+	eachWrong(t, func(t *testing.T, putWrong func(*testing.T, string), reason string) {
+		path := place(t)
+		put(t, path, onlyA)
+		file, logs := open(t, path)
+		logs.want(t, setA)
+
+		putWrong(t, path)
+		for range 3 {
+			readAgain()
+			want(t, file, true, true, false)
+		}
+		logs.want(t, warning(reason))
+
+		// The same file is worth a line now, as it says that the problem is over.
+		put(t, path, onlyA)
+		readAgain()
+		readAgain()
+		want(t, file, true, true, false)
+		logs.want(t, setA)
+
+		putWrong(t, path)
+		readAgain()
+		put(t, path, `{"changes": false, "organizations": ["`+idB+`"]}`)
+		readAgain()
+		want(t, file, false, false, true)
+		logs.want(t, warning(reason)+strings.Replace(setA, "changes=true", "changes=false", 1))
+	})
+}
+
+func TestEachNewReasonIsLogged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := place(t)
+		put(t, path, onlyA)
+		_, logs := open(t, path)
+		for _, content := range []string{"", "planted", `{"changes": true}`} {
+			put(t, path, content)
+			readAgain()
+		}
+		remove(t, path)
+		readAgain()
+		readAgain()
+		put(t, path, "")
+		readAgain()
+		logs.want(t, setA+warning(notTheFields)+warning("no such file or directory")+
+			warning(notTheFields))
+	})
+}
+
+func TestTheFileIsReadEvery10Seconds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := place(t)
+		put(t, path, onlyA)
+		file, logs := open(t, path)
+		logs.want(t, setA)
+		for range 3 {
+			put(t, path, `{"changes": false, "organizations": ["*"]}`)
+			time.Sleep(10*time.Second - time.Nanosecond)
+			synctest.Wait()
+			want(t, file, true, true, false)
+			time.Sleep(time.Nanosecond)
+			synctest.Wait()
+			want(t, file, false, true, true)
+			logs.want(t, `level=INFO msg="the switches are set" changes=false organizations=0`+
+				" every_organization=true\n")
+			put(t, path, onlyA)
+			readAgain()
+			want(t, file, true, true, false)
+			logs.want(t, setA)
+		}
+	})
+}
+
+// TestOnlyWhatChangesIsLogged writes the same switches in other ways, and then changes one thing at
+// a time.
+func TestOnlyWhatChangesIsLogged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := place(t)
+		put(t, path, `{"changes": true, "organizations": ["`+idA+`", "`+idB+`"]}`)
+		_, logs := open(t, path)
+		logs.take()
+		put(t, path, `{"organizations":["`+idB+`","`+idA+`"],"changes":true}`)
+		readAgain()
+		logs.want(t, "")
+
+		for _, tt := range []struct{ content, logged string }{
+			{
+				`{"changes": false, "organizations": ["` + idA + `", "` + idB + `"]}`,
+				"changes=false organizations=2 every_organization=false",
+			},
+			{
+				`{"changes": false, "organizations": ["` + idA + `"]}`,
+				"changes=false organizations=1 every_organization=false",
+			},
+			{
+				`{"changes": false, "organizations": ["` + idB + `"]}`,
+				"changes=false organizations=1 every_organization=false",
+			},
+			{
+				`{"changes": false, "organizations": []}`,
+				"changes=false organizations=0 every_organization=false",
+			},
+			{
+				`{"changes": false, "organizations": ["*"]}`,
+				"changes=false organizations=0 every_organization=true",
+			},
+		} {
+			put(t, path, tt.content)
+			readAgain()
+			readAgain()
+			logs.want(t, `level=INFO msg="the switches are set" `+tt.logged+"\n")
+		}
+	})
+}
+
+// TestAConfigMapOfKubernetes has the links that Kubernetes makes for a mounted ConfigMap. An update
+// is a new folder, to which the link ..data then leads. Here all files have one size and one time.
+func TestAConfigMapOfKubernetes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mount := filepath.Dir(place(t))
+		written := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+		update := func(folder, id string) {
+			t.Helper()
+			path := filepath.Join(mount, folder, "switches.json")
+			for _, err := range []error{
+				os.Mkdir(filepath.Dir(path), 0o700),
+				os.WriteFile(path, []byte(`{"changes": true, "organizations": ["`+id+`"]}`), 0o600),
+				os.Chtimes(path, written, written),
+				os.Symlink(folder, filepath.Join(mount, "..data_tmp")),
+				os.Rename(filepath.Join(mount, "..data_tmp"), filepath.Join(mount, "..data")),
+			} {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		update("..2026_12_28_12_00_00.1", idA)
+		path := filepath.Join(mount, "switches.json")
+		if err := os.Symlink(filepath.Join("..data", "switches.json"), path); err != nil {
+			t.Fatal(err)
+		}
+		file, logs := open(t, path)
+		want(t, file, true, true, false)
+
+		update("..2026_12_28_12_00_00.2", idB)
+		remove(t, filepath.Join(mount, "..2026_12_28_12_00_00.1"))
+		readAgain()
+		want(t, file, true, false, true)
+
+		// The ConfigMap is gone for a while.
+		remove(t, filepath.Join(mount, "..data"))
+		readAgain()
+		want(t, file, true, false, true)
+		update("..2026_12_28_12_00_00.3", idA)
+		readAgain()
+		want(t, file, true, true, false)
+		logs.want(t, setA+setA+warning("no such file or directory")+setA)
+	})
+}
+
+// TestAnswersWhileTheFileChanges has callers who ask at the moment in which the file is read. Each
+// file lists one organization that all of them list, and one of its own.
+func TestAnswersWhileTheFileChanges(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := place(t)
+		own := make([]uuid.UUID, 10)
+		for i := range own {
+			own[i] = uuid.New()
+		}
+		write := func(i int) {
+			put(t, path, fmt.Sprintf(`{"changes": %t, "organizations": [%q, %q]}`,
+				i%2 == 0, idA, own[i]))
+		}
+		write(0)
+		file, _ := open(t, path)
+
+		var wg sync.WaitGroup
+		for range 200 {
+			wg.Go(func() {
+				newest := 0
+				for range len(own) - 1 {
+					time.Sleep(10 * time.Second)
+					for range 20 {
+						if !file.Serves(orgA) || file.Serves(orgB) {
+							t.Error("an answer is of no file")
+							return
+						}
+						for i, id := range own {
+							if !file.Serves(id) {
+								continue
+							}
+							// The file before is over once a newer one was seen.
+							if i < newest {
+								t.Errorf("file %d answers after file %d", i, newest)
+								return
+							}
+							newest = i
+						}
+					}
+				}
+			})
+		}
+		for i := 1; i < len(own); i++ {
+			time.Sleep(5 * time.Second)
+			write(i)
+			time.Sleep(5 * time.Second)
+			synctest.Wait()
+			if !file.Serves(own[i]) || file.Serves(own[i-1]) || file.Changes() != (i%2 == 0) {
+				t.Errorf("file %d does not hold after it was read", i)
+			}
+		}
+		wg.Wait()
+	})
+}
+
+// slowLog is a log that takes a second for each line.
+type slowLog struct{ log }
+
+func (l *slowLog) Write(line []byte) (int, error) {
+	time.Sleep(time.Second)
+	return l.log.Write(line)
+}
+
+// TestClose closes the switches while the file is being read. The bubble fails the test when the
+// goroutine that reads is left.
+func TestClose(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := place(t)
+		put(t, path, onlyA)
+		logs := new(slowLog)
+		file, err := switches.Open(path, slog.New(slog.NewTextHandler(logs, nil)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		remove(t, path)
+		readAgain()
+		if strings.Contains(logs.take(), "WARN") {
+			t.Fatal("the log is not slow, so nothing is under way")
+		}
+		file.Close()
+		if !strings.Contains(logs.take(), "WARN") {
+			t.Error("Close does not wait until the reading has ended")
+		}
+		// The last calls of a server still get the answers that they got before.
+		put(t, path, `{"changes": false, "organizations": []}`)
+		readAgain()
+		want(t, file, true, true, false)
+	})
+}
+
+// TestALargeFileIsNotReadWhole measures the memory that a file of 16 MiB takes.
+func TestALargeFileIsNotReadWhole(t *testing.T) {
+	path := place(t)
+	put(t, path, "")
+	if err := os.Truncate(path, 16<<20); err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := switches.Open(path, new(log).logger())
+	runtime.ReadMemStats(&after)
+	if err == nil || err.Error() != tooLarge {
+		t.Errorf("the error is %v", err)
+	}
+	if took := after.TotalAlloc - before.TotalAlloc; took > 1<<20 {
+		t.Errorf("reading it took %d bytes of memory", took)
+	}
+}

@@ -37,6 +37,7 @@ const (
 	ValkeyURL      = "PERMIT_MCP_VALKEY_URL"
 	PlanKeys       = "PERMIT_MCP_PLAN_KEYS"
 	GatewayJWKSURL = "PERMIT_MCP_GATEWAY_JWKS_URL"
+	SwitchesFile   = "PERMIT_MCP_SWITCHES_FILE"
 )
 
 const (
@@ -82,6 +83,8 @@ type HTTPSettings struct {
 	// PlanKeys are the keys that plans are signed with, the current one first. There are none
 	// when the server only reads.
 	PlanKeys []logging.Secret
+	// SwitchesFile is the path of the file with the switches. It is empty when there are none.
+	SwitchesFile string
 }
 
 // Secrets returns all that must not get into the logs.
@@ -159,8 +162,9 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 				Audience:      audience,
 			}},
 		},
-		ValkeyURL: e.valkeyURL(),
-		PlanKeys:  e.planKeys(),
+		ValkeyURL:    e.valkeyURL(),
+		PlanKeys:     e.planKeys(),
+		SwitchesFile: e.value(SwitchesFile),
 	}
 	if getenv(GatewayJWKSURL) != "" {
 		settings.GatewayJWKSURL = e.url(GatewayJWKSURL, "")
