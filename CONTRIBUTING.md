@@ -329,8 +329,11 @@ An admin of the repository does this before the first tag:
       the organization, Packages, Package Creation).
    3. Set the variable `IMAGE_REPOSITORY` (Settings, Secrets and variables, Actions) to
       `ghcr.io/permitio/permit-mcp`.
-   4. Merge a pull request. `image-publish` then publishes the image of that commit of `main`, under
-      the whole hash of the commit.
+   4. Merge a pull request that takes out what is wrong from then on: "published nowhere yet" in this
+      file, "not published anywhere yet" in [docs/operating.md](docs/operating.md#container-image) and
+      "does not exist yet" in the [README](README.md#verifying-a-release). `image-publish` then
+      publishes the image of that commit of `main`, first as `sha-<commit>-<run>-<attempt>` and, once
+      it is signed, as `sha-<commit>`, with the whole hash of the commit.
    5. Pull it without a login:
 
       ```sh
