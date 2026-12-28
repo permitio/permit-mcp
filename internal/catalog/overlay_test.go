@@ -52,6 +52,7 @@ var neverExposed = []string{
 	"get_all_data", "get_all_relationships_data", "get_all_resource_instances_data",
 	"get_all_role_assignments_data", "get_all_users_data",
 	// They hand out the bodies of recorded requests, with any secret that was in them.
+	"get_api_event", "get_api_event_v2_history__event_id__get",
 	"get_request_body", "get_request_body_v2_history__event_id__request_get",
 	"get_response_body", "get_response_body_v2_history__event_id__response_get",
 }
