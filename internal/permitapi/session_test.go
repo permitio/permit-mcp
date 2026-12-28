@@ -604,6 +604,11 @@ func TestOpenRefusesAnOrganizationThatTheBackendSwaps(t *testing.T) {
 	client := serve(t, api, bySubject{})
 	session, err := client.Open(t.Context(), callerNamed("dana"), orgB.String())
 	checkRefused(t, session, err, ErrOrganizationNotGranted)
+
+	// One who has no other grant need not name it, so that error would not help them.
+	api = member(me("dana", notSuperuser, grant(orgB, "admin")), orgA)
+	session, err = serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+	checkRefused(t, session, err, ErrOrganizationNotActive)
 }
 
 // TestOpenNeedsTheIDOfAnOrganization has answers without one, which must not match each other.
@@ -636,7 +641,7 @@ func TestOpenByStatus(t *testing.T) {
 		{memberPath, dana, http.StatusTooManyRequests, ErrUnavailable},
 		{memberPath, dana, http.StatusInternalServerError, ErrUnavailable},
 		{orgPath, dana, http.StatusUnauthorized, ErrCredentialRefused},
-		{orgPath, dana, http.StatusForbidden, ErrOrganizationNotGranted},
+		{orgPath, dana, http.StatusForbidden, ErrOrganizationNotActive},
 		{orgPath, dana, http.StatusNotFound, ErrNoOrganization},
 		{orgPath, dana, http.StatusBadGateway, ErrUnavailable},
 		{keyPath, nil, http.StatusUnauthorized, ErrCredentialRefused},
