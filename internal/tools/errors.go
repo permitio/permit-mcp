@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/credentials/httpcall"
 	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
@@ -138,7 +139,8 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 	case errors.Is(err, permitapi.ErrTooLong):
 		return audit.InvalidInput, "The answer of Permit is too long to be read. Ask for fewer" +
 			" items with per_page, or narrow the request by the filters of the operation."
-	case errors.Is(err, context.DeadlineExceeded):
+	// A connection that takes too long is a DeadlineExceeded for net, and nobody was asked yet.
+	case errors.Is(err, context.DeadlineExceeded) && !httpcall.ConnectionFailed(err):
 		return audit.Unavailable, "Permit took too long to answer. Try again in a minute. If read" +
 			" still takes too long then, ask for fewer items with per_page, or narrow the" +
 			" request by the filters of the operation."

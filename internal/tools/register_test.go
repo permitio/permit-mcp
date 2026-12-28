@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -717,8 +718,8 @@ func TestACancelledCall(t *testing.T) {
 }
 
 // TestACallHasADeadline has a tool that waits for as long as it may. Its call is to be answered and
-// recorded before the HTTP server stops writing answers, two minutes after a request came. The body
-// can take 30 seconds of those.
+// recorded before those who wait for it give up, which many clients and proxies do after a minute.
+// The keys for the token can take 5 seconds of that.
 func TestACallHasADeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := newBench(t, false, nil)
@@ -728,7 +729,7 @@ func TestACallHasADeadline(t *testing.T) {
 		}))
 		begun := time.Now()
 		text, failed := b.call("planted", input{})
-		if took := time.Since(begun); took <= time.Minute || took > 90*time.Second {
+		if took := time.Since(begun); took < 45*time.Second || took >= 55*time.Second {
 			t.Errorf("the call took %s", took)
 		}
 		// It says nothing about Permit, which may have answered every request.
@@ -852,6 +853,9 @@ func TestAnOrganizationHasALimit(t *testing.T) {
 func TestExplain(t *testing.T) {
 	const host = "internal-host.example"
 	unavailable := fmt.Errorf("%w: dial %s", permitapi.ErrUnavailable, host)
+	// The time for the connection is over before it begins, so nothing is sent.
+	late := net.Dialer{Deadline: time.Unix(1, 0)}
+	_, noConnection := late.DialContext(t.Context(), "tcp", "127.0.0.1:1")
 	for name, tt := range map[string]struct {
 		err     error
 		apiKey  bool
@@ -877,6 +881,10 @@ func TestExplain(t *testing.T) {
 		"too slow": {
 			fmt.Errorf("%w: %w", unavailable, context.DeadlineExceeded), false,
 			audit.Unavailable, "took too long to answer",
+		},
+		"no connection in time": {
+			fmt.Errorf("%w: %w", unavailable, noConnection), false,
+			audit.Unavailable, "cannot be reached",
 		},
 		"429 with a time": {
 			&permitapi.StatusError{Code: 429, RetryAfter: 1500 * time.Millisecond}, false,

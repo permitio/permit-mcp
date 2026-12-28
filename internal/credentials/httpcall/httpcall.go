@@ -72,15 +72,17 @@ func Do(client *http.Client, req *http.Request, name string, limit int64) (Answe
 }
 
 func do(client *http.Client, req *http.Request, limit int64) (Answer, error) {
+	ctx := req.Context()
 	resp, err := client.Do(req) //nolint:gosec // the callers build req for a configured host
 	if err != nil {
-		return Answer{}, reason(err)
+		return Answer{}, reason(ctx, err)
 	}
 	// The body is only read, so a failure to close it loses nothing.
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return Answer{}, reason(err)
+	// What was read when ctx ended may not be all, even without an error.
+	if err != nil || ctx.Err() != nil {
+		return Answer{}, reason(ctx, err)
 	}
 	if int64(len(body)) > limit {
 		return Answer{}, fmt.Errorf("%w: it is longer than %d bytes", ErrTooLong, limit)
@@ -109,12 +111,14 @@ func retryAfter(header http.Header) time.Duration {
 	return wait
 }
 
-// reason returns why net/http got no answer. It passes on the errors that are known to say no more
-// than Do allows, and the text of no other.
-func reason(err error) error {
-	for _, known := range []error{
-		context.DeadlineExceeded, context.Canceled, ErrRedirect, ErrRedirects,
-	} {
+// reason returns why net/http got no answer to a request with ctx. It passes on the errors that are
+// known to say no more than Do allows, and the text of no other.
+func reason(ctx context.Context, err error) error {
+	// net/http can return the cause of the end of ctx, which can be any error, even io.EOF.
+	if ended := ctx.Err(); ended != nil {
+		return ended
+	}
+	for _, known := range []error{ErrRedirect, ErrRedirects} {
 		if errors.Is(err, known) {
 			return known
 		}

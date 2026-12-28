@@ -31,9 +31,10 @@ import (
 // maxNameLength is the longest name of a tool that every client takes.
 const maxNameLength = 64
 
-// callTimeout is how long a tool may take. The server has two minutes to answer a request, and its
-// body may take 30 seconds of those, so a call that runs into this is still answered and recorded.
-const callTimeout = 80 * time.Second
+// callTimeout is how long a call may take. Many clients and proxies give up after a minute, and the
+// keys for the token can take 5 seconds of that. A call that runs into this is still answered and
+// recorded, so the person hears what went wrong.
+const callTimeout = 50 * time.Second
 
 // askTimeout is how long a call may take in which the SDK asks a person and runs the tool again. It
 // does so for a client of the older version of the protocol, and only over stdio. The answer comes

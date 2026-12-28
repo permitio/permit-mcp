@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -65,7 +64,8 @@ type GatewayVerifier struct {
 }
 
 // NewGatewayVerifier returns a verifier of the tokens that a gateway signs for resource, the URL of
-// the MCP endpoint, with a key that it publishes at jwksURL.
+// the MCP endpoint, with a key that it publishes at jwksURL. The host of resource has to be in
+// lower case and without the default port, as the settings demand and as every gateway writes it.
 func NewGatewayVerifier(
 	jwksURL, resource string, httpClient *http.Client, logger *slog.Logger,
 ) (*GatewayVerifier, error) {
@@ -81,20 +81,9 @@ func NewGatewayVerifier(
 	keys := newKeySet(jwksURL, httpClient, logger.With("issuer", gatewayIssuer))
 	keys.algorithms, keys.timeout = gatewayAlgorithms, gatewayTimeout
 	return &GatewayVerifier{
-		audience: gatewayAudience(resource), keys: keys, logger: logger,
+		// A gateway leaves out the slashes at the end.
+		audience: strings.TrimRight(resource, "/"), keys: keys, logger: logger,
 	}, nil
-}
-
-// gatewayAudience returns the audience that a gateway makes from resource, which is a plain URL:
-// the host is in lower case, and neither the default port nor slashes at the end are there.
-func gatewayAudience(resource string) string {
-	u, _ := url.Parse(resource) // It parsed in isPlainURL.
-	host, port := strings.ToLower(u.Host), u.Port()
-	if port == "" || (u.Scheme == "https" && port == "443") ||
-		(u.Scheme == "http" && port == "80") {
-		host = strings.TrimSuffix(host, ":"+port)
-	}
-	return u.Scheme + "://" + host + strings.TrimRight(u.EscapedPath(), "/")
 }
 
 // Verify checks values, which are all that a request has of GatewayHeader. Call it only once the
