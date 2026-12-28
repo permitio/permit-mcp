@@ -13,6 +13,7 @@ import (
 )
 
 type step struct {
+	ID       string            `yaml:"id"`
 	Uses     string            `yaml:"uses"`
 	Run      string            `yaml:"run"`
 	If       string            `yaml:"if"`
@@ -22,14 +23,16 @@ type step struct {
 }
 
 type job struct {
-	RunsOn      string    `yaml:"runs-on"`
-	Environment string    `yaml:"environment"`
-	Timeout     int       `yaml:"timeout-minutes"`
-	Permissions yaml.Node `yaml:"permissions"`
-	If          string    `yaml:"if"`
-	Needs       yaml.Node `yaml:"needs"`
-	Continue    any       `yaml:"continue-on-error"`
-	Steps       []step    `yaml:"steps"`
+	RunsOn      string            `yaml:"runs-on"`
+	Environment string            `yaml:"environment"`
+	Timeout     int               `yaml:"timeout-minutes"`
+	Permissions yaml.Node         `yaml:"permissions"`
+	If          string            `yaml:"if"`
+	Needs       yaml.Node         `yaml:"needs"`
+	Continue    any               `yaml:"continue-on-error"`
+	Steps       []step            `yaml:"steps"`
+	Outputs     map[string]string `yaml:"outputs"`
+	Env         map[string]string `yaml:"env"`
 	Strategy    struct {
 		Matrix struct {
 			Include []map[string]string `yaml:"include"`
@@ -341,9 +344,18 @@ func TestReleaseJobs(t *testing.T) {
 		if !ok {
 			t.Fatalf("ci.yml has no job %s", id)
 		}
-		var needs string
-		if err := j.Needs.Decode(&needs); err != nil || needs != before {
-			t.Errorf("%s needs %q, want %s: %v", id, needs, before, err)
+		var needs []string
+		if j.Needs.Kind == yaml.ScalarNode {
+			needs = []string{j.Needs.Value}
+		} else if err := j.Needs.Decode(&needs); err != nil {
+			t.Fatal(err)
+		}
+		wantNeeds := []string{before}
+		if id == "release-publish" {
+			wantNeeds = []string{"release-build", before} // it reads the output of release-build
+		}
+		if !slices.Equal(needs, wantNeeds) {
+			t.Errorf("%s needs %q, want %q", id, needs, wantNeeds)
 		}
 		// Without a status function, a job is skipped when one far before it was, as the review of
 		// new dependencies is for a tag. With !cancelled(), only the result here holds it back.
@@ -367,8 +379,28 @@ func TestReleaseJobs(t *testing.T) {
 		}
 		before = id
 	}
-	if got := ci.Jobs["notify-release"].If; !strings.Contains(got,
-		"needs.release-verify.result != 'success'") {
+	// Any job of a run can replace its artifacts, and none the output of another job.
+	built, published := ci.Jobs["release-build"], ci.Jobs["release-publish"]
+	if !slices.ContainsFunc(built.Steps, func(s step) bool {
+		return s.ID != "" && strings.Contains(s.Run, "release-build.sh") &&
+			built.Outputs["checksums"] == "${{ steps."+s.ID+".outputs.checksums }}"
+	}) || published.Env["BUILT_CHECKSUMS"] != "${{ needs.release-build.outputs.checksums }}" {
+		t.Error("release-publish does not get the hash of what release-build made")
+	}
+	// The provenance is of the files that were checked, and there before anything is public.
+	step := func(part string) int {
+		return slices.IndexFunc(published.Steps, func(s step) bool {
+			return strings.Contains(s.Uses+" "+s.Run, part)
+		})
+	}
+	signs, attests := step("release-publish.sh sign "), step("actions/attest@")
+	if signs < 0 || attests < signs || step("release-publish.sh publish ") < attests ||
+		published.Steps[attests].With["subject-checksums"] != "dist/checksums.txt" {
+		t.Error("release-publish does not sign, attest and publish in this order")
+	}
+	// Without always(), the alert would be skipped together with the jobs after a failure.
+	if got := ci.Jobs["notify-release"].If; got != "always() && github.event_name == 'push' && "+
+		"startsWith(github.ref, 'refs/tags/v2.') && needs.release-verify.result != 'success'" {
 		t.Errorf("notify-release runs if %q, which misses a release that did not succeed", got)
 	}
 

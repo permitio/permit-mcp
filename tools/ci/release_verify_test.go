@@ -99,6 +99,7 @@ case "$3 $4" in
   ;;
 "--format {{json .Image}}") cat "$STUB/image.json" ;;
 "--raw "*)
+  [[ -z ${RAW_DOWN:-} ]] || { echo "ERROR: dial tcp: connection refused" >&2; exit 1; }
   if [[ $ref == *@sha256:eeee* ]]; then cat "$STUB/index.json"; else cat "$STUB/layers.json"; fi
   ;;
 *) exit 1 ;;
@@ -392,6 +393,10 @@ func TestReleaseVerify(t *testing.T) {
 		{
 			name: "no trust root", code: 2, want: "could not be checked",
 			env: []string{"TUF_DOWN=1"},
+		},
+		{
+			name: "platforms that cannot be read", code: 2, want: "platforms of the image",
+			env: []string{"RAW_DOWN=1"},
 		},
 		{name: "no provenance", code: 1, want: "build provenance", change: file("attested", "")},
 		{

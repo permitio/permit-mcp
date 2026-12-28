@@ -5,11 +5,13 @@ import (
 	"archive/zip"
 	"compress/gzip"
 	"crypto/sha256"
+	"debug/buildinfo"
 	"encoding/hex"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
@@ -124,6 +126,11 @@ func archiveFiles(t *testing.T, path string) map[string]string {
 	}
 }
 
+func hashOf(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
+}
+
 // releaseFiles are the names of the files of a release of a version, without the signature.
 func releaseFiles(version string) []string {
 	var names []string
@@ -139,7 +146,8 @@ func releaseFiles(version string) []string {
 func TestReleaseBuild(t *testing.T) {
 	r := releaseRepository(t, "v2.0.0-rc.1")
 	ran := filepath.Join(t.TempDir(), "ran")
-	env := append(goEnv(t), "RAN="+ran)
+	output := filepath.Join(t.TempDir(), "output")
+	env := append(goEnv(t), "RAN="+ran, "GITHUB_OUTPUT="+output)
 	r.script(env, "release-build.sh", "v2.0.0-rc.1", "dist").want(t, 0, "Built the files of v2.0.0")
 	// The code of a dependency could change the files before they are hashed and signed.
 	if _, err := os.Stat(ran); !os.IsNotExist(err) {
@@ -154,6 +162,10 @@ func TestReleaseBuild(t *testing.T) {
 	if got := read(t, filepath.Join(r.dir, "dist", "checksums.txt")); got != sums.String() {
 		t.Errorf("checksums.txt holds\n%s, want\n%s", got, sums.String())
 	}
+	// The job that publishes takes only files with this hash.
+	if got, want := read(t, output), "checksums="+hashOf(sums.String())+"\n"; got != want {
+		t.Errorf("the output of the job is %q, want %q", got, want)
+	}
 	entries, err := os.ReadDir(filepath.Join(r.dir, "dist"))
 	if err != nil || len(entries) != len(names)+1 {
 		t.Errorf("dist holds %v, %v", entries, err)
@@ -167,6 +179,24 @@ func TestReleaseBuild(t *testing.T) {
 		if len(files) != 3 || files["LICENSE"] != "a license\n" ||
 			files["README.md"] != "a readme\n" || files[program] == "" {
 			t.Errorf("%s does not hold %s, LICENSE and README.md alone", name, program)
+		}
+	}
+	// The settings with which image.sh builds: a program that needs no library of the computer, and
+	// that does not name the folder where it was built.
+	program := filepath.Join(t.TempDir(), "permit-mcp")
+	if err := os.WriteFile(program, []byte(archiveFiles(t,
+		filepath.Join(r.dir, "dist", names[2]))["permit-mcp"]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := buildinfo.ReadFile(program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []debug.BuildSetting{
+		{Key: "-trimpath", Value: "true"}, {Key: "CGO_ENABLED", Value: "0"},
+	} {
+		if !slices.Contains(info.Settings, want) {
+			t.Errorf("the program was not built with %s=%s: %v", want.Key, want.Value, info.Settings)
 		}
 	}
 	// The path of the machine is no part of the release.

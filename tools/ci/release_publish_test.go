@@ -75,6 +75,8 @@ type releasing struct {
 	stubs
 	programs releasePrograms
 	tag      string
+	// The hash of checksums.txt that release-build.sh reported.
+	built string
 }
 
 // releasePrograms are a checkout with its scripts and the stand-ins. The cases of a test share
@@ -95,7 +97,7 @@ func newReleasePrograms(t *testing.T) releasePrograms {
 // newReleasing is a folder with the files that release-build.sh made in dist.
 func newReleasing(t *testing.T, programs releasePrograms, tag string) releasing {
 	t.Helper()
-	r := releasing{repository{t: t, dir: t.TempDir()}, newStubs(t), programs, tag}
+	r := releasing{repository{t: t, dir: t.TempDir()}, newStubs(t), programs, tag, ""}
 	r.stubs.write("commit", `{"sha":"`+releaseSHA+`"}`)
 	var sums strings.Builder
 	for _, name := range releaseFiles(strings.TrimPrefix(tag, "v")) {
@@ -104,6 +106,7 @@ func newReleasing(t *testing.T, programs releasePrograms, tag string) releasing 
 		sums.WriteString(hex.EncodeToString(sum[:]) + "  " + name + "\n")
 	}
 	r.repository.write("dist/checksums.txt", sums.String(), 0o600)
+	r.built = hashOf(sums.String())
 	return r
 }
 
@@ -113,7 +116,7 @@ func (r releasing) release(command string, env ...string) result {
 		"STUB=" + r.stubs.dir,
 		"GITHUB_ACTIONS=true", "GITHUB_REPOSITORY=o/r", "GITHUB_SHA=" + releaseSHA, "TAG=" + r.tag,
 		"ACTIONS_ID_TOKEN_REQUEST_URL=https://token.example.test",
-		"ACTIONS_ID_TOKEN_REQUEST_TOKEN=FAKE", "GH_TOKEN=FAKE",
+		"ACTIONS_ID_TOKEN_REQUEST_TOKEN=FAKE", "GH_TOKEN=FAKE", "BUILT_CHECKSUMS=" + r.built,
 		"IDENTITY=https://github.com/o/r/.github/workflows/ci.yml@refs/tags/" + r.tag,
 	}, env...)...)
 	script := filepath.Join(r.programs.checkout.dir, ".github", "scripts", "release-publish.sh")
@@ -234,6 +237,55 @@ func TestReleaseFiles(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestReleaseOfAnotherBuild: the artifact of a run can be replaced by any job of the run, and then
+// its files agree with each other. The hash from the output of release-build tells them apart.
+func TestReleaseOfAnotherBuild(t *testing.T) {
+	programs := newReleasePrograms(t)
+	for name, built := range map[string]string{
+		"other files": hashOf("the checksums of the build"), "no hash": "",
+	} {
+		for _, command := range []string{"sign", "publish"} {
+			t.Run(name+", "+command, func(t *testing.T) {
+				r := newReleasing(t, programs, "v2.0.0")
+				if command == "publish" {
+					r.repository.write("dist/checksums.txt.sigstore.json", "{}", 0o600)
+				}
+				r.built = built
+				r.release(command).want(t, 1, "not the files that release-build made")
+				if r.calls() != "" {
+					t.Errorf("the files were used:\n%s", r.calls())
+				}
+			})
+		}
+	}
+}
+
+// TestReleaseLatest: a patch of an older version can be published after a newer version.
+func TestReleaseLatest(t *testing.T) {
+	programs := newReleasePrograms(t)
+	for name, tt := range map[string]struct{ release, latest string }{
+		"a higher version is public": {`"tag_name":"v2.10.0","draft":false,"prerelease":false`, "false"},
+		"a lower version is public":  {`"tag_name":"v2.8.10","draft":false,"prerelease":false`, "true"},
+		"a higher version is a draft": {
+			`"tag_name":"v2.10.0","draft":true,"prerelease":false`, "true",
+		},
+		"a higher pre-release is public": {
+			`"tag_name":"v2.10.0-rc.1","draft":false,"prerelease":true`, "true",
+		},
+		"only 1.x is public": {`"tag_name":"v1.99.0","draft":false,"prerelease":false`, "true"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newReleasing(t, programs, "v2.9.1")
+			r.repository.write("dist/checksums.txt.sigstore.json", "{}", 0o600)
+			r.stubs.write("release-9", `{"id":9,`+tt.release+`}`)
+			r.release("publish").want(t, 0, "Published v2.9.1")
+			if calls := r.calls(); !strings.HasSuffix(calls, "make_latest="+tt.latest+"\n") {
+				t.Errorf("want make_latest=%s:\n%s", tt.latest, calls)
+			}
+		})
 	}
 }
 

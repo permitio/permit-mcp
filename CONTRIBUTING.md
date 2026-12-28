@@ -301,7 +301,7 @@ these jobs, each only when the one before it succeeded:
 | Check the tag | Fails when the tag is not such a version or its commit is not on `main`, when `IMAGE_REPOSITORY` is not set, and when the environment `release` is missing, asks no reviewer or lets admins go past them |
 | Build the binaries | Builds the archives for Linux, macOS and Windows on amd64 and arm64, an SBOM and the checksums. The run keeps them as the artifact `release`. Fails when a program does not carry the version of the tag, and runs none of them |
 | Publish the image of the release | **Waits for a reviewer** of the environment `release`. Then builds, checks, publishes and signs the image, with the tag as its tag |
-| Publish the release | Signs the checksums, attests where the files were built, puts everything into a draft release, reads it back and publishes it last |
+| Publish the release | Fails when the artifact is not what the build made. Signs the checksums, attests where the files were built, puts everything into a draft release, reads it back and publishes it last, as the latest one when no higher version is public |
 | Check the published release | Downloads the files and pulls the image as a user would, with a token that can only read, and checks all of it |
 
 The first two publish nothing, but a pushed tag is public by itself: `go install` takes the version
@@ -329,8 +329,7 @@ An admin of the repository does this before the first tag:
 
 ### Make a release
 
-1. Wait for `CI` to pass on `main`. Tag the newest commit of `main`: GitHub does not let a workflow
-   make a release of an older commit when a workflow has changed since.
+1. Wait for `CI` to pass on `main`, and tag its newest commit:
 
    ```sh
    git fetch origin main

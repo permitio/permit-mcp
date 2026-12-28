@@ -131,7 +131,7 @@ published() {
   identity
   if ! "$bin/cosign" verify "${verify_flags[@]}" "$1@$there" >"$work/verified" 2>&1; then
     "$guard" cat "$work/verified"
-    grep -Eq '^Error: (no signatures found|no matching signatures)' "$work/verified" ||
+    grep -Eq '^Error: (no signatures found|no matching (signatures|attestations))' "$work/verified" ||
       fail "the signature of $1@$there could not be checked"
     finding "$ref is there already and is not signed by this workflow for this commit. The image of" \
       "a version is never replaced: find out where it came from, and release the next version."

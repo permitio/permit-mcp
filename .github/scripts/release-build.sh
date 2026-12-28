@@ -8,7 +8,8 @@
 # The go command stamps the version from the tag, so the checkout must be the commit of the tag, with
 # no change. No program that it builds runs here, as the code of a dependency could change the files
 # before they are hashed: check-image.sh and release-verify.sh run it. It needs Go, jq and, from
-# .github/scripts/fetch-tool.sh, trivy, and publishes nothing.
+# .github/scripts/fetch-tool.sh, trivy, and publishes nothing. In GitHub Actions, the output
+# checksums is the sha256 of checksums.txt.
 #
 # Exit codes: 0 when the files are there; 1 when the tag or the version of a program is wrong; 2 when
 # a step could not run.
@@ -93,9 +94,12 @@ else
   sum=(shasum -a 256)
 fi
 (cd "$work/files" && "${sum[@]}" -- *) >"$work/checksums.txt" || fail "writing the checksums failed"
+# The job that publishes takes the hash from here, as other jobs can replace the files of the run.
+hash=$("${sum[@]}" <"$work/checksums.txt") || fail "writing the checksums failed"
 mv "$work/checksums.txt" "$work/files/checksums.txt"
 if ! mkdir -p "$(dirname -- "$target")" || ! mv "$work/files" "$target"; then
   fail "writing $target failed"
 fi
+echo "checksums=${hash%% *}" >>"${GITHUB_OUTPUT:-/dev/null}"
 echo "Built the files of $tag:"
 cat "$target/checksums.txt"
