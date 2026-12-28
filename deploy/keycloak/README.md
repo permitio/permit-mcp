@@ -10,13 +10,21 @@ is Keycloak. This page is for whoever runs it. It sets up what the MCP server ne
 
 ## What was tested
 
-- The realm that this one is made from was tested on Keycloak 26.8.4 by scripts: sign-in, exchange,
-  refusals, and ways around the server.
-- **This file has not been imported into a Keycloak yet**, and the commands below were not run against
-  one. Try them on a test system first.
-- No real MCP client app was tested. Neither was how such an app finds the sign-in page of a Keycloak
-  that is served under a path, as in `https://permit.example.com/auth`.
-- Use Keycloak 26.8.2 or later. No version but 26.8.4 was tested.
+Scripts tested this on Keycloak 26.8.4:
+
+- The file was imported into a new Keycloak. The commands below also added its scopes and clients to a
+  realm that existed, with `docker exec` instead of `kubectl exec`.
+- In both realms, a member signed in, and their token was exchanged the way the MCP server does it.
+- Keycloak refused a sign-in without PKCE or to another address, the device flow, self-registration, and
+  an exchange with a wrong secret or for another audience.
+- Ways around the server were tested on the realm that this one is made from.
+
+This was not tested yet:
+
+- The MCP server and the Permit API with this realm. Try the whole setup on a test system first.
+- A real MCP client app, and how it finds the sign-in page of a Keycloak that is served under a path, as
+  in `https://permit.example.com/auth`.
+- Any other version of Keycloak. Use 26.8.2 or later.
 
 ## What is in the file
 
