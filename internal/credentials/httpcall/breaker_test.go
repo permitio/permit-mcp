@@ -163,6 +163,7 @@ func TestRefusedAnswersStartTheCountAgain(t *testing.T) {
 			return &http.Response{StatusCode: http.StatusOK, Body: body}, nil
 		},
 		"a redirect to another host": breaksWith(ErrRedirect),
+		"too many redirects":         breaksWith(ErrRedirects),
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {

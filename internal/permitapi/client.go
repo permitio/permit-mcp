@@ -7,7 +7,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -118,7 +117,7 @@ func sameHost(
 			return httpcall.ErrRedirect
 		}
 		if len(via) >= maxRedirects {
-			return fmt.Errorf("permitapi: stopped after %d redirects", maxRedirects)
+			return httpcall.ErrRedirects
 		}
 		if next != nil {
 			return next(req, via)

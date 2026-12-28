@@ -100,16 +100,22 @@ func TestErrorsSayWhy(t *testing.T) {
 	unknownIssuer.StartTLS()
 	t.Cleanup(unknownIssuer.Close)
 	leaving := answering(t, http.RedirectHandler("/away", http.StatusFound).ServeHTTP)
+	rule := ErrRedirect
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
-		return ErrRedirect
+		return rule
 	}}
 
-	for name, tt := range map[string]struct{ url, want string }{
-		"nothing listens":            {closed.URL, "connection refused"},
-		"an unknown certificate":     {unknownIssuer.URL, "certificate"},
-		"a redirect that is refused": {leaving.URL, ErrRedirect.Error()},
+	for name, tt := range map[string]struct {
+		url, want string
+		rule      error
+	}{
+		"nothing listens":            {url: closed.URL, want: "connection refused"},
+		"an unknown certificate":     {url: unknownIssuer.URL, want: "certificate"},
+		"a redirect that is refused": {leaving.URL, "to another host or scheme", ErrRedirect},
+		"a redirect too many":        {leaving.URL, "too many redirects", ErrRedirects},
 	} {
 		t.Run(name, func(t *testing.T) {
+			rule = tt.rule
 			_, _, err := call(t.Context(), t, client, tt.url)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("the error is %v, want it to say %q", err, tt.want)

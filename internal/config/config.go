@@ -117,9 +117,17 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 		e.problem(APIKey, "is for the stdio mode only, so it must not be set")
 	}
 	mcpURL := e.url(MCPURL, "")
-	if u, err := url.Parse(mcpURL); err == nil && u.EscapedPath() != u.Path {
-		// Clients, proxies and this server would not all write it in the same way.
-		e.problem(MCPURL, "must have a path without characters that a URL escapes")
+	if u, err := url.Parse(mcpURL); err == nil {
+		// Clients, proxies and this server have to write it in the same way. A client that writes
+		// it in another one gets a token for that, which is not one for this server.
+		switch {
+		case u.EscapedPath() != u.Path:
+			e.problem(MCPURL, "must have a path without characters that a URL escapes")
+		case u.Path == "" || mcpURL != u.String() || u.Host != strings.ToLower(u.Host) ||
+			u.Port() == map[string]string{"http": "80", "https": "443"}[u.Scheme]:
+			e.problem(MCPURL, "must have a path, the scheme and the host in lower case, and no"+
+				" default port")
+		}
 	}
 	issuer := e.url(Issuer, "")
 	audience := e.required(APIAudience)
@@ -241,6 +249,8 @@ func (e *env) url(name, fallback string) string {
 		u.User != nil || strings.ContainsAny(text, "?#"):
 		e.problem(name, "must be an http or https URL with a host, and without a user, a query"+
 			" or a fragment")
+	case !ValidPort(u):
+		e.problem(name, badPort)
 	default:
 		if err := RequireHTTPS(u, e.get); err != nil {
 			e.problem(name, err.Error())
@@ -263,6 +273,8 @@ func (e *env) valkeyURL() logging.Secret {
 		!databases.MatchString(u.Path) || strings.ContainsAny(text, "?#"):
 		e.problem(ValkeyURL, "must be a valkey, valkeys, redis or rediss URL with a host, and"+
 			" without a query, a fragment or a path other than the number of a database")
+	case !ValidPort(u):
+		e.problem(ValkeyURL, badPort)
 	case u.Scheme != "valkeys" && u.Scheme != "rediss" && !trusted(u, e.get):
 		e.problem(ValkeyURL, "must use valkeys or rediss, unless its host is this machine or "+
 			AllowPlainHTTP+" is true")
@@ -294,6 +306,14 @@ func (e *env) planKeys() []logging.Secret {
 		secrets[i] = logging.NewSecret(key)
 	}
 	return secrets
+}
+
+const badPort = "must have a port from 1 to 65535, or none"
+
+// ValidPort reports whether u names a port that there is, or none.
+func ValidPort(u *url.URL) bool {
+	port, err := strconv.ParseUint(cmp.Or(u.Port(), "1"), 10, 16)
+	return err == nil && port > 0 && !strings.HasSuffix(u.Host, ":")
 }
 
 // RequireHTTPS returns an error when a secret that is sent to u could be read on its way: u does

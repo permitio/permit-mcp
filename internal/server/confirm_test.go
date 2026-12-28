@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+	"uuid"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -147,6 +149,94 @@ func serveStdioFor(t *testing.T, s *server.Server, log *audit.Log) (mcp.Transpor
 	}
 }
 
+// stopping has the server stop at the moment when nothing holds a change back any more.
+type stopping struct {
+	tools.Claims
+	stop func()
+}
+
+// Claim implements tools.Claims. It returns once the call has learned of the stop.
+func (s stopping) Claim(ctx context.Context, id uuid.UUID, until time.Time) (bool, error) {
+	first, err := s.Claims.Claim(ctx, id, until)
+	s.stop()
+	<-ctx.Done()
+	return first, err
+}
+
+// TestAStopDuringAChange stops a server over stdio while a person reads its question, and right
+// before it sends the change. The first one ends as canceled, as nobody dismissed the question. The
+// second one goes on, and ServeStdio, with which the process ends, waits for its record.
+func TestAStopDuringAChange(t *testing.T) {
+	for name, tt := range map[string]struct {
+		version          string
+		whileAsked       bool
+		writes, outcomes []string
+	}{
+		"the question":         {legacy, true, nil, []string{"ok", "canceled"}},
+		"the write, " + legacy: {legacy, false, []string{"POST"}, []string{"ok", "ok"}},
+		"the write, " + latest: {latest, false, []string{"POST"}, []string{"ok", "asked", "ok"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			services := standin.Start()
+			t.Cleanup(services.Close)
+			writes := oneRole(services)
+			logs := new(lockedBuffer)
+			logger := slog.New(slog.NewJSONHandler(logs, nil))
+			log := audit.New(logger, nil)
+			ctx, stop := context.WithCancel(t.Context())
+			deps := changing(t, services, log, false)
+			if !tt.whileAsked {
+				deps.Changes.Claims = stopping{deps.Changes.Claims, stop}
+			}
+			s := server.New("v9.9.9", deps, logger)
+			stdin, toServer := io.Pipe()
+			fromServer, stdout := io.Pipe()
+			done := make(chan error, 1)
+			go func() {
+				done <- server.ServeStdio(ctx, s, log, stdin, stdout)
+				// The client gets no answer after the stop, and waits until this.
+				_ = stdout.Close()
+			}()
+			client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"},
+				&mcp.ClientOptions{ElicitationHandler: func(
+					ctx context.Context, _ *mcp.ElicitRequest,
+				) (*mcp.ElicitResult, error) {
+					if tt.whileAsked {
+						stop()
+						<-ctx.Done()
+						return nil, ctx.Err()
+					}
+					return &mcp.ElicitResult{
+						Action: "accept", Content: map[string]any{"confirm": true},
+					}, nil
+				}})
+			session, err := client.Connect(t.Context(),
+				&mcp.IOTransport{Reader: fromServer, Writer: toServer},
+				&mcp.ClientSessionOptions{ProtocolVersion: tt.version})
+			if err != nil {
+				t.Fatal(err)
+			}
+			input, _ := planForRole(t, session, nil, "assign_permissions_to_role",
+				map[string]any{"permissions": []string{"doc:read"}})
+			_, _ = session.CallTool(t.Context(),
+				&mcp.CallToolParams{Name: "apply_policy_change", Arguments: input})
+			if err = <-done; err == nil || !strings.Contains(err.Error(), "still running") {
+				t.Errorf("ServeStdio returned %v", err)
+			}
+			if got := writes(); !slices.Equal(got, tt.writes) {
+				t.Errorf("the Permit API got the writes %q, want %q", got, tt.writes)
+			}
+			if got := outcomes(t, logs, ""); !slices.Equal(got, tt.outcomes) {
+				t.Errorf("the records are %q, want %q", got, tt.outcomes)
+			}
+			if err = services.Err(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
 // changeRole plans an operation on the role and applies the plan. It returns what plan_change says
 // about the person, and the text of what the apply ends with, or none when it changed the role.
 // Both calls have meta.
@@ -154,6 +244,25 @@ func changeRole(
 	t *testing.T, session *mcp.ClientSession, meta mcp.Meta, operation, tool string,
 	body map[string]any,
 ) (string, string) {
+	t.Helper()
+	input, confirmation := planForRole(t, session, meta, operation, body)
+	applied, err := session.CallTool(t.Context(),
+		&mcp.CallToolParams{Meta: meta, Name: tool, Arguments: input})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if applied.IsError {
+		return confirmation, textOf(t, applied)
+	}
+	return confirmation, ""
+}
+
+// planForRole plans an operation on the role. It returns what applies the plan, and what
+// plan_change says about the person.
+func planForRole(
+	t *testing.T, session *mcp.ClientSession, meta mcp.Meta, operation string,
+	body map[string]any,
+) (map[string]any, string) {
 	t.Helper()
 	arguments := map[string]any{"proj_id": "shop", "env_id": "prod", "role_id": "editor"}
 	if body != nil {
@@ -174,15 +283,7 @@ func changeRole(
 	confirmation, _ := found["confirmation"].(string)
 	// The server makes some changes for no client that cannot ask, whatever the plan id is.
 	input["plan_id"] = cmp.Or(found["plan_id"], any("none"))
-	applied, err := session.CallTool(t.Context(),
-		&mcp.CallToolParams{Meta: meta, Name: tool, Arguments: input})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if applied.IsError {
-		return confirmation, textOf(t, applied)
-	}
-	return confirmation, ""
+	return input, confirmation
 }
 
 func textOf(t *testing.T, result *mcp.CallToolResult) string {

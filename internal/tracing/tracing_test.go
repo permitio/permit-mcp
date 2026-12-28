@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -243,6 +244,34 @@ func TestTheKeyOfTheCollectorIsHidden(t *testing.T) {
 	}
 }
 
+// TestTheKeyOfTheCollectorStaysWithIt has a collector that answers with a redirect to another host.
+func TestTheKeyOfTheCollectorStaysWithIt(t *testing.T) {
+	var asked atomic.Int64
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		asked.Add(1)
+	}))
+	defer other.Close()
+	elsewhere := strings.Replace(other.URL, "127.0.0.1", "localhost", 1)
+	server := httptest.NewServer(http.RedirectHandler(elsewhere, http.StatusTemporaryRedirect))
+	defer server.Close()
+	unset(t)
+	t.Setenv(endpoint, server.URL)
+	t.Setenv(headers, "x-api-key=planted-key")
+	provider, logs, err := start(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, span := provider.Tracer("test").Start(t.Context(), "a span")
+	span.End()
+	provider.Stop(t.Context())
+	if asked.Load() != 0 {
+		t.Error("the other host was asked, with the key")
+	}
+	if got := logs.String(); !strings.Contains(got, "answered with a redirect") {
+		t.Errorf("the log is %s", got)
+	}
+}
+
 // TestOnlyKeysOfTheCollectorAreHidden has settings that hold a key, and ones that tell the data of
 // a collector apart, whose text can be a word of any record.
 func TestOnlyKeysOfTheCollectorAreHidden(t *testing.T) {
@@ -342,6 +371,14 @@ func TestReadRefuses(t *testing.T) {
 				t.Errorf("the error is %v", err)
 			}
 		})
+	}
+	const ofTraces = "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"
+	if _, err := tracing.Read(func(variable string) string {
+		return map[string]string{
+			endpoint: "http://collector.test", protocol: "http/json", ofTraces: "grpc",
+		}[variable]
+	}); err == nil || !strings.Contains(err.Error(), ofTraces) {
+		t.Errorf("the error does not name the variable that is wrong: %v", err)
 	}
 	unset(t)
 	t.Setenv("OTEL_RESOURCE_ATTRIBUTES", "planted-secret")

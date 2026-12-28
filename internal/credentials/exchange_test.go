@@ -500,15 +500,16 @@ func TestExchangeStatuses(t *testing.T) {
 	tests := []struct {
 		status int
 		want   error
+		kept   bool // so that the next call does not ask again
 	}{
-		{http.StatusBadRequest, ErrRefused},
-		{http.StatusForbidden, ErrRefused},
-		{http.StatusUnauthorized, ErrUnavailable},
-		{http.StatusTooManyRequests, ErrUnavailable},
-		{http.StatusInternalServerError, ErrUnavailable},
-		{http.StatusCreated, ErrUnavailable},
-		{http.StatusFound, ErrUnavailable},
-		{http.StatusTemporaryRedirect, ErrUnavailable},
+		{http.StatusBadRequest, ErrRefused, true},
+		{http.StatusForbidden, ErrRefused, true},
+		{http.StatusUnauthorized, ErrUnavailable, true},
+		{http.StatusTooManyRequests, ErrUnavailable, true},
+		{http.StatusInternalServerError, ErrUnavailable, false},
+		{http.StatusCreated, ErrUnavailable, false},
+		{http.StatusFound, ErrUnavailable, false},
+		{http.StatusTemporaryRedirect, ErrUnavailable, false},
 	}
 	for _, tt := range tests {
 		t.Run(http.StatusText(tt.status), func(t *testing.T) {
@@ -520,13 +521,19 @@ func TestExchangeStatuses(t *testing.T) {
 				w.WriteHeader(tt.status)
 				_, _ = io.WriteString(w, `{"error":"`+marker+`"}`)
 			}
-			err := fails(t, newExchange(t, p), p.caller("user-1", time.Hour), tt.want, p)
+			e, caller := newExchange(t, p), p.caller("user-1", time.Hour)
+			err := fails(t, e, caller, tt.want, p)
 			if !strings.Contains(err, strconv.Itoa(tt.status)) {
 				t.Errorf("the error does not hold the status: %s", err)
 			}
-			said := strings.Contains(err, "client id or secret was not accepted")
+			// It can be about either, and does not say about which.
+			said := strings.Contains(err, "client id or secret of this server, or the token of the")
 			if said != (tt.status == http.StatusUnauthorized) {
 				t.Errorf("the error says %s", err)
+			}
+			fails(t, e, caller, tt.want, p)
+			if kept := p.requests() == 1; kept != tt.kept {
+				t.Errorf("two calls made %d exchanges", p.requests())
 			}
 			if target.requests() != 0 {
 				t.Error("the redirect was followed")
@@ -539,24 +546,36 @@ func TestExchangeStatuses(t *testing.T) {
 // mistake in how this server is set up at the provider is not blamed on the callers, who would sign
 // in again in vain.
 func TestExchangeNamesTheErrorCode(t *testing.T) {
-	const unknown = "access_denied" // Neither of the two RFCs has it.
+	const unknown = "planted_code"
 	for code, want := range map[string]error{
 		"invalid_client": ErrUnavailable, "unauthorized_client": ErrUnavailable,
 		"unsupported_grant_type": ErrUnavailable, "invalid_target": ErrUnavailable,
 		// These can be about the token of the caller.
 		"invalid_request": ErrRefused, "invalid_grant": ErrRefused, "invalid_scope": ErrRefused,
-		unknown: ErrRefused,
+		"access_denied": ErrRefused, unknown: ErrRefused,
 	} {
-		for _, status := range []int{http.StatusBadRequest, http.StatusForbidden} {
+		for _, status := range []int{
+			http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden,
+		} {
+			want := want
+			if status == http.StatusUnauthorized && code != "invalid_request" &&
+				code != "invalid_grant" {
+				want = ErrUnavailable // This server was not accepted, as far as anybody can tell.
+			}
 			t.Run(code+" with "+strconv.Itoa(status), func(t *testing.T) {
 				p := newProvider(t, "a")
 				p.respond = func(w http.ResponseWriter, _ *http.Request) {
 					w.WriteHeader(status)
 					_, _ = fmt.Fprintf(w, `{"error":%q,"error_description":%q}`, code, marker)
 				}
-				err := fails(t, newExchange(t, p), p.caller("user-1", time.Hour), want, p)
+				e, caller := newExchange(t, p), p.caller("user-1", time.Hour)
+				err := fails(t, e, caller, want, p)
 				if strings.Contains(err, code) != (code != unknown) {
 					t.Errorf("the error is %s", err)
+				}
+				fails(t, e, caller, want, p)
+				if p.requests() != 1 {
+					t.Error("the provider was asked again, although it would answer the same")
 				}
 			})
 		}
@@ -799,28 +818,33 @@ func TestExchangeTriesAgainWhenTheProviderWasUnavailable(t *testing.T) {
 }
 
 // TestExchangeKeepsARefusalForAWhile keeps one caller, whose token the provider refuses, from
-// using up the exchanges that the provider allows for all.
+// using up the exchanges that the provider allows for all, and leaves a provider that wants fewer
+// requests alone.
 func TestExchangeKeepsARefusalForAWhile(t *testing.T) {
-	p := newProvider(t, "a")
-	p.respond = func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-	}
-	e := newExchange(t, p)
-	move := clock(e)
-	caller, start := p.caller("user-1", time.Hour), time.Now()
-	for range 5 {
-		fails(t, e, caller, ErrRefused, p)
-	}
-	if p.requests() != 1 {
-		t.Errorf("a refused caller made %d exchanges", p.requests())
-	}
-	p.respond = nil
-	if !requested(t, e, p, p.caller("user-2", time.Hour)) {
-		t.Error("another caller was refused too")
-	}
-	move(start.Add(refusalKept + time.Minute))
-	if !requested(t, e, p, caller) {
-		t.Error("the refusal was kept for good")
+	for status, want := range map[int]error{
+		http.StatusBadRequest: ErrRefused, http.StatusTooManyRequests: ErrUnavailable,
+	} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			p := newProvider(t, "a")
+			p.respond = func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }
+			e := newExchange(t, p)
+			move := clock(e)
+			caller, start := p.caller("user-1", time.Hour), time.Now()
+			for range 5 {
+				fails(t, e, caller, want, p)
+			}
+			if p.requests() != 1 {
+				t.Errorf("a refused caller made %d exchanges", p.requests())
+			}
+			p.respond = nil
+			if !requested(t, e, p, p.caller("user-2", time.Hour)) {
+				t.Error("another caller was refused too")
+			}
+			move(start.Add(refusalKept + time.Minute))
+			if !requested(t, e, p, caller) {
+				t.Error("the refusal was kept for good")
+			}
+		})
 	}
 }
 
