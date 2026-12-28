@@ -295,9 +295,9 @@ these jobs, each only when the one before it succeeded:
 
 | Job | What it does |
 | --- | --- |
-| Check the tag | Fails when the tag is not such a version or its commit is not on `main`, when `IMAGE_REPOSITORY` is not set, and when the environment `release` is missing, asks no reviewer or lets admins go past them |
+| Check the tag | Fails when the tag is not such a version or its commit is not on `main`, when `IMAGE_REPOSITORY` does not name an image in GitHub's registry, and when the environment `release` is missing, asks no reviewer or lets admins go past them |
 | Build the binaries | Builds the archives for Linux, macOS and Windows on amd64 and arm64, an SBOM and the checksums. The run keeps them as the artifact `release`. Fails when a program does not carry the version of the tag, and runs none of them |
-| Publish the image of the release | **Waits for a reviewer** of the environment `release`. Then builds, checks, publishes and signs the image, with the tag as its tag |
+| Publish the image of the release | **Waits for a reviewer** of the environment `release`. Then builds, checks, publishes and signs the image, with the tag as its tag. Fails while only those who sign in can pull it |
 | Publish the release | Signs the checksums, attests where the files were built, puts everything into a draft release, reads it back and publishes it last |
 | Check the published release | Downloads the files and pulls the image as a user would, with a token that can only read, and checks all of it |
 
@@ -312,17 +312,42 @@ An admin of the repository does this before the first tag:
    **Prevent self-review**, turn off **Allow administrators to bypass configured protection rules**,
    and let only tags `v2.*` deploy to it. GitHub makes a missing environment by itself, without any
    reviewer; the first job of a release fails before that can happen.
-2. Set the variable `IMAGE_REPOSITORY` (Settings, Secrets and variables, Actions) to the registry and
-   path of the image, from which anyone can pull. No registry is chosen yet, so no job logs in to
-   one: that step goes into `release-image` and `image-publish` first. Until then, pushing the image
-   fails, in a release after the approval. With the variable, each push to `main` publishes an image
-   too.
-3. Turn on **Enable release immutability** (Settings, General, Releases), so that nobody can change
+2. Turn on **Enable release immutability** (Settings, General, Releases), so that nobody can change
    the files or the tag of a published release.
-4. Keep the ruleset `Release tags`, and let only the reviewers of `release` bypass it. GitHub runs the
+3. Keep the ruleset `Release tags`, and let only the reviewers of `release` bypass it. GitHub runs the
    workflows of the commit that is tagged, so whoever can push a tag of 2.x can tag a commit whose
-   `ci.yml` waits for nobody. For the same reason, a password that can push the tag of a version to
-   the registry belongs into the environment `release`, not into the repository.
+   `ci.yml` waits for nobody.
+4. Publish an image of `main` and see that it is public. A release stops while the package of the
+   image is private, and only a push makes the package. So do this last, in this order, and push no
+   tag of 2.x before all of it is done:
+   1. Wait until PER-21788, which limits what a hosted server does, is on `main`. After the next
+      steps, each push to `main` publishes an image that anyone can run, and no reviewer is asked.
+   2. An owner of the organization checks that its members may create public packages (Settings of
+      the organization, Packages, Package Creation).
+   3. Set the variable `IMAGE_REPOSITORY` (Settings, Secrets and variables, Actions) to
+      `ghcr.io/permitio/permit-mcp`.
+   4. Merge a pull request. `image-publish` then publishes the image of that commit of `main`, under
+      the whole hash of the commit.
+   5. Pull it without a login:
+
+      ```sh
+      docker logout ghcr.io
+      docker pull ghcr.io/permitio/permit-mcp:sha-<commit>
+      ```
+
+      GitHub's pages disagree on whether a new package is private. If the registry denies the image,
+      open the package (Packages, on the page of the organization). Check that it holds only images
+      of `main`, as making it public cannot be undone. Then do so (Package settings, Change
+      visibility).
+
+No password for the registry is stored: `image-publish` and `release-image` sign in with the token
+of their job. The environment `release` does not protect the images, though. Tags can move in
+GitHub's registry, and a workflow on any branch of this repository can ask for the same permission,
+`packages: write`. So whoever can push a branch can move the tag of a version, delete its image, or
+take the tag of the next one, which stops its release. They cannot sign an image for a version: that
+takes a run of `ci.yml` at its tag. Step 3 limits who can push that tag, and the review of a change to
+`main` what `ci.yml` does there. A release accepts no image without that signature, and nor should a
+user: [verify it](README.md#verifying-a-release), and run the image by its digest.
 
 ### Make a release
 

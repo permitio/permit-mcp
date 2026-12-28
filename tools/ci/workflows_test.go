@@ -172,6 +172,11 @@ func TestWorkflowRules(t *testing.T) {
 				t.Errorf("%s: runs on %s, which gives pull request code secrets", name, trigger)
 			}
 		}
+		// A signature names the workflow that is called, so a caller in any repository could sign
+		// its own image as this one.
+		if _, ok := w.On["workflow_call"]; ok {
+			t.Errorf("%s: other repositories can call it, and sign with its identity", name)
+		}
 		// The required check waits for the jobs of ci.yml only.
 		if _, ok := w.On["pull_request"]; ok && name != "ci.yml" {
 			t.Errorf("%s: runs on pull_request; add its jobs to ci.yml", name)
@@ -330,6 +335,67 @@ func TestImageJobs(t *testing.T) {
 	}
 }
 
+// TestRegistryLogin keeps that only the two jobs that publish the image sign in to a registry:
+// right before they do, only once IMAGE_REPOSITORY names an image there, to GitHub's registry and
+// to no host that a variable names, and with the token of the job, which no command line shows.
+// TestReleaseJobs keeps which jobs may push.
+func TestRegistryLogin(t *testing.T) {
+	const publish = `.github/scripts/image.sh publish "$IMAGE_REPOSITORY"`
+	login := regexp.MustCompile(`(?i)\blogin\b|\.docker\b|DOCKER_AUTH_CONFIG`)
+	var logins []string
+	for name, w := range workflows(t) {
+		for id, j := range w.Jobs {
+			for i, s := range j.Steps {
+				signedIn := i > 0 && login.MatchString(j.Steps[i-1].Run)
+				if strings.Contains(s.Run, publish) && !signedIn {
+					t.Errorf("%s: %s publishes without signing in right before", name, id)
+				}
+				if !login.MatchString(s.Run + s.Uses) {
+					continue
+				}
+				logins = append(logins, name+" "+id)
+				if i+1 == len(j.Steps) || j.Steps[i+1].Run != publish {
+					t.Errorf("%s: %s signs in, but not to publish the image", name, id)
+				}
+				if want := "startsWith(vars.IMAGE_REPOSITORY, 'ghcr.io/')"; s.If != want {
+					t.Errorf("%s: %s signs in if %q, want %q", name, id, s.If, want)
+				}
+				if want := `docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin ` +
+					`<<<"$REGISTRY_TOKEN"`; s.Run != want {
+					t.Errorf("%s: %s signs in with %q, want %q", name, id, s.Run+s.Uses, want)
+				}
+				if len(s.Env) != 1 || s.Env["REGISTRY_TOKEN"] != "${{ github.token }}" {
+					t.Errorf("%s: %s signs in with the variables %v", name, id, s.Env)
+				}
+			}
+		}
+	}
+	slices.Sort(logins)
+	want := []string{"ci.yml image-publish", "ci.yml release-image"}
+	if !slices.Equal(logins, want) {
+		t.Errorf("%v sign in to a registry, want %v", logins, want)
+	}
+	scripts, err := filepath.Glob(filepath.Join(repoRoot(t), ".github", "scripts", "*.sh"))
+	if err != nil || len(scripts) == 0 {
+		t.Fatalf("no script found: %v", err)
+	}
+	for _, script := range scripts {
+		if regexp.MustCompile(`\blogin\b`).MatchString(read(t, script)) {
+			t.Errorf("%s signs in to a registry, which no condition of a step holds back", script)
+		}
+	}
+}
+
+// TestReleaseImageIsPublic keeps that release-image ends with a check that anyone can pull the
+// image: a new package can be private, and a published release cannot be taken back.
+func TestReleaseImageIsPublic(t *testing.T) {
+	const want = `.github/scripts/release-verify.sh image "$GITHUB_REF_NAME" "$IMAGE_REPOSITORY"`
+	steps := workflows(t)["ci.yml"].Jobs["release-image"].Steps
+	if last := steps[len(steps)-1]; last.Run != want || last.If != "" {
+		t.Errorf("release-image ends with %q if %q, want %q", last.Run, last.If, want)
+	}
+}
+
 // TestReleaseJobs keeps that each job of a release runs only after the one before it succeeded, so
 // that nothing is public before a reviewer of the environment release approved release-image, and
 // that only the jobs that need a right have it.
@@ -360,7 +426,8 @@ func TestReleaseJobs(t *testing.T) {
 		}
 		for _, s := range j.Steps {
 			// The scripts that call gh, which does nothing in a job without a token.
-			calls := regexp.MustCompile(`release-(check|verify)\.sh|release-publish\.sh publish`)
+			calls := regexp.MustCompile(`release-check\.sh|release-verify\.sh "|` +
+				`release-publish\.sh publish`)
 			if _, has := s.Env["GH_TOKEN"]; has != calls.MatchString(s.Run) {
 				t.Errorf("%s: a step has GH_TOKEN: %t: %q", id, has, s.Run)
 			}
@@ -372,8 +439,10 @@ func TestReleaseJobs(t *testing.T) {
 		t.Errorf("notify-release runs if %q, which misses a release that did not succeed", got)
 	}
 
-	// An identity token signs as this repository, and contents: write makes and changes a release.
+	// An identity token signs as this repository, contents: write makes and changes a release, and
+	// packages: write pushes, moves and deletes the images of every version.
 	want := map[string][]string{
+		"packages":     {"ci.yml image-publish", "ci.yml release-image"},
 		"id-token":     {"ci.yml image-publish", "ci.yml release-image", "ci.yml release-publish"},
 		"contents":     {"ci.yml release-publish"},
 		"attestations": {"ci.yml release-publish"},

@@ -43,7 +43,7 @@ func releaseCheck(
 	env = programs.stubs.env(append([]string{
 		"STUB=" + s.dir,
 		"GITHUB_REF=refs/tags/" + tag, "GITHUB_REPOSITORY=o/r",
-		"IMAGE_REPOSITORY=registry.example.test/permit-mcp",
+		"IMAGE_REPOSITORY=ghcr.io/o/permit-mcp",
 	}, env...)...)
 	script := filepath.Join(programs.checkout.dir, ".github", "scripts", "release-check.sh")
 	return run(t, r.dir, env, script), s.calls()
@@ -72,7 +72,22 @@ func TestReleaseCheck(t *testing.T) {
 		},
 		{
 			name: "an image repository with a tag", tag: "v2.0.0", environment: reviewed,
-			env:  []string{"IMAGE_REPOSITORY=registry.example.test/permit-mcp:latest"},
+			env:  []string{"IMAGE_REPOSITORY=ghcr.io/o/permit-mcp:latest"},
+			code: 1, want: "variable IMAGE_REPOSITORY",
+		},
+		{
+			name: "a registry without a login", tag: "v2.0.0", environment: reviewed,
+			env:  []string{"IMAGE_REPOSITORY=registry.example.test/o/permit-mcp"},
+			code: 1, want: "variable IMAGE_REPOSITORY",
+		},
+		{
+			name: "a host that starts like GitHub's registry", tag: "v2.0.0", environment: reviewed,
+			env:  []string{"IMAGE_REPOSITORY=ghcr.io.example.test/o/permit-mcp"},
+			code: 1, want: "variable IMAGE_REPOSITORY",
+		},
+		{
+			name: "an image without an owner", tag: "v2.0.0", environment: reviewed,
+			env:  []string{"IMAGE_REPOSITORY=ghcr.io/permit-mcp"},
 			code: 1, want: "variable IMAGE_REPOSITORY",
 		},
 		{name: "no environment", tag: "v2.0.0", code: 1, want: "no environment release"},

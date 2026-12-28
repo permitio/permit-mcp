@@ -7,6 +7,9 @@
 # commit of the tag, and needs curl, jq, gh, Docker and, from .github/scripts/fetch-tool.sh, cosign
 # and buildx.
 #
+# release-verify.sh image <tag> <image repository> checks only that anyone can pull the image. The
+# job that pushes it asks that before the rest of the release is published.
+#
 # gh reads the release and checks the provenance, with GH_TOKEN, which can only read. Without one,
 # GitHub answers 60 calls an hour for an address, which runners can share, and gh verifies nothing.
 #
@@ -15,7 +18,7 @@
 set -euo pipefail
 
 fail() {
-  echo "::error title=Release::The published release could not be checked: $*" \
+  echo "::error title=Release::The release could not be checked: $*" \
     "This says nothing of the release: run the job again." >&2
   exit 2
 }
@@ -26,7 +29,12 @@ finding() {
   exit 1
 }
 
-[[ $# -eq 2 ]] || fail "usage: release-verify.sh <tag> <image repository>."
+only=''
+if [[ $# -eq 3 && $1 == image ]]; then
+  only=image
+  shift
+fi
+[[ $# -eq 2 ]] || fail "usage: release-verify.sh [image] <tag> <image repository>."
 tag=$1
 image=$2
 scripts=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
@@ -61,7 +69,9 @@ signer=(--certificate-identity "$identity" --certificate-oidc-issuer "$issuer"
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/release-verify.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
-mkdir "$work/files" "$work/unpacked"
+mkdir "$work/files" "$work/unpacked" "$work/signed-out"
+# With no registry in it, buildx would ask the credential store of a computer that has one.
+echo '{"auths": {"signed-out.invalid": {}}}' >"$work/signed-out/config.json"
 
 show() {
   "$guard" cat "$1" >&2
@@ -87,6 +97,35 @@ must() {
   ! grep -Eq -- "$pattern" "$work/output" || finding "$found"
   fail "$1 gave no answer about it."
 }
+
+# read_tag sets digest to that of the image's tag, and returns 1 when there is no such tag. It reads
+# as somebody who is not signed in, also in a job that is.
+read_tag() {
+  local try
+  for ((try = 1; ; try++)); do
+    if DOCKER_CONFIG=$work/signed-out "$bin/buildx" imagetools inspect \
+      --format '{{.Manifest.Digest}}' "$image:$tag" >"$work/digest" 2>"$work/error"; then
+      break
+    fi
+    if [[ $try -ge 5 ]]; then
+      show "$work/error"
+      ! grep -q ': not found$' "$work/error" || return 1
+      ! grep -Eq ': (401 Unauthorized|403 Forbidden)$' "$work/error" ||
+        fail "the registry shows $image:$tag only to those who sign in. An admin of the package" \
+          "makes it public first, in its settings (Change visibility)."
+      fail "the image $image:$tag could not be read."
+    fi
+    sleep 5
+  done
+  digest=$(cat "$work/digest")
+  [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || fail "the registry gave no digest for $image:$tag."
+}
+
+if [[ $only == image ]]; then
+  read_tag || fail "there is no $image:$tag."
+  echo "$image:$tag is there for anyone, as $digest"
+  exit
+fi
 
 # The release. By its tag, GitHub shows a published one only.
 for ((try = 1; ; try++)); do
@@ -181,20 +220,7 @@ if [[ $printed != "permit-mcp $tag" ]]; then
 fi
 
 # The image. The tag is read once; all that follows is of its digest.
-for ((try = 1; ; try++)); do
-  if "$bin/buildx" imagetools inspect --format '{{.Manifest.Digest}}' "$image:$tag" \
-    >"$work/digest" 2>"$work/error"; then
-    break
-  fi
-  if [[ $try -ge 5 ]]; then
-    show "$work/error"
-    ! grep -q ': not found$' "$work/error" || finding "The release has no image $image:$tag."
-    fail "the image $image:$tag could not be read."
-  fi
-  sleep 5
-done
-digest=$(cat "$work/digest")
-[[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || fail "the registry gave no digest for $image:$tag."
+read_tag || finding "The release has no image $image:$tag."
 ref=$image@$digest
 
 must '^Error: (failed to verify|no matching|no signatures found)' \
