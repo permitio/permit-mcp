@@ -216,7 +216,7 @@ func listProjects(
 			page = url.Values{"per_page": {strconv.Itoa(pageSize)}}
 		}
 		var list []listed
-		failed := session.Get(ctx, &list, page, segments...)
+		failed := session.Read(ctx, &list, page, segments...)
 		cut = cut || (page != nil && len(list) >= pageSize)
 		return list, failed
 	}

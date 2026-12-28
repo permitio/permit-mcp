@@ -101,6 +101,10 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 	case errors.Is(err, permitapi.ErrTooLong):
 		return audit.InvalidInput, "The answer of Permit is too long to be read. Ask for fewer" +
 			" items with per_page, or narrow the request by the filters of the operation."
+	case errors.Is(err, context.DeadlineExceeded):
+		return audit.Unavailable, "Permit took too long to answer. Try again in a minute. If read" +
+			" still takes too long then, ask for fewer items with per_page, or narrow the" +
+			" request by the filters of the operation."
 	case errors.Is(err, permitapi.ErrUnavailable):
 		return audit.Unavailable, "Permit cannot be reached at the moment. Try again in a minute."
 	case errors.Is(err, permitapi.ErrSegment):

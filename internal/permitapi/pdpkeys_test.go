@@ -453,28 +453,38 @@ func TestOpenWithoutAKey(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := newStage(t, byCaller{}, nil)
-			dana := s.session(t, callerNamed("dana"), orgA)
-			path := "/v2/api-key/" + tt.place[0] + "/" + tt.place[1]
-			s.permit = answering(tt.status, tt.body)
-			for range 2 {
-				err := s.ask(t, dana, tt.place[0], tt.place[1])
-				checkKind(t, err, tt.want)
-				status, ok := errors.AsType[*StatusError](err)
-				if passed := tt.status != 200 && tt.status != 403 &&
-					tt.status != 404; ok != passed ||
-					(ok && status.Code != tt.status) {
-					t.Errorf("the status of %v is %+v", err, status)
+			synctest.Test(t, func(t *testing.T) {
+				s := newStage(t, byCaller{}, nil)
+				dana := s.session(t, callerNamed("dana"), orgA)
+				path := "/v2/api-key/" + tt.place[0] + "/" + tt.place[1]
+				s.permit = answering(tt.status, tt.body)
+				for range 2 {
+					err := s.ask(t, dana, tt.place[0], tt.place[1])
+					checkKind(t, err, tt.want)
+					status, ok := errors.AsType[*StatusError](err)
+					if passed := tt.status != 200 && tt.status != 403 &&
+						tt.status != 404; ok != passed ||
+						(ok && status.Code != tt.status) {
+						t.Errorf("the status of %v is %+v", err, status)
+					}
+					s.checkSent(t, tried(path, tt.status), nil)
 				}
-				s.checkSent(t, []string{path}, nil)
-			}
-			s.change(func() { s.permit = answerKey })
-			if err := s.ask(t, dana, tt.place[0], tt.place[1]); err != nil {
-				t.Error(err)
-			}
-			s.checkSent(t, []string{path}, []string{danasKey(tt.place[0], tt.place[1])})
+				s.change(func() { s.permit = answerKey })
+				if err := s.ask(t, dana, tt.place[0], tt.place[1]); err != nil {
+					t.Error(err)
+				}
+				s.checkSent(t, []string{path}, []string{danasKey(tt.place[0], tt.place[1])})
+			})
 		})
 	}
+}
+
+// tried is path once for each request that Open sends when the answer is status, again and again.
+func tried(path string, status int) []string {
+	if status == http.StatusTooManyRequests || status >= http.StatusInternalServerError {
+		return []string{path, path, path}
+	}
+	return []string{path}
 }
 
 // checkKind checks that err is of the kind want and no other, and that its text holds no key, no
@@ -779,16 +789,18 @@ func TestAFailedLookupUsesNoKey(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s, server := newServerStage(t, quoted(shop), quoted(shopProd))
-			s.permit = answering(tt.status, tt.body)
-			checkKind(t, s.ask(t, server, "shop", "prod"), tt.want)
-			s.checkSent(t, []string{shopProdLookup}, nil)
+			synctest.Test(t, func(t *testing.T) {
+				s, server := newServerStage(t, quoted(shop), quoted(shopProd))
+				s.permit = answering(tt.status, tt.body)
+				checkKind(t, s.ask(t, server, "shop", "prod"), tt.want)
+				s.checkSent(t, tried(shopProdLookup, tt.status), nil)
 
-			s.change(func() { s.permit = answerKey })
-			if err := s.ask(t, server, "shop", "prod"); err != nil {
-				t.Error(err)
-			}
-			s.checkSent(t, []string{shopProdLookup}, []string{tokenOf("server")})
+				s.change(func() { s.permit = answerKey })
+				if err := s.ask(t, server, "shop", "prod"); err != nil {
+					t.Error(err)
+				}
+				s.checkSent(t, []string{shopProdLookup}, []string{tokenOf("server")})
+			})
 		})
 	}
 }

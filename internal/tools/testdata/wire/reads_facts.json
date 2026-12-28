@@ -900,10 +900,10 @@
     "answer": [
       {
         "id": "10000000-0000-4000-8000-000000000001",
-        "user": "planted-user",
-        "role": "planted-role",
-        "tenant": "planted-tenant",
-        "resource_instance": "planted-resource-instance",
+        "user": "dana",
+        "role": "viewer",
+        "tenant": "acme",
+        "resource_instance": "document:report",
         "resource_instance_id": "10b00000-0000-4000-8000-000000000001",
         "user_id": "10a00000-0000-4000-8000-000000000001",
         "role_id": "10600000-0000-4000-8000-000000000001",
@@ -911,13 +911,18 @@
         "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
         "project_id": "99999999-0000-4000-8000-000000000002",
         "environment_id": "99999999-0000-4000-8000-000000000003",
-        "created_at": "2026-01-02T03:04:05Z"
+        "created_at": "2026-01-02T03:04:05Z",
+        "planted": "planted"
       }
     ],
     "result": {
       "data": [
         {
           "id": "10000000-0000-4000-8000-000000000001",
+          "user": "dana",
+          "role": "viewer",
+          "tenant": "acme",
+          "resource_instance": "document:report",
           "resource_instance_id": "10b00000-0000-4000-8000-000000000001",
           "user_id": "10a00000-0000-4000-8000-000000000001",
           "role_id": "10600000-0000-4000-8000-000000000001",
@@ -965,10 +970,10 @@
       "data": [
         {
           "id": "10000000-0000-4000-8000-000000000001",
-          "user": "planted-user",
-          "role": "planted-role",
-          "tenant": "planted-tenant",
-          "resource_instance": "planted-resource-instance",
+          "user": "dana",
+          "role": "viewer",
+          "tenant": "acme",
+          "resource_instance": "document:report",
           "resource_instance_id": "10b00000-0000-4000-8000-000000000001",
           "user_id": "10a00000-0000-4000-8000-000000000001",
           "role_id": "10600000-0000-4000-8000-000000000001",
@@ -976,7 +981,8 @@
           "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
           "project_id": "99999999-0000-4000-8000-000000000002",
           "environment_id": "99999999-0000-4000-8000-000000000003",
-          "created_at": "2026-01-02T03:04:05Z"
+          "created_at": "2026-01-02T03:04:05Z",
+          "planted": "planted"
         }
       ],
       "total_count": 8,
@@ -986,6 +992,10 @@
       "data": [
         {
           "id": "10000000-0000-4000-8000-000000000001",
+          "user": "dana",
+          "role": "viewer",
+          "tenant": "acme",
+          "resource_instance": "document:report",
           "resource_instance_id": "10b00000-0000-4000-8000-000000000001",
           "user_id": "10a00000-0000-4000-8000-000000000001",
           "role_id": "10600000-0000-4000-8000-000000000001",

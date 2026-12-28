@@ -541,6 +541,19 @@ func TestDecisionInput(t *testing.T) {
 			}
 		}
 	}
+	// This is how other tools show a resource.
+	const typed, alone = "asked-doc:asked-1", "resource_key has to be the key alone"
+	for _, tool := range []string{"check", "who_can"} {
+		arguments := decisionTools()[tool]
+		arguments["resource_key"] = typed
+		inputs[tool+" with a type in resource_key"] = input{tool, arguments, alone}
+	}
+	question := aQuestion()
+	question["resource_key"] = typed
+	inputs["a question with a type in resource_key"] = input{
+		"check_bulk", in(map[string]any{"questions": []any{aQuestion(), question}}),
+		"questions[1]." + alone,
+	}
 	many := slices.Repeat([]any{aQuestion()}, maxQuestions+1)
 	inputs["101 questions"] = input{
 		"check_bulk", in(map[string]any{"questions": many}), "questions has to hold 1 to 100",

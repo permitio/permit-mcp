@@ -367,6 +367,27 @@ func TestHTTP(t *testing.T) {
 	}
 
 	token := provider.token(t, testMCPURL, "a-client")
+	// The transport refuses these before a tool runs: another Host, and a call without a version.
+	for host, want := range map[string]int{
+		"other.example.test": http.StatusForbidden, "mcp.example.test": http.StatusBadRequest,
+	} {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+			"https://"+host+"/mcp", strings.NewReader(`{"jsonrpc": "2.0", "id": 1,
+				"method": "tools/call", "params": {"name": "whoami"}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := proxy(address, token).Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := response.Body.Close(); err != nil {
+			t.Error(err)
+		}
+		if response.StatusCode != want {
+			t.Errorf("%s answers %s, want %d", host, response.Status, want)
+		}
+	}
 	session, err := connect(t, &mcp.StreamableClientTransport{
 		Endpoint: testMCPURL, HTTPClient: proxy(address, token),
 	})
@@ -415,6 +436,9 @@ func TestHTTP(t *testing.T) {
 			t.Errorf("the log holds %q: %s", secret, logs)
 		}
 	}
+	if !strings.Contains(logs, `"host":"other.example.test"`) {
+		t.Errorf("the log does not say which Host was refused: %s", logs)
+	}
 	var calls []string
 	for line := range strings.Lines(logs) {
 		var record struct {
@@ -429,13 +453,13 @@ func TestHTTP(t *testing.T) {
 		}
 		calls = append(calls, record.Tool+" "+record.Organization)
 		if record.Member != "member" || record.Client != "a-client" ||
-			record.Outcome != "ok" || len(record.TraceID) != 32 {
+			(record.Outcome == "ok") != (record.Tool != "") || len(record.TraceID) != 32 {
 			t.Errorf("a record is %s", line)
 		}
 	}
 	if !slices.Equal(
 		calls,
-		[]string{"whoami ", "whoami " + orgB, "read " + orgA, "check " + orgA},
+		[]string{" ", "whoami ", "whoami " + orgB, "read " + orgA, "check " + orgA},
 	) {
 		t.Errorf("the records are of %q: %s", calls, logs)
 	}

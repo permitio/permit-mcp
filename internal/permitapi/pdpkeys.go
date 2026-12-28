@@ -107,7 +107,7 @@ func hasKeyOf(
 			ProjectID      uuid.UUID `json:"project_id"`
 			OrganizationID uuid.UUID `json:"organization_id"`
 		}
-		err := session.Get(ctx, &found, nil, "v2", "projects", project, "envs", environment)
+		err := session.Read(ctx, &found, nil, "v2", "projects", project, "envs", environment)
 		if err != nil {
 			return false, err
 		}
@@ -128,7 +128,7 @@ func fetchKey(
 
 		Secret string `json:"secret"`
 	}
-	err := session.Get(ctx, &answer, nil, "v2", "api-key", project, environment)
+	err := session.Read(ctx, &answer, nil, "v2", "api-key", project, environment)
 	switch {
 	case err != nil:
 		return logging.Secret{}, err

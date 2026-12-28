@@ -311,9 +311,12 @@ func (f *failingOnce) RoundTrip(r *http.Request) (*http.Response, error) {
 	return recorder.Result(), nil
 }
 
-// TestOpenTriesAgain has a Permit API that fails once for each request that opens a session.
+// TestOpenTriesAgain has a Permit API that fails once for each request that opens a session, and
+// for the one that lists the organizations.
 func TestOpenTriesAgain(t *testing.T) {
 	const memberPath, orgPath = "/v2/members/me", "/v2/orgs/active/org"
+	const listPath, scopePath = "/v2/orgs", "/v2/api-key/scope"
+	const projectsPath, orgAPath = "/v2/projects", "/v2/orgs/aaaaaaaa-0000-4000-8000-00000000000a"
 	apiKey, err := credentials.NewAPIKey(logging.NewSecret(tokenOf("key")))
 	if err != nil {
 		t.Fatal(err)
@@ -328,19 +331,22 @@ func TestOpenTriesAgain(t *testing.T) {
 			member(me("dana", notSuperuser, grant(orgA, "read")), orgA),
 			callerNamed("dana"),
 			bySubject{},
-			[]string{memberPath, memberPath, orgPath, orgPath},
+			[]string{memberPath, memberPath, orgPath, orgPath, listPath, listPath},
 		},
 		"a superuser": {
 			superuser(grant(orgA, "read")), callerNamed("dana"),
 			bySubject{},
-			[]string{memberPath, memberPath, orgPath, orgPath, "/v2/projects", "/v2/projects"},
+			[]string{
+				memberPath, memberPath, orgPath, orgPath, projectsPath, projectsPath,
+				orgAPath, orgAPath,
+			},
 		},
 		"an API key": {
 			&backend{accounts: map[string]account{
 				tokenOf("key"): {scope: scope(orgA), orgs: []uuid.UUID{orgA}},
 			}},
 			nil, apiKey,
-			[]string{"/v2/api-key/scope", "/v2/api-key/scope"},
+			[]string{scopePath, scopePath, listPath, listPath},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -349,7 +355,10 @@ func TestOpenTriesAgain(t *testing.T) {
 				client := newClientWith(t, "https://api.permit.test", tt.source,
 					&http.Client{Transport: transport})
 				session, err := client.Open(t.Context(), tt.caller, "")
-				if err != nil || session.Organization().ID != orgA ||
+				if err != nil || session.Organization().ID != orgA {
+					t.Fatalf("after the requests %q: %v", transport.paths, err)
+				}
+				if _, err = session.Organizations(t.Context()); err != nil ||
 					!slices.Equal(transport.paths, tt.paths) {
 					t.Errorf("after the requests %q: %v", transport.paths, err)
 				}
@@ -358,27 +367,15 @@ func TestOpenTriesAgain(t *testing.T) {
 	}
 }
 
-// TestOthersDoNotTryAgain has what is neither a tool that reads nor opens a session.
-func TestOthersDoNotTryAgain(t *testing.T) {
-	for name, send := range map[string]func(context.Context, *Session) error{
-		"Get": func(ctx context.Context, s *Session) error {
-			return s.Get(ctx, &struct{}{}, nil, "v2", "users")
-		},
-		"Organizations": func(ctx context.Context, s *Session) error {
-			_, err := s.Organizations(ctx)
-			return err
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				api := &script{answers: []answer{refusal(503, "")}}
-				err := send(t.Context(), sessionOver(t, api, bySubject{}))
-				if !errors.Is(err, ErrUnavailable) || len(api.at) != 1 {
-					t.Errorf("%d requests, want 1: %v", len(api.at), err)
-				}
-			})
-		})
-	}
+func TestGetDoesNotTryAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := &script{answers: []answer{refusal(503, "")}}
+		session := sessionOver(t, api, bySubject{})
+		err := session.Get(t.Context(), &struct{}{}, nil, "v2", "users")
+		if !errors.Is(err, ErrUnavailable) || len(api.at) != 1 {
+			t.Errorf("%d requests, want 1: %v", len(api.at), err)
+		}
+	})
 }
 
 // TestTheWaitsDiffer checks that callers who failed together do not come back together.

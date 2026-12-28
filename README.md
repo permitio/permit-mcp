@@ -21,9 +21,9 @@ MCP over HTTP and over stdio, with these tools, none of which changes data or po
 | `what_can` | What a user may do |
 
 `read` lists 30 items at a time unless it is asked for more, and up to 100, or 1000 where the Permit
-API allows it. A result has at most 64 KiB of data. The result says when something is left out, and
-how to get the rest. When the Permit API cannot be reached, or answers with 429 or a server error,
-`read` tries up to three times.
+API allows it. A result has at most 64 KiB of data. It says when something is left out, and for a
+list how to get the rest. One object of more than 64 KiB is not shown. When the Permit API cannot be
+reached, or answers with 429 or a server error, the tools ask it up to three times.
 
 ## Running the server
 
@@ -69,7 +69,7 @@ asking for that long.
 A PDP that you run yourself accepts only the key that it was started with, so it answers for one
 environment. For `http`, start it with the key that the Permit API gives for that environment at
 `GET /v2/api-key/{project}/{environment}`. A Nexus PDP does not accept the API key of an
-environment, so it does not work with `http`.
+environment, so it does not work with this server.
 
 The tools send no attributes and no context. A PDP that evaluates ABAC rules uses the attributes
 that Permit has, so an application that sends its own can get another answer.
@@ -182,6 +182,8 @@ go run ./cmd/permit-mcp version
 | `internal/oauth` | Verifies the access token of a request, and gives the tools the signed-in caller and its scopes |
 | `internal/logging` | The loggers of the commands, which redact credentials, and `Secret`, the type that keeps one out of logs |
 | `internal/tracing` | Starts the OpenTelemetry traces and sends them to a collector when there is one |
+| `internal/standin` | Local servers that take the place of the Permit API and the PDP, for the tests and the evaluation |
+| `internal/eval` | Measures how well a model works with the tools. [CONTRIBUTING.md](CONTRIBUTING.md) says how to run it |
 | `tools` | A Go module of its own for the checks: the commands in `cmd`, the tests of the CI scripts in `ci`, and the pinned versions of tools |
 | `tools/conformance` | The pinned MCP conformance suite and the checks of it that may fail |
 | `.github/scripts` | What the workflows run |
