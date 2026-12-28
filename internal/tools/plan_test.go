@@ -437,6 +437,46 @@ func TestPlanSaysWhatIsAdded(t *testing.T) {
 	}
 }
 
+// TestPlanKeepsTheRulesThatAreThere sends a derived role rule that the role has. Permit does not
+// change its when, so the plan must not say so.
+func TestPlanKeepsTheRulesThatAreThere(t *testing.T) {
+	t.Parallel()
+	const (
+		rule   = `{"role": "editor", "on_resource": "folder", "linked_by_relation": "parent"`
+		strict = rule + `, "when": {"no_direct_roles_on_object": true}}`
+		loose  = rule + `, "when": {"no_direct_roles_on_object": false}}`
+		other  = `{"role": "owner", "on_resource": "folder", "linked_by_relation": "parent"}`
+		role   = `{"id": "r1", "key": "viewer", "name": "V", "granted_to": {
+			"users_with_role": [` + strict + `]}}`
+	)
+	answers := planned{
+		schemaAt + "/roles/viewer": role, typeAt + "/roles/viewer": role,
+		typeAt: `{"id": "` + docID + `", "key": "doc", "roles": {"viewer": ` + role + `}}`,
+	}
+	for operation, arguments := range map[string]string{
+		"update_role":          `{"role_id": "viewer", "body": %s}`,
+		"update_resource_role": `{"resource_id": "doc", "role_id": "viewer", "body": %s}`,
+		"update_resource":      `{"resource_id": "doc", "body": {"roles": {"viewer": %s}}}`,
+	} {
+		for _, sent := range []string{rule + `}`, loose} {
+			b, _ := planBench(t, false, answers)
+			got := b.plan(operation, fmt.Sprintf(arguments,
+				`{"name": "V", "granted_to": {"users_with_role": [`+sent+`]}}`))
+			if got.Outcome != outcomeUnchanged || len(got.Changes) > 0 {
+				t.Errorf("%s with %s changes %s", operation, sent, encoded(t, got.Changes))
+			}
+		}
+		// A rule that is new comes with what it is sent with.
+		b, _ := planBench(t, false, answers)
+		got := b.plan(operation, fmt.Sprintf(arguments,
+			`{"name": "V", "granted_to": {"users_with_role": [`+other+`, `+loose+`]}}`))
+		if len(got.Changes) != 1 {
+			t.Fatalf("%s with one more rule changes %s", operation, encoded(t, got.Changes))
+		}
+		sameJSON(t, encoded(t, got.Changes[0].After), `[`+other+`, `+strict+`]`)
+	}
+}
+
 // TestPlanKeepsNumbers has integers that a float64 has no room for.
 func TestPlanKeepsNumbers(t *testing.T) {
 	t.Parallel()

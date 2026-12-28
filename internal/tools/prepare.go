@@ -195,6 +195,9 @@ func (r reader) part(ctx context.Context) (part, error) {
 	if write, body, err = placed(write, known, body); err != nil {
 		return part{}, err
 	}
+	if updates {
+		body = keepRules(known, body)
+	}
 	gone := deletes(write, before, body)
 	if write.Part != nil {
 		if err = gone.one(write.Part, before, r.arguments); err != nil {
@@ -410,6 +413,46 @@ func replaced(write *catalog.Change, before, body map[string]any) map[string]any
 		}
 	}
 	return left
+}
+
+// keepRules returns the body of an update of a role, or of a type with its roles, with the derived
+// role rules that are there already as they are: Permit does not change their when. known is the
+// role or the type as a plan shows it.
+func keepRules(known, body map[string]any) map[string]any {
+	body = maps.Clone(body)
+	granted, _ := body["granted_to"].(map[string]any)
+	if rules, isSent := granted["users_with_role"].([]any); isSent {
+		there, _ := at(known, "granted_to.users_with_role").([]any)
+		rules = slices.Clone(rules)
+		for i, rule := range rules {
+			same := func(old any) bool { return sameRule(old, rule) }
+			if old := slices.IndexFunc(there, same); old >= 0 {
+				rules[i] = there[old]
+			}
+		}
+		granted = maps.Clone(granted)
+		granted["users_with_role"], body["granted_to"] = rules, granted
+	}
+	if roles, isSent := body["roles"].(map[string]any); isSent {
+		there, _ := known["roles"].(map[string]any)
+		roles = maps.Clone(roles)
+		for key, role := range roles {
+			if role, isRole := role.(map[string]any); isRole {
+				old, _ := there[key].(map[string]any)
+				roles[key] = keepRules(old, role)
+			}
+		}
+		body["roles"] = roles
+	}
+	return body
+}
+
+// sameRule reports whether two derived role rules are the same one for Permit, whatever their when.
+func sameRule(one, other any) bool {
+	a, _ := one.(map[string]any)
+	b, _ := other.(map[string]any)
+	return a["role"] == b["role"] && a["on_resource"] == b["on_resource"] &&
+		a["linked_by_relation"] == b["linked_by_relation"]
 }
 
 // nested returns a body with what it has where the object has that. See Change.At and
