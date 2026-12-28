@@ -696,16 +696,13 @@ func TestExchangeAsksTheIssuerOfTheCaller(t *testing.T) {
 	}
 }
 
-// clock moves the time that an Exchange sees.
+// clock stops the time that an Exchange sees, and returns what moves it.
 func clock(e *Exchange) func(time.Time) {
 	var mu sync.Mutex
-	var now time.Time
+	now := time.Now()
 	e.now = func() time.Time {
 		mu.Lock()
 		defer mu.Unlock()
-		if now.IsZero() {
-			return time.Now()
-		}
 		return now
 	}
 	return func(to time.Time) {
@@ -794,8 +791,9 @@ func TestExchangeOnceUntilTheSignInEnds(t *testing.T) {
 
 func TestExchangeGivesAShortTokenOnce(t *testing.T) {
 	p := newProvider(t, "a")
-	p.claims = setClaim("exp", time.Now().Add(expiryMargin/2).Unix())
 	e := newExchange(t, p)
+	clock(e)
+	p.claims = setClaim("exp", e.now().Add(expiryMargin/2).Unix())
 	caller := p.caller("user-1", time.Hour)
 	if exchanged(t, e, caller) != p.last() || !requested(t, e, p, caller) {
 		t.Error("a token that lives shorter than the margin was not given once")
@@ -1119,9 +1117,10 @@ func TestExchangeServesAWaiterWhoseEntryIsRemoved(t *testing.T) {
 func TestExchangeKeepsMembersApart(t *testing.T) {
 	p := newProvider(t, "a")
 	e := newExchange(t, p)
+	clock(e)
 	// A token that lives shorter than the margin is not used again, so many of the calls
 	// exchange while others read.
-	p.claims = setClaim("exp", time.Now().Add(expiryMargin/2).Unix())
+	p.claims = setClaim("exp", e.now().Add(expiryMargin/2).Unix())
 	callers := []*oauth.Caller{p.caller("user-1", time.Hour), p.caller("user-2", time.Hour)}
 	var calls sync.WaitGroup
 	for i := range 100 {

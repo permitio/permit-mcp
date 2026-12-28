@@ -954,24 +954,29 @@ func TestGetErrors(t *testing.T) {
 
 // TestRetryAfter checks that an answer of 429 says when to try again, if the Permit API does.
 func TestRetryAfter(t *testing.T) {
-	inAMinute := time.Now().Add(time.Minute).UTC().Format(http.TimeFormat)
-	inTwoDays := time.Now().Add(48 * time.Hour).UTC().Format(http.TimeFormat)
-	for header, want := range map[string]time.Duration{
-		"": 0, "7": 7 * time.Second, inAMinute: time.Minute, "0": 0, "-1": 0, "soon": 0,
-		"Thu, 01 Jan 2026 00:00:00 GMT": 0,
-		// Nobody waits for longer than a day. The last one is 6 seconds once it has overflowed.
-		"86401": 0, "18446744080": 0, inTwoDays: 0,
-	} {
-		api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
-		api.status = map[string]int{"/v2/members/me": http.StatusTooManyRequests}
-		api.retryAfter = header
-		_, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
-		status, ok := errors.AsType[*StatusError](err)
-		if !ok || !errors.Is(err, ErrUnavailable) || status.RetryAfter > want ||
-			status.RetryAfter < want-5*time.Second {
-			t.Errorf("Retry-After %q gave %+v, want %s", header, status, want)
+	synctest.Test(t, func(t *testing.T) {
+		in := func(wait time.Duration) string {
+			return time.Now().Add(wait).UTC().Format(http.TimeFormat)
 		}
-	}
+		for header, want := range map[string]time.Duration{
+			"": 0, "7": 7 * time.Second, in(time.Minute): time.Minute, "0": 0, "-1": 0, "soon": 0,
+			in(-time.Minute): 0,
+			// Nobody waits for longer than a day. The last one is 6 seconds once it has
+			// overflowed.
+			"86401": 0, "18446744080": 0, in(48 * time.Hour): 0,
+		} {
+			api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
+			api.status = map[string]int{"/v2/members/me": http.StatusTooManyRequests}
+			api.retryAfter = header
+			client := newClientWith(t, "http://api.test", bySubject{},
+				httptest.NewTestServer(t, api).Client())
+			_, err := client.Open(t.Context(), callerNamed("dana"), "")
+			status, ok := errors.AsType[*StatusError](err)
+			if !ok || !errors.Is(err, ErrUnavailable) || status.RetryAfter != want {
+				t.Errorf("Retry-After %q gave %+v, want %s", header, status, want)
+			}
+		}
+	})
 }
 
 // TestSpans checks that each request has a span in the trace of its call, which says how it went

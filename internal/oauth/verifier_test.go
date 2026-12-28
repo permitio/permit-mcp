@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -200,10 +201,12 @@ func TestRefuses(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env := newEnvironment(t, testConfig())
-			token := env.goodToken()
-			tt.change(env, token)
-			env.checkRefused(t, token.sign(t), tt.reason)
+			synctest.Test(t, func(t *testing.T) {
+				env := newEnvironment(t, testConfig())
+				token := env.goodToken()
+				tt.change(env, token)
+				env.checkRefused(t, token.sign(t), tt.reason)
+			})
 		})
 	}
 }
