@@ -26,7 +26,8 @@ const applyTime = 2*time.Second + writeTime
 // server over stdio waits so long for them when its client has gone.
 const writeTime = 20 * time.Second
 
-// stateTime is what reading the state again has, so that it is not old when the write comes.
+// stateTime is what reading the state has, so that it is not old when the write comes. A plan has
+// no more, as nobody could apply one that needs it.
 const stateTime = 10 * time.Second
 
 // The ends of the texts of an apply that did not change anything.
@@ -146,9 +147,7 @@ func runApply(
 	if err != nil {
 		return applyOutput{}, err
 	}
-	reading, stop := context.WithTimeout(ctx, stateTime)
-	defer stop()
-	planned, err := prepare(reading, c, session, operation, in.Arguments)
+	planned, err := prepare(ctx, c, session, operation, in.Arguments)
 	if _, refused := errors.AsType[inputError](err); refused || err == nil &&
 		planned.state != ticket.State {
 		// With a plan for these arguments, what prepare refuses is the state too.

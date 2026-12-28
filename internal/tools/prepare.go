@@ -115,12 +115,14 @@ type alongList struct {
 	more  bool
 }
 
-// prepare finds out what a write would do, and sends nothing but reads. The operation has a Change,
-// and the arguments have passed checkArguments.
+// prepare finds out what a write would do, and sends nothing but reads, for stateTime at most. The
+// operation has a Change, and the arguments have passed checkArguments.
 func prepare(
 	ctx context.Context, c *call, session *permitapi.Session,
 	operation catalog.Operation, arguments map[string]any,
 ) (prepared, error) {
+	ctx, stop := context.WithTimeout(ctx, stateTime)
+	defer stop()
 	r := reader{c.registry.deps.Catalog, session, operation, arguments}
 	var out prepared
 	var err error

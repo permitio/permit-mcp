@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 
@@ -1170,4 +1171,40 @@ func TestEveryChangeIsApplied(t *testing.T) {
 			t.Errorf("no case applies a plan of %s", operation.ID)
 		}
 	}
+}
+
+// TestPlanTakesNoLongerThanAnApply has an update that takes 24 roles away at a Permit that is slow.
+// An apply has stateTime for the same reads, so a plan that needs more could never be applied.
+func TestPlanTakesNoLongerThanAnApply(t *testing.T) {
+	t.Parallel()
+	roles := make([]string, 24)
+	for i := range roles {
+		roles[i] = fmt.Sprintf(`"r%d": {"id": "r%d", "key": "r%d"}`, i, i, i)
+	}
+	answers := typeAnswers()
+	answers[typeAt] = `{"id": "` + docID + `", "key": "doc", "roles": {` +
+		strings.Join(roles, ",") + `}}`
+	p := &permit{t: t, now: answers}
+	b, _ := applyBench(t, p)
+	synctest.Test(t, func(t *testing.T) {
+		b.t = t
+		b.through(subjects{}, hooked{inProcess{p}, func(r *http.Request) *http.Response {
+			if strings.HasPrefix(r.URL.Path, factsAt) || strings.HasPrefix(r.URL.Path, schemaAt) {
+				select {
+				case <-time.After(2 * time.Second):
+				case <-r.Context().Done():
+				}
+			}
+			return nil
+		}})
+		start := time.Now()
+		text, failed := b.call(toolPlan, planIn("update_resource",
+			`{"resource_id": "doc", "body": {"roles": {}}}`))
+		if !failed || !strings.HasPrefix(text, "Permit cannot be reached at the moment.") {
+			t.Errorf("the answer is %q", text)
+		}
+		if took := time.Since(start); took != stateTime {
+			t.Errorf("it took %s", took)
+		}
+	})
 }
