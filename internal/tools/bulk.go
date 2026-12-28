@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -51,6 +52,9 @@ const (
 const (
 	noteNewUser = "The user does not exist and is created too."
 	noteNoUser  = "The user does not exist, so missing_user_policy leaves this item out."
+
+	noteNoUserOnInstance = noteNoUser +
+		" Permit still creates the resource instance when there is none."
 )
 
 // The writes on many objects that do something no other one does.
@@ -272,6 +276,9 @@ func (r reader) missingUsers(ctx context.Context, items []item) error {
 				one.note = noteNewUser
 			case policy == "ignore":
 				one.outcome, one.changes, one.note = outcomeNotThere, nil, noteNoUser
+				if strings.Contains(text(one.names["resource_instance"]), ":") {
+					one.note = noteNoUserOnInstance
+				}
 			default:
 				return atItem(i, errNoUser)
 			}

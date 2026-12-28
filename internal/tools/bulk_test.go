@@ -362,6 +362,13 @@ func TestPlanForMissingUsers(t *testing.T) {
 		}
 	}
 	b, _ := planBench(t, false, planned{usersAt + "dana": aUser, assignedAt: noItems})
+	got := b.plan("bulk_assign_role", `{"missing_user_policy": "ignore", "body": [
+		{"user": "dana", "role": "editor", "tenant": "acme"},
+		{"user": "lee", "role": "editor", "tenant": "acme", "resource_instance": "doc:new"}]}`)
+	if len(got.Items) != 2 || got.Items[1].Outcome != outcomeNotThere ||
+		got.Items[1].Note != noteNoUserOnInstance {
+		t.Errorf("a role on an instance is %+v", got.Items)
+	}
 	for _, policy := range []string{``, `"missing_user_policy": "fail", `} {
 		text, failed := b.call(toolPlan, planIn("bulk_assign_role", `{`+policy+body+`}`))
 		if !failed || !strings.HasSuffix(text, string(errNoUser)) {
