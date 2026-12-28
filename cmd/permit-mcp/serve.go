@@ -74,7 +74,7 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 
 	listener, err := new(net.ListenConfig).Listen(ctx, "tcp", settings.Listen)
 	if err != nil {
-		return fmt.Errorf("listening: %w", err)
+		return fmt.Errorf("%s: %w", config.Listen, err)
 	}
 	logger.InfoContext(ctx, "serving MCP over HTTP",
 		"address", listener.Addr().String(), "url", settings.MCPURL)
@@ -108,7 +108,7 @@ func serveStdio(
 
 	key, err := credentials.NewAPIKey(settings.APIKey)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", config.APIKey, err)
 	}
 	api, err := permitapi.New(settings.APIURL, key, newHTTPClient())
 	if err != nil {

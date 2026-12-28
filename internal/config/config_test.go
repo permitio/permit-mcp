@@ -151,6 +151,11 @@ func TestHTTPRefuses(t *testing.T) {
 			"has white space around it",
 		},
 		{"a list without an entry", config.Algorithms, " , ", "is not set"},
+		{"a shared secret", config.Algorithms, "RS256,HS256", "has an entry that is not one of"},
+		{
+			"the audience of this server", config.APIAudience, "https://mcp.example.test/mcp",
+			"must differ from " + config.MCPURL,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -86,9 +86,16 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 	}
 	issuer := e.url(Issuer, "")
 	audience := e.required(APIAudience)
+	if audience == mcpURL {
+		// A token for this server would be one for the Permit API too.
+		e.problem(APIAudience, "must differ from "+MCPURL)
+	}
 	algorithms := list(getenv(Algorithms))
 	if len(algorithms) == 0 {
 		e.problem(Algorithms, "is not set")
+	}
+	if err := oauth.CheckAlgorithms(algorithms); err != nil {
+		e.problem(Algorithms, err.Error())
 	}
 	settings := HTTPSettings{
 		APIURL:       e.url(APIURL, defaultAPIURL),
