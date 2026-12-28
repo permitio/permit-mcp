@@ -324,9 +324,8 @@ func (r *removals) along(ctx context.Context, along catalog.Along) ([]alongList,
 	if along.Scan {
 		return r.scanFor(ctx, along)
 	}
-	things := objects{catalog.FromBefore: r.before}
 	if along.Of == "" {
-		list, err := r.reader.along(ctx, along, things)
+		list, err := r.reader.along(ctx, along, objects{catalog.FromBefore: r.before})
 		if err != nil || r.write.ID != "delete_condition_set" {
 			return []alongList{list}, err
 		}
@@ -334,40 +333,46 @@ func (r *removals) along(ctx context.Context, along catalog.Along) ([]alongList,
 		rules, err := r.rulesOf(ctx, rulesOfSet, append([]any{r.before}, list.items...))
 		return []alongList{list, rules}, err
 	}
-	all := noneOf(along.What)
-	for _, key := range slices.Sorted(maps.Keys(parts)) {
-		part, _ := parts[key].(map[string]any)
+	keys := slices.Sorted(maps.Keys(parts))
+	all, err := r.lookUp(ctx, along.What, len(keys), func(i int) (catalog.Along, objects) {
+		part, _ := parts[keys[i]].(map[string]any)
 		part = maps.Clone(part)
 		if part == nil {
 			part = map[string]any{}
 		}
-		part["key"] = key
-		things[catalog.FromPart] = part
-		if err := r.lookup(ctx, along, things, &all); err != nil {
-			return nil, err
-		}
-	}
-	return []alongList{all}, nil
+		part["key"] = keys[i]
+		return along, objects{catalog.FromBefore: r.before, catalog.FromPart: part}
+	})
+	return []alongList{all}, err
 }
 
-// lookup sends a request for one part, and adds what goes along with it to a list.
-func (r *removals) lookup(
-	ctx context.Context, along catalog.Along, things objects, to *alongList,
-) error {
-	if r.lookups++; r.lookups > maxLookups {
-		return errManyRemoved
+// lookUp sends as many requests as count, each about what of returns for its number, and returns
+// all that goes along as one list of what, in the order of the numbers.
+func (r *removals) lookUp(
+	ctx context.Context, what string, count int, of func(i int) (catalog.Along, objects),
+) (alongList, error) {
+	if r.lookups += count; r.lookups > maxLookups {
+		return alongList{}, errManyRemoved
 	}
-	list, err := r.reader.along(ctx, along, things)
-	if err != nil {
+	lists := make([]alongList, count)
+	err := atOnce(ctx, count, func(ctx context.Context, i int) (err error) {
+		along, things := of(i)
+		lists[i], err = r.reader.along(ctx, along, things)
 		return err
+	})
+	if err != nil {
+		return alongList{}, err
 	}
-	to.items, to.more = append(to.items, list.items...), to.more || list.more
-	if to.total != nil && list.total != nil {
-		*to.total += *list.total
-	} else {
-		to.total = nil
+	all := noneOf(what)
+	for _, list := range lists {
+		all.items, all.more = append(all.items, list.items...), all.more || list.more
+		if all.total != nil && list.total != nil {
+			*all.total += *list.total
+		} else {
+			all.total = nil
+		}
 	}
-	return nil
+	return all, nil
 }
 
 // noneOf returns a list of what, with nothing in it.
@@ -418,18 +423,14 @@ func (r *removals) scanFor(ctx context.Context, along catalog.Along) ([]alongLis
 
 // rulesOf returns the rules of condition sets, as a list of what.
 func (r *removals) rulesOf(ctx context.Context, what string, sets []any) (alongList, error) {
-	all := noneOf(what)
-	for _, item := range sets {
-		set, _ := item.(map[string]any)
+	return r.lookUp(ctx, what, len(sets), func(i int) (catalog.Along, objects) {
+		set, _ := sets[i].(map[string]any)
 		filter := "resource_set"
 		if set["type"] == "userset" {
 			filter = "user_set"
 		}
-		if err := r.lookup(ctx, catalog.Along{
+		return catalog.Along{
 			Read: "list_set_permissions", With: map[string]any{filter: catalog.From("part.id")},
-		}, objects{catalog.FromPart: set}, &all); err != nil {
-			return alongList{}, err
-		}
-	}
-	return all, nil
+		}, objects{catalog.FromPart: set}
+	})
 }

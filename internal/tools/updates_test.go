@@ -3,10 +3,13 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/permitio/permit-mcp/v2/internal/change"
@@ -580,15 +583,16 @@ func TestPlanLooksThroughSomePages(t *testing.T) {
 }
 
 // TestPlanAsksOnlySoMuch deletes as many parts as one plan can look up, and one more. A role takes
-// two requests, and a relation one.
+// two requests, and a relation one. When the relations are too many, none of them is looked up.
 func TestPlanAsksOnlySoMuch(t *testing.T) {
 	t.Parallel()
+	const relationsThatFit = 2
 	for more, refused := range map[int]bool{0: false, 1: true} {
 		var roles, relations []string
 		for i := range maxLookups/2 - 1 {
 			roles = append(roles, fmt.Sprintf(`"r%d": {"id": "r%d"}`, i, i))
 		}
-		for i := range 2 + more {
+		for i := range relationsThatFit + more {
 			relations = append(relations, fmt.Sprintf(`"l%d": {"resource": "doc"}`, i))
 		}
 		answers := typeAnswers()
@@ -596,15 +600,59 @@ func TestPlanAsksOnlySoMuch(t *testing.T) {
 			strings.Join(roles, ",") + `}, "relations": {` + strings.Join(relations, ",") + `}}`
 		b, asked := planBench(t, false, answers)
 		const arguments = `{"resource_id": "doc", "body": {"roles": {}, "relations": {}}}`
+		// The type and the list that a plan looks through for a role come on top.
+		want := maxLookups + 2
 		if refused {
+			want -= relationsThatFit
 			b.refuses("update_resource", arguments, errManyRemoved)
 		} else if got := b.plan("update_resource", arguments); got.PlanID == "" {
 			t.Errorf("the plan is %+v", got)
 		}
-		// The type and the list that a plan looks through for a role come on top.
-		if len(asked()) != maxLookups+2 {
-			t.Errorf("the plan sent %d requests", len(asked()))
+		if len(asked()) != want {
+			t.Errorf("the plan sent %d requests, want %d", len(asked()), want)
 		}
+	}
+}
+
+// TestPlanLooksUpPartsAtOnce deletes some roles, and has no answer for one before it was asked for
+// all of them. One after the other, they could take longer than an apply has for its second look.
+func TestPlanLooksUpPartsAtOnce(t *testing.T) {
+	t.Parallel()
+	var roles, want []string
+	for i := range maxReads {
+		roles = append(roles, fmt.Sprintf(`"r%d": {"id": "r%d"}`, i, i))
+		want = append(want, fmt.Sprintf(`{"id": "of r%d"}`, i))
+	}
+	answers := typeAnswers()
+	answers[typeAt] = `{"id": "` + docID + `", "key": "doc", "roles": {` +
+		strings.Join(roles, ",") + `}}`
+	var came atomic.Int32
+	all := make(chan struct{})
+	b := writeBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+		answer, found := answers[r.URL.EscapedPath()]
+		switch {
+		case r.URL.Path == factsAt+"/role_assignments/detailed":
+			if came.Add(1) == maxReads {
+				close(all)
+			}
+			select {
+			case <-all:
+			case <-r.Context().Done():
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"data": [{"id": "of %s"}], "total_count": 1}`,
+				r.URL.Query().Get("role"))
+		case found:
+			_, _ = io.WriteString(w, answer)
+		default:
+			api(w, r)
+		}
+	})
+	list := b.plan("update_resource",
+		`{"resource_id": "doc", "body": {"roles": {}}}`).GoesAlong[0]
+	sameJSON(t, encoded(t, list.Items), `[`+strings.Join(want, ",")+`]`)
+	if list.TotalCount == nil || *list.TotalCount != maxReads || list.More {
+		t.Errorf("the list is %+v", list)
 	}
 }
 
