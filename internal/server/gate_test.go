@@ -59,9 +59,9 @@ func TestHeadersMatchTheBody(t *testing.T) {
 		}
 		return header
 	}
-	of := func(version, method string) http.Header {
+	of := func(version string, methods ...string) http.Header {
 		header := versioned(version)
-		header.Set("Mcp-Method", method)
+		header["Mcp-Method"] = methods
 		return header
 	}
 	tests := []struct {
@@ -93,6 +93,12 @@ func TestHeadersMatchTheBody(t *testing.T) {
 			refused: true,
 		},
 		{name: "another method", version: legacy, header: of(legacy, "tools/list"), refused: true},
+		{
+			name:    "two methods",
+			version: legacy,
+			header:  of(legacy, "tools/call", "tools/list"),
+			refused: true,
+		},
 		{name: "the name", version: latest, header: named(latest, "planted")},
 		{name: "the name in Base64", version: latest, header: named(latest, base64Name("planted"))},
 		{name: "another name", version: latest, header: named(latest, "other"), refused: true},
