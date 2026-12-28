@@ -76,10 +76,14 @@ func (h fromWarn) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 func (h fromWarn) Handle(ctx context.Context, record slog.Record) error {
-	if record.Message == "method removed in the new protocol" {
+	level := record.Level
+	switch record.Message {
+	case "method removed in the new protocol":
 		return nil // It is about a request and not about the server, and its answer says so.
+	case "failed to write response":
+		level = slog.LevelInfo // The client is gone, as when a person stops a call.
 	}
-	short := slog.NewRecord(record.Time, record.Level, record.Message, record.PC)
+	short := slog.NewRecord(record.Time, level, record.Message, record.PC)
 	record.Attrs(func(attr slog.Attr) bool {
 		if text := attr.Value.String(); len(text) > maxValueBytes {
 			attr.Value = slog.StringValue(strings.ToValidUTF8(text[:maxValueBytes], "") + "...")
