@@ -47,8 +47,9 @@ and trace id, and nothing of its input or result. The outcome is `ok`, `unknown_
 `invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled` or `failed`.
 
 A client of `stdio` does not have to read stderr: its calls go on without that. Up to 1024 lines
-wait to be read, and the log says how many are missing after them. `http` drops no line: when
-nothing reads its stderr, its calls wait.
+wait to be read, and the log says how many are missing after them. When the server ends, it waits
+up to one second for the rest to be read. `http` drops no line: when nothing reads its stderr, its
+calls wait.
 
 Each caller can make 120 calls of tools in a minute, 30 of them at once, and all members of an
 organization together 600, 100 of them at once. A call may take 80 seconds.

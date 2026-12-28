@@ -11,7 +11,7 @@ import (
 const (
 	// maxQueued is how many lines wait to be read.
 	maxQueued = 1024
-	// flushTimeout is how long the end of a Queue waits for a reader.
+	// flushTimeout is how long the end of a Queue waits until all is read.
 	flushTimeout = time.Second
 )
 
@@ -43,8 +43,9 @@ func NewQueue(out io.Writer) *Queue {
 			write(out, line)
 		}
 		q.mu.Lock()
-		defer q.mu.Unlock()
-		write(out, queued{missing: q.missing})
+		last := queued{missing: q.missing}
+		q.mu.Unlock() // Before the write, which can wait for the reader.
+		write(out, last)
 	}()
 	return q
 }
@@ -77,8 +78,8 @@ func (q *Queue) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Close ends the queue once it has written what is left, or after a second when nobody reads that.
-// Call it once.
+// Close ends the queue once it has written what is left, or after a second, whether somebody reads
+// or not. Call it once.
 func (q *Queue) Close() {
 	q.mu.Lock()
 	q.closed = true

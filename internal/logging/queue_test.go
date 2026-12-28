@@ -50,10 +50,19 @@ func TestAQueueNeverWaits(t *testing.T) {
 	})
 }
 
-// TestTheEndOfAQueue checks that Close writes what is left, and that it does not wait for long when
-// nobody reads.
+// TestTheEndOfAQueue checks that Close writes what is left, and that neither it nor a later line
+// waits for long when the reader stops. The last line says how many are missing.
 func TestTheEndOfAQueue(t *testing.T) {
-	for name, read := range map[string]bool{"read": true, "not read": false} {
+	text := strings.SplitAfter(strings.Repeat("a line\n", 1025)+
+		"permit-mcp: 5 lines of the log are missing here, because nobody read it\n", "\n")
+	for name, tt := range map[string]struct {
+		read int
+		took time.Duration
+	}{
+		"all is read":              {1026, 0},
+		"nothing is read":          {0, time.Second},
+		"all but the last is read": {1025, time.Second},
+	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				reader, writer := io.Pipe()
@@ -62,34 +71,26 @@ func TestTheEndOfAQueue(t *testing.T) {
 					_, _ = io.WriteString(queue, "a line\n")
 					synctest.Wait()
 				}
-				text := make(chan string)
-				if read {
-					go func() {
-						got, _ := io.ReadAll(reader)
-						text <- string(got)
-					}()
-				}
+				want := strings.Join(text[:tt.read], "")
+				read := make(chan string)
+				go func() {
+					got := make([]byte, len(want))
+					_, _ = io.ReadFull(reader, got)
+					read <- string(got)
+				}()
 				begun := time.Now()
 				queue.Close()
-				took := time.Since(begun)
+				if took := time.Since(begun); took != tt.took {
+					t.Errorf("the end took %s, want %s", took, tt.took)
+				}
 				if n, err := io.WriteString(queue, "too late"); n != 0 ||
 					!errors.Is(err, io.ErrClosedPipe) {
 					t.Errorf("a write after the end gave %d, %v", n, err)
 				}
-				if !read {
-					if took != time.Second {
-						t.Errorf("the end took %s", took)
-					}
-					_ = reader.Close() // It ends the goroutine that writes.
-					return
+				if got := <-read; got != want {
+					t.Errorf("the last of the log is %q", got[max(0, len(got)-200):])
 				}
-				_ = writer.Close()
-				want := strings.Repeat("a line\n", 1025) +
-					"permit-mcp: 5 lines of the log are missing here, because nobody read it\n"
-				if got := <-text; got != want || took != 0 {
-					t.Errorf("the end took %s, and the last of the log is %q", took,
-						got[max(0, len(got)-200):])
-				}
+				_ = reader.Close() // It ends the goroutine that writes.
 			})
 		})
 	}
