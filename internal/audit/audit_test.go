@@ -337,6 +337,17 @@ func TestPending(t *testing.T) {
 			0,
 			[]string{"canceled", "invalid_input"},
 		},
+		"an id that a cancelled one still waits with": {
+			[]step{call(one), cancel, call(one), answer(one)},
+			1,
+			[]string{"canceled", "canceled"},
+		},
+		// The SDK has no answer for a call of 2026-07-28 that was cancelled as it ran.
+		"refused with the id of one that was cancelled as it ran": {
+			[]step{call(one), run(one), cancel, call(one), answer(one)},
+			0,
+			[]string{"ok", "invalid_input"},
+		},
 		"refused with the id of a served one": {
 			[]step{call(one), run(one), answer(one), call(one), answer(one)},
 			0,

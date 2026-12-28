@@ -207,7 +207,6 @@ func (e *Exchange) lookup(ctx context.Context, issuer Issuer, caller oauth.Calle
 	if found := e.cache[k]; found != nil && e.now().Before(found.expires) {
 		return found
 	}
-	delete(e.cache, k)
 	e.makeRoom()
 	// Until the exchange has ended, the entry lasts as long as the sign-in.
 	added := &entry{done: make(chan struct{}), expires: caller.ExpiresAt}
@@ -397,7 +396,7 @@ func (e *Exchange) check(got answer, issuer Issuer, subject string) (time.Time, 
 	}
 	_, claims, err := oauth.ParseUnverified(logging.NewSecret(got.AccessToken))
 	if err != nil {
-		return time.Time{}, refused("access_token is not a JWT")
+		return time.Time{}, refused("access_token: " + err.Error())
 	}
 	if claims["sub"] != subject {
 		return time.Time{}, refused("sub is not the subject of the caller")

@@ -354,7 +354,7 @@ func TestACallThatIsGivenUpHasARecord(t *testing.T) {
 			}
 			err := server.ServeStdio(t.Context(), server.New("v1", deps, logger), log,
 				strings.NewReader(strings.Join(lines, "\n")), io.Discard)
-			if err == nil || !strings.Contains(err.Error(), "still running") {
+			if err == nil || !strings.Contains(err.Error(), "not finished in time") {
 				t.Errorf("ServeStdio returned %v", err)
 			}
 			if got := outcomes(t, logs, ""); len(got) != 1 {

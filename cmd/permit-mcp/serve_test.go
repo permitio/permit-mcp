@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -469,10 +470,19 @@ type roundTripper func(*http.Request) (*http.Response, error)
 
 func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// connect connects a client, and checks what the server says about itself.
 func connect(t *testing.T, transport mcp.Transport) (*mcp.ClientSession, error) {
 	t.Helper()
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	return client.Connect(t.Context(), transport, nil)
+	session, err := client.Connect(t.Context(), transport, nil)
+	if err != nil {
+		return nil, err
+	}
+	if info := session.InitializeResult().ServerInfo; info.Name != "permit-mcp" ||
+		info.Version != version(debug.ReadBuildInfo()) {
+		t.Errorf("the server is %+v", info)
+	}
+	return session, nil
 }
 
 // TestHTTP runs whoami as a member, and has the spans sent to a collector when the server ends.
@@ -538,9 +548,6 @@ func TestHTTP(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("a member with a token for the server cannot connect: %v", err)
-	}
-	if name := session.InitializeResult().ServerInfo.Name; name != "permit-mcp" {
-		t.Errorf("the server is %q", name)
 	}
 	all := callWhoami(t, session, nil)
 	if all.Member == nil || all.Member.Email != "dana@permit.test" || all.ActingAs != "member" ||
@@ -947,8 +954,13 @@ func TestHTTPThroughAGateway(t *testing.T) {
 	}
 }
 
-// TestStdio runs the tools with an API key, and has the spans sent to a collector.
-func TestStdio(t *testing.T) {
+// TestStdio runs the tools with an API key, and has the spans sent to a collector. The servers are
+// on the network, so the clock of the bubble stands still, and the command never gives up on its
+// log, as it does after a second.
+func TestStdio(t *testing.T) { synctest.Test(t, testStdio) }
+
+func testStdio(t *testing.T) {
+	t.Helper()
 	var spans strings.Builder // Only the handler uses it until the command has ended.
 	collector := httptest.NewServer(http.HandlerFunc(
 		func(_ http.ResponseWriter, r *http.Request) {
@@ -979,9 +991,6 @@ func TestStdio(t *testing.T) {
 	session, err := connect(t, &mcp.IOTransport{Reader: fromServer, Writer: toServer})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if name := session.InitializeResult().ServerInfo.Name; name != "permit-mcp" {
-		t.Errorf("the server is %q", name)
 	}
 	got := callWhoami(t, session, nil)
 	if got.ActingAs != "api_key" || got.Member != nil || got.OrganizationID != orgA ||
@@ -1017,6 +1026,7 @@ func TestStdio(t *testing.T) {
 	// JSON has the ids in upper case.
 	for _, want := range []string{
 		strings.ToUpper(trace), "tools/call whoami", "Permit API GET", "PDP POST",
+		`"` + version(debug.ReadBuildInfo()) + `"`,
 	} {
 		if !strings.Contains(spans.String(), want) {
 			t.Errorf("the spans have no %q: %s", want, spans.String())
@@ -1066,12 +1076,12 @@ func TestStdioHidesItsKey(t *testing.T) {
 		`"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"whoami"}}` + "\n"
-	// net/http logs what a server sends unasked with the package log, and that can be the key.
-	unasked := readerFunc(func([]byte) (int, error) {
-		log.Printf("unasked: %s", address)
-		return 0, io.EOF
-	})
 	synctest.Test(t, func(t *testing.T) {
+		// net/http logs what a server sends unasked with the package log, and that can be the key.
+		unasked := readerFunc(func([]byte) (int, error) {
+			log.Printf("unasked: %s", address)
+			return 0, io.EOF
+		})
 		var stdout, stderr strings.Builder
 		code := run(t.Context(), []string{"stdio"},
 			getenv(map[string]string{
@@ -1253,21 +1263,23 @@ func TestServeRefusesItsSettings(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// A server that accepts the settings logs that it serves, and does until ctx ends.
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			var stdout strings.Builder
-			stderr := firstWrite{then: cancel}
-			code := run(ctx, []string{tt.command}, getenv(tt.vars),
-				strings.NewReader(""), &stdout, &stderr)
-			if code != exitFailed || !strings.Contains(stderr.String(), tt.want) {
-				t.Errorf("exit code %d with stderr %q, want %d and %q",
-					code, stderr.String(), exitFailed, tt.want)
-			}
-			if stdout.Len() > 0 || strings.Contains(stderr.String(), testAPIKey) ||
-				strings.Contains(stderr.String(), "planted") {
-				t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
-			}
+			synctest.Test(t, func(t *testing.T) {
+				// A server that accepts the settings logs that it serves, and does until ctx ends.
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var stdout strings.Builder
+				stderr := firstWrite{then: cancel}
+				code := run(ctx, []string{tt.command}, getenv(tt.vars),
+					strings.NewReader(""), &stdout, &stderr)
+				if code != exitFailed || !strings.Contains(stderr.String(), tt.want) {
+					t.Errorf("exit code %d with stderr %q, want %d and %q",
+						code, stderr.String(), exitFailed, tt.want)
+				}
+				if stdout.Len() > 0 || strings.Contains(stderr.String(), testAPIKey) ||
+					strings.Contains(stderr.String(), "planted") {
+					t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
+				}
+			})
 		})
 	}
 }

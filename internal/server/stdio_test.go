@@ -317,11 +317,12 @@ func TestStdioAnswersTheCallInFlight(t *testing.T) {
 
 // TestStdioGivesUp checks that a call that does not end, although it is canceled, does not keep the
 // server for longer than one that has just begun to change something. Its client can have canceled
-// it before, and waits for no answer then.
+// it before, and waits for no answer then. Nor does an answer that nobody reads.
 func TestStdioGivesUp(t *testing.T) {
+	const canceled, unread = "a call that its client canceled", "an answer that nobody reads"
 	for _, tt := range connectionEnds {
-		for _, canceled := range []string{"", ", for a canceled call"} {
-			t.Run(tt.name+canceled, func(t *testing.T) {
+		for _, left := range []string{"a call", canceled, unread} {
+			t.Run(tt.name+", with "+left, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					started, release := make(chan struct{}), make(chan struct{})
 					s := serveStdio(t, func() string {
@@ -334,19 +335,22 @@ func TestStdioGivesUp(t *testing.T) {
 					s.send(t, initialized)
 					s.send(t, call(legacy))
 					<-started
-					if canceled != "" {
+					switch left {
+					case canceled:
 						s.send(t, `{"jsonrpc":"2.0","method":"notifications/cancelled",`+
 							`"params":{"requestId":1}}`)
+					case unread:
+						release <- struct{}{}
 					}
+					synctest.Wait()
 					before := time.Now()
 					tt.end(t, s)
 					// The clock of the test moves on once everything waits.
 					err := <-s.done
 					waited := time.Since(before)
-					if err == nil || !strings.Contains(err.Error(), "still running") ||
+					if err == nil || !strings.Contains(err.Error(), "not finished in time") ||
 						waited != tt.drain+22*time.Second {
-						t.Errorf("ServeStdio returned %v after %s for a call that does not end",
-							err, waited)
+						t.Errorf("ServeStdio returned %v after %s", err, waited)
 					}
 					close(release)
 				})
@@ -403,7 +407,7 @@ func TestStdioStopsAtASignal(t *testing.T) {
 				s.stop()
 				err := <-s.done
 				if waited := time.Since(before); waited != 0 || err == nil ||
-					!strings.Contains(err.Error(), "still running") {
+					!strings.Contains(err.Error(), "not finished in time") {
 					t.Errorf("ServeStdio returned %v, %s after the signal", err, waited)
 				}
 				select {
@@ -633,6 +637,7 @@ func TestStdioRefuses(t *testing.T) {
 		{name: "a batch after a message", line: initialized + "\r[" + call(latest) + "]"},
 		{name: "two messages on a line", line: initialized + initialized},
 		{name: "no JSON", line: "hello"},
+		{name: "a line that is too long", line: strings.Repeat(" ", mcp.DefaultMaxLineLength)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
