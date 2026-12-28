@@ -134,6 +134,33 @@ func TestHeadersMatchTheBody(t *testing.T) {
 	}
 }
 
+// nested returns a ping with so many objects and arrays inside one another. It is one itself.
+func nested(levels int) string {
+	return `{"jsonrpc":"2.0","id":1,"method":"ping","params":{"_meta":{"planted":` +
+		strings.Repeat("[", levels-3) + strings.Repeat("]", levels-3) + `}}}`
+}
+
+// TestNesting checks how deeply a body may be nested. The SDK takes longer for every level, and a
+// caller could keep it busy with bodies of many.
+func TestNesting(t *testing.T) {
+	s, _ := planted()
+	base := listen(t, s, server.HTTPConfig{})
+	inText := `"params":{"_meta":{"planted":"\"` + strings.Repeat("[{", 100) + `"}},`
+	for name, tt := range map[string]struct {
+		body   string
+		status int
+	}{
+		"as deep as it may be": {nested(32), http.StatusOK},
+		"one level more":       {nested(33), http.StatusBadRequest},
+		"brackets in a text":   {strings.Replace(ping, `"id"`, inText+`"id"`, 1), http.StatusOK},
+	} {
+		if got := send(t, base, request{header: versioned(legacy), body: tt.body}); got.status !=
+			tt.status {
+			t.Errorf("%s: status %d, want %d: %s", name, got.status, tt.status, got.body)
+		}
+	}
+}
+
 // TestVersions checks that only the two versions are served, and that no request is served as the
 // version that the SDK assumes when a client names none.
 func TestVersions(t *testing.T) {
