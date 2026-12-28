@@ -182,7 +182,9 @@ func (r reader) compare(planned []change.Difference, now map[string]any) compare
 		value := at(state, difference.Path)
 		switch {
 		case overlaps(out.unseen, difference.Path):
-		case !r.has(now, value, difference, visible.isData(difference.Path)):
+		// An update that takes something away is not made when all of the object is gone.
+		case now == nil && write.Kind != catalog.KindDelete,
+			!r.has(now, value, difference, visible.isData(difference.Path)):
 			out.missing[difference.Path] = true
 			out.changes = append(out.changes, change.Difference{Path: difference.Path})
 		default:

@@ -201,6 +201,13 @@ func TestApplyDoesNotConfirm(t *testing.T) {
 		"somebody deleted it after an update": {
 			"update_role", rename, gone, []string{}, []string{"name"},
 		},
+		"somebody deleted it after an update that only takes away": {
+			"remove_permissions_from_role",
+			`{"role_id": "editor", "body": {"permissions": ["doc:read"]}}`,
+			gone,
+			[]string{},
+			[]string{"permissions"},
+		},
 		"one of two, by a number that a float cannot tell": {
 			"update_role", level, roleAnswers(aRenamedRole),
 			[]string{"name"},
