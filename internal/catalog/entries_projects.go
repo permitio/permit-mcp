@@ -31,16 +31,18 @@ var projectsRepoFields = []string{
 // projectsCopyEffects is what else a copy of an environment changes, in the background or not.
 const projectsCopyEffects = "Into a new environment: creates it as create_environment does. Into " +
 	"an existing one, it can change what the users there may do. A role that both environments " +
-	"have gets the name, the description and the missing permissions of the source. With the " +
-	"conflict_strategy fail, the default, nothing is written when the target already has a " +
-	"resource, relation, user set or resource set that is copied. With overwrite, each of them " +
-	"becomes as it is in the source: copied resources lose the actions, attributes, permissions, " +
-	"rules, relations (with their relationship tuples) and role derivations that only the target " +
-	"has. delete_target_only_condition_sets also deletes the user sets and resource sets that " +
-	"only the target has, with their rules. In a project with a policy repository, the custom " +
-	"policy files are copied too, but into an existing environment only with overwrite. Users, " +
-	"tenants, role assignments, resource instances, relationship tuples and settings are not " +
-	"copied."
+	"have gets the name, the description, the attributes and the missing permissions of the " +
+	"source. With the conflict_strategy fail, the default, nothing is written when the target " +
+	"already has a resource, relation, user set or resource set that is copied, or a role that " +
+	"both have with other attributes. With overwrite, each of them becomes as it is in the " +
+	"source: copied resources lose the actions, attributes, permissions, rules, relations (with " +
+	"their relationship tuples) and role derivations that only the target has. " +
+	"delete_target_only_condition_sets also deletes the user sets and resource sets that only " +
+	"the target has, with their rules. In a project with a policy repository, the custom policy " +
+	"files are copied too, but into an existing environment only with overwrite. Users, tenants, " +
+	"role assignments, resource instances, relationship tuples and settings are not copied, nor " +
+	"are action groups, the permissions that a role has through them and the roles that it " +
+	"extends."
 
 // projectsEntries are the decisions about the operations below /v2/projects.
 var projectsEntries = map[string]Entry{
@@ -58,7 +60,8 @@ var projectsEntries = map[string]Entry{
 		Effects: "Also creates the environments Development and Production, unless " +
 			"initial_environments names others or is empty. Each gets a tenant with the key " +
 			"default and a PDP configuration with a new API key, and the default roles when the " +
-			"organization has them switched on.",
+			"organization has them switched on. jwks in initial_environments decides whose " +
+			"tokens sign users in to Elements there.",
 	},
 	"get_project": {
 		Exposed: true, Tier: TierRead,
@@ -174,7 +177,8 @@ var projectsEntries = map[string]Entry{
 	"list_policy_repos": {
 		Exposed: true, Tier: TierRead,
 		Description: "Lists the git repositories that are connected to a project for its policy, " +
-			"used or not. get_active_policy_repo shows the one in use.",
+			"used or not. For a caller with access to single environments only the list is " +
+			"empty, even when there are some. get_active_policy_repo shows the one in use.",
 		Fields: projectsRepoFields,
 	},
 	"create_policy_repo": {
