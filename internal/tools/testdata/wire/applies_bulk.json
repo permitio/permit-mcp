@@ -355,7 +355,14 @@
           "index": 1,
           "item": {"key": "lee"},
           "outcome": "created",
-          "changes": [{"path": "first_name", "after": "Lee"}, {"path": "key", "after": "lee"}]
+          "changes": [
+            {"path": "attributes", "after": {}},
+            {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+            {"path": "first_name", "after": "Lee"},
+            {"path": "id", "after": "10a00000-0000-4000-8000-000000000002"},
+            {"path": "key", "after": "lee"},
+            {"path": "updated_at", "after": "2026-01-02T03:04:05Z"}
+          ]
         }
       ],
       "note": "Permit made the change. Decisions can still come from the old data for a short time, because the PDP gets a change a little later. Permit does not show the fields in not_compared, so nobody can tell from here what they have now."
@@ -450,9 +457,12 @@
           "outcome": "created",
           "changes": [
             {"path": "attributes.department", "after": "sales"},
+            {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+            {"path": "id", "after": "10b00000-0000-4000-8000-000000000002"},
             {"path": "key", "after": "invoice"},
             {"path": "resource", "after": "document"},
-            {"path": "tenant", "after": "acme"}
+            {"path": "tenant", "after": "acme"},
+            {"path": "updated_at", "after": "2026-01-02T03:04:05Z"}
           ]
         }
       ]
