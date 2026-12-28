@@ -427,6 +427,10 @@ func TestExchangeRefusesTheAnswer(t *testing.T) {
 		{name: "another token_type", word: "token_type", reply: setField("token_type", "N_A")},
 		{name: "no access_token", word: "access_token", reply: setField("access_token", nil)},
 		{name: "not a JWT", word: "access_token", reply: setField("access_token", other)},
+		{
+			name: "a long JWT", word: "access_token: oauth: malformed token: longer than",
+			claims: setClaim("groups", strings.Repeat("g", 16<<10)),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
