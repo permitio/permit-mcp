@@ -33,8 +33,8 @@ type inputError string
 // Error implements error.
 func (e inputError) Error() string { return string(e) }
 
-// applyError says how an apply ended for which the error of what it called does not say enough. The
-// user sees text, which is written in this server, as that of an inputError is.
+// applyError says how a plan or an apply ended for which the error of what it called does not say
+// enough. The user sees text, which is written in this server, as that of an inputError is.
 type applyError struct {
 	outcome audit.Outcome
 	text    string

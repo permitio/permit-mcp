@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 	"uuid"
 
+	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/change"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
@@ -47,6 +48,13 @@ const (
 	errNewKey = inputError(`A key or a value for the path is empty, "." or "..", or has a slash.` +
 		" It cannot be looked up, so this cannot be planned.")
 )
+
+// textSlow is for reads that need more than stateTime together, although Permit answers them, and
+// errSlowState is why their context has ended then.
+const textSlow = "It took too long to read what this change affects. Try again in a minute, or" +
+	" change less with one call."
+
+var errSlowState = errors.New("reading the state took too long")
 
 // membershipRole is the key of the role that Permit gives to every member of a tenant. It leaves
 // the role out of the lists of roles and of role assignments, where it would look like nobody's.
@@ -121,7 +129,7 @@ func prepare(
 	ctx context.Context, c *call, session *permitapi.Session,
 	operation catalog.Operation, arguments map[string]any,
 ) (prepared, error) {
-	ctx, stop := context.WithTimeout(ctx, stateTime)
+	ctx, stop := context.WithTimeoutCause(ctx, stateTime, errSlowState)
 	defer stop()
 	r := newReader(c, session, operation, arguments)
 	var out prepared
@@ -130,6 +138,9 @@ func prepare(
 		out.part, err = r.part(ctx)
 	} else if out.items, err = r.items(ctx); err == nil {
 		out.part = together(out.items)
+	}
+	if errors.Is(err, permitapi.ErrUnavailable) && errors.Is(context.Cause(ctx), errSlowState) {
+		err = &applyError{audit.Unavailable, textSlow, err}
 	}
 	if err != nil {
 		return prepared{}, err

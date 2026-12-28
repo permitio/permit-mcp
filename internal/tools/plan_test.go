@@ -1251,8 +1251,12 @@ func TestPlanTakesNoLongerThanAnApply(t *testing.T) {
 		start := time.Now()
 		text, failed := b.call(toolPlan, planIn("update_resource",
 			`{"resource_id": "doc", "body": {"roles": {}}}`))
-		if !failed || !strings.HasPrefix(text, "Permit cannot be reached at the moment.") {
+		// Permit answered each read, so nobody hears that it cannot be reached.
+		if !failed || text != textSlow {
 			t.Errorf("the answer is %q", text)
+		}
+		if outcome := b.lastRecord()["outcome"]; outcome != string(audit.Unavailable) {
+			t.Errorf("the outcome is %v", outcome)
 		}
 		if took := time.Since(start); took != stateTime {
 			t.Errorf("it took %s", took)
