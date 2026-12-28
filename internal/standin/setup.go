@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+	"uuid"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -26,6 +27,9 @@ const (
 	typeAccessToken    = "urn:ietf:params:oauth:token-type:access_token"   //nolint:gosec // a URN
 )
 
+// madeAt is when everything that the stand-ins make up was made.
+const madeAt = "2026-01-02T03:04:05Z"
+
 // signingKey signs the exchanged tokens. The server does not verify the signature, and the
 // stand-ins know their tokens by value.
 var signingKey = []byte("permit_key_FAKE_signing_key")
@@ -37,13 +41,16 @@ func (s *Services) SignIn(organization string, scopes ...string) *oauth.Caller {
 	const subject = "member"
 	s.Answer(API, http.MethodGet, "/v2/members/me", jsonAnswer(map[string]any{
 		"id": "11111111-0000-4000-8000-000000000001", "email": "member@standin.test",
-		"name": "Member", "is_superuser": false,
+		"name": "Member", "is_superuser": false, "email_verified": true,
+		"is_onboarding": false, "onboarding_step": "done", "created_at": madeAt,
+		"identities": []string{}, "settings": map[string]string{},
 		"grants": []map[string]string{{
 			"object_type": "org", "access_level": "admin", "organization_id": organization,
 		}},
 	}))
-	s.Answer(API, http.MethodGet, "/v2/orgs/active/org", jsonAnswer(map[string]string{
-		"id": organization, "key": "standin", "name": "Stand-in",
+	s.Answer(API, http.MethodGet, "/v2/orgs/active/org", jsonAnswer(map[string]any{
+		"id": organization, "key": "standin", "name": "Stand-in", "is_enterprise": false,
+		"created_at": madeAt, "updated_at": madeAt,
 	}))
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -79,8 +86,19 @@ func (s *Services) GiveEnvironmentKey(organization, project, environment string)
 	s.mu.Unlock()
 	path := "/v2/api-key/" + url.PathEscape(project) + "/" + url.PathEscape(environment)
 	s.Answer(API, http.MethodGet, path, jsonAnswer(map[string]string{
-		"organization_id": organization, "secret": key,
+		"id": "22222222-0000-4000-8000-000000000001", "organization_id": organization,
+		"project_id":     idOf(project, "22222222-0000-4000-8000-000000000002"),
+		"environment_id": idOf(environment, "22222222-0000-4000-8000-000000000003"),
+		"owner_type":     "pdp_config", "secret": key, "created_at": madeAt,
 	}))
+}
+
+// idOf returns given when it is an id, and otherwise madeUp, as the id of what has the key given.
+func idOf(given, madeUp string) string {
+	if _, err := uuid.Parse(given); err != nil {
+		return madeUp
+	}
+	return given
 }
 
 // ExchangeClients returns the clients of a server that callers sign in to. They exchange the

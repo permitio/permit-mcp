@@ -20,6 +20,7 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/standin"
 )
 
@@ -518,6 +519,38 @@ func TestANewPropertyIsInNoAnswer(t *testing.T) {
 	const want = `no answer has ["actions.*.new" "roles.*.new"]`
 	if err == nil || err.Error() != want {
 		t.Errorf("got %v, want %s", err, want)
+	}
+}
+
+// TestStandInAnswersFitTheSpecification has the answers that the stand-ins make up themselves.
+func TestStandInAnswersFitTheSpecification(t *testing.T) {
+	t.Parallel()
+	services := standin.Start()
+	defer services.Close()
+	services.SignIn(orgA, oauth.ScopeRead)
+	services.GiveEnvironmentKey(orgA, "shop", "prod")
+	client, _, err := services.APIKeyClients(services.GiveServerKey(orgA, "", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := client.Open(t.Context(), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := loadSpecification(t, "permit-api.json")
+	for operation, path := range map[string][]string{
+		"get_authenticated_member": {"v2", "members", "me"},
+		"get_active_organization":  {"v2", "orgs", "active", "org"},
+		"get_environment_api_key":  {"v2", "api-key", "shop", "prod"},
+		"get_api_key_scope":        {"v2", "api-key", "scope"},
+	} {
+		var answer json.RawMessage
+		if err := session.Get(t.Context(), &answer, nil, path...); err != nil {
+			t.Fatal(err)
+		}
+		if err := api.fits(api.endpoints[operation].Responses["200"].schema(), answer); err != nil {
+			t.Errorf("%s: %v", operation, err)
+		}
 	}
 }
 
