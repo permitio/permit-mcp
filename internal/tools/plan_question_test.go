@@ -137,6 +137,7 @@ What else it does: ` + effectsOf(t, "update_resource_instance"),
 					},
 					{what: "invites with the role"},
 					{what: "others", items: []any{"a"}, more: true},
+					{what: setsLeft, items: []any{map[string]any{"key": "open"}}},
 				},
 			},
 			"Make this change at Permit? Delete Role (delete_role)\n" +
@@ -157,6 +158,9 @@ Goes along, invites with the role (0)
 
 Goes along, others (more than 1, and the rest is not shown here):
 - "a"
+
+Does not go along, condition sets that stay, with a condition on an attribute that goes (1):
+- {"key":"open"}
 
 What else it does: ` + effectsOf(t, "delete_role"),
 		},
