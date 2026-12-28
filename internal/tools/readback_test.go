@@ -327,6 +327,45 @@ func TestApplyFindsByAnotherName(t *testing.T) {
 	}
 }
 
+// TestApplyOfAnAddress sends an address to every write of a user that takes one. Permit stores its
+// domain in small letters, which is the change that was planned, and the same address again is none.
+func TestApplyOfAnAddress(t *testing.T) {
+	t.Parallel()
+	const (
+		at   = factsAt + "/users/lee"
+		sent = `{"key": "lee", "email": "Lee@Example.COM"}`
+		many = `{"body": {"operations": [` + sent + `]}}`
+	)
+	after := planned{at: `{"id": "1", "key": "lee", "email": "Lee@example.com"}`}
+	for operation, arguments := range map[string]string{
+		"create_user":        `{"body": ` + sent + `}`,
+		"replace_user":       `{"user_id": "lee", "body": ` + sent + `}`,
+		"update_user":        `{"user_id": "lee", "body": {"email": "Lee@Example.COM"}}`,
+		"bulk_create_users":  many,
+		"bulk_replace_users": many,
+	} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			creates := strings.Contains(operation, "create")
+			before := planned{at: `{"id": "1", "key": "lee", "email": "x@example.com"}`}
+			if creates {
+				before = nil
+			}
+			got := applied(t, operation, arguments, before, after)
+			if got.NotConfirmed != nil || got.ItemsNotConfirmed != nil {
+				t.Errorf("the result is %+v", got)
+			}
+			if creates {
+				return
+			}
+			b, _ := planBench(t, false, after)
+			if again := b.plan(operation, arguments); again.Outcome != outcomeUnchanged {
+				t.Errorf("the same address again is %+v", again)
+			}
+		})
+	}
+}
+
 // TestApplyKeepsItsResultShort deletes a role whose values are too long to show them all.
 func TestApplyKeepsItsResultShort(t *testing.T) {
 	t.Parallel()

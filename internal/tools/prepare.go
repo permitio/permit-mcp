@@ -301,11 +301,14 @@ func (r reader) resolved(ctx context.Context) (reader, []alongList, error) {
 		}
 		return r.forItem(sets), nil, nil
 	}
+	if text(body["email"]) != "" {
+		return r.forItem(asShown(body)), nil, nil
+	}
 	return r, nil, nil
 }
 
-// asShown returns the body of an invite as Permit shows it: with ids without dashes, whatever form
-// it got, and with the domain of the address in small letters.
+// asShown returns the body of an invite or a user as Permit shows it: with ids without dashes,
+// whatever form it got, and with the domain of the address in small letters.
 func asShown(body map[string]any) map[string]any {
 	body = maps.Clone(body)
 	for _, field := range []string{"role_id", "tenant_id", "resource_instance_id"} {
