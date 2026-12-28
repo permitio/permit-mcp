@@ -269,6 +269,21 @@ func TestEveryToolGoesThroughAdd(t *testing.T) {
 	}
 }
 
+// TestClientsHearThatAToolDeletes has a tool that does more than read, which no tool does so far.
+func TestClientsHearThatAToolDeletes(t *testing.T) {
+	deletes := planted(answers)
+	deletes.scope, deletes.tier, deletes.destructive = oauth.ScopeDelete, catalog.TierDelete, true
+	b := newBench(t, false, nil)
+	add(b.registry, deletes)
+	listed, err := b.session().ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hints := listed.Tools[0].Annotations; hints.ReadOnlyHint || !*hints.DestructiveHint {
+		t.Errorf("the hints are %+v", hints)
+	}
+}
+
 // TestAResultCanGrow checks that the schema of no result refuses a field that a later version adds.
 // A client keeps the schemas that it listed, and may check each result with them.
 func TestAResultCanGrow(t *testing.T) {
