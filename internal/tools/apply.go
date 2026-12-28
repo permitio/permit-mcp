@@ -213,7 +213,7 @@ func runApply(
 			return applyOutput{}, err
 		}
 	}
-	r := reader{c.registry.deps.Catalog, session, operation, in.Arguments}
+	r := newReader(c, session, operation, in.Arguments)
 	out := r.readBack(ctx, planned, task.goesOn())
 	if slices.Contains(operation.Fields, "task_id") {
 		out.TaskID = task.ID

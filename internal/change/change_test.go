@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -419,5 +420,20 @@ func TestStateOfEqualStates(t *testing.T) {
 	}
 	if reordered := strings.Replace(one, "[1,2]", "[2,1]", 1); state(one) == state(reordered) {
 		t.Errorf("a reorder inside attributes does not show: %s", state(one))
+	}
+}
+
+// TestStateEncodesEachItemOnce counts allocations, as encoding a value takes one at least. It must
+// not run in parallel with other tests, whose allocations would count.
+func TestStateEncodesEachItemOnce(t *testing.T) {
+	items := make([]any, 1000)
+	for i := range items {
+		// Each is far from its place in the order.
+		items[i] = strconv.Itoa(i * 7919 % len(items))
+	}
+	allocations := testing.AllocsPerRun(1, func() { change.State(items, nil) })
+	// A sort that encodes what it compares takes 60 for each item, and more in a longer list.
+	if allocations > float64(5*len(items)) {
+		t.Errorf("the state of a list of %d takes %.0f allocations", len(items), allocations)
 	}
 }

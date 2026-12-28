@@ -125,7 +125,7 @@ func prepare(
 ) (prepared, error) {
 	ctx, stop := context.WithTimeout(ctx, stateTime)
 	defer stop()
-	r := reader{c.registry.deps.Catalog, session, operation, arguments}
+	r := newReader(c, session, operation, arguments)
 	var out prepared
 	var err error
 	if operation.Change.Items == "" {

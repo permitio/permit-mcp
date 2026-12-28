@@ -34,14 +34,25 @@ func state(path []string, value any, data []string) any {
 		return fields
 	case []any:
 		// Permit gives lists such as permissions and roles in no fixed order.
-		items := make([]any, len(value))
-		for i, item := range value {
-			items[i] = state(path, item, data)
+		items := make([]item, len(value))
+		for i, one := range value {
+			one = state(path, one, data)
+			items[i] = item{encoded(one), one}
 		}
-		slices.SortFunc(items, func(a, b any) int { return cmp.Compare(encoded(a), encoded(b)) })
-		return items
+		slices.SortFunc(items, func(a, b item) int { return cmp.Compare(a.encoded, b.encoded) })
+		sorted := make([]any, len(items))
+		for i, one := range items {
+			sorted[i] = one.value
+		}
+		return sorted
 	}
 	return value
+}
+
+// item is a value of a list with its JSON, which the sort of a long list compares many times.
+type item struct {
+	encoded string
+	value   any
 }
 
 // encoded returns the JSON of a value, which has the keys of objects in order.

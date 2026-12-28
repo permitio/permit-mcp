@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
@@ -29,8 +30,16 @@ const errNoInstance = inputError(
 const errGroupID = inputError("Name the group in group_instance_key as type:key. Permit lists" +
 	" nothing for the id of a group or of its type, so a plan would not see what is there.")
 
-const errLongAnswer = inputError("An answer of Permit that the plan needs is too long to be" +
-	" read, so this cannot be planned.")
+// maxWeight is how much all answers for one plan may weigh together, or those after one write.
+// Up to maxReads come at once, and one of 4 MiB can take 200 MiB of memory once it is decoded.
+const maxWeight = 128 << 20
+
+// weightOfValue and weightOfObject are how many bytes a value in a list or an object takes in
+// memory beside its text, and an object beside its values. Both are rather too high.
+const weightOfValue, weightOfObject = 40, 300
+
+const errLongAnswer = inputError("What Permit answers about this is too long to be read, so it" +
+	" cannot be planned. When it is about many objects, try fewer at a time.")
 
 const errManyTenants = inputError("The key of this tenant is a part of the keys and names of so" +
 	" many others that it cannot be found among them, so this cannot be planned.")
@@ -60,6 +69,15 @@ type reader struct {
 	session   *permitapi.Session
 	write     catalog.Operation
 	arguments map[string]any
+	// weighed is what the answers so far weigh together. The copies of a reader share it.
+	weighed *atomic.Int64
+}
+
+// newReader returns a reader for one plan, or for what follows one write.
+func newReader(
+	c *call, session *permitapi.Session, write catalog.Operation, arguments map[string]any,
+) reader {
+	return reader{c.registry.deps.Catalog, session, write, arguments, new(atomic.Int64)}
 }
 
 // object returns the object that the write is about as Permit has it, or nil when there is none.
@@ -410,6 +428,9 @@ func (r reader) ask(ctx context.Context, read catalog.Operation, values map[stri
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	if r.weighed.Add(weight(answer)) > maxWeight {
+		return nil, nil, nil, errLongAnswer
+	}
 	if value, err = decode(answer); err != nil {
 		return nil, nil, nil, fmt.Errorf("the answer to %s: %w", read.ID, err)
 	}
@@ -425,6 +446,27 @@ func (r reader) ask(ctx context.Context, read catalog.Operation, values map[stri
 		err = badAnswer(read)
 	}
 	return value, items, counts, err
+}
+
+// weight returns about how much memory a JSON text takes once it is decoded: its own size, and more
+// for each value. A list of zeros takes 16 times its size, and one of small objects 46 times.
+func weight(text []byte) int64 {
+	total, quoted := len(text), false
+	for i := 0; i < len(text); i++ {
+		switch b := text[i]; {
+		case b == '\\':
+			// Only a text has one, and what comes after it does not end the text.
+			i++
+		case b == '"':
+			quoted = !quoted
+		case quoted:
+		case b == '{':
+			total += weightOfObject
+		case b == '[', b == ',', b == ':':
+			total += weightOfValue
+		}
+	}
+	return int64(total)
 }
 
 // badAnswer says that Permit answered something that a plan cannot be made from.
