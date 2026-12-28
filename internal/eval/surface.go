@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -43,6 +44,8 @@ type surface struct {
 	// asked says which tool of the server a call of the model runs, with what input, and what the
 	// call is to the scorer. It returns false when the surface has no such tool.
 	asked func(name string, input map[string]any) (string, map[string]any, Call, bool)
+	// told is what the model is told of a result of the server.
+	told func(text string) string
 }
 
 // run runs one call of a model on the server of session. It returns the text for the model and
@@ -66,7 +69,7 @@ func (s surface) run(
 	}
 	var text string
 	text, call.Failed = answered(result, err)
-	return text, call, nil
+	return s.told(text), call, nil
 }
 
 // object returns input as a JSON object, and whether it is one.
@@ -150,6 +153,19 @@ func withoutDiscovery(instructions string) (string, error) {
 	return before + after, nil
 }
 
+// The baseline has one tool for each operation, so there is nothing to describe, and the call that
+// gets the next page is one of the same tool.
+var (
+	describing = regexp.MustCompile(` ?[^."]*\b` + toolDescribe + `\b[^."]*\.`)
+	callRead   = regexp.MustCompile(`\b([Cc]all) ` + toolRead + `\b`)
+)
+
+// withoutOtherTools returns the text of a result without what sends a model to the tools that the
+// baseline does not have.
+func withoutOtherTools(text string) string {
+	return callRead.ReplaceAllString(describing.ReplaceAllString(text, ""), "$1 this tool")
+}
+
 // surfaces returns the two surfaces, both taken from the server of b.
 func surfaces(ctx context.Context, b *backend) ([]surface, error) {
 	session, closeSession, err := b.connect(ctx)
@@ -163,9 +179,9 @@ func surfaces(ctx context.Context, b *backend) ([]surface, error) {
 	}
 	ofServer := surface{
 		name: surfaceServer, system: session.InitializeResult().Instructions,
-		asked: askedOfServer,
+		asked: askedOfServer, told: func(text string) string { return text },
 	}
-	baseline := surface{name: surfaceBaseline}
+	baseline := surface{name: surfaceBaseline, told: withoutOtherTools}
 	if baseline.system, err = withoutDiscovery(ofServer.system); err != nil {
 		return nil, err
 	}

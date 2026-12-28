@@ -10,6 +10,10 @@ import (
 	"time"
 )
 
+// maxHeaderBytes is how long the header of a request can be. A token can have 16 KiB. The default
+// of net/http is 1 MiB, which each connection could fill before the server knows its caller.
+const maxHeaderBytes = 64 << 10
+
 // Serve serves on l, with the timeouts of the configuration, until ctx ends. It then shuts down in
 // order: readiness fails; requests are still accepted for ShutdownDelay, while load balancers
 // learn of it; the listener closes; and the calls in flight have DrainTimeout to end. It returns
@@ -22,6 +26,7 @@ func (h *HTTPServer) Serve(ctx context.Context, l net.Listener) error {
 		ReadTimeout:       h.cfg.ReadTimeout,
 		WriteTimeout:      h.cfg.WriteTimeout,
 		IdleTimeout:       h.cfg.IdleTimeout,
+		MaxHeaderBytes:    maxHeaderBytes,
 		ErrorLog:          slog.NewLogLogger(h.cfg.Logger.Handler(), slog.LevelWarn),
 	}
 	served := make(chan error, 1)

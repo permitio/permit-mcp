@@ -76,11 +76,10 @@ func FuzzVerify(f *testing.F) {
 			t.Errorf("a token for %v was accepted", audience)
 		}
 		now := float64(time.Now().Unix())
-		skew := clockSkew.Seconds() + 1
-		if expiry, ok := got["exp"].(float64); !ok || expiry < now-skew {
+		if expiry, ok := got["exp"].(float64); !ok || expiry < now-1 {
 			t.Errorf("a token that expired at %v was accepted", got["exp"])
 		}
-		if start, ok := got["nbf"].(float64); ok && start > now+skew {
+		if start, ok := got["nbf"].(float64); ok && start > now+clockSkew.Seconds()+1 {
 			t.Errorf("a token that starts at %v was accepted", got["nbf"])
 		}
 		if got["iss"] != otherIssuer || got["sub"] != caller.Subject || caller.Subject == "" ||

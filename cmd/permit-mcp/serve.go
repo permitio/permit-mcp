@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os/signal"
 	"runtime/debug"
+	"syscall"
 	"time"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
@@ -119,6 +121,9 @@ func serveStdio(
 	stdout io.Writer,
 	out *logging.Output,
 ) error {
+	// The client can be gone before its calls have ended. A write to it then fails and does not end
+	// the process, so that each call still leaves its audit record.
+	signal.Ignore(syscall.SIGPIPE)
 	settings, err := config.Stdio(getenv)
 	if err != nil {
 		return err

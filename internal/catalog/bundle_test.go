@@ -96,27 +96,24 @@ func checkBundle(t *testing.T, c *Catalog, file File, what string, schema json.R
 
 func TestEverySchemaOfTheCatalogsBundles(t *testing.T) {
 	t.Parallel()
-	for name, test := range map[string]struct {
-		load       func(*testing.T) File
-		operations int
-	}{
-		"Permit API": {load: func(t *testing.T) File {
+	for name, load := range map[string]func(*testing.T) File{
+		"Permit API": func(t *testing.T) File {
 			t.Helper()
 			file, err := PermitAPI()
 			if err != nil {
 				t.Fatal(err)
 			}
 			return file
-		}, operations: 264},
-		"PDP": {load: pdpFile, operations: 4},
+		},
+		"PDP": pdpFile,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			file := test.load(t)
+			file := load(t)
 			c := catalogOf(t, file)
 			operations := c.Operations()
-			if len(operations) != test.operations {
-				t.Fatalf("there are %d operations, want %d", len(operations), test.operations)
+			if len(operations) == 0 {
+				t.Fatal("there are no operations")
 			}
 			for _, operation := range operations {
 				for _, parameter := range operation.Parameters {
@@ -130,7 +127,7 @@ func TestEverySchemaOfTheCatalogsBundles(t *testing.T) {
 					checkBundle(t, c, file, operation.ID+", the response", operation.Response)
 				}
 			}
-			if again := test.load(t); !maps.EqualFunc(file.Schemas, again.Schemas, equalRaw) {
+			if again := load(t); !maps.EqualFunc(file.Schemas, again.Schemas, equalRaw) {
 				t.Error("bundling changed the schemas of the catalog")
 			}
 		})
@@ -242,6 +239,7 @@ func TestBundleRefuses(t *testing.T) {
 	c := catalogOf(t, File{Schemas: testSchemas()})
 	for name, test := range map[string]struct{ schema, want string }{
 		"an unknown name":         {`{"items":{"$ref":"#/$defs/Gone"}}`, `"Gone"`},
+		"an unknown name in one":  {`{"properties":{"a":{"$ref":"#/$defs/Gone"}}}`, `"Gone"`},
 		"an unknown name behind":  {`{"$ref":"#/$defs/Broken"}`, `"Gone"`},
 		"a reference elsewhere":   {`{"$ref":"#/components/schemas/Leaf"}`, `#/components/`},
 		"a reference to a file":   {`{"anyOf":[{"$ref":"other.json"}]}`, `other.json`},

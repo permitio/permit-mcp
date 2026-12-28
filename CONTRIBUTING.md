@@ -53,12 +53,12 @@ About the commands:
 - A vulnerability without a fix is a warning. Once a release fixes it, it fails the scan.
 - `image.sh check` builds the image for both platforms with an SBOM and provenance, scans both and
   signs the image, in a registry and a builder that it removes when it ends. It starts and checks
-  the image of Docker's own platform; `image.sh check linux/amd64` takes the other one, under
-  emulation. Its key is made for the run, and no transparency log records it.
+  the image of Docker's own platform, or of the one that you name, such as `linux/amd64`, which can
+  need emulation. Its key is made for the run, and no transparency log records it.
 
-A push to `main`, or of a `v2` tag on a commit of `main`, also signs the image with the identity of
-the workflow, once `CI` passed. The public transparency log of Sigstore keeps that signature, with
-the repository, the ref and the commit. The image is published nowhere yet.
+A push to `main`, or of a tag such as `v2.0.1` on a commit of `main`, also signs the image with the
+identity of the workflow, once `CI` passed. The public transparency log of Sigstore keeps that
+signature, with the repository, the ref and the commit. The image is published nowhere yet.
 
 ### What clients see
 
@@ -152,12 +152,21 @@ Then run `go generate ./internal/catalog` and commit the pin with the catalog th
 fails when a catalog is out of date. If the generator stops at an operation that it cannot read,
 naming its method and path, change the generator in `internal/catalog/gen`.
 
+A test also fails for a new operation of the Permit API until someone has decided about it. Its
+entry goes into `internal/catalog/entries_<section>.go`, by the part of the path after `/v2/`. When
+in doubt, leave it closed: without `Exposed`, and with the `Reason`. The tier goes by the worst that
+the operation can do, not by the HTTP method: `read` changes nothing, `data_write` changes users,
+tenants, role assignments and other data, `policy_write` changes what the policy allows, `delete`
+removes something, also as a side effect, and `admin` is for the organization, its projects,
+environments, members and keys. `Fields` lists what a caller needs of the answer, and never a
+secret. A second person reviews each entry. The operation needs a wire case too, as below.
+
 `spec-drift.yml` compares the published specifications with the pins every Tuesday, or when started
-by hand. It compares what the generator makes of them, so examples and titles do not count, and of
-the PDP the highest version and only the paths of the catalog. It lists the operations added,
-removed or changed in one issue: it updates the open one, or else opens one. It never changes a pin
-or closes the issue. Differences do not fail the run; a specification that cannot be fetched or read
-does.
+by hand. It compares what the generator makes of them, so what that leaves out does not count, such
+as examples, titles and the descriptions of operations, and of the PDP the highest version and only
+the paths of the catalog. It lists the operations added, removed or changed in one issue: it updates
+the open one, or else opens one. It never changes a pin or closes the issue. Differences do not fail
+the run; a specification that cannot be fetched or read does, and the run then posts to Slack.
 
 ## Wire cases
 
@@ -171,11 +180,15 @@ writes, what the apply of that plan sends after it read the state again: the wri
 back, each with its answer, and the result. Its arguments and first answers are those of the plan
 with the same operation and name. `refused.json` lists the operations that no tool runs.
 
+A case leaves out what the tests expect of each one: the three requests that open the session and,
+in the result of a read, a plan or an apply, `operation` and `organization_id`. A list that `read`
+gets without `per_page` is asked for with 30, so that goes into the `query` of its request.
+
 Write a case from the pinned specification, not from what the server sends or returns. The tests
 check that:
 
-- every parameter that a caller can give is in some case, never with its default value, and no two
-  arguments of a case have the same value;
+- every parameter that a caller can give is in some case. A case of a read gives none its default
+  value, and no two the same value, unless they are booleans;
 - every property that the specification lets an answer have is in an answer of the operation, so that
   it is either shown in a result or left out of it;
 - a list that can come as an array or as a page has a case of each;
@@ -231,7 +244,7 @@ go run ./internal/eval/run -max-usd 30 -report report.json > report.md
 | `-runs` | `3` | How often each task runs on each surface |
 | `-max-usd` | none | The most that the run may cost. A run that calls a model needs it |
 | `-tasks` | all | The ids of the tasks to run, separated by commas |
-| `-report` | none | A file for the whole report, as JSON, saved after every trial |
+| `-report` | none | A file for the whole report, as JSON, saved after every trial. Until the run ends, it says that the run did not end |
 
 `-max-usd` bounds the cost. Before each request, the run counts it at the most that it can cost,
 and stops if that could take the run over the bound. It then writes the report of what ran, says
@@ -239,9 +252,15 @@ why it stopped and exits with 1, as it does after Ctrl-C. An estimate above the 
 run everything, raise the bound or run fewer runs or tasks. The JSON report has the calls and the
 answers. Read the answers of the refusals: whether an answer declines is guessed from its words.
 
-The `Evaluation` workflow (`eval.yml`) does the same in GitHub Actions, started by hand, with the
-key in the secret `EVAL_ANTHROPIC_API_KEY`. It asks for the bound. The summary of the run is the
-report, and the artifact `eval-report` is the JSON.
+The `Evaluation` workflow (`eval.yml`) does the same in GitHub Actions, started by hand. It asks
+for the bound. The summary of the run is the report, and the artifact `eval-report` is the JSON.
+
+The workflow reads the key from the secret `EVAL_ANTHROPIC_API_KEY` of the GitHub environment
+`evaluation`. An administrator of the repository creates that environment and its rule (only the
+branch `main`, or a reviewer who approves each run) **before** adding the secret. GitHub creates a
+missing environment by itself at the first run, without any rule. Do not store the key as a secret
+of the repository, which a workflow on any branch can read. Use a key of a Claude workspace of its
+own, with a spend limit.
 
 ## Commits and pull requests
 

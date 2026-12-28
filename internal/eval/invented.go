@@ -221,7 +221,9 @@ func named(parameter string, within map[string]record) ([]record, bool) {
 	case "proj_id":
 		var found []record
 		for _, project := range Projects {
-			found = append(found, recordOf(project.Object))
+			r := recordOf(project.Object)
+			r["active_policy_repo_id"] = PolicyRepo.ID
+			found = append(found, r)
 		}
 		return found, true
 	case "env_id":
@@ -330,8 +332,8 @@ func memberRecords() []record {
 	found := make([]record, len(Members))
 	for i, member := range Members {
 		found[i] = record{
-			// The key is no field of a member. It is here to be named by.
-			"id": member.ID, "key": member.Key, "name": member.Name, "email": member.Email,
+			// A member has no key, so an id or an email names one.
+			"id": member.ID, "name": member.Name, "email": member.Email,
 			"grants": []any{record{
 				"object_type": "org", "access_level": "admin",
 				"organization_id": Organization.ID,
@@ -352,9 +354,28 @@ var rolePermissions = map[string][]any{
 	"member":        {"team:read"},
 }
 
+// extended is the role that a role extends, by their keys. The others extend none.
+var extended = map[string]string{
+	"finance-admin": "editor", "editor": "viewer", "owner": "reviewer",
+}
+
+// extends says that the role extends the other one, directly or through roles between them.
+func extends(role, other any) bool {
+	key, _ := role.(string)
+	for key = extended[key]; key != ""; key = extended[key] {
+		if key == other {
+			return true
+		}
+	}
+	return false
+}
+
 func roleRecord(role Object) record {
 	r := recordOf(role)
-	r["permissions"] = rolePermissions[role.Key]
+	r["permissions"], r["extends"] = rolePermissions[role.Key], []any{}
+	if other, ok := extended[role.Key]; ok {
+		r["extends"] = []any{other}
+	}
 	return r
 }
 
@@ -411,7 +432,7 @@ func resourceRecord(i int) record {
 		key, _ := role["key"].(string)
 		roles[key] = record{
 			"id": role["id"], "key": role["key"], "name": role["name"],
-			"permissions": role["permissions"],
+			"permissions": role["permissions"], "extends": role["extends"],
 		}
 	}
 	r["actions"], r["roles"] = actions, roles
@@ -451,10 +472,16 @@ func particular(operation string, within map[string]record) ([]record, bool) {
 		return []record{group("team:finance")}, true
 	case "list_group_roles":
 		return []record{{"key": Roles[1].Key}}, true
-	case "get_role_ancestors", "get_role_descendants",
-		"get_resource_role_ancestors", "get_resource_role_descendants":
+	case "get_role_ancestors", "get_resource_role_ancestors":
 		all, _ := named("role_id", within)
-		return []record{{"roles": anyOf(others(all, within["role_id"]))}}, true
+		return []record{{"roles": anyOf(slices.DeleteFunc(all, func(r record) bool {
+			return !extends(within["role_id"]["key"], r["key"])
+		}))}}, true
+	case "get_role_descendants", "get_resource_role_descendants":
+		all, _ := named("role_id", within)
+		return []record{{"roles": anyOf(slices.DeleteFunc(all, func(r record) bool {
+			return !extends(r["key"], within["role_id"]["key"])
+		}))}}, true
 	case "get_condition_set_ancestors", "get_condition_set_descendants":
 		all, _ := named("condition_set_id", within)
 		return others(all, within["condition_set_id"]), true

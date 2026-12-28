@@ -196,16 +196,13 @@ func (p prepared) show() (planOutput, bool, error) {
 		return planOutput{}, false, err
 	}
 	for _, list := range p.along {
-		first := list.items[:min(len(list.items), maxAlong)]
-		// The items have only what is shown already.
-		items, covered, size, err := (&fields{all: true}).fit(first, room.left)
+		items, err := room.objects(list.items[:min(len(list.items), maxAlong)])
 		if err != nil {
 			return planOutput{}, false, err
 		}
-		room.left -= size
 		out.GoesAlong = append(out.GoesAlong, planAlong{
 			What: list.what, TotalCount: list.total, Items: items,
-			More: list.more || covered < len(list.items),
+			More: list.more || len(items) < len(list.items),
 		})
 	}
 	var notes []string
@@ -251,6 +248,23 @@ func (r *room) changes(all []change.Difference) ([]change.Difference, error) {
 		}
 		r.left -= size
 		shown = append(shown, difference)
+	}
+	return shown, nil
+}
+
+// objects returns the first of the objects that fit.
+func (r *room) objects(all []any) ([]any, error) {
+	shown := []any{}
+	for _, object := range all {
+		size, err := sizeOf(object)
+		if err != nil {
+			return nil, err
+		}
+		if size > r.left {
+			break
+		}
+		r.left -= size
+		shown = append(shown, object)
 	}
 	return shown, nil
 }

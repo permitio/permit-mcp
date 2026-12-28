@@ -534,6 +534,31 @@ func TestExchangeStatuses(t *testing.T) {
 	}
 }
 
+// TestExchangeNamesAWrongSetup checks that a mistake in how this server is set up at the provider
+// is not blamed on the callers, who would sign in again in vain, and that the log can name it.
+func TestExchangeNamesAWrongSetup(t *testing.T) {
+	for code, want := range map[string]error{
+		"invalid_client": ErrUnavailable, "unauthorized_client": ErrUnavailable,
+		"unsupported_grant_type": ErrUnavailable, "invalid_target": ErrUnavailable,
+		// These are about the token of the caller.
+		"invalid_request": ErrRefused, "invalid_grant": ErrRefused, "access_denied": ErrRefused,
+	} {
+		for _, status := range []int{http.StatusBadRequest, http.StatusForbidden} {
+			t.Run(code+" with "+strconv.Itoa(status), func(t *testing.T) {
+				p := newProvider(t, "a")
+				p.respond = func(w http.ResponseWriter, _ *http.Request) {
+					w.WriteHeader(status)
+					_, _ = fmt.Fprintf(w, `{"error":%q,"error_description":%q}`, code, marker)
+				}
+				err := fails(t, newExchange(t, p), p.caller("user-1", time.Hour), want, p)
+				if strings.Contains(err, code) != errors.Is(want, ErrUnavailable) {
+					t.Errorf("the error is %s", err)
+				}
+			})
+		}
+	}
+}
+
 func TestExchangeCannotReachTheProvider(t *testing.T) {
 	t.Run("down", func(t *testing.T) {
 		p := newProvider(t, "a")

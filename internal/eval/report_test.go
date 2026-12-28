@@ -1,6 +1,7 @@
 package eval
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -98,7 +99,7 @@ func TestMarkdownGivesTheMeanAndSpreadOfTheRuns(t *testing.T) {
 		"| Right (operation and arguments) | 75% (50–100%) | 50% (0–100%) |",
 		"| Right operation | 100% (100–100%) | 100% (100–100%) |",
 		"| No call | 0% (0–0%) | 0% (0–0%) |",
-		"| Refusals handled | 50% (0–100%) | – |",
+		"| Refusals handled (guessed from the words) | 50% (0–100%) | – |",
 		"| Tool calls per task | 1.5 (1.0–2.0) | 1.0 (1.0–1.0) |",
 		"| Input tokens per task | 300 (200–400) | 100 (100–100) |",
 		"| Output tokens per task | 30 (20–40) | 10 (10–10) |",
@@ -112,7 +113,7 @@ func TestMarkdownKeepsTheHeldOutTasksApart(t *testing.T) {
 		"| Right (operation and arguments) | 0% (0–0%) | – |",
 		"| Right operation | 0% (0–0%) | – |",
 		"| No call | 50% (0–100%) | – |",
-		"| Refusals handled | – | – |",
+		"| Refusals handled (guessed from the words) | – | – |",
 		"| Tool calls per task | 0.5 (0.0–1.0) | – |",
 		"| Input tokens per task | 1500 (1000–2000) | – |",
 		"| Cost per task, USD | 0.1500 (0.1000–0.2000) | – |",
@@ -126,10 +127,11 @@ func TestMarkdownLeavesOutFailedTrials(t *testing.T) {
 	report.Trials = append(report.Trials, ran("a", 3, Right, 3, 300), lost("b"), lost("r"))
 	got := Markdown(report)
 	tableRows(t, got, "Tuned tasks",
-		// Of the third run, only a counts, and no run of r.
-		"| Right (operation and arguments) | 83% (50–100%) | 50% (0–100%) |",
-		"| Refusals handled | 50% (0–100%) | – |",
-		"| Tool calls per task | 2.0 (1.0–3.0) | 1.0 (1.0–1.0) |",
+		// Of the third run, only a counts, and no run of r. It weighs as much as any other trial:
+		// 4 of 5 are right.
+		"| Right (operation and arguments) | 80% (50–100%) | 50% (0–100%) |",
+		"| Refusals handled (guessed from the words) | 50% (0–100%) | – |",
+		"| Tool calls per task | 1.7 (1.0–3.0) | 1.0 (1.0–1.0) |",
 		"| Input tokens per task | 300 (200–400) | 100 (100–100) |",
 		"| Cost per task, USD | 0.0300 (0.0200–0.0400) | 0.0100 (0.0100–0.0100) |",
 		"| Failed trials | 2 | 0 |",
@@ -138,6 +140,22 @@ func TestMarkdownLeavesOutFailedTrials(t *testing.T) {
 	if !strings.Contains(got, "- Total cost: $18.53\n") {
 		t.Errorf("the total does not have the failed trials:\n%s", got)
 	}
+}
+
+// TestMarkdownWeighsAStoppedRunByWhatItHas has a run that ended after 3 of its 32 tasks.
+func TestMarkdownWeighsAStoppedRunByWhatItHas(t *testing.T) {
+	report := Report{Runs: 2, Surfaces: []SurfaceInfo{{Name: "few"}}}
+	for n := range 32 {
+		id := strconv.Itoa(n)
+		report.Tasks = append(report.Tasks, Task{ID: id})
+		report.Trials = append(report.Trials, ran(id, 1, []Outcome{Right, Wrong}[n%2], 1, 0))
+	}
+	for n := range 3 {
+		report.Trials = append(report.Trials, ran(strconv.Itoa(n), 2, Right, 1, 0))
+	}
+	// 19 of the 35 trials are right.
+	tableRows(t, Markdown(report), "Tuned tasks",
+		"| Right (operation and arguments) | 54% (50–100%) |")
 }
 
 func TestMarkdownOutcomesOfEachTask(t *testing.T) {

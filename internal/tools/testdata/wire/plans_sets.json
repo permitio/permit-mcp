@@ -128,6 +128,7 @@
       "goes_along": [
         {
           "what": "condition sets below it, to which its conditions apply as well",
+          "total_count": 1,
           "items": [
             {
               "id": "10d00001000040008000000000000001",
@@ -203,6 +204,7 @@
       "goes_along": [
         {
           "what": "condition sets below it, to which its conditions apply as well",
+          "total_count": 0,
           "items": [],
           "more": false
         }
@@ -342,6 +344,7 @@
       "goes_along": [
         {
           "what": "condition sets below it",
+          "total_count": 1,
           "items": [
             {
               "id": "10d00001000040008000000000000001",

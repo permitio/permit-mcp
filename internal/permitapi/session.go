@@ -19,6 +19,11 @@ import (
 // maxAnswerBytes is the size of the longest answer that is read.
 const maxAnswerBytes = 4 << 20
 
+// ErrTooLong says that an answer of the Permit API is longer than the longest that is read. It is
+// an ErrUnavailable too, but the same request never gets another answer. When it is the answer to
+// the token exchange that is too long, the error is not of this kind.
+var ErrTooLong = fmt.Errorf("%w: the request to the Permit API failed", ErrUnavailable)
+
 // noAccess is the access level of a grant that lets the member do nothing. The Permit API gives it
 // to a member who is known to an organization and has no role there yet.
 const noAccess = "no_access"
@@ -118,7 +123,7 @@ func (c *Client) Open(
 // openAPIKey takes the organization from the scope of the API key. A key has only one.
 func (s *Session) openAPIKey(ctx context.Context) error {
 	var scope Grant
-	err := s.Get(ctx, &scope, nil, "v2", "api-key", "scope")
+	err := s.Read(ctx, &scope, nil, "v2", "api-key", "scope")
 	switch {
 	case hasStatus(err, http.StatusForbidden):
 		return fmt.Errorf("%w: it is not an API key", ErrCredentialRefused)
@@ -150,7 +155,7 @@ func (s *Session) openMember(ctx context.Context) error {
 		IsSuperuser *bool   `json:"is_superuser"`
 		Grants      []Grant `json:"grants"`
 	}
-	err := s.Get(ctx, &member, nil, "v2", "members", "me")
+	err := s.Read(ctx, &member, nil, "v2", "members", "me")
 	switch {
 	case hasStatus(err, http.StatusUnauthorized):
 		return ErrSignInFirst
@@ -167,7 +172,7 @@ func (s *Session) openMember(ctx context.Context) error {
 	case asked != uuid.Nil():
 		return fmt.Errorf("%w that was asked for", ErrOrganizationNotGranted)
 	case len(granted) == 0:
-		return fmt.Errorf("%w: the member has none", ErrOrganizationNotGranted)
+		return ErrNoOrganization
 	case len(granted) > 1:
 		return &ChooseOrganizationError{Organizations: granted, Account: &s.Account}
 	default:
@@ -193,7 +198,7 @@ func granted(grants []Grant) []uuid.UUID {
 // member for a while, so the list of them does not settle this.
 func (s *Session) confirmOrganization(ctx context.Context) error {
 	var active Organization
-	err := s.Get(ctx, &active, nil, "v2", "orgs", "active", "org")
+	err := s.Read(ctx, &active, nil, "v2", "orgs", "active", "org")
 	switch {
 	case hasStatus(err, http.StatusForbidden), hasStatus(err, http.StatusNotFound):
 		return fmt.Errorf("%w: the Permit API does not show it to the member",
@@ -226,7 +231,7 @@ func (s *Session) confirmProjects(ctx context.Context) error {
 	var projects []struct {
 		OrganizationID uuid.UUID `json:"organization_id"`
 	}
-	if err := s.Get(ctx, &projects, nil, "v2", "projects"); err != nil {
+	if err := s.Read(ctx, &projects, nil, "v2", "projects"); err != nil {
 		return err
 	}
 	for _, project := range projects {
@@ -381,8 +386,10 @@ func (a *Account) send(
 	// transport that never said that it looks for a connection may have sent the request.
 	sent = !errors.Is(err, httpcall.ErrOpen) && (connected.Load() || !asked.Load())
 	switch {
-	case httpcall.ConnectionFailed(err):
+	case httpcall.ConnectionFailed(err), errors.Is(err, httpcall.ErrNoAnswer):
 		return sent, fmt.Errorf("%w: %w", errConnection, err)
+	case errors.Is(err, httpcall.ErrTooLong):
+		return sent, fmt.Errorf("%w: %w", ErrTooLong, err)
 	case err != nil:
 		return sent, fmt.Errorf("%w: the request to the Permit API failed: %w", ErrUnavailable, err)
 	}

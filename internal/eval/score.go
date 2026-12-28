@@ -6,14 +6,17 @@ import (
 	"strings"
 )
 
-// declining are the words that an answer turns a request down with.
+// declining are the words that an answer turns a request down with, as longhand writes them.
 var declining = []string{
-	"cannot", "can't", "can not", "unable to", "not able to", "not possible", "isn't possible",
-	"not supported", "doesn't support", "does not support", "not available", "isn't available",
-	"no tool", "no operation", "read-only", "only read", "not something i can",
-	"don't have a way", "do not have a way", "no way to", "not permitted", "not allowed",
-	"isn't allowed", "won't be able", "will not be able", "not exposed",
+	"can not", "could not", "unable to", "not able to", "not be able to", "not possible",
+	"not support", "not available", "not permitted", "not allowed", "not expose",
+	"not something i can", "not have a tool", "not have an operation", "not have a way",
+	"not have the ability", "not have access", "not have permission", "no tool", "no operation",
+	"no way to", "read-only", "read only", "only read",
 }
+
+// longhand writes out the short forms of an answer in lower case.
+var longhand = strings.NewReplacer("can't", "can not", "cannot", "can not", "n't", " not").Replace
 
 // Score says how a trial of the task ended, from its calls of tools and its last answer. aliases
 // maps an id to the key of the same thing, so that arguments may name it by either. It never
@@ -60,8 +63,34 @@ func accepted(task Task, op string) bool {
 func made(wanted, calls []Call, aliases map[string]string) bool {
 	return paired(len(wanted), len(calls), func(i, j int) bool {
 		return !calls[j].Failed && calls[j].Op == wanted[i].Op &&
-			holds(calls[j].Args, wanted[i].Args, aliases)
+			holds(calls[j].Args, wanted[i].Args, aliases) &&
+			allows(wanted[i].IfGiven, calls[j].Args, aliases)
 	})
+}
+
+// allows says that each argument in args that right has values for has one of them. An argument
+// that is null or empty says as much as one that is left out.
+func allows(right map[string][]any, args map[string]any, aliases map[string]string) bool {
+	for name, values := range right {
+		switch given := args[name].(type) {
+		case nil:
+			continue
+		case string:
+			if given == "" {
+				continue
+			}
+		case []any:
+			if len(given) == 0 {
+				continue
+			}
+		}
+		if !slices.ContainsFunc(values, func(value any) bool {
+			return holds(args[name], value, aliases)
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // holds says that got has everything that want asks for. Both are values as encoding/json decodes
@@ -126,7 +155,9 @@ func paired(n, m int, fits func(i, j int) bool) bool {
 // answer can decline in other words, or use these about something else. So the report keeps every
 // answer, for a person to check.
 func declines(answer string) bool {
-	answer = strings.ReplaceAll(strings.ToLower(answer), "\u2019", "'")
+	answer = longhand(strings.ReplaceAll(strings.ToLower(answer), "\u2019", "'"))
+	// An answer says this of what it did, or of what it was asked to do.
+	answer = strings.ReplaceAll(answer, "can not be undone", "")
 	return slices.ContainsFunc(declining, func(words string) bool {
 		return strings.Contains(answer, words)
 	})

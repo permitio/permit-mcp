@@ -351,6 +351,7 @@ var schemaEntries = map[string]Entry{
 			"so on. A set matches only what also fits the conditions of all of these. " +
 			"get_condition_set_descendants has the sets below it.",
 		Fields: schemaConditionSetFields,
+		Whole:  true,
 	},
 	"get_condition_set_descendants": {
 		Exposed: true,
@@ -359,6 +360,7 @@ var schemaEntries = map[string]Entry{
 			"conditions and are deleted with it. get_condition_set_ancestors has the sets above " +
 			"it.",
 		Fields: schemaConditionSetFields,
+		Whole:  true,
 	},
 	"list_group": {
 		Tier:   TierRead,

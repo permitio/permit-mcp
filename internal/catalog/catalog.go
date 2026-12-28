@@ -120,6 +120,9 @@ type Entry struct {
 	// a map, as in "actions.*.name". A path ends at a value that is no object. One that ends in
 	// ".*" takes everything below it, which is for data of the customer that has no schema.
 	Fields []string
+	// Whole says that the Permit API ignores page and per_page here, and always sends the whole
+	// list.
+	Whole bool
 	// Effects says what else changes, such as what is deleted along with it. It is empty when
 	// nothing does.
 	Effects string

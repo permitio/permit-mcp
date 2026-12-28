@@ -12,7 +12,8 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 )
 
-// clockSkew is how far the clocks of the server and an issuer may differ.
+// clockSkew is how far the clock of an issuer may be ahead of the one of the server, for a token
+// that starts now. A token gets no time after its end.
 const clockSkew = 30 * time.Second
 
 // The reasons to refuse a token. They go to the log, so their texts are fixed and hold nothing of
@@ -28,7 +29,6 @@ var (
 	errSubject        = errors.New("oauth: the token names no subject")
 	errClient         = errors.New("oauth: the token names no client")
 	errNoExpiry       = errors.New("oauth: the token never expires")
-	errNoReadScope    = errors.New("oauth: the token does not grant " + ScopeRead)
 )
 
 // issuer verifies the tokens of one identity provider.
@@ -54,7 +54,8 @@ func (s *ResourceServer) verify(ctx context.Context, token logging.Secret) (*Cal
 	}
 
 	claims := jwt.MapClaims{}
-	parser := jwt.NewParser(jwt.WithLeeway(clockSkew))
+	// Without the strict decoding, a token has 16 texts with the same signature.
+	parser := jwt.NewParser(jwt.WithLeeway(clockSkew), jwt.WithStrictDecoding())
 	parsed, err := parser.ParseWithClaims(token.Reveal(), claims, func(t *jwt.Token) (any, error) {
 		algorithm := t.Method.Alg()
 		if !slices.Contains(from.algorithms, algorithm) {
@@ -126,6 +127,12 @@ func (s *ResourceServer) callerOf(
 	expiry, err := claims.GetExpirationTime()
 	if err != nil || expiry == nil {
 		return nil, errNoExpiry
+	}
+	// The parser allows for the skew here too. No issuer exchanges a token that has ended, so a
+	// tool could only tell the user to sign in again. Refused here, the client gets a new token
+	// itself.
+	if !expiry.After(time.Now()) {
+		return nil, jwt.ErrTokenExpired
 	}
 	// The library takes a start that is too large for a time.Time for one that is long past.
 	if start, ok := claims["nbf"].(float64); ok && start > float64(expiry.Unix()) {

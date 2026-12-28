@@ -42,13 +42,13 @@ func TestStdio(t *testing.T) {
 		t.Errorf("the API URL is %q and the key %q", got.APIURL, got.APIKey.Reveal())
 	}
 
-	vars[config.APIURL] = "http://localhost:8000"
-	if got, err = config.Stdio(getenv(vars)); err != nil || got.APIURL != vars[config.APIURL] {
-		t.Errorf("the API URL is %q, %v", got.APIURL, err)
+	if got.PDPURL != "https://cloudpdp.api.permit.io" {
+		t.Errorf("the URL of the PDP is %q", got.PDPURL)
 	}
 
-	if got.PDPURL != "https://cloud-pdp.api.permit.io" {
-		t.Errorf("the URL of the PDP is %q", got.PDPURL)
+	vars[config.APIURL], vars[config.PDPURL] = "http://localhost:8000", "http://localhost:7766"
+	if got, err = config.Stdio(getenv(vars)); err != nil || got.APIURL != vars[config.APIURL] {
+		t.Errorf("the API URL is %q, %v", got.APIURL, err)
 	}
 
 	if _, err = config.Stdio(getenv(nil)); err == nil ||
@@ -63,7 +63,7 @@ func TestHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.APIURL != "https://api.permit.io" || got.Listen != "127.0.0.1:8080" ||
-		got.PDPURL != "https://cloud-pdp.api.permit.io" ||
+		got.PDPURL != "https://cloudpdp.api.permit.io" ||
 		got.MCPURL != "https://mcp.example.test/mcp" || got.AllowedHosts != nil {
 		t.Errorf("the settings are %+v", got)
 	}
@@ -146,6 +146,7 @@ func TestHTTPRefuses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			vars := valid()
+			vars[config.PDPURL] = "https://pdp.example.test"
 			vars[tt.variable] = tt.value
 			_, err := config.HTTP(getenv(vars))
 			if err == nil || !strings.HasPrefix(err.Error(), tt.variable+" ") ||
@@ -202,7 +203,7 @@ func TestPlanKeysAreRefused(t *testing.T) {
 func TestPlainHTTP(t *testing.T) {
 	for _, host := range []string{"localhost:8000", "LOCALHOST", "127.0.0.1:8000", "[::1]:8000"} {
 		vars := valid()
-		vars[config.APIURL] = "http://" + host
+		vars[config.APIURL], vars[config.PDPURL] = "http://"+host, "https://pdp.example.test"
 		if _, err := config.HTTP(getenv(vars)); err != nil {
 			t.Errorf("%s: %v", host, err)
 		}
@@ -251,6 +252,17 @@ func TestPDPURL(t *testing.T) {
 		got, err := read(map[string]string{config.PDPURL: plain, config.AllowPlainHTTP: "true"})
 		if got != plain || err != nil {
 			t.Errorf("%s: plain http that is allowed gave %q, %v", mode, got, err)
+		}
+
+		// The API keys of another Permit API must not go to Permit's cloud unasked.
+		_, err = read(map[string]string{config.APIURL: "https://permit.example.test"})
+		if err == nil || err.Error() != "PERMIT_PDP_URL is not set, and has no default when"+
+			" PERMIT_API_URL is not https://api.permit.io" {
+			t.Errorf("%s: another Permit API without a PDP gave %v", mode, err)
+		}
+		got, err = read(map[string]string{config.APIURL: "https://api.permit.io/"})
+		if got != "https://cloudpdp.api.permit.io" || err != nil {
+			t.Errorf("%s: the default Permit API gave %q, %v", mode, got, err)
 		}
 	}
 }

@@ -308,9 +308,12 @@ func TestApplyReadsBackWhatCannotBeSent(t *testing.T) {
 // TestApplySaysWhatNobodyCanSee has fields that Permit takes and that no read shows.
 func TestApplySaysWhatNobodyCanSee(t *testing.T) {
 	t.Parallel()
-	out := applied(t, "update_role", `{"role_id": "editor", "body": {"name": "Writer",
-		"v1compat_settings": {"planted": 2}}}`, roleAnswers(aRole), roleAnswers(aRenamedRole))
-	if !slices.Equal(out.NotCompared, []string{"v1compat_settings"}) || out.NotConfirmed != nil ||
+	renamed := typeAnswers()
+	renamed[typeAt] = strings.Replace(aType, "Document", "Paper", 1)
+	out := applied(t, "update_resource", `{"resource_id": "doc", "body": {"name": "Paper",
+		"actions": {"read": {"attributes": {"planted": 2}}, "print": {}}}}`, typeAnswers(), renamed)
+	if !slices.Equal(out.NotCompared, []string{"actions.read.attributes"}) ||
+		out.NotConfirmed != nil ||
 		!slices.Equal(paths(out.Changes), []string{"name"}) ||
 		out.Note != noteLater+" "+noteNotCompared {
 		t.Errorf("an update: %+v", out)

@@ -107,7 +107,9 @@ type content map[string]struct {
 
 // generate returns the catalog of the operations of spec at paths, or of all when paths is nil. The
 // same spec gives the same bytes. What it does not know how to read is an error, so that nothing of
-// a specification is lost without notice.
+// a specification is lost without notice. It leaves out on purpose the tags and the security of an
+// operation, the descriptions of it, its body and its answers, its errors, its optional headers and
+// cookies, that a parameter is deprecated, and what convert leaves out of a schema.
 func generate(spec []byte, paths []string) ([]byte, error) {
 	var doc document
 	if err := json.Unmarshal(spec, &doc); err != nil {
@@ -173,6 +175,10 @@ func (g *generator) definition(method, path string, raw []byte) (catalog.Definit
 		switch parameter.In {
 		case "path", "query":
 		case "header", "cookie":
+			if parameter.Required {
+				return none, fmt.Errorf("the %s %q is required, but the server does not send it",
+					parameter.In, parameter.Name)
+			}
 			continue
 		default:
 			return none, fmt.Errorf("a parameter is in %q", parameter.In)
@@ -255,9 +261,7 @@ var (
 	// dropped say nothing about a value to a client: titles repeat the name, a discriminator
 	// repeats the enum of each variant in a mapping that leads nowhere in a catalog, and the rest
 	// is examples or what the framework of the Permit API adds.
-	dropped = []string{
-		"title", "discriminator", "example", "examples", "hidden_from_schema", "lte",
-	}
+	dropped = []string{"title", "discriminator", "example", "examples", "lte"}
 	// named hold a schema for each name.
 	named = []string{"properties", "patternProperties", "$defs", "dependentSchemas"}
 	// nested hold a schema or a list of them.
@@ -269,7 +273,7 @@ var (
 )
 
 // convert returns schema with its references changed to those of the catalog, without the keywords
-// that are dropped.
+// that are dropped and the properties that are hidden.
 func (g *generator) convert(source any) (any, error) {
 	if list, ok := source.([]any); ok {
 		converted := make([]any, len(list))
@@ -315,6 +319,10 @@ func (g *generator) convertNamed(source any) (any, error) {
 	}
 	converted := map[string]any{}
 	for _, name := range slices.Sorted(maps.Keys(schemas)) {
+		// The Permit API marks the properties that no client is meant to see.
+		if schema, _ := schemas[name].(map[string]any); schema["hidden_from_schema"] == true {
+			continue
+		}
 		var err error
 		if converted[name], err = g.convert(schemas[name]); err != nil {
 			return nil, err

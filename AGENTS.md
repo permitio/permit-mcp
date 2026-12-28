@@ -1,7 +1,7 @@
 # Agent instructions
 
-`main` is version 2.0 of Permit MCP, a Go rewrite that starts from scratch. It holds no MCP server
-yet. Version 1.x is on `release/v1`; do not copy code from it or depend on it.
+`main` is version 2.0 of Permit MCP, a Go rewrite that starts from scratch and is a work in
+progress. Version 1.x is on `release/v1`; do not copy code from it or depend on it.
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the setup and the command of every check. Before you commit:
 

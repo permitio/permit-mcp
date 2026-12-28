@@ -1068,12 +1068,24 @@
   {
     "operation": "list_role_assignments",
     "name": "detailed_paged",
-    "arguments": {"proj_id": "shop", "env_id": "prod", "detailed": true, "page": 2, "per_page": 7},
+    "arguments": {
+      "proj_id": "shop",
+      "env_id": "prod",
+      "detailed": true,
+      "include_total_count": true,
+      "page": 2,
+      "per_page": 7
+    },
     "requests": [
       {
         "method": "GET",
         "path": "/v2/facts/shop/prod/role_assignments",
-        "query": {"detailed": ["true"], "per_page": ["7"], "page": ["2"]}
+        "query": {
+          "detailed": ["true"],
+          "include_total_count": ["true"],
+          "per_page": ["7"],
+          "page": ["2"]
+        }
       }
     ],
     "answer": {

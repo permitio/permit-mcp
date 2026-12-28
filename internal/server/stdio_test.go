@@ -285,24 +285,72 @@ func TestStdioGivesUp(t *testing.T) {
 	}
 }
 
+// addEndlessTool adds a tool that runs until its call is canceled, and returns what is closed once
+// it runs.
+func addEndlessTool(s *mcp.Server) <-chan struct{} {
+	started := make(chan struct{})
+	mcp.AddTool(s, &mcp.Tool{Name: "planted"}, func(
+		ctx context.Context, _ *mcp.CallToolRequest, _ struct{},
+	) (*mcp.CallToolResult, any, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, nil, ctx.Err()
+	})
+	return started
+}
+
+// TestStdioStopsForAClientThatWaitsNoLonger ends the server as MCP clients do. They close its
+// stdin, send it a signal when it still runs after some seconds, and kill it a few seconds later.
+// The calls have to be canceled before that, as they would leave no audit record.
+func TestStdioStopsForAClientThatWaitsNoLonger(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := newServer()
+		started := addEndlessTool(srv.Server)
+		s := serveStdioOn(t, srv)
+		s.send(t, initialize(legacy))
+		s.receive(t, legacy)
+		s.send(t, initialized)
+		s.send(t, call(legacy))
+		<-started
+		if err := s.in.Close(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-s.done:
+			t.Fatalf("ServeStdio returned with a call in flight: %v", err)
+		case <-time.After(2 * time.Second):
+		}
+		before := time.Now()
+		s.stop()
+		err := <-s.done
+		if waited := time.Since(before); waited != 0 || err == nil ||
+			!strings.Contains(err.Error(), "still running") {
+			t.Errorf("ServeStdio returned %v, %s after the signal", err, waited)
+		}
+	})
+}
+
 // TestStdioForgetsCancelledCalls checks that the server does not wait to answer a call that its
 // client has cancelled. The SDK sends no answer to one of 2026-07-28.
 func TestStdioForgetsCancelledCalls(t *testing.T) {
-	for _, version := range []string{latest, legacy} {
-		t.Run(version, func(t *testing.T) {
+	const large = "9007199254740993" // A float64 cannot hold it.
+	for _, tt := range []struct {
+		name, version, id string
+		leaves            bool // The client closes stdin before the call has ended.
+	}{
+		{name: latest, version: latest, id: "1"},
+		{name: legacy, version: legacy, id: "1"},
+		{name: "a large id", version: latest, id: large},
+		{name: latest + ", and leaves", version: latest, id: "1", leaves: true},
+		{name: legacy + ", and leaves", version: legacy, id: "1", leaves: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				started := make(chan struct{})
 				srv := newServer()
-				mcp.AddTool(srv.Server, &mcp.Tool{Name: "planted"}, func(
-					ctx context.Context, _ *mcp.CallToolRequest, _ struct{},
-				) (*mcp.CallToolResult, any, error) {
-					close(started)
-					<-ctx.Done()
-					return nil, nil, ctx.Err()
-				})
+				started := addEndlessTool(srv.Server)
 				s := serveStdioOn(t, srv)
 				meta := ""
-				if version == legacy {
+				if tt.version == legacy {
 					s.send(t, initialize(legacy))
 					s.receive(t, legacy)
 					s.send(t, initialized)
@@ -310,15 +358,17 @@ func TestStdioForgetsCancelledCalls(t *testing.T) {
 					meta = `,"_meta":{"io.modelcontextprotocol/protocolVersion":"` + latest + `",` +
 						`"io.modelcontextprotocol/clientCapabilities":{}}`
 				}
-				s.send(t, call(version))
+				s.send(t, strings.Replace(call(tt.version), `"id":1`, `"id":`+tt.id, 1))
 				<-started
 				go func() {
 					for s.out.Scan() {
 					}
 				}()
 				s.send(t, `{"jsonrpc":"2.0","method":"notifications/cancelled",`+
-					`"params":{"requestId":1`+meta+`}}`)
-				synctest.Wait()
+					`"params":{"requestId":`+tt.id+meta+`}}`)
+				if !tt.leaves {
+					synctest.Wait()
+				}
 				before := time.Now()
 				if err := s.in.Close(); err != nil {
 					t.Fatal(err)

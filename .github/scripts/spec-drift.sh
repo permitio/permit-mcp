@@ -63,9 +63,9 @@ case $compared in
   echo "The published specifications have the operations of the pinned ones."
   exit 0
   ;;
-1) "$guard" cat "$work/report.md" ;;
+1) "$guard" cat "$work/report.md" || fail "the report could not be shown" ;;
 *)
-  "$guard" cat "$work/errors"
+  "$guard" cat "$work/errors" || true
   fail "the specifications could not be compared; the log above says why"
   ;;
 esac

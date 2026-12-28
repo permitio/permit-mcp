@@ -109,9 +109,8 @@ func newBench(t *testing.T, apiKey bool, api http.HandlerFunc) *bench {
 	if api == nil {
 		api = http.NotFound
 	}
-	backend := httptest.NewServer(api)
-	t.Cleanup(backend.Close)
-	client, err := permitapi.New(backend.URL, subjects{}, backend.Client())
+	backend := httptest.NewTestServer(t, api)
+	client, err := permitapi.New("http://api.permit.test", subjects{}, backend.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,6 +326,26 @@ func TestEveryToolGoesThroughAdd(t *testing.T) {
 		if hints := tool.Annotations; hints == nil || hints.DestructiveHint == nil ||
 			hints.ReadOnlyHint != (info.Tier.Scope() == oauth.ScopeRead) {
 			t.Errorf("%s of the tier %s has the hints %+v", tool.Name, info.Tier, hints)
+		}
+	}
+}
+
+// TestAResultCanGrow checks that the schema of no result refuses a field that a later version adds.
+// A client keeps the schemas that it listed, and may check each result with them.
+func TestAResultCanGrow(t *testing.T) {
+	s := mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
+	Register(s, Deps{})
+	listed, err := (&bench{t: t, server: s}).session().ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range listed.Tools {
+		schema, err := json.Marshal(tool.OutputSchema)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(schema), `"additionalProperties":false`) {
+			t.Errorf("%s allows no other fields in its result: %s", tool.Name, schema)
 		}
 	}
 }
@@ -778,6 +797,7 @@ func TestExplain(t *testing.T) {
 		"a superuser":    {permitapi.ErrSuperuser, false, audit.Refused, "superuser can only read"},
 		"no credential":  {permitapi.ErrCredentialRefused, false, audit.Refused, "Sign in again"},
 		"a refused key":  {permitapi.ErrCredentialRefused, true, audit.Refused, "PERMIT_API_KEY"},
+		"none granted":   {permitapi.ErrNoOrganization, false, audit.Refused, "to invite you"},
 		"not granted":    {permitapi.ErrOrganizationNotGranted, false, audit.Refused, "whoami"},
 		"not of the key": {permitapi.ErrOrganizationNotGranted, true, audit.Refused, "API key"},
 		"several organizations": {

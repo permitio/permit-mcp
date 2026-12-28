@@ -68,8 +68,9 @@ func searchOperations() definition[searchInput, searchOutput] {
 // match is an operation that has at least one word of a query.
 type match struct {
 	operation catalog.Operation
-	// words is how many words of the query it has, and points where it has them.
-	words, points, idLength int
+	// words is how many words of the query it has, and points where it has them. Of equal ones,
+	// those that read come first: later is 1 for one that needs a plan, and 2 when no tool runs it.
+	words, points, later, idLength int
 }
 
 func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutput, error) {
@@ -84,12 +85,19 @@ func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutp
 			continue
 		}
 		if found := matchOperation(operation, query); found.words > 0 {
+			switch c.registry.toolFor(operation) {
+			case toolPlan:
+				found.later = 1
+			case "":
+				found.later = 2
+			}
 			matches = append(matches, found)
 		}
 	}
 	slices.SortFunc(matches, func(a, b match) int {
 		return cmp.Or(cmp.Compare(b.words, a.words), cmp.Compare(b.points, a.points),
-			cmp.Compare(a.idLength, b.idLength), cmp.Compare(a.operation.ID, b.operation.ID))
+			cmp.Compare(a.later, b.later), cmp.Compare(a.idLength, b.idLength),
+			cmp.Compare(a.operation.ID, b.operation.ID))
 	})
 	out := searchOutput{Operations: []searchResult{}}
 	switch {
@@ -115,10 +123,27 @@ func words(text string) []string {
 	})
 }
 
-// queryWords returns the words to look for: each once, and without the ending of a plural.
+// filler are the words of a question that say nothing of what it is about. Many descriptions have
+// them too, and those operations would come before the ones that fit.
+var filler = strings.Fields(`
+	a about all an and any are as at be been by can could did do does each every find for from get
+	give had has have how i in into is it its me my need no not of on or our please see should show
+	tell than that the their them there these they this those to us want was we were what when where
+	which who will with would you your
+`)
+
+// queryWords returns the words to look for: each once, and without the ending of a plural. Filler
+// is left out, unless there is nothing else.
 func queryWords(query string) []string {
+	asked := words(query)
+	telling := slices.DeleteFunc(slices.Clone(asked), func(word string) bool {
+		return slices.Contains(filler, word)
+	})
+	if len(telling) > 0 {
+		asked = telling
+	}
 	var found []string
-	for _, word := range words(query) {
+	for _, word := range asked {
 		// A short word such as "ids" or "ties" is left as it is, or loses its "s" only.
 		length := utf8.RuneCountInString(word)
 		if stem, ok := strings.CutSuffix(word, "ies"); ok && length > 5 {

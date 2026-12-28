@@ -79,7 +79,7 @@ func (e *Evaluation) Estimate() string {
 		if p.upTo < math.MaxInt {
 			size = fmt.Sprintf(" for a request of at most %d input tokens", p.upTo)
 		}
-		fmt.Fprintf(&b, "- per million tokens%s: input $%.2f, cache write $%.2f, cache read"+
+		fmt.Fprintf(&b, "- per million tokens%s: input $%.2f, cache write $%.3f, cache read"+
 			" $%.2f, output $%.2f\n", size, p.input, p.cacheWrite, p.cacheRead, p.output)
 	}
 	b.WriteString("\n")

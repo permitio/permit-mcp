@@ -28,8 +28,8 @@ const (
 	instructionsReadOnly = " This server only reads."
 	instructionsWrites   = " To change something, call plan_change and show the person the" +
 		" changes. Then call the tool that its apply_with names, with the plan_id and the same" +
-		" input. It can ask the person to confirm: never work around a no. A plan works once," +
-		" within five minutes. Never repeat a call of an apply tool on your own."
+		" input. It can ask the person to confirm: never work around a no. Never repeat a call of" +
+		" an apply tool on your own."
 	instructionsDecisions = " Four tools ask Permit for decisions: check says whether a user may" +
 		" do an action on a resource, check_bulk does that for many questions at once, who_can" +
 		" lists who may do an action, and what_can lists what a user may do. Their user is whom" +

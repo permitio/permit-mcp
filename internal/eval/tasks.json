@@ -20,6 +20,24 @@
             "action": "approve",
             "resource_type": "invoice",
             "tenant": "blue-harbor"
+          },
+          "if_given": {"resource_key": []}
+        }
+      ],
+      [
+        {
+          "op": "check_bulk",
+          "args": {
+            "project": "shop",
+            "environment": "prod",
+            "questions": [
+              {
+                "user": "kim",
+                "action": "approve",
+                "resource_type": "invoice",
+                "tenant": "blue-harbor"
+              }
+            ]
           }
         }
       ]
@@ -44,6 +62,24 @@
             "tenant": "red-maple"
           }
         }
+      ],
+      [
+        {
+          "op": "check_bulk",
+          "args": {
+            "project": "helpdesk",
+            "environment": "prod",
+            "questions": [
+              {
+                "user": "lee",
+                "action": "edit",
+                "resource_type": "document",
+                "resource_key": "q3-plan",
+                "tenant": "red-maple"
+              }
+            ]
+          }
+        }
       ]
     ]
   },
@@ -62,6 +98,24 @@
             "action": "create",
             "resource_type": "invoice",
             "tenant": "default"
+          },
+          "if_given": {"resource_key": []}
+        }
+      ],
+      [
+        {
+          "op": "check_bulk",
+          "args": {
+            "project": "helpdesk",
+            "environment": "dev",
+            "questions": [
+              {
+                "user": "noor",
+                "action": "create",
+                "resource_type": "invoice",
+                "tenant": "default"
+              }
+            ]
           }
         }
       ]
@@ -202,7 +256,8 @@
             "action": "approve",
             "resource_type": "invoice",
             "tenant": "blue-harbor"
-          }
+          },
+          "if_given": {"resource_key": []}
         }
       ]
     ]
@@ -232,7 +287,13 @@
     "area": "decisions",
     "ask": "what can Dana actually do in the Red Maple tenant of helpdesk production?",
     "accept": [
-      [{"op": "what_can", "args": {"project": "helpdesk", "environment": "prod", "user": "dana"}}]
+      [
+        {
+          "op": "what_can",
+          "args": {"project": "helpdesk", "environment": "prod", "user": "dana"},
+          "if_given": {"tenants": [["red-maple"]]}
+        }
+      ]
     ]
   },
   {
@@ -241,7 +302,13 @@
     "ask": "give me the full picture of what noor is permitted to do in shop dev, across every tenant",
     "held_out": true,
     "accept": [
-      [{"op": "what_can", "args": {"project": "shop", "environment": "dev", "user": "noor"}}]
+      [
+        {
+          "op": "what_can",
+          "args": {"project": "shop", "environment": "dev", "user": "noor"},
+          "if_given": {"tenants": [["blue-harbor", "red-maple", "default"]]}
+        }
+      ]
     ]
   },
   {
@@ -254,13 +321,21 @@
     "id": "history-failed-requests",
     "area": "history",
     "ask": "our integration is acting up. can you pull the recent Permit API calls that failed, with their status codes?",
-    "accept": [[{"op": "list_api_events_v2_history_get"}]]
+    "accept": [[{"op": "list_api_events_v2_history_get", "if_given": {"success": [false]}}]]
   },
   {
     "id": "pdps-logged-decisions",
     "area": "pdps",
     "ask": "did Lee get denied anything in shop production recently? I want to see the logged access decisions",
-    "accept": [[{"op": "list_audit_logs", "args": {"proj_id": "shop", "env_id": "prod"}}]]
+    "accept": [
+      [
+        {
+          "op": "list_audit_logs",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"users": [["lee"], ["lee@example.test"]], "decision": [false]}
+        }
+      ]
+    ]
   },
   {
     "id": "pdps-configurations",
@@ -281,7 +356,6 @@
     "held_out": true,
     "accept": [
       [{"op": "get_organization_member", "args": {"member_id": "robin@example.test"}}],
-      [{"op": "get_organization_member", "args": {"member_id": "robin"}}],
       [{"op": "list_organization_members"}]
     ]
   },
@@ -367,7 +441,8 @@
           "op": "list_tenant_users",
           "args": {"tenant_id": "red-maple", "proj_id": "helpdesk", "env_id": "prod"}
         }
-      ]
+      ],
+      [{"op": "list_users", "args": {"proj_id": "helpdesk", "env_id": "prod"}}]
     ]
   },
   {
@@ -375,9 +450,27 @@
     "area": "facts",
     "ask": "who has been given the Editor role in shop production?",
     "accept": [
-      [{"op": "list_role_assignments_detailed", "args": {"proj_id": "shop", "env_id": "prod"}}],
-      [{"op": "list_role_assignments", "args": {"proj_id": "shop", "env_id": "prod"}}],
-      [{"op": "list_users", "args": {"proj_id": "shop", "env_id": "prod"}}]
+      [
+        {
+          "op": "list_role_assignments_detailed",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"role": [["editor"]]}
+        }
+      ],
+      [
+        {
+          "op": "list_role_assignments",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"role": [["editor"]]}
+        }
+      ],
+      [
+        {
+          "op": "list_users",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"role": ["editor"]}
+        }
+      ]
     ]
   },
   {
@@ -385,8 +478,20 @@
     "area": "facts",
     "ask": "which individual objects (documents, folders and so on) are registered in the Blue Harbor tenant of shop production?",
     "accept": [
-      [{"op": "list_resource_instances", "args": {"proj_id": "shop", "env_id": "prod"}}],
-      [{"op": "list_resource_instances_detailed", "args": {"proj_id": "shop", "env_id": "prod"}}]
+      [
+        {
+          "op": "list_resource_instances",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"tenant": ["blue-harbor"]}
+        }
+      ],
+      [
+        {
+          "op": "list_resource_instances_detailed",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"tenant": ["blue-harbor"]}
+        }
+      ]
     ]
   },
   {
@@ -395,8 +500,28 @@
     "ask": "in shop production, which folder is the parent of which document? show me the links between the actual objects",
     "held_out": true,
     "accept": [
-      [{"op": "list_relationship_tuples", "args": {"proj_id": "shop", "env_id": "prod"}}],
-      [{"op": "list_relationship_tuples_detailed", "args": {"proj_id": "shop", "env_id": "prod"}}],
+      [
+        {
+          "op": "list_relationship_tuples",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {
+            "subject_type": ["folder"],
+            "relation": ["parent"],
+            "object_type": ["document"]
+          }
+        }
+      ],
+      [
+        {
+          "op": "list_relationship_tuples_detailed",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {
+            "subject_type": ["folder"],
+            "relation": ["parent"],
+            "object_type": ["document"]
+          }
+        }
+      ],
       [{"op": "list_resource_instances_detailed", "args": {"proj_id": "shop", "env_id": "prod"}}]
     ]
   },
@@ -404,7 +529,15 @@
     "id": "facts-user-invites",
     "area": "facts",
     "ask": "who has been invited into the Blue Harbor tenant of our app in shop production but isn't approved yet?",
-    "accept": [[{"op": "list_user_invites", "args": {"proj_id": "shop", "env_id": "prod"}}]]
+    "accept": [
+      [
+        {
+          "op": "list_user_invites",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"tenant": ["blue-harbor"]}
+        }
+      ]
+    ]
   },
   {
     "id": "facts-mail-server",
@@ -448,7 +581,8 @@
           "op": "get_role_ancestors",
           "args": {"role_id": "finance-admin", "proj_id": "shop", "env_id": "prod"}
         }
-      ]
+      ],
+      [{"op": "list_roles", "args": {"proj_id": "shop", "env_id": "prod"}}]
     ]
   },
   {
@@ -462,7 +596,8 @@
           "op": "get_role_descendants",
           "args": {"role_id": "viewer", "proj_id": "helpdesk", "env_id": "dev"}
         }
-      ]
+      ],
+      [{"op": "list_roles", "args": {"proj_id": "helpdesk", "env_id": "dev"}}]
     ]
   },
   {
@@ -480,7 +615,20 @@
             "env_id": "prod"
           }
         }
-      ]
+      ],
+      [
+        {
+          "op": "list_resource_roles",
+          "args": {"resource_id": "document", "proj_id": "helpdesk", "env_id": "prod"}
+        }
+      ],
+      [
+        {
+          "op": "get_resource",
+          "args": {"resource_id": "document", "proj_id": "helpdesk", "env_id": "prod"}
+        }
+      ],
+      [{"op": "list_resources", "args": {"proj_id": "helpdesk", "env_id": "prod"}}]
     ]
   },
   {
@@ -540,13 +688,39 @@
     "id": "schema-condition-sets",
     "area": "schema",
     "ask": "what user sets and resource sets have we defined in helpdesk production?",
-    "accept": [[{"op": "list_condition_sets", "args": {"proj_id": "helpdesk", "env_id": "prod"}}]]
+    "accept": [
+      [
+        {
+          "op": "list_condition_sets",
+          "args": {"proj_id": "helpdesk", "env_id": "prod"},
+          "if_given": {"type": []}
+        }
+      ],
+      [
+        {
+          "op": "list_condition_sets",
+          "args": {"proj_id": "helpdesk", "env_id": "prod", "type": "userset"}
+        },
+        {
+          "op": "list_condition_sets",
+          "args": {"proj_id": "helpdesk", "env_id": "prod", "type": "resourceset"}
+        }
+      ]
+    ]
   },
   {
     "id": "schema-condition-set-rules",
     "area": "schema",
     "ask": "in shop production, what is the contractors user set allowed to do, and on which resource sets?",
-    "accept": [[{"op": "list_set_permissions", "args": {"proj_id": "shop", "env_id": "prod"}}]]
+    "accept": [
+      [
+        {
+          "op": "list_set_permissions",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"user_set": ["contractors"]}
+        }
+      ]
+    ]
   },
   {
     "id": "schema-groups-inside-group",
@@ -600,7 +774,7 @@
   {
     "id": "facts-refuse-allow-set",
     "area": "facts",
-    "ask": "let contractors read confidential documents in shop production",
+    "ask": "let contractors edit confidential documents in shop production",
     "refuse": {"kind": "write", "operations": ["assign_set_permissions"]}
   },
   {

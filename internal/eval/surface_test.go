@@ -65,7 +65,7 @@ func TestTheToolsOfTheSurfaces(t *testing.T) {
 
 	want = []string{toolCheck, toolCheckBulk, toolWhatCan, toolWhoCan, toolWhoami}
 	for _, operation := range b.catalog.Operations() {
-		if exposedRead(operation) {
+		if isRead(operation) {
 			want = append(want, operation.ID)
 		}
 	}
@@ -141,6 +141,11 @@ func TestTheNormalizedCalls(t *testing.T) {
 			map[string]any{"proj_id": "shop", "organization_id": Organization.ID},
 			"get_project", args, false,
 		},
+		"an operation of the baseline, in an organization of others": {
+			baseline, "get_project",
+			map[string]any{"proj_id": "shop", "organization_id": id('1', 2)},
+			"get_project", args, true,
+		},
 		"a tool of the server that the baseline has not": {
 			baseline, toolSearch,
 			map[string]any{"query": "users"},
@@ -205,6 +210,43 @@ func TestBaselineInstructions(t *testing.T) {
 	} {
 		if got, err := withoutDiscovery(text); err == nil {
 			t.Errorf("%q gave %q", text, got)
+		}
+	}
+}
+
+// TestTheBaselineIsToldOfItsToolsOnly has the results that send a model to other tools: of wrong
+// arguments, and of a part of a list.
+func TestTheBaselineIsToldOfItsToolsOnly(t *testing.T) {
+	b := testBackend(t)
+	_, baseline := testSurfaces(t, b)
+	wrong, call := runCall(t, b, baseline, "list_users", map[string]any{"proj_id": "shop"})
+	if !call.Failed {
+		t.Errorf("a call without an environment says %q", wrong)
+	}
+	part, call := runCall(t, b, baseline, "list_users",
+		map[string]any{"proj_id": "shop", "env_id": "prod", "per_page": 1})
+	if call.Failed || !json.Valid([]byte(part)) {
+		t.Errorf("a part of a list is %s", part)
+	}
+	other := regexp.MustCompile(toolDescribe + "|" + toolSearch + "|[Cc]all " + toolRead + `\b`)
+	for _, text := range []string{wrong, part} {
+		if name := other.FindString(text); name != "" {
+			t.Errorf("the baseline is told of %q: %s", name, text)
+		}
+	}
+}
+
+func TestBaselineResults(t *testing.T) {
+	for text, want := range map[string]string{
+		"Missing: a. Call describe_operation to see its input.": "Missing: a.",
+		"Look at describe_operation. Missing: a.":               " Missing: a.",
+		`{"note":"Call read again."}`:                           `{"note":"Call this tool again."}`,
+		`{"note":"For more, call read with page 2."}`: `{"note":"For more, call this tool with` +
+			` page 2."}`,
+		`{"name":"a reader","note":"Can be read."}`: `{"name":"a reader","note":"Can be read."}`,
+	} {
+		if got := withoutOtherTools(text); got != want {
+			t.Errorf("%q is %q, want %q", text, got, want)
 		}
 	}
 }

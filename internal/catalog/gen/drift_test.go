@@ -267,7 +267,11 @@ func TestHostileNamesInAReport(t *testing.T) {
 
 func TestAReportIsBounded(t *testing.T) {
 	t.Parallel()
-	const count = 5000
+	const (
+		count = 5000
+		// GitHub takes 65,536 characters, and the script writes some lines before the report.
+		limit = 65_000
+	)
 	paths := []string{get("/a", "a", "")}
 	for i := range count {
 		name := fmt.Sprintf("%s%04d", strings.Repeat("a", 150), i)
@@ -279,7 +283,7 @@ func TestAReportIsBounded(t *testing.T) {
 		specs(t, specification(paths[0], ""), pdp),
 		specs(t, specification(strings.Join(paths, ", "), ""),
 			specification(get("/other", "other", ""), "")))
-	if code != 1 || len(report) > maxReport+1000 {
+	if code != 1 || len(report) > limit {
 		t.Fatalf("exit code %d, want 1, and %d bytes: %s", code, len(report), failure)
 	}
 	listed := strings.Count(report, "\n- `")

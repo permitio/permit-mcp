@@ -65,10 +65,17 @@ func readable(operation catalog.Operation) bool {
 
 // isInput reports whether a caller may give the parameter. Only the operations on the attributes of
 // users have a resource_id in the query. With any other value than its default they would work on
-// the attributes of that resource instead, for which there are operations of their own.
+// the attributes of that resource instead, for which there are operations of their own. A wait lets
+// the Permit API answer up to a minute later, and a request does not last that long. Without it the
+// answer comes at once.
 func isInput(parameter catalog.Parameter) bool {
-	return parameter.Name != organizationParameter &&
-		(parameter.Name != "resource_id" || parameter.In != "query")
+	switch parameter.Name {
+	case organizationParameter:
+		return false
+	case "resource_id", "wait":
+		return parameter.In != "query"
+	}
+	return true
 }
 
 // inputSchema returns the JSON Schema of the arguments of an operation, which allows no others.

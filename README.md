@@ -29,9 +29,8 @@ always, over HTTP only with `PERMIT_MCP_PLAN_KEYS`. Without it, no tool changes 
 
 `read` lists 30 items at a time unless it is asked for more, and up to 100, or 1000 where the Permit
 API allows it. A result has at most 64 KiB of data. The result says when something is left out, and
-how to get the rest. When the request for the data does not reach the Permit API, or gets a 429 or a
-server error, `read` sends it up to three times. The requests before it, which check who the caller
-is and their organization, are sent once.
+how to get the rest. When the Permit API cannot be reached, or answers with 429 or a server error,
+`read` tries up to three times, and so does a plan. A write is sent once.
 
 When 10 requests in a row to the Permit API, the PDP or the token endpoint fail, because there is no
 connection, no answer in time or one with a status from 502 up, the server sends that service
@@ -51,7 +50,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | Variable | Command | Meaning |
 | --- | --- | --- |
 | `PERMIT_API_URL` | both | The Permit API. The default is `https://api.permit.io` |
-| `PERMIT_PDP_URL` | both | The policy decision point (PDP) that answers [decisions](#decisions). The questions go there with the API key of the environment that they are about. The default is the cloud PDP of Permit, `https://cloud-pdp.api.permit.io`, which evaluates no ABAC rules and no custom Rego |
+| `PERMIT_PDP_URL` | both | The policy decision point (PDP) that answers [decisions](#decisions). The questions go there with the API key of the environment that they are about. The default is the cloud PDP of Permit, `https://cloudpdp.api.permit.io`, which evaluates no ABAC rules and no custom Rego. It has no default when `PERMIT_API_URL` is not the default, as those keys would go to Permit's cloud |
 | `PERMIT_API_KEY` | `stdio` | The Permit API key. `http` refuses to start when it is set |
 | `PERMIT_API_AUDIENCE` | `http` | The audience of access tokens for the Permit API |
 | `PERMIT_MCP_URL` | `http` | The URL that clients use, such as `https://mcp.example.com/mcp`. It is also the audience of the access tokens that the server accepts |
@@ -66,7 +65,8 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_VALKEY_URL` | `http` | Optional: the [Valkey](https://valkey.io) that the replicas share, such as `valkeys://valkey.example.com:6379`. It holds the counts of their [limits](#logs-and-limits) and, with `PERMIT_MCP_PLAN_KEYS`, which needs it, the [ids of used plans](#valkey-and-plans). The URL can hold a user and a password, and the number of a database as its path. `valkey` is the scheme without TLS, and `rediss` and `redis` mean the same as the two. It has to be one server, not a cluster |
 | `PERMIT_MCP_PLAN_KEYS` | `http` | Optional: turns on [changes](#changing-something). One or two keys that plans are signed with, of at least 32 characters each, separated by a comma, the current one first. Every replica needs the same ones. They are secrets: make them at random, such as with `openssl rand -base64 32`. `stdio` needs no setting for changes: it can always make them, as far as its API key may |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/) apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. Without a collector no trace leaves the server |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. Without a collector no trace leaves the server |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | both | Optional: the proxy for the requests that the server sends to `https` and to `http` URLs, and the hosts that it reaches without one |
 
 ## Scopes
 
@@ -107,8 +107,20 @@ write access to the environment, and in some older environments only to one with
 Reading is not enough. A server whose own API key is one of that very environment uses it, and gets
 none.
 
-A key that the server got is kept in memory for 5 minutes, so a member who loses the access can go
-on asking for up to that long.
+A key that the server got is used for up to 5 minutes, so a member who loses the access can go on
+asking for that long.
+
+A PDP that you run yourself accepts only the key that it was started with, so it answers for one
+environment. For `http`, start it with the key that the Permit API gives for that environment at
+`GET /v2/api-key/{project}/{environment}`. A Nexus PDP does not accept the API key of an
+environment, so it does not work with `http`.
+
+The tools send no attributes and no context. A PDP that evaluates ABAC rules uses the attributes
+that Permit has, so an application that sends its own can get another answer.
+
+Permit shows the decisions in its audit log, and counts the users that they are about as
+[monthly active users](https://docs.permit.io/manage-your-account/workspace-usage/), which plans
+limit.
 
 The cloud PDP [limits the requests](https://docs.permit.io/concepts/pdp/cloud-pdp-capabilities/) from
 one IP address in a minute. All callers of one server share those limits.
@@ -214,8 +226,12 @@ under hashes of the caller and the organization, and nothing else of them.
 Over HTTP there is a limit on all requests of a caller too, whatever they ask for: 600 in a minute,
 in bursts of up to 200, and no more than 20 that are being served. The server answers
 `429 Too Many Requests` to the others before it reads them, and logs `too many requests` with the
-member and the client at most once a minute. A request body can have 64 KiB. Every replica counts
-these for itself.
+member and the client at most once a minute. Every replica counts these for itself. The headers of
+a request can have 64 KiB, and its body as well.
+
+The server also refuses a request before it reads it when the access token is not valid or does not
+grant `permit:read`. It logs `refused an access token` with the reason, up to 60 times a minute for
+each reason. A request that is refused before it is read has no record.
 
 ## Container image
 
@@ -275,7 +291,7 @@ go run ./cmd/permit-mcp version
 | `internal/audit` | The audit record and the trace of each call of a tool |
 | `internal/limits` | Bounds how many calls a caller or an organization can make, in one replica or in all together |
 | `internal/valkey` | Keeps in Valkey what the replicas share: the counts of the limits, and the ids of used plans. A server that runs alone keeps those ids in memory |
-| `internal/permitapi` | The only package that sends requests to the Permit API and the PDP. A session checks the member and the organization first |
+| `internal/permitapi` | The only package that sends requests to Permit. A session checks the member and the organization first |
 | `internal/credentials` | The credential for a call to the Permit API: an API key, or a token that the identity provider gives in exchange for the caller's |
 | `internal/credentials/httpcall` | Sends a request with a span of its own, bounds its answer, keeps the answer out of errors, and stops sending to a service that is down |
 | `internal/oauth` | Verifies the access token of a request, gives the tools the signed-in caller and its scopes, and writes the challenge for a missing scope |

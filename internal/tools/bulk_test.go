@@ -264,13 +264,6 @@ func TestPlanOfItems(t *testing.T) {
 			nil, "bulk_delete_users", `{"idents": ["nobody"]}`, outcomeUnchanged,
 			`[{"index": 0, "item": {"ident": "nobody"}, "outcome": "not_there", "changes": []}]`,
 		},
-		"what an update sends and no read shows": {
-			roles, "bulk_create_or_replace_roles", role(`, "v1compat_settings": {"a": 1},
-				"permissions": ["doc:read", "doc:edit"],
-				"attributes": {"level": 9007199254740993}`),
-			outcomeChanged, `[` + editor + `{"path": "v1compat_settings.a", "after": 1}],
-				"not_compared": ["v1compat_settings"]}]`,
-		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

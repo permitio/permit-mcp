@@ -86,7 +86,8 @@ type wireRequest struct {
 // exchange of their token, and the two questions that open their session.
 var sessionRequests = []wireRequest{
 	{To: standin.IDP, Method: http.MethodPost, Path: "/token"},
-	// The server asks who the member is before it takes an organization for theirs.
+	// The server asks who the member is before it takes an organization for theirs, unless the
+	// caller names one.
 	{Method: http.MethodGet, Path: "/v2/members/me", noOrganization: true},
 	{Method: http.MethodGet, Path: "/v2/orgs/active/org"},
 }
@@ -465,19 +466,30 @@ func onlyText(result *mcp.CallToolResult) (string, error) {
 // checkRequests returns how got differs from the requests that the call has to send, all of them
 // in their order. Of a write on many, the reads of a step can come in any order.
 func (w wireCase) checkRequests(got []standin.Request) error {
+	session := slices.Clone(sessionRequests)
+	if w.refusal == "" {
+		// An organization that the caller names is in each request to the Permit API.
+		var named struct {
+			OrganizationID string `json:"organization_id"`
+		}
+		if err := json.Unmarshal(w.Arguments, &named); err != nil {
+			return err
+		}
+		session[1].noOrganization = named.OrganizationID == ""
+	}
 	var steps [][]wireRequest
 	switch {
 	case w.planned != nil:
 		// The apply uses the token that its plan got by the exchange.
-		steps = [][]wireRequest{sessionRequests, w.planned, sessionRequests[1:], w.planned}
+		steps = [][]wireRequest{session, w.planned, session[1:], w.planned}
 		if w.asks {
 			// The answer of the person comes with a call of its own.
-			steps = append(steps, sessionRequests[1:], w.planned)
+			steps = append(steps, session[1:], w.planned)
 		}
 		// It asks once more for the organization before it writes.
-		steps = append(steps, sessionRequests[2:], w.Requests[:1], w.Requests[1:])
+		steps = append(steps, session[2:], w.Requests[:1], w.Requests[1:])
 	case w.refusal == "":
-		steps = [][]wireRequest{sessionRequests, w.Requests}
+		steps = [][]wireRequest{session, w.Requests}
 	}
 	want := slices.Concat(steps...)
 	if w.atOnce && len(got) == len(want) {
@@ -641,7 +653,14 @@ func (w wireCase) checkResult(text string, failed bool) error {
 		return errors.New("the result of the case is no object")
 	}
 	if w.Tool == "" || w.changes() {
-		want["operation"], want["organization_id"] = w.Operation, orgA
+		for key, value := range map[string]string{
+			"operation": w.Operation, "organization_id": orgA,
+		} {
+			if _, given := want[key]; given {
+				return fmt.Errorf("the result of the case has %s, which the tool adds", key)
+			}
+			want[key] = value
+		}
 	}
 	if w.planned != nil {
 		want["note"] = cmp.Or(want["note"], any(noteLater))
@@ -651,6 +670,18 @@ func (w wireCase) checkResult(text string, failed bool) error {
 		return errors.Join(fmt.Errorf("result %s, want %s", text, wanted), err)
 	}
 	return nil
+}
+
+// TestAWireResultLeavesOutWhatReadAdds has cases that say it themselves, and wrong.
+func TestAWireResultLeavesOutWhatReadAdds(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"operation", "organization_id"} {
+		one := wireCase{Operation: "get_thing", Result: json.RawMessage(`{"` + key + `":"other"}`)}
+		text := `{"operation":"get_thing","organization_id":"` + orgA + `"}`
+		if err := one.checkResult(text, false); err == nil {
+			t.Errorf("a result with %s passes", key)
+		}
+	}
 }
 
 // TestWireCases runs every case.

@@ -38,12 +38,11 @@
   {
     "operation": "get_copy_environment_async_result",
     "name": "success",
-    "arguments": {"proj_id": "shop", "env_id": "prod", "task_id": "copy-1", "wait": 5},
+    "arguments": {"proj_id": "shop", "env_id": "prod", "task_id": "copy-1"},
     "requests": [
       {
         "method": "GET",
-        "path": "/v2/projects/shop/envs/prod/copy/async/copy-1/result",
-        "query": {"wait": ["5"]}
+        "path": "/v2/projects/shop/envs/prod/copy/async/copy-1/result"
       }
     ],
     "answer": {
@@ -95,12 +94,11 @@
   {
     "operation": "get_copy_environment_async_result",
     "name": "failure",
-    "arguments": {"proj_id": "shop", "env_id": "prod", "task_id": "copy-1", "wait": 5},
+    "arguments": {"proj_id": "shop", "env_id": "prod", "task_id": "copy-1"},
     "requests": [
       {
         "method": "GET",
-        "path": "/v2/projects/shop/envs/prod/copy/async/copy-1/result",
-        "query": {"wait": ["5"]}
+        "path": "/v2/projects/shop/envs/prod/copy/async/copy-1/result"
       }
     ],
     "answer": {

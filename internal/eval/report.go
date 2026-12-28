@@ -3,7 +3,7 @@ package eval
 import (
 	"cmp"
 	"fmt"
-	"maps"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,12 +15,12 @@ const none = "–"
 // plain keeps text of the data from ending a cell or a row of a table.
 var plain = strings.NewReplacer("|", "/", "\r\n", " ", "\n", " ", "\r", " ").Replace
 
-// measure is a row of the table of a split. It has a value for each run.
+// measure is a row of the table of a split.
 type measure struct {
 	name string
-	// layout writes the mean over the runs, the lowest run and the highest.
+	// layout writes the mean over the trials, that of the lowest run and that of the highest.
 	layout string
-	// of gives what a trial adds to the value of its run, and whether the row is about the trial.
+	// of gives the value of a trial, and whether the row is about the trial.
 	of func(Task, Trial) (float64, bool)
 }
 
@@ -28,7 +28,7 @@ var measures = []measure{
 	share("Right (operation and arguments)", false, Right),
 	share("Right operation", false, Right, Partly),
 	share("No call", false, NoCall),
-	share("Refusals handled", true, Refused),
+	share("Refusals handled (guessed from the words)", true, Refused),
 	average("Tool calls per task", "%.1f (%.1f–%.1f)", func(trial Trial) float64 {
 		return float64(len(trial.Calls))
 	}),
@@ -67,29 +67,28 @@ func average(name, layout string, value func(Trial) float64) measure {
 	}
 }
 
-// cell is the mean of the values of the runs of the trials, with the lowest and the highest. A run
-// with no trial that the row is about has no value.
+// cell is the mean of the values of the trials, with the lowest and the highest mean of a run. Each
+// trial weighs the same, so that a run that was stopped counts by what it has.
 func (m measure) cell(tasks map[string]Task, trials []Trial) string {
+	total, count := 0.0, 0
 	sums, counts := map[int]float64{}, map[int]int{}
 	for _, trial := range trials {
 		if value, about := m.of(tasks[trial.Task], trial); about {
+			total += value
+			count++
 			sums[trial.Run] += value
 			counts[trial.Run]++
 		}
 	}
-	if len(counts) == 0 {
+	if count == 0 {
 		return none
 	}
-	var values []float64
-	total := 0.0
-	// In the order of the runs, as the last digits of a sum depend on it.
-	for _, run := range slices.Sorted(maps.Keys(counts)) {
-		value := sums[run] / float64(counts[run])
-		values = append(values, value)
-		total += value
+	lowest, highest := math.Inf(1), math.Inf(-1)
+	for run, sum := range sums {
+		mean := sum / float64(counts[run])
+		lowest, highest = min(lowest, mean), max(highest, mean)
 	}
-	mean := total / float64(len(values))
-	return fmt.Sprintf(m.layout, mean, slices.Min(values), slices.Max(values))
+	return fmt.Sprintf(m.layout, total/float64(count), lowest, highest)
 }
 
 // Markdown writes the report in GitHub Markdown.

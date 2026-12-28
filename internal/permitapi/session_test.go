@@ -309,10 +309,10 @@ func TestOpenRefusesAMember(t *testing.T) {
 		{"a superuser field as text", me("dana", `"is_superuser": "no",`, inA), "", ErrUnavailable},
 		{"an answer that is not JSON", "<html>" + answerMarker, "", ErrUnavailable},
 		{"an answer that is JSON null", "null", "", ErrUnavailable},
-		{"no organization", me("dana", notSuperuser), "", ErrOrganizationNotGranted},
+		{"no organization", me("dana", notSuperuser), "", ErrNoOrganization},
 		{
 			"no access to its organization", me("dana", notSuperuser, grant(orgA, "no_access")), "",
-			ErrOrganizationNotGranted,
+			ErrNoOrganization,
 		},
 		{
 			"no access to the one asked for", me("dana", notSuperuser, grant(orgA, "no_access")),
@@ -368,7 +368,7 @@ func TestASuperuserReadsWhereTheyHaveAGrant(t *testing.T) {
 		}
 	}
 	session, err := serve(t, superuser(), bySubject{}).Open(t.Context(), callerNamed("dana"), "")
-	checkRefused(t, session, err, ErrOrganizationNotGranted)
+	checkRefused(t, session, err, ErrNoOrganization)
 }
 
 // opened returns a session of the member dana in the organization A.
@@ -624,7 +624,7 @@ func TestOpenNeedsTheIDOfAnOrganization(t *testing.T) {
 	api := member(me("dana", notSuperuser, `{"object_type": "org", "access_level": "read"}`), orgA)
 	api.active = `{"key": "key-a", "name": "Org a"}`
 	session, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
-	checkRefused(t, session, err, ErrOrganizationNotGranted)
+	checkRefused(t, session, err, ErrNoOrganization)
 }
 
 // TestOpenByStatus has a backend that refuses one of the requests that open a session.
@@ -660,6 +660,8 @@ func TestOpenByStatus(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("%s %d", tt.path, tt.status), func(t *testing.T) {
+			// Some of these are tried again, which takes a second or two.
+			t.Parallel()
 			api := &backend{
 				accounts: map[string]account{
 					tokenOf("dana"): {
@@ -891,9 +893,9 @@ func TestRetryAfter(t *testing.T) {
 		"86401": 0, "18446744080": 0,
 	} {
 		api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
-		api.status = map[string]int{"/v2/members/me": http.StatusTooManyRequests}
+		api.status = map[string]int{"/v2/later": http.StatusTooManyRequests}
 		api.retryAfter = header
-		_, err := serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
+		err := opened(t, api).Get(t.Context(), &struct{}{}, nil, "v2", "later")
 		status, ok := errors.AsType[*StatusError](err)
 		if !ok || !errors.Is(err, ErrUnavailable) || status.RetryAfter > want ||
 			status.RetryAfter < want-5*time.Second {

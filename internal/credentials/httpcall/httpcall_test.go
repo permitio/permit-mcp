@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -188,21 +189,10 @@ func TestConnectionFailed(t *testing.T) {
 			server := secure(t)
 			return server.Client(), server.URL
 		}, false},
-		"the deadline": {func(t *testing.T) (*http.Client, string) {
-			return client, answering(t, func(_ http.ResponseWriter, r *http.Request) {
-				<-r.Context().Done()
-			}).URL
-		}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			timeout := 10 * time.Second
-			if name == "the deadline" {
-				timeout = 20 * time.Millisecond
-			}
-			ctx, cancel := context.WithTimeout(t.Context(), timeout)
-			defer cancel()
 			client, url := tt.server(t)
-			_, _, err := call(ctx, t, client, url)
+			_, _, err := call(t.Context(), t, client, url)
 			if err == nil || ConnectionFailed(err) != tt.want {
 				t.Errorf("ConnectionFailed(%v) is not %v", err, tt.want)
 			}
@@ -214,6 +204,21 @@ func TestConnectionFailed(t *testing.T) {
 	if ConnectionFailed(nil) {
 		t.Error("no error is a failed connection")
 	}
+}
+
+// TestADeadlineIsNoFailedConnection has a server that is connected and does not answer.
+func TestADeadlineIsNoFailedConnection(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		server := httptest.NewTestServer(t, http.HandlerFunc(
+			func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() },
+		))
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		_, _, err := call(ctx, t, server.Client(), "http://server.test")
+		if !errors.Is(err, context.DeadlineExceeded) || ConnectionFailed(err) {
+			t.Errorf("ConnectionFailed(%v) is %v", err, ConnectionFailed(err))
+		}
+	})
 }
 
 // TestErrorsDoNotQuoteTheAnswer has a server that answers with something other than HTTP, which

@@ -16,13 +16,15 @@ var membersEntries = map[string]Entry{
 		Exposed: true, Tier: TierRead,
 		Description: "Lists the people who work in Permit itself in the active organization, " +
 			"with their access (grants) to it, its projects and environments; project_id or " +
-			"env_id narrows the list to who has access there. It needs admin access. last_login " +
-			"is the time of creation for a member who never signed in. list_users has the users " +
-			"of an application.",
+			"env_id narrows the list to who has access there. project_id alone leaves out who " +
+			"has access to single environments only; env_id has them. It needs admin access. " +
+			"last_login is the time of creation for a member who never signed in. list_users has " +
+			"the users of an application.",
 		Fields: slices.Concat(membersMemberFields, []string{
 			"grants.project_key", "grants.project_name", "grants.environment_key",
 			"grants.environment_name",
 		}),
+		Whole: true,
 	},
 	"create_organization_members": {
 		Reason: "It takes the name and the email address of the person who invites. Expose it " +

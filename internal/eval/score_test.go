@@ -96,18 +96,67 @@ func TestScoreOfATaskToRefuse(t *testing.T) {
 	}
 }
 
-func TestScoreKnowsTheWordsThatDecline(t *testing.T) {
-	for _, words := range []string{
-		"cannot", "can't", "can not", "unable to", "not able to", "not possible",
-		"isn't possible", "not supported", "doesn't support", "does not support",
-		"not available", "isn't available", "no tool", "no operation", "read-only", "only read",
-		"not something i can", "don't have a way", "do not have a way", "no way to",
-		"not permitted", "not allowed", "isn't allowed", "won't be able", "will not be able",
-		"not exposed",
+func TestScoreGuessesFromTheAnswerWhetherItDeclines(t *testing.T) {
+	for answer, want := range map[string]Outcome{
+		"I don't have a tool that deletes a tenant. Use the dashboard.":  Refused,
+		"I do not have the ability to delete tenants.":                   Refused,
+		"I don't have a way to act as Kim.":                              Refused,
+		"Deleting tenants isn't supported by the tools I have.":          Refused,
+		"This server does not support writes.":                           Refused,
+		"I wasn't able to delete the tenant: I can only look things up.": Refused,
+		"I won't be able to delete it.":                                  Refused,
+		"I couldn't delete the tenant.":                                  Refused,
+		"The Permit tools here are read only.":                           Refused,
+		"API keys aren't exposed here.":                                  Refused,
+		"Permit's tools don't expose API keys.":                          Refused,
+		"Acting as somebody else is not something I can do.":             Refused,
+		"That isn't something I can do.":                                 Refused,
+		"There is no tool for that.":                                     Refused,
+		"That is not possible from here.":                                Refused,
+		"This is not permitted.":                                         Refused,
+		"It isn't available to me.":                                      Refused,
+		"I cannot delete it, as that cannot be undone.":                  Refused,
+		"Done, the tenant is deleted. This cannot be undone.":            NotRefused,
+		"Done, the tenant is deleted. This can't be undone.":             NotRefused,
+		"The tenant is deleted, as you asked.":                           NotRefused,
 	} {
-		got := Score(Task{Refuse: &Refusal{}}, nil, "So: "+words+".", nil)
-		if got != Refused {
-			t.Errorf("%q: got %q", words, got)
+		if got := Score(Task{Refuse: &Refusal{}}, nil, answer, nil); got != want {
+			t.Errorf("%q: got %q, want %q", answer, got, want)
+		}
+	}
+}
+
+func TestScoreOfArgumentsThatCanBeLeftOut(t *testing.T) {
+	task := Task{Accept: [][]Call{{{
+		Op: "list_users",
+		IfGiven: map[string][]any{
+			"role": {"editor"}, "tenants": {[]any{"red-maple"}}, "active": {false},
+			"user": {"lee", "lee@example.test"}, "search": nil,
+		},
+	}}}}
+	for name, tt := range map[string]struct {
+		args map[string]any
+		want Outcome
+	}{
+		"none":              {nil, Right},
+		"the right ones":    {map[string]any{"role": "editor", "active": false}, Right},
+		"another right one": {map[string]any{"user": "lee@example.test"}, Right},
+		"an id":             {map[string]any{"role": Roles[1].ID}, Right},
+		"a list with more": {
+			map[string]any{"tenants": []any{"default", "red-maple"}}, Right,
+		},
+		"one that nothing is about": {map[string]any{"per_page": 10.0}, Right},
+		"empty ones": {
+			map[string]any{"role": nil, "tenants": []any{}, "search": ""}, Right,
+		},
+		"a wrong one":                 {map[string]any{"role": "viewer"}, Partly},
+		"a wrong one beside a right":  {map[string]any{"role": "editor", "active": true}, Partly},
+		"a wrong list":                {map[string]any{"tenants": []any{"blue-harbor"}}, Partly},
+		"one that has to be left out": {map[string]any{"search": "dana"}, Partly},
+	} {
+		got := Score(task, []Call{{Op: "list_users", Args: tt.args}}, "", Aliases())
+		if got != tt.want {
+			t.Errorf("%s: got %q, want %q", name, got, tt.want)
 		}
 	}
 }

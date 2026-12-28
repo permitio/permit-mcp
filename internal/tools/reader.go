@@ -29,6 +29,9 @@ const errNoInstance = inputError(
 const errGroupID = inputError("Name the group in group_instance_key as type:key. Permit lists" +
 	" nothing for the id of a group or of its type, so a plan would not see what is there.")
 
+const errLongAnswer = inputError("An answer of Permit that the plan needs is too long to be" +
+	" read, so this cannot be planned.")
+
 const errManyTenants = inputError("The key of this tenant is a part of the keys and names of so" +
 	" many others that it cannot be found among them, so this cannot be planned.")
 
@@ -98,7 +101,7 @@ func (r reader) object(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, more := counted(items, counts)
+	_, more := counted(read, items, counts)
 	if more && lookup.Exact != nil {
 		// Those that Exact leaves out can fill this page, before the one that is meant.
 		var all bool
@@ -289,7 +292,7 @@ func (r reader) along(
 	if read.List == catalog.ListNone {
 		items = []any{value}
 	}
-	total, more := counted(items, counts)
+	total, more := counted(read, items, counts)
 	picked, _ := newFields(r.shown(along.Lookup)).pick(items)
 	items, _ = picked.([]any)
 	return alongList{what: along.What, items: items, total: total, more: more}, nil
@@ -304,9 +307,12 @@ func (r reader) shown(lookup catalog.Lookup) []string {
 	return read.Fields
 }
 
-// counted returns how many items a list has in all, when Permit says so, and whether there are, or
+// counted returns how many items a list has in all, when that is known, and whether there are, or
 // may be, more than these.
-func counted(items []any, counts map[string]any) (total *int, more bool) {
+func counted(read catalog.Operation, items []any, counts map[string]any) (total *int, more bool) {
+	if read.Whole {
+		return new(len(items)), false
+	}
 	if number, ok := count(counts, "total_count"); ok {
 		return &number, number > len(items)
 	}
@@ -377,7 +383,8 @@ func (r reader) at(from catalog.From, things objects) (any, error) {
 	return value, nil
 }
 
-// ask sends a read and returns its answer as decodeAnswer does. A list always has items.
+// ask sends a read and returns its answer. For a list, items are its items, and not nil, and counts
+// is the object that they came in, or nil when they came as an array.
 func (r reader) ask(ctx context.Context, read catalog.Operation, values map[string]any) (
 	value any, items []any, counts map[string]any, err error,
 ) {
@@ -386,11 +393,25 @@ func (r reader) ask(ctx context.Context, read catalog.Operation, values map[stri
 		return nil, nil, nil, err
 	}
 	var answer json.RawMessage
-	if err = r.session.Read(ctx, &answer, query, segments...); err != nil {
+	err = r.session.Read(ctx, &answer, query, segments...)
+	if errors.Is(err, permitapi.ErrTooLong) {
+		return nil, nil, nil, errLongAnswer
+	}
+	if err != nil {
 		return nil, nil, nil, err
 	}
-	value, items, counts, err = decodeAnswer(read, answer)
-	if err == nil && read.List != catalog.ListNone && items == nil {
+	if value, err = decode(answer); err != nil {
+		return nil, nil, nil, fmt.Errorf("the answer to %s: %w", read.ID, err)
+	}
+	if read.List == catalog.ListNone {
+		return value, nil, nil, nil
+	}
+	items, isList := value.([]any)
+	if !isList && read.List != catalog.ListArray {
+		counts, _ = value.(map[string]any)
+		items, _ = counts["data"].([]any)
+	}
+	if items == nil {
 		err = badAnswer(read)
 	}
 	return value, items, counts, err

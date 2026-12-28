@@ -171,6 +171,36 @@ func TestSlowClients(t *testing.T) {
 	}
 }
 
+// TestHeaderIsBounded checks that the server does not go on reading a header that is far longer
+// than a token needs. It keeps the header in memory before it knows who sends it.
+func TestHeaderIsBounded(t *testing.T) {
+	running := serve(t, newHTTPServer(t, newServer(), server.HTTPConfig{
+		ShutdownDelay: time.Millisecond,
+	}))
+	for size, want := range map[int]int{
+		32 << 10: http.StatusOK,
+		80 << 10: http.StatusRequestHeaderFieldsTooLarge,
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet,
+			running.url()+server.LivenessPath, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+strings.Repeat("a", size))
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := resp.Body.Close(); err != nil {
+			t.Error(err)
+		}
+		if resp.StatusCode != want {
+			t.Errorf("a header of %d bytes was answered with %d, not %d",
+				size, resp.StatusCode, want)
+		}
+	}
+}
+
 // TestShutdown checks the order of a shutdown: readiness fails while requests are still accepted,
 // then the listener closes, and Serve returns only once the call in flight was answered.
 func TestShutdown(t *testing.T) {

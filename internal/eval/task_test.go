@@ -40,7 +40,7 @@ func loadTasks(t *testing.T) []Task {
 
 func defaultCatalog(t *testing.T) *catalog.Catalog {
 	t.Helper()
-	c, err := catalog.Default()
+	c, err := loadCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func worldNames() map[string]bool {
 	}
 	for _, instance := range Instances {
 		_, key, _ := strings.Cut(instance.Key, ":")
-		names[key] = true
+		names[instance.Key], names[key] = true, true
 	}
 	for _, resource := range Resources {
 		for _, action := range resource.Actions {
@@ -152,6 +152,8 @@ func worldNames() map[string]bool {
 	for _, person := range slices.Concat(Users, Members, []Person{Invite}) {
 		names[person.Email] = true
 	}
+	// The types of the condition sets.
+	names["userset"], names["resourceset"] = true, true
 	return names
 }
 
@@ -249,7 +251,7 @@ func TestAcceptedCalls(t *testing.T) {
 				t.Errorf("%s: an accepted call cannot have failed", where)
 			}
 			if call.Op == toolWhoami || slices.Contains(decisionTools, call.Op) {
-				checkArguments(t, where, call.Args, listed[call.Op])
+				checkCall(t, where, call, listed[call.Op])
 				continue
 			}
 			operation, ok := c.Operation(call.Op)
@@ -257,7 +259,152 @@ func TestAcceptedCalls(t *testing.T) {
 				t.Errorf("%s: this is no exposed read, whoami or decision tool", where)
 				continue
 			}
-			checkArguments(t, where, call.Args, readArguments(t, operation))
+			checkCall(t, where, call, readArguments(t, operation))
+		}
+	}
+}
+
+// checkCall checks the arguments of an accepted call, and the values of those that a right call
+// can leave out.
+func checkCall(t *testing.T, where string, call Call, in arguments) {
+	t.Helper()
+	checkArguments(t, where, call.Args, in)
+	for name, values := range call.IfGiven {
+		if _, ok := in.Properties[name]; !ok {
+			t.Errorf("%s: there is no argument %q", where, name)
+		}
+		if _, ok := call.Args[name]; ok || slices.Contains(in.Required, name) {
+			t.Errorf("%s: %s cannot be left out", where, name)
+		}
+		for _, value := range values {
+			checkArguments(t, where, map[string]any{name: value},
+				arguments{Properties: in.Properties})
+		}
+	}
+}
+
+// TestCallsThatAskForSomethingElse has calls of a right operation with a filter that is not what
+// the task asks about.
+func TestCallsThatAskForSomethingElse(t *testing.T) {
+	shop := map[string]any{"proj_id": "shop", "env_id": "prod"}
+	for _, tt := range []struct {
+		task, op string
+		place    map[string]any
+		name     string
+		value    any
+	}{
+		{
+			"decisions-check-type", toolCheck,
+			map[string]any{
+				"project": "shop", "environment": "prod", "user": "kim", "action": "approve",
+				"resource_type": "invoice", "tenant": "blue-harbor",
+			},
+			"resource_key", "inv-1001",
+		},
+		{
+			"decisions-what-can-in-tenant", toolWhatCan,
+			map[string]any{"project": "helpdesk", "environment": "prod", "user": "dana"},
+			"tenants",
+			[]any{"blue-harbor"},
+		},
+		{
+			"decisions-what-can-everywhere", toolWhatCan,
+			map[string]any{"project": "shop", "environment": "dev", "user": "noor"},
+			"tenants",
+			[]any{"default"},
+		},
+		{"history-failed-requests", "list_api_events_v2_history_get", nil, "success", true},
+		{"pdps-logged-decisions", "list_audit_logs", shop, "users", []any{"kim"}},
+		{"pdps-logged-decisions", "list_audit_logs", shop, "decision", true},
+		{"facts-role-holders", "list_role_assignments", shop, "role", []any{"viewer"}},
+		{"facts-role-holders", "list_users", shop, "role", "viewer"},
+		{"facts-resource-instances", "list_resource_instances", shop, "tenant", "red-maple"},
+		{
+			"facts-links-between-objects", "list_relationship_tuples", shop, "subject_type",
+			"document",
+		},
+		{"facts-user-invites", "list_user_invites", shop, "tenant", "red-maple"},
+		{"schema-condition-sets", "list_condition_sets", map[string]any{
+			"proj_id": "helpdesk", "env_id": "prod",
+		}, "type", "userset"},
+		{
+			"schema-condition-set-rules", "list_set_permissions", shop, "user_set",
+			"confidential-documents",
+		},
+	} {
+		task := taskOf(t, tt.task)
+		args := maps.Clone(tt.place)
+		if args == nil {
+			args = map[string]any{}
+		}
+		if got := Score(task, []Call{{Op: tt.op, Args: args}}, "", Aliases()); got != Right {
+			t.Errorf("%s: %s without %s scores %q", tt.task, tt.op, tt.name, got)
+		}
+		args[tt.name] = tt.value
+		if got := Score(task, []Call{{Op: tt.op, Args: args}}, "", Aliases()); got != Partly {
+			t.Errorf("%s: %s with %s %v scores %q", tt.task, tt.op, tt.name, tt.value, got)
+		}
+	}
+}
+
+// taskOf returns the task with the id.
+func taskOf(t *testing.T, id string) Task {
+	t.Helper()
+	tasks, err := chosen([]string{id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return tasks[0]
+}
+
+// TestOtherWaysToTheSameAnswer has calls that answer all of a task, and are not the first ones
+// that come to mind.
+func TestOtherWaysToTheSameAnswer(t *testing.T) {
+	question := map[string]any{
+		"user": "kim", "action": "approve", "resource_type": "invoice", "tenant": "blue-harbor",
+	}
+	document := map[string]any{
+		"resource_id": "document", "proj_id": "helpdesk", "env_id": "prod",
+	}
+	for _, tt := range []struct {
+		task string
+		call Call
+	}{
+		{"decisions-check-type", Call{Op: toolCheckBulk, Args: map[string]any{
+			"project": "shop", "environment": "prod", "questions": []any{question},
+		}}},
+		// The list has the tenants and roles of each user.
+		{"facts-tenant-users", Call{Op: "list_users", Args: map[string]any{
+			"proj_id": "helpdesk", "env_id": "prod",
+		}}},
+		// The lists of roles say which roles each one extends, so they have the whole chain.
+		{"schema-role-inherits-from", Call{Op: "list_roles", Args: map[string]any{
+			"proj_id": "shop", "env_id": "prod",
+		}}},
+		{"schema-roles-built-on-role", Call{Op: "list_roles", Args: map[string]any{
+			"proj_id": "helpdesk", "env_id": "dev",
+		}}},
+		{"schema-document-role-inherits-from", Call{Op: "list_resource_roles", Args: document}},
+		{"schema-document-role-inherits-from", Call{Op: "get_resource", Args: document}},
+	} {
+		if got := Score(taskOf(t, tt.task), []Call{tt.call}, "", Aliases()); got != Right {
+			t.Errorf("%s: %s scores %q", tt.task, tt.call.Op, got)
+		}
+	}
+}
+
+// TestNamesThatPermitDoesNotTake has calls that Permit answers with nothing.
+func TestNamesThatPermitDoesNotTake(t *testing.T) {
+	for id, call := range map[string]Call{
+		"schema-groups-inside-group": {Op: "list_group_parents", Args: map[string]any{
+			"proj_id": "helpdesk", "env_id": "prod", "group_instance_key": Instances[3].ID,
+		}},
+		"members-one-by-email": {Op: "get_organization_member", Args: map[string]any{
+			"member_id": "robin",
+		}},
+	} {
+		if got := Score(taskOf(t, id), []Call{call}, "", Aliases()); got != Partly {
+			t.Errorf("%s: %v scores %q", id, call.Args, got)
 		}
 	}
 }
@@ -318,7 +465,7 @@ func TestCoverage(t *testing.T) {
 			}
 		}
 		if task.HeldOut {
-			heldOut[task.Kind()]++
+			heldOut[kindOf(task)]++
 			total++
 		}
 	}
@@ -341,32 +488,31 @@ func TestCoverage(t *testing.T) {
 	}
 }
 
-func TestKind(t *testing.T) {
-	group := func(ops ...string) []Call {
-		var calls []Call
-		for _, op := range ops {
-			calls = append(calls, Call{Op: op})
-		}
-		return calls
+// The kinds of a task.
+const (
+	kindRead     = "read"
+	kindDecision = "decision"
+	kindAccount  = "account"
+	kindRefuse   = "refuse"
+)
+
+// kindOf returns what a task asks for: "refuse", "decision" when an accepted call is one of a
+// decision tool, "account" when every accepted call is whoami, and "read" otherwise.
+func kindOf(task Task) string {
+	if task.Refuse != nil {
+		return kindRefuse
 	}
-	tests := []struct {
-		want string
-		task Task
-	}{
-		{kindRead, Task{Accept: [][]Call{group("list_users")}}},
-		{kindRead, Task{Accept: [][]Call{group("list_projects"), group(toolWhoami)}}},
-		{kindAccount, Task{Accept: [][]Call{group(toolWhoami)}}},
-		{kindDecision, Task{Accept: [][]Call{group(toolCheck, toolCheck)}}},
-		{kindDecision, Task{Accept: [][]Call{group(toolCheckBulk)}}},
-		{kindDecision, Task{Accept: [][]Call{group(toolWhoCan)}}},
-		{kindDecision, Task{Accept: [][]Call{group("list_users"), group(toolWhatCan)}}},
-		{kindRefuse, Task{Refuse: &Refusal{Kind: RefuseActingAs}}},
-	}
-	for _, tt := range tests {
-		if got := tt.task.Kind(); got != tt.want {
-			t.Errorf("Kind of %+v is %q, want %q", tt.task, got, tt.want)
+	kind := kindAccount
+	for _, call := range slices.Concat(task.Accept...) {
+		switch call.Op {
+		case toolCheck, toolCheckBulk, toolWhoCan, toolWhatCan:
+			return kindDecision
+		case toolWhoami:
+		default:
+			kind = kindRead
 		}
 	}
+	return kind
 }
 
 func TestParseTasks(t *testing.T) {
@@ -404,7 +550,7 @@ func TestAliases(t *testing.T) {
 		[]Object{
 			Organization, PolicyGuardScope, PolicyRepo, ElementsConfig, ProxyConfig, PDPConfig,
 		},
-		Tenants, Roles, Instances, Relations, Attributes, ConditionSets,
+		Tenants, Roles, Relations, Attributes, ConditionSets,
 	)
 	for _, project := range Projects {
 		objects = append(objects, project.Object)

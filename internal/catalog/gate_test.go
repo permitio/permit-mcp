@@ -3,6 +3,7 @@ package catalog
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -15,14 +16,22 @@ const thing = `{"type":"object","properties":{
 	"owner":{"$ref":"#/$defs/Owner"},
 	"members":{"anyOf":[{"type":"array","items":{"$ref":"#/$defs/Owner"}},{"type":"null"}]},
 	"attributes":{"type":"object","additionalProperties":true},
+	"type_attributes":{"type":"object"},
+	"conditions":{},
+	"profile":{"type":"object","properties":{"attributes":{"type":["object","null"]}}},
 	"settings":{"type":"object"},
-	"anything":{},
+	"raw_attributes":{"type":"object"},
+	"text_or_map":{"anyOf":[{"type":"string"},{"type":"object"}]},
+	"all_of":{"allOf":[{"$ref":"#/$defs/Owner"}]},
 	"actions":{"type":"object","additionalProperties":{"$ref":"#/$defs/Owner"}},
 	"levels":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}}},
 	"patterns":{"type":"object","patternProperties":{"^a":{"$ref":"#/$defs/Owner"}}},
+	"map_of_maps":{"type":"object","additionalProperties":{
+		"type":"object","additionalProperties":{"$ref":"#/$defs/Owner"}}},
+	"map_of_patterns":{"type":"object","additionalProperties":{
+		"type":"object","patternProperties":{"^a":{"$ref":"#/$defs/Owner"}}}},
 	"mixed":{"anyOf":[{"$ref":"#/$defs/Owner"},{"type":"object"}]},
 	"extended":{"type":"object","properties":{"key":{"type":"string"}},"additionalProperties":true},
-	"several":{"type":["object","null"]},
 	"client_secret":{"type":"string"},
 	"invite_code":{"type":"string"},
 	"credentials":{"type":"object","properties":{
@@ -64,9 +73,9 @@ func TestNewAcceptsFields(t *testing.T) {
 				Exposed: true, Tier: TierRead, Description: "Lists things.",
 				Fields: []string{
 					"key", "name", "tags", "owner.id", "owner.labels.*", "members.id",
-					"attributes.*", "settings.*", "anything.*", "actions.*.id", "levels.*",
-					"actions.*.labels.*", "patterns.*.id", "mixed.id", "extended.key", "several.*",
-					"credentials.auth_type",
+					"attributes.*", "type_attributes.*", "conditions.*", "profile.attributes.*",
+					"actions.*.id", "levels.*", "actions.*.labels.*", "patterns.*.id", "mixed.id",
+					"extended.key", "all_of.id", "credentials.auth_type",
 				},
 			}})
 			if err != nil {
@@ -151,28 +160,49 @@ func TestNewRefusesFields(t *testing.T) {
 	const (
 		object = "it ends at an object"
 		own    = `"*" stands for an object with fields of its own`
+		free   = "it shows a map without a schema"
 		secret = "it is named like a secret"
 	)
 	for field, want := range map[string]string{
-		"":                     `the answer has no field ""`,
-		"keys":                 `the answer has no field "keys"`,
-		"owner.key":            `the answer has no field "key"`,
-		"key.id":               `the answer has no field "id"`,
-		"key.*":                `the answer has no field "*"`,
-		"attributes.age":       `the answer has no field "age"`,
-		"owner":                object,
-		"members":              object,
-		"attributes":           object,
-		"anything":             object,
-		"several":              object,
-		"actions.*":            object,
-		"*":                    own,
-		"owner.*":              own,
-		"extended.*":           own,
-		"mixed.*":              own,
-		"client_secret":        secret,
-		"invite_code":          secret,
-		"credentials.username": secret,
+		"":                        `the answer has no field ""`,
+		"keys":                    `the answer has no field "keys"`,
+		"owner.key":               `the answer has no field "key"`,
+		"key.id":                  `the answer has no field "id"`,
+		"key.*":                   `the answer has no field "*"`,
+		"attributes.age":          `the answer has no field "age"`,
+		"owner":                   object,
+		"members":                 object,
+		"attributes":              object,
+		"conditions":              object,
+		"profile.attributes":      object,
+		"settings":                object,
+		"text_or_map":             object,
+		"actions.*":               object,
+		"map_of_maps.*":           object,
+		"map_of_patterns.*":       object,
+		"*":                       own,
+		"owner.*":                 own,
+		"extended.*":              own,
+		"mixed.*":                 own,
+		"all_of.*":                own,
+		"settings.*":              free,
+		"raw_attributes.*":        free,
+		"text_or_map.*":           free,
+		"client_secret":           secret,
+		"password":                secret,
+		"passwd":                  secret,
+		"passphrase":              secret,
+		"opal_server_token":       secret,
+		"credentials.username":    secret,
+		"invite_code":             secret,
+		"private_key":             secret,
+		"api_key":                 secret,
+		"access_key":              secret,
+		"signing_key":             secret,
+		"apiKey":                  secret,
+		"mapping_rules.headers.*": secret,
+		"request_body":            secret,
+		"response_body":           secret,
 	} {
 		t.Run(field, func(t *testing.T) {
 			t.Parallel()
@@ -181,6 +211,39 @@ func TestNewRefusesFields(t *testing.T) {
 				Fields: []string{"key", field},
 			}, fmt.Sprintf("the field %q: %s", field, want))
 		})
+	}
+}
+
+// TestNewRefusesFieldsLeftOut checks that the gate refuses fields of the Permit API that the
+// entries leave out because a secret, or data that nobody has looked at, can be in them.
+func TestNewRefusesFieldsLeftOut(t *testing.T) {
+	t.Parallel()
+	file, err := PermitAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, fields := range map[string][]string{
+		"get_api_event": {"request_body", "response_body"},
+		"get_api_event_v2_history__event_id__get": {"request_body", "response_body"},
+		"get_detailed_audit_log":                  {"context.*", "input.*", "result.*"},
+		"get_environment":                         {"jwks.jwks.keys.*", "settings.*"},
+		"get_organization":                        {"settings.*"},
+		"get_organization_member":                 {"identities.auth0_info.*", "settings.*"},
+		"get_proxy_config":                        {"mapping_rules.headers.*"},
+	} {
+		at := slices.IndexFunc(file.Operations, func(d Definition) bool { return d.ID == id })
+		if at < 0 {
+			t.Errorf("there is no operation %q", id)
+			continue
+		}
+		for _, field := range fields {
+			// Without the ".*" a field names the map itself.
+			for _, name := range []string{field, strings.TrimSuffix(field, ".*")} {
+				if checkField(file.Operations[at], name, file.Schemas) == nil {
+					t.Errorf("%q may show %q", id, name)
+				}
+			}
+		}
 	}
 }
 

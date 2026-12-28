@@ -39,7 +39,7 @@ const (
 
 const (
 	defaultAPIURL = "https://api.permit.io"
-	defaultPDPURL = "https://cloud-pdp.api.permit.io"
+	defaultPDPURL = "https://cloudpdp.api.permit.io"
 	defaultListen = "127.0.0.1:8080"
 )
 
@@ -98,7 +98,7 @@ func Stdio(getenv func(string) string) (StdioSettings, error) {
 	e := newEnv(getenv)
 	settings := StdioSettings{
 		APIURL: e.url(APIURL, defaultAPIURL),
-		PDPURL: e.url(PDPURL, defaultPDPURL),
+		PDPURL: e.pdpURL(),
 		APIKey: logging.NewSecret(e.required(APIKey)),
 	}
 	return settings, errors.Join(e.problems...)
@@ -116,7 +116,7 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 	audience := e.required(APIAudience)
 	settings := HTTPSettings{
 		APIURL:       e.url(APIURL, defaultAPIURL),
-		PDPURL:       e.url(PDPURL, defaultPDPURL),
+		PDPURL:       e.pdpURL(),
 		MCPURL:       mcpURL,
 		Listen:       e.optional(Listen, defaultListen),
 		AllowedHosts: list(getenv(AllowedHosts)),
@@ -178,6 +178,17 @@ func (e *env) required(name string) string {
 		e.problem(name, "is not set")
 	}
 	return value
+}
+
+// pdpURL reads the URL of the PDP. The API keys of the environments go there, so the cloud PDP of
+// Permit is the default for the Permit API of that cloud only.
+func (e *env) pdpURL() string {
+	if e.get(PDPURL) == "" &&
+		strings.TrimSuffix(e.optional(APIURL, defaultAPIURL), "/") != defaultAPIURL {
+		e.problem(PDPURL, "is not set, and has no default when "+APIURL+" is not "+defaultAPIURL)
+		return ""
+	}
+	return e.url(PDPURL, defaultPDPURL)
 }
 
 // url reads a URL, which is required when there is no fallback. Tokens, keys and what they are

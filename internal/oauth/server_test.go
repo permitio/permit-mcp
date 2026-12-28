@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -63,6 +64,9 @@ func TestMissingScope(t *testing.T) {
 		want := []string{`Bearer error="insufficient_scope", ` + challengeParameters}
 		if got := answer.Header().Values("WWW-Authenticate"); !slices.Equal(got, want) {
 			t.Errorf("scope %v: the challenge is %q, want %q", scope, got, want)
+		}
+		if !strings.Contains(env.log.String(), `"reason":"insufficient scope"`) {
+			t.Errorf("scope %v: the log is %s", scope, env.log)
 		}
 		env.checkSecrecy(t, signed, answer)
 	}
@@ -119,10 +123,37 @@ func TestATokenWithoutTheScopeToRead(t *testing.T) {
 	if !strings.HasSuffix(got, `scope="permit:read permit:data:write permit:delete"`) {
 		t.Errorf("the challenge is %q", got)
 	}
-	if !strings.Contains(env.log.String(), `"reason":"`+errNoReadScope.Error()+`"`) {
+	if !strings.Contains(env.log.String(), `"reason":"`+ErrInsufficientScope.Error()+`"`) {
 		t.Errorf("the log is %s", env.log)
 	}
 	env.checkSecrecy(t, signed, answer)
+}
+
+// TestRefusalsDoNotFillTheLog has someone who sends one bad token after the other.
+func TestRefusalsDoNotFillTheLog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		env := newEnvironment(t, testConfig())
+		// send returns how many lines the log gets from as many refusals.
+		send := func(count int, authorization string) int {
+			env.log.Reset()
+			for range count {
+				env.call(t, authorization)
+			}
+			return strings.Count(env.log.String(), "\n")
+		}
+		if got := send(100, "Bearer x"); got != 60 {
+			t.Errorf("100 malformed tokens filled %d lines, want 60", got)
+		}
+		token := env.goodToken()
+		token.claims["scope"] = "openid"
+		if got := send(1, "Bearer "+token.sign(t)); got != 1 {
+			t.Errorf("a refusal for another reason filled %d lines, want 1", got)
+		}
+		time.Sleep(time.Minute)
+		if got := send(1, "Bearer x"); got != 1 {
+			t.Errorf("a refusal a minute later filled %d lines, want 1", got)
+		}
+	})
 }
 
 // TestProviderDown wants an answer that does not send the client to sign in again: its token may
