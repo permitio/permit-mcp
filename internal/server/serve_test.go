@@ -447,9 +447,7 @@ func TestCallAndItsRequest(t *testing.T) {
 // TestWriteTimeoutBoundsAResponse checks that a call that outlives the write timeout, which is two
 // minutes, is not answered, whether its response is JSON or a stream that has already begun.
 func TestWriteTimeoutBoundsAResponse(t *testing.T) {
-	streamed := strings.Replace(call(legacy), `"arguments":{}`,
-		`"arguments":{},"_meta":{"progressToken":"p"}`, 1)
-	for name, body := range map[string]string{"JSON": call(legacy), "a stream": streamed} {
+	for name, body := range map[string]string{"JSON": call(legacy), "a stream": tracked()} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := newServer()

@@ -230,6 +230,36 @@ func TestStdioReadsAhead(t *testing.T) {
 	})
 }
 
+// TestStdioPassesOnWhatIsNoCall has a client that answers a request nobody made, and a server that
+// tells of the progress of a call before it answers. The server follows the calls by both streams.
+func TestStdioPassesOnWhatIsNoCall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		srv := newServer()
+		mcp.AddTool(srv, &mcp.Tool{Name: "planted"}, func(
+			ctx context.Context, req *mcp.CallToolRequest, _ struct{},
+		) (*mcp.CallToolResult, any, error) {
+			return &mcp.CallToolResult{}, nil, req.Session.NotifyProgress(ctx,
+				&mcp.ProgressNotificationParams{ProgressToken: req.Params.GetProgressToken()})
+		})
+		s := serveStdioOn(t, srv)
+		s.send(t, initialize(legacy))
+		s.receive(t, legacy)
+		s.send(t, initialized)
+		s.send(t, `{"jsonrpc":"2.0","id":9,"result":{}}`)
+		s.send(t, tracked())
+		if !s.out.Scan() || !strings.Contains(s.out.Text(), "notifications/progress") {
+			t.Errorf("the server wrote %q before its answer", s.out.Text())
+		}
+		s.receive(t, `"id":1`)
+		if err := s.in.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-s.done; err != nil {
+			t.Errorf("ServeStdio returned %v", err)
+		}
+	})
+}
+
 // connectionEnds are the ways that a connection comes to its end.
 var connectionEnds = []struct {
 	name  string
@@ -286,35 +316,41 @@ func TestStdioAnswersTheCallInFlight(t *testing.T) {
 }
 
 // TestStdioGivesUp checks that a call that does not end, although it is canceled, does not keep the
-// server.
+// server. Its client can have canceled it before, and waits for no answer then.
 func TestStdioGivesUp(t *testing.T) {
 	for _, tt := range connectionEnds {
-		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				started, release := make(chan struct{}), make(chan struct{})
-				s := serveStdio(t, func() string {
-					close(started)
-					<-release
-					return "done"
+		for _, canceled := range []string{"", ", for a canceled call"} {
+			t.Run(tt.name+canceled, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					started, release := make(chan struct{}), make(chan struct{})
+					s := serveStdio(t, func() string {
+						close(started)
+						<-release
+						return "done"
+					})
+					s.send(t, initialize(legacy))
+					s.receive(t, legacy)
+					s.send(t, initialized)
+					s.send(t, call(legacy))
+					<-started
+					if canceled != "" {
+						s.send(t, `{"jsonrpc":"2.0","method":"notifications/cancelled",`+
+							`"params":{"requestId":1}}`)
+					}
+					before := time.Now()
+					tt.end(t, s)
+					// The clock of the test moves on once everything waits.
+					err := <-s.done
+					waited := time.Since(before)
+					if err == nil || !strings.Contains(err.Error(), "still running") ||
+						waited != tt.drain+time.Second {
+						t.Errorf("ServeStdio returned %v after %s for a call that does not end",
+							err, waited)
+					}
+					close(release)
 				})
-				s.send(t, initialize(legacy))
-				s.receive(t, legacy)
-				s.send(t, initialized)
-				s.send(t, call(legacy))
-				<-started
-				before := time.Now()
-				tt.end(t, s)
-				// The clock of the test moves on once everything waits.
-				err := <-s.done
-				waited := time.Since(before)
-				if err == nil || !strings.Contains(err.Error(), "still running") ||
-					waited != tt.drain+time.Second {
-					t.Errorf("ServeStdio returned %v after %s for a call that does not end",
-						err, waited)
-				}
-				close(release)
 			})
-		})
+		}
 	}
 }
 
@@ -546,15 +582,23 @@ func TestStdioEndsWhenItsOutputFails(t *testing.T) {
 }
 
 // TestStdioSaysThatAnAnswerFailed has one call, whose answer cannot be sent. The server ends and
-// says so, whether its client still writes or not.
+// says so, whether its client still writes or not, and also when it learns that only after the call
+// had its time.
 func TestStdioSaysThatAnAnswerFailed(t *testing.T) {
-	for _, stdin := range []string{"open", "closed"} {
-		t.Run("stdin is "+stdin, func(t *testing.T) {
+	for name, tt := range map[string]struct {
+		stdin string
+		slow  time.Duration
+	}{
+		"stdin is open":              {"open", time.Second},
+		"stdin is closed":            {"closed", time.Second},
+		"stdin is closed for longer": {"closed", 10*time.Second + 500*time.Millisecond},
+	} {
+		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				release := make(chan struct{})
 				srv := newServer()
 				addTool(srv, "planted", func() string { <-release; return "done" })
-				out := &failingOut{slow: time.Second}
+				out := &failingOut{slow: tt.slow}
 				s := serveStdioThrough(t, srv, func(w io.Writer) io.Writer {
 					out.out = w
 					return out
@@ -563,7 +607,7 @@ func TestStdioSaysThatAnAnswerFailed(t *testing.T) {
 				s.receive(t, legacy)
 				s.send(t, initialized)
 				s.send(t, call(legacy))
-				if stdin == "closed" {
+				if tt.stdin == "closed" {
 					if err := s.in.Close(); err != nil {
 						t.Fatal(err)
 					}

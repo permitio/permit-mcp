@@ -141,6 +141,12 @@ func call(version string) string {
 		`"params":{"name":"planted","arguments":{}` + meta + `}}`
 }
 
+// tracked is a call of 2025-11-25 whose client asks to be told of the progress.
+func tracked() string {
+	return strings.Replace(call(legacy), `"arguments":{}`,
+		`"arguments":{},"_meta":{"progressToken":"p"}`, 1)
+}
+
 func versioned(version string, more ...string) http.Header {
 	header := http.Header{"Mcp-Protocol-Version": {version}}
 	if version == latest {

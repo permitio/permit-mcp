@@ -209,6 +209,31 @@ func TestEachCallOverStdioHasOneRecord(t *testing.T) {
 	}
 }
 
+// TestARefusedCallHasItsRecordAtOnce checks that the record of a call that the SDK refuses does not
+// wait for the end of the connection, which can be days away.
+func TestARefusedCallHasItsRecordAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, log, logs := audited()
+		in, client := io.Pipe()
+		defer in.Close()
+		done := make(chan error, 1)
+		go func() { done <- server.ServeStdio(t.Context(), s, log, in, io.Discard) }()
+		if _, err := io.WriteString(client, toolCall("")+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if got := outcomes(t, logs, ""); !slices.Equal(got, []string{"invalid_input"}) {
+			t.Errorf("the outcomes are %q while the connection is open", got)
+		}
+		if err := client.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; err != nil {
+			t.Errorf("ServeStdio returned %v", err)
+		}
+	})
+}
+
 // TestAPanicHasARecord has the Permit API client panic, as it is nil, in the middle of a call.
 func TestAPanicHasARecord(t *testing.T) {
 	logs := new(lockedBuffer)
