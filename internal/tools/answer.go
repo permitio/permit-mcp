@@ -25,10 +25,11 @@ const (
 	noteLimited  = "Permit lists only the first %d of these %d results. Narrow the request by the" +
 		" filters of the operation to get to the others."
 	noteCutPage = "The result is too long, so these are the first %d of the %d items of this" +
-		" page. To get the others, call read again with per_page %d, from page %d on, and the" +
+		" page."
+	noteLongItem = "The first item of this page is too long to show."
+	noteOthers   = " To get the others, call read again with per_page %d, pages %d to %d, and the" +
 		" same other arguments."
-	noteLongItem = "The first item of this page is too long to show. To get the others, call read" +
-		" again with per_page 1, from page %d on, and the same other arguments."
+	noteThen    = " Then go on with page %d and per_page %d."
 	noteNoPages = "These are the first %d of %d items. This operation has no pages, so the others" +
 		" cannot be shown."
 	noteTooLong = "The result is too long to show."
@@ -66,24 +67,14 @@ func pageOf(query url.Values) (page, error) {
 func shape(
 	operation catalog.Operation, asked page, answer json.RawMessage,
 ) (readOutput, error) {
-	// A number stays as it is written, because one of a customer can be too long for a float.
-	decoder := json.NewDecoder(bytes.NewReader(answer))
-	decoder.UseNumber()
-	var value any
-	if err := decoder.Decode(&value); err != nil {
+	if items, counts := splitAnswer(operation, answer); items != nil {
+		return shapeList(operation, asked, items, counts)
+	}
+	value, err := decode(answer)
+	if err != nil {
 		return readOutput{}, fmt.Errorf("the answer to %s: %w", operation.ID, err)
 	}
-	listed := newFields(operation.Fields)
-	items, isList := value.([]any)
-	var counts map[string]any
-	if !isList && (operation.List == catalog.ListPaged || operation.List == catalog.ListEither) {
-		counts, _ = value.(map[string]any)
-		items, isList = counts["data"].([]any)
-	}
-	if isList {
-		return shapeList(listed, asked, items, counts)
-	}
-	data, _ := listed.pick(value)
+	data, _ := newFields(operation.Fields).pick(value)
 	encoded, err := json.Marshal(data)
 	if err != nil {
 		return readOutput{}, fmt.Errorf("the data of %s: %w", operation.ID, err)
@@ -94,16 +85,50 @@ func shape(
 	return readOutput{Data: data}, nil
 }
 
+// decode returns the value of a JSON text. A number stays as it is written, because one of a
+// customer can be too long for a float.
+func decode(text json.RawMessage) (value any, err error) {
+	decoder := json.NewDecoder(bytes.NewReader(text))
+	decoder.UseNumber()
+	err = decoder.Decode(&value)
+	return value, err
+}
+
+// splitAnswer returns the items of a list, and the rest of the object that they came in, or nil
+// when they came as an array. The items are nil when the answer is no list. They are not decoded,
+// because that can take fifty times the memory of the text, and most of a long list is not shown.
+func splitAnswer(operation catalog.Operation, answer json.RawMessage) (
+	items []json.RawMessage, counts map[string]any,
+) {
+	if json.Unmarshal(answer, &items) == nil && items != nil {
+		return items, nil
+	}
+	var parts map[string]json.RawMessage
+	if operation.List != catalog.ListPaged && operation.List != catalog.ListEither ||
+		json.Unmarshal(answer, &parts) != nil || json.Unmarshal(parts["data"], &items) != nil {
+		return nil, nil
+	}
+	delete(parts, "data")
+	counts = map[string]any{}
+	for name, part := range parts {
+		counts[name], _ = decode(part)
+	}
+	return items, counts
+}
+
 // shapeList is shape for the items of a list. counts is the object that they came in, which says
 // how many there are. It is nil when they came as an array.
 func shapeList(
-	listed *fields, asked page, items []any, counts map[string]any,
+	operation catalog.Operation, asked page, items []json.RawMessage, counts map[string]any,
 ) (readOutput, error) {
 	var out readOutput
 	if !asked.only {
 		out.Page, out.PerPage = asked.number, asked.size
 	}
 	total, counted := count(counts, "total_count")
+	if operation.Whole {
+		total, counted = len(items), true
+	}
 	if counted {
 		out.TotalCount = &total
 	}
@@ -115,7 +140,7 @@ func shapeList(
 	pages, paged := count(counts, "page_count")
 	all, before := len(items), (asked.number-1)*asked.size
 	switch {
-	case all > asked.size:
+	case operation.Whole, all > asked.size:
 		// Permit did not keep to the page, so these are the items of all pages.
 		start := min(before, all)
 		items = items[start:min(start+asked.size, all)]
@@ -130,29 +155,46 @@ func shapeList(
 		// Nothing says how many there are, and a full page can be the last one.
 		out.More = all == asked.size
 	}
-	data, fit, err := listed.fit(items)
+	data, fit, err := newFields(operation.Fields).fit(items)
 	if err != nil {
 		return readOutput{}, err
 	}
 	out.Data = data
-	cut := fit < len(items)
-	out.More = out.More || cut
+	cut, follows := fit < len(items), out.More
+	out.More = follows || cut
 	switch {
 	case cut && fit == 0 && asked.only:
 		out.Note = noteTooLong
-	case cut && fit == 0:
-		out.Note = fmt.Sprintf(noteLongItem, before+2)
 	case asked.only && fit < all:
 		out.Note = fmt.Sprintf(noteNoPages, fit, all)
 	case cut:
-		// This page of fit items starts at the first item that is not shown, or at one before it.
-		out.Note = fmt.Sprintf(noteCutPage, fit, len(items), fit, before/fit+2)
+		out.Note = noteRest(asked, fit, len(items), follows)
 	case out.More:
 		out.Note = fmt.Sprintf(noteNextPage, asked.number+1)
 	case reachable < total:
 		out.Note = fmt.Sprintf(noteLimited, reachable, total)
 	}
 	return out, nil
+}
+
+// noteRest returns the note for a page that shows only the first of its items. It leads to the
+// others in smaller pages, and then back to the pages that were asked for when any follow.
+func noteRest(asked page, shown, items int, follows bool) string {
+	note, size := fmt.Sprintf(noteCutPage, shown, items), shown
+	if shown == 0 {
+		note, size = noteLongItem, 1
+	}
+	before := (asked.number - 1) * asked.size
+	// The first of the smaller pages starts at the first item that is not shown, or at one before
+	// it. An item that is too long to show is skipped, and can be the only one of its page.
+	first, last := before/size+2, (before+items+size-1)/size
+	if first <= last {
+		note += fmt.Sprintf(noteOthers, size, first, last)
+	}
+	if follows {
+		note += fmt.Sprintf(noteThen, asked.number+1, asked.size)
+	}
+	return note
 }
 
 // count returns a number of an answer that counts something, and false when it has none.
@@ -242,11 +284,15 @@ func (f *fields) pick(value any) (any, bool) {
 
 // fit picks from the items of a list, from the first one on, as many as fit into the data. It also
 // returns how many items that covers. One that is no object has no fields and is left out.
-func (f *fields) fit(items []any) (data []any, covered int, err error) {
+func (f *fields) fit(items []json.RawMessage) (data []any, covered int, err error) {
 	data = []any{}
 	size := len("[")
 	for i, item := range items {
-		object, isObject := item.(map[string]any)
+		value, err := decode(item)
+		if err != nil {
+			return nil, 0, fmt.Errorf("an item of the answer: %w", err)
+		}
+		object, isObject := value.(map[string]any)
 		picked, ok := f.pick(object)
 		if !isObject || !ok {
 			continue

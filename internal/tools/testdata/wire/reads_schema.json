@@ -131,16 +131,27 @@
       "env_id": "prod",
       "condition_set_id": "us_staff",
       "page": 2,
-      "per_page": 7
+      "per_page": 1
     },
     "requests": [
       {
         "method": "GET",
         "path": "/v2/schema/shop/prod/condition_sets/us_staff/ancestors",
-        "query": {"page": ["2"], "per_page": ["7"]}
+        "query": {"page": ["2"], "per_page": ["1"]}
       }
     ],
     "answer": [
+      {
+        "key": "planted-key",
+        "type": "userset",
+        "id": "99999999-0000-4000-8000-000000000009",
+        "organization_id": "99999999-0000-4000-8000-000000000001",
+        "project_id": "99999999-0000-4000-8000-000000000002",
+        "environment_id": "99999999-0000-4000-8000-000000000003",
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-02-03T04:05:06Z",
+        "name": "planted-name"
+      },
       {
         "key": "us_staff",
         "type": "userset",
@@ -263,7 +274,8 @@
         }
       ],
       "page": 2,
-      "per_page": 7,
+      "per_page": 1,
+      "total_count": 2,
       "more": false
     }
   },
@@ -274,16 +286,27 @@
       "env_id": "prod",
       "condition_set_id": "us_staff",
       "page": 2,
-      "per_page": 7
+      "per_page": 1
     },
     "requests": [
       {
         "method": "GET",
         "path": "/v2/schema/shop/prod/condition_sets/us_staff/descendants",
-        "query": {"page": ["2"], "per_page": ["7"]}
+        "query": {"page": ["2"], "per_page": ["1"]}
       }
     ],
     "answer": [
+      {
+        "key": "planted-key",
+        "type": "userset",
+        "id": "99999999-0000-4000-8000-000000000009",
+        "organization_id": "99999999-0000-4000-8000-000000000001",
+        "project_id": "99999999-0000-4000-8000-000000000002",
+        "environment_id": "99999999-0000-4000-8000-000000000003",
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-02-03T04:05:06Z",
+        "name": "planted-name"
+      },
       {
         "key": "us_staff",
         "type": "userset",
@@ -406,7 +429,8 @@
         }
       ],
       "page": 2,
-      "per_page": 7,
+      "per_page": 1,
+      "total_count": 2,
       "more": false
     }
   },

@@ -24,6 +24,7 @@ var membersEntries = map[string]Entry{
 			"grants.project_key", "grants.project_name", "grants.environment_key",
 			"grants.environment_name",
 		}),
+		Whole: true,
 	},
 	"create_organization_members": {
 		Reason: "It takes the name and the email address of the person who invites. Expose it " +

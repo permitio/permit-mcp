@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -271,7 +272,8 @@ func TestShapeCutsWhatIsTooLong(t *testing.T) {
 	operation := catalog.Operation{List: catalog.ListArray, Fields: []string{"id", "text"}}
 	text := strings.Repeat("x", 1020-len(`{"id":10,"text":""}`))
 	long := listOf(100, text)
-	huge := `[{"id": 1, "text": "` + strings.Repeat("x", maxDataBytes) + `"}, {"id": 2}]`
+	hugeItem := `{"id": 1, "text": "` + strings.Repeat("x", maxDataBytes) + `"}`
+	huge := "[" + hugeItem + `, {"id": 2}]`
 	for name, tt := range map[string]struct {
 		query  url.Values
 		answer string
@@ -285,8 +287,8 @@ func TestShapeCutsWhatIsTooLong(t *testing.T) {
 			[3]int{1, 64, 64},
 			true,
 			"The result is too long, so these are the first 64 of the 100 items of this page. To" +
-				" get the others, call read again with per_page 64, from page 2 on, and the same" +
-				" other arguments.",
+				" get the others, call read again with per_page 64, pages 2 to 2, and the same" +
+				" other arguments. Then go on with page 2 and per_page 100.",
 		},
 		"a page in the middle": {
 			// The first item that is not shown is 265, and page 5 of 64 items starts at item 257.
@@ -295,8 +297,8 @@ func TestShapeCutsWhatIsTooLong(t *testing.T) {
 			[3]int{1, 64, 64},
 			true,
 			"The result is too long, so these are the first 64 of the 100 items of this page. To" +
-				" get the others, call read again with per_page 64, from page 5 on, and the same" +
-				" other arguments.",
+				" get the others, call read again with per_page 64, pages 5 to 5, and the same" +
+				" other arguments. Then go on with page 4 and per_page 100.",
 		},
 		"no pages": {
 			url.Values{},
@@ -312,7 +314,15 @@ func TestShapeCutsWhatIsTooLong(t *testing.T) {
 			[3]int{},
 			true,
 			"The first item of this page is too long to show. To get the others, call read again" +
-				" with per_page 1, from page 22 on, and the same other arguments.",
+				" with per_page 1, pages 22 to 22, and the same other arguments.",
+		},
+		"an item that is too long and alone on its page": {
+			url.Values{"per_page": {"1"}, "page": {"3"}},
+			"[" + hugeItem + "]",
+			[3]int{},
+			true,
+			"The first item of this page is too long to show. Then go on with page 4 and" +
+				" per_page 1.",
 		},
 		"a first item that is too long, and no pages": {
 			url.Values{}, huge, [3]int{}, true, "The result is too long to show.",
@@ -331,6 +341,111 @@ func TestShapeCutsWhatIsTooLong(t *testing.T) {
 				t.Errorf("got %v and %q\nwant %v and %q", out.More, out.Note, tt.more, tt.note)
 			}
 		})
+	}
+}
+
+// TestTheNotesLeadThroughAList does what the notes say for a list whose first item is too long.
+// After the other items of its page, that goes on with pages of the size that was asked for.
+func TestTheNotesLeadThroughAList(t *testing.T) {
+	const total = 40
+	items := make([]string, total)
+	for i := range items {
+		items[i] = fmt.Sprintf(`{"id": %d}`, i+1)
+	}
+	items[0] = `{"id": 1, "text": "` + strings.Repeat("x", maxDataBytes) + `"}`
+	calls, seen := 0, []int{}
+	read := func(number, size int) string {
+		calls++
+		first := min((number-1)*size, total)
+		out, err := shape(
+			catalog.Operation{List: catalog.ListArray, Fields: []string{"id", "text"}},
+			page{number: number, size: size},
+			json.RawMessage("["+strings.Join(items[first:min(first+size, total)], ",")+"]"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ids := idsIn(t, out.Data); ids[2] > 0 {
+			for id := ids[0]; id <= ids[1]; id++ {
+				seen = append(seen, id)
+			}
+		}
+		return out.Note
+	}
+	const cut = "The first item of this page is too long to show. To get the others, call read" +
+		" again with per_page %d, pages %d to %d, and the same other arguments. Then go on with" +
+		" page %d and per_page %d."
+	var small, first, last, next, size int
+	if _, err := fmt.Sscanf(read(1, 10), cut, &small, &first, &last, &next, &size); err != nil {
+		t.Fatal(err)
+	}
+	for number := first; number <= last; number++ {
+		read(number, small)
+	}
+	for note := "more"; note != "" && calls < total; next++ {
+		note = read(next, size)
+	}
+	// The last page is full, so only an empty one after it says that there are no more.
+	if calls != 1+9+3+1 || len(seen) != total-1 || seen[0] != 2 || !slices.IsSorted(seen) {
+		t.Errorf("after %d calls the items are %v", calls, seen)
+	}
+}
+
+// TestAWholeListEnds has the lists that Permit sends as a whole for any page, with as many items as
+// a page has, with fewer and with more.
+func TestAWholeListEnds(t *testing.T) {
+	operations, err := catalog.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{
+		"list_organization_members", "get_condition_set_ancestors",
+		"get_condition_set_descendants",
+	} {
+		operation, _ := operations.Operation(id)
+		for _, total := range []int{0, 4, 10, 25} {
+			answer := "[" + strings.TrimSuffix(strings.Repeat(`{"id": 1},`, total), ",") + "]"
+			seen := 0
+			for number := 1; number <= 4; number++ {
+				out, err := shape(operation, page{number: number, size: 10},
+					json.RawMessage(answer))
+				if err != nil {
+					t.Fatal(err)
+				}
+				items, _ := out.Data.([]any)
+				seen += len(items)
+				if more := number*10 < total; out.More != more || (out.Note != "") != more ||
+					out.TotalCount == nil || *out.TotalCount != total {
+					t.Errorf("%s: page %d of %d items gives %+v", id, number, total, out)
+				}
+			}
+			if seen != total {
+				t.Errorf("%s: the pages have %d of %d items", id, seen, total)
+			}
+		}
+	}
+}
+
+// TestShapeDecodesOnlyWhatItShows counts allocations, as decoding a number takes one at least. It
+// must not run in parallel with other tests, whose allocations would count.
+func TestShapeDecodesOnlyWhatItShows(t *testing.T) {
+	const numbers = 20_000
+	item := `{"id": [` + strings.Repeat("0,", numbers-1) + `0]}`
+	array := "[" + strings.Repeat(item+",", 49) + item + "]"
+	for list, answer := range map[catalog.List]string{
+		catalog.ListArray: array,
+		catalog.ListPaged: `{"data": ` + array + `, "total_count": 50}`,
+	} {
+		allocations := testing.AllocsPerRun(1, func() {
+			out := shaped(t, catalog.Operation{List: list, Fields: []string{"id"}},
+				url.Values{"per_page": {"100"}}, answer)
+			if items, _ := out.Data.([]any); len(items) != 1 {
+				t.Errorf("a list that is %q shows %d items", list, len(items))
+			}
+		})
+		// One item is shown, and one more is decoded to see that it does not fit.
+		if allocations > 10*numbers {
+			t.Errorf("a list that is %q takes %.0f allocations", list, allocations)
+		}
 	}
 }
 
