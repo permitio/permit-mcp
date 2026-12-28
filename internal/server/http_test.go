@@ -84,15 +84,15 @@ var oneShot = &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
 
 func send(t *testing.T, base string, r request) response {
 	t.Helper()
-	res, err := do(t.Context(), base, r)
+	res, err := do(t.Context(), oneShot, base, r)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return res
 }
 
-// do is send for a goroutine of a test, which may not end the test.
-func do(ctx context.Context, base string, r request) (response, error) {
+// do sends a request with client.
+func do(ctx context.Context, client *http.Client, base string, r request) (response, error) {
 	if r.method == "" {
 		r.method = http.MethodPost
 	}
@@ -116,7 +116,7 @@ func do(ctx context.Context, base string, r request) (response, error) {
 			req.Header.Add(name, value)
 		}
 	}
-	res, err := oneShot.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
 		return response{}, err
 	}

@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
@@ -96,63 +96,63 @@ func TestACallerHasALimitOfRequests(t *testing.T) {
 // TestACallerHasALimitOfRequestsAtOnce holds as many calls as one caller may have, because each
 // keeps its input in memory for as long as it runs.
 func TestACallerHasALimitOfRequestsAtOnce(t *testing.T) {
-	const atOnce = 20 // the default
-	s := newServer()
-	running, release := make(chan struct{}, atOnce+1), make(chan struct{})
-	addTool(s, "planted", func() string {
-		running <- struct{}{}
-		<-release
-		return "done"
-	})
-	h, err := server.NewHTTPServer(s, config(server.HTTPConfig{}),
-		server.Auth{Protect: signInByToken})
-	if err != nil {
-		t.Fatal(err)
-	}
-	listening := httptest.NewServer(h.Handler())
-	t.Cleanup(listening.Close)
-	letGo := sync.OnceFunc(func() { close(release) })
-	t.Cleanup(letGo)
-	plant := func(member string) <-chan response {
-		answer := make(chan response, 1)
-		go func() {
-			res, err := do(t.Context(), listening.URL, request{
-				header: versioned(legacy, "Authorization", "Bearer "+member), body: call(legacy),
-			})
-			if err != nil {
-				t.Error(err)
+	synctest.Test(t, func(t *testing.T) {
+		const atOnce = 20 // the default
+		s := newServer()
+		running, release := make(chan struct{}, atOnce+1), make(chan struct{})
+		addTool(s, "planted", func() string {
+			running <- struct{}{}
+			<-release
+			return "done"
+		})
+		h, err := server.NewHTTPServer(s, config(server.HTTPConfig{}),
+			server.Auth{Protect: signInByToken})
+		if err != nil {
+			t.Fatal(err)
+		}
+		served := serve(t, h)
+		plant := func(member string) <-chan response {
+			answer := make(chan response, 1)
+			go func() {
+				res, err := served.do(t.Context(), request{
+					header: versioned(legacy, "Authorization", "Bearer "+member),
+					body:   call(legacy),
+				})
+				if err != nil {
+					t.Error(err)
+				}
+				answer <- res
+			}()
+			return answer
+		}
+
+		var held []<-chan response
+		for range atOnce {
+			held = append(held, plant("dana"))
+		}
+		for range atOnce {
+			<-running
+		}
+		select {
+		case res := <-plant("dana"):
+			if res.status != http.StatusTooManyRequests || res.header.Get("Retry-After") != "1" {
+				t.Errorf("one more: status %d, Retry-After %q", res.status,
+					res.header.Get("Retry-After"))
 			}
-			answer <- res
-		}()
-		return answer
-	}
-
-	var held []<-chan response
-	for range atOnce {
-		held = append(held, plant("dana"))
-	}
-	for range atOnce {
-		await(t, running, "a call to start")
-	}
-	select {
-	case res := <-plant("dana"):
-		if res.status != http.StatusTooManyRequests || res.header.Get("Retry-After") != "1" {
-			t.Errorf("one more: status %d, Retry-After %q", res.status,
-				res.header.Get("Retry-After"))
+		case <-running:
+			t.Error("one more call runs")
 		}
-	case <-running:
-		t.Error("one more call runs")
-	}
-	held = append(held, plant("eve"))
-	await(t, running, "the call of another member to start")
+		held = append(held, plant("eve"))
+		<-running // The call of another member has started.
 
-	letGo()
-	for _, answer := range held {
-		if res := await(t, answer, "a call to end"); res.status != http.StatusOK {
-			t.Errorf("a call that was held ended with status %d", res.status)
+		close(release)
+		for _, answer := range held {
+			if res := <-answer; res.status != http.StatusOK {
+				t.Errorf("a call that was held ended with status %d", res.status)
+			}
 		}
-	}
-	if res := await(t, plant("dana"), "a call after them"); res.status != http.StatusOK {
-		t.Errorf("after the calls ended: status %d", res.status)
-	}
+		if res := <-plant("dana"); res.status != http.StatusOK {
+			t.Errorf("after the calls ended: status %d", res.status)
+		}
+	})
 }

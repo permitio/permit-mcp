@@ -266,33 +266,35 @@ func TestACallThatIsGivenUpHasARecord(t *testing.T) {
 		})
 	})
 	t.Run("http", func(t *testing.T) {
-		logs := new(lockedBuffer)
-		logger := slog.New(slog.NewJSONHandler(logs, nil))
-		log := audit.New(logger, nil)
-		deps, asked := slowAPI(t, log)
-		running := serve(t, newHTTPServer(t, server.New("v1", deps, logger), server.HTTPConfig{
-			ShutdownDelay: time.Millisecond, DrainTimeout: 20 * time.Millisecond, Audit: log,
-		}))
-		cut := make(chan error, 1)
-		go func() {
-			header := versioned(latest)
-			header.Set("Mcp-Name", "whoami")
-			_, err := do(t.Context(), running.url(), request{
-				header: header, body: strings.Replace(call(latest), "planted", "whoami", 1),
-			})
-			cut <- err
-		}()
-		await(t, asked, "the call to start")
-		running.stop()
-		if err := await(t, running.done, "Serve to return"); err == nil {
-			t.Error("Serve returned no error for a call that it cut off")
-		}
-		if got := outcomes(t, logs, ""); !slices.Equal(got, []string{"canceled"}) {
-			t.Errorf("the outcomes are %q", got)
-		}
-		if err := await(t, cut, "the call to end"); err == nil {
-			t.Error("the call was answered")
-		}
+		synctest.Test(t, func(t *testing.T) {
+			logs := new(lockedBuffer)
+			logger := slog.New(slog.NewJSONHandler(logs, nil))
+			log := audit.New(logger, nil)
+			deps, asked := slowAPI(t, log)
+			running := serve(t, newHTTPServer(t, server.New("v1", deps, logger),
+				// A longer one would see the request to the Permit API end by its own deadline.
+				server.HTTPConfig{DrainTimeout: time.Second, Audit: log}))
+			cut := make(chan error, 1)
+			go func() {
+				header := versioned(latest)
+				header.Set("Mcp-Name", "whoami")
+				_, err := running.do(t.Context(), request{
+					header: header, body: strings.Replace(call(latest), "planted", "whoami", 1),
+				})
+				cut <- err
+			}()
+			<-asked
+			running.stop()
+			if err := <-running.done; err == nil {
+				t.Error("Serve returned no error for a call that it cut off")
+			}
+			if got := outcomes(t, logs, ""); !slices.Equal(got, []string{"canceled"}) {
+				t.Errorf("the outcomes are %q", got)
+			}
+			if err := <-cut; err == nil {
+				t.Error("the call was answered")
+			}
+		})
 	})
 }
 
