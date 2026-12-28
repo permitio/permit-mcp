@@ -134,7 +134,7 @@ func (tt *testToken) sign(t testing.TB) string {
 // call sends a request with the Authorization header to the protected endpoint. It returns the
 // answer, and the request that reached the endpoint, if one did.
 func (e *environment) call(
-	t testing.TB, authorization string,
+	t testing.TB, authorization ...string,
 ) (*httptest.ResponseRecorder, *http.Request) {
 	t.Helper()
 	var reached *http.Request
@@ -143,8 +143,10 @@ func (e *environment) call(
 		w.WriteHeader(http.StatusAccepted)
 	})
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, testResource, nil)
-	if authorization != "" {
-		request.Header.Set("Authorization", authorization)
+	for _, value := range authorization {
+		if value != "" {
+			request.Header.Add("Authorization", value)
+		}
 	}
 	answer := httptest.NewRecorder()
 	e.server.Protect(endpoint).ServeHTTP(answer, request)

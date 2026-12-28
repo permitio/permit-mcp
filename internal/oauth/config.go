@@ -67,14 +67,21 @@ func (i Issuer) validate(name, resource string) error {
 	if len(i.Algorithms) == 0 {
 		return errors.New(name + "Algorithms is empty")
 	}
-	for _, algorithm := range i.Algorithms {
+	if err := CheckAlgorithms(i.Algorithms); err != nil {
+		return errors.New(name + "Algorithms " + err.Error())
+	}
+	return nil
+}
+
+// CheckAlgorithms returns an error when one of names is not a signature algorithm that the server
+// supports. The error does not print it, and is meant to follow the name of the setting.
+func CheckAlgorithms(names []string) error {
+	for _, name := range names {
 		// The shared secret of an HMAC algorithm could sign tokens too, so only algorithms with a
 		// public key are supported.
-		if _, ok := algorithms[algorithm]; !ok {
-			return errors.New(
-				name + "Algorithms has an entry that is not one of RS256, RS384, RS512," +
-					" PS256, PS384, PS512, ES256, ES384 and ES512",
-			)
+		if _, ok := algorithms[name]; !ok {
+			return errors.New("has an entry that is not one of RS256, RS384, RS512, PS256, PS384," +
+				" PS512, ES256, ES384 and ES512")
 		}
 	}
 	return nil

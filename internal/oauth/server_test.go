@@ -42,6 +42,33 @@ func TestNoToken(t *testing.T) {
 	}
 }
 
+// TestTwoAuthorizationHeaders sends a good token beside another one. A proxy may have checked
+// either of them.
+func TestTwoAuthorizationHeaders(t *testing.T) {
+	env := newEnvironment(t, testConfig())
+	token := env.goodToken().sign(t)
+	good := "Bearer " + token
+	for _, both := range [][]string{{good, "Bearer x"}, {"Bearer x", good}, {good, good}} {
+		env.log.Reset()
+		answer, reached := env.call(t, both...)
+		if reached != nil {
+			t.Fatal("the request reached the endpoint")
+		}
+		if answer.Code != http.StatusBadRequest ||
+			answer.Body.String() != "more than one Authorization header\n" {
+			t.Errorf("the answer is %d %q", answer.Code, answer.Body)
+		}
+		want := []string{`Bearer error="invalid_request"`}
+		if got := answer.Header().Values("WWW-Authenticate"); !slices.Equal(got, want) {
+			t.Errorf("the challenge is %q, want %q", got, want)
+		}
+		if !strings.Contains(env.log.String(), `"reason":"`+errTwoHeaders.Error()+`"`) {
+			t.Errorf("the log is %s", env.log)
+		}
+		env.checkSecrecy(t, token, answer)
+	}
+}
+
 func TestMissingScope(t *testing.T) {
 	for _, scope := range []any{
 		nil, "", "openid", ScopeDelete, "permit:reader", "PERMIT:READ",
