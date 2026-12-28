@@ -503,23 +503,22 @@ func TestReadWhenPermitRefuses(t *testing.T) {
 		http.StatusInternalServerError: {"unavailable", 3},
 	} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
-			t.Parallel()
-			a := &things{status: status, answer: `{"detail": "planted"}`}
-			b := readBench(t, false, a)
-			text, failed := b.call(
-				"read",
-				readInput{Operation: "list_things", OrganizationID: orgA},
-			)
-			if !failed || text == "" || len(a.asked) != want.requests {
-				t.Errorf("the answer is %s after the requests %q", text, a.asked)
-			}
-			if strings.Contains(text+b.logs.String(), "planted") {
-				t.Errorf("the answer or the log has what Permit said: %s\n%s", text, b.logs)
-			}
-			record := b.records()[0]
-			if record["outcome"] != want.outcome || record["operation"] != "list_things" {
-				t.Errorf("the record is %v", record)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				a := &things{status: status, answer: `{"detail": "planted"}`}
+				b := readBench(t, false, a)
+				text, failed := b.call("read",
+					readInput{Operation: "list_things", OrganizationID: orgA})
+				if !failed || text == "" || len(a.asked) != want.requests {
+					t.Errorf("the answer is %s after the requests %q", text, a.asked)
+				}
+				if strings.Contains(text+b.logs.String(), "planted") {
+					t.Errorf("the answer or the log has what Permit said: %s\n%s", text, b.logs)
+				}
+				record := b.records()[0]
+				if record["outcome"] != want.outcome || record["operation"] != "list_things" {
+					t.Errorf("the record is %v", record)
+				}
+			})
 		})
 	}
 }

@@ -646,31 +646,28 @@ func TestOpenByStatus(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("%s %d", tt.path, tt.status), func(t *testing.T) {
-			// Some of these are tried again, which takes a second or two.
-			t.Parallel()
-			api := &backend{
-				accounts: map[string]account{
-					tokenOf("dana"): {
-						me:   me("dana", notSuperuser, grant(orgA, "admin")),
-						orgs: []uuid.UUID{orgA},
+			synctest.Test(t, func(t *testing.T) {
+				api := &backend{
+					accounts: map[string]account{
+						tokenOf("dana"): {
+							me:   me("dana", notSuperuser, grant(orgA, "admin")),
+							orgs: []uuid.UUID{orgA},
+						},
+						tokenOf("key"): {scope: scope(orgA), orgs: []uuid.UUID{orgA}},
 					},
-					tokenOf("key"): {scope: scope(orgA), orgs: []uuid.UUID{orgA}},
-				},
-				status: map[string]int{tt.path: tt.status},
-			}
-			var source credentials.Source = apiKey
-			if tt.caller != nil {
-				source = bySubject{}
-			}
-			session, err := serve(t, api, source).Open(t.Context(), tt.caller, "")
-			checkRefused(t, session, err, tt.want)
-			if first := tt.path == memberPath &&
-				tt.status == 401; errors.Is(
-				err,
-				ErrSignInFirst,
-			) != first {
-				t.Errorf("the error tells to sign in first, or does not: %v", err)
-			}
+					status: map[string]int{tt.path: tt.status},
+				}
+				var source credentials.Source = apiKey
+				if tt.caller != nil {
+					source = bySubject{}
+				}
+				session, err := serve(t, api, source).Open(t.Context(), tt.caller, "")
+				checkRefused(t, session, err, tt.want)
+				first := tt.path == memberPath && tt.status == http.StatusUnauthorized
+				if errors.Is(err, ErrSignInFirst) != first {
+					t.Errorf("the error tells to sign in first, or does not: %v", err)
+				}
+			})
 		})
 	}
 }
@@ -1076,15 +1073,13 @@ func TestARequestHasADeadline(t *testing.T) {
 	})
 }
 
-// TestGetIsBounded has servers that answer too much, send the client elsewhere or are down.
+// TestGetIsBounded has servers that answer too much or send the client elsewhere.
 func TestGetIsBounded(t *testing.T) {
 	elsewhere := make(chan string, 1)
 	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		elsewhere <- r.Header.Get("Authorization")
 	}))
 	t.Cleanup(other.Close)
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
 
 	for name, handler := range map[string]http.HandlerFunc{
 		"long": func(w http.ResponseWriter, _ *http.Request) {
@@ -1093,16 +1088,11 @@ func TestGetIsBounded(t *testing.T) {
 				strings.Repeat(" ", maxAnswerBytes))
 		},
 		"elsewhere": http.RedirectHandler(other.URL, http.StatusTemporaryRedirect).ServeHTTP,
-		"down":      nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			url := closed.URL
-			if handler != nil {
-				server := httptest.NewServer(handler)
-				t.Cleanup(server.Close)
-				url = server.URL
-			}
-			client := newClientWith(t, url, bySubject{}, &http.Client{})
+			server := httptest.NewServer(handler)
+			t.Cleanup(server.Close)
+			client := newClientWith(t, server.URL, bySubject{}, &http.Client{})
 			session, err := client.Open(t.Context(), callerNamed("dana"), "")
 			checkRefused(t, session, err, ErrUnavailable)
 		})

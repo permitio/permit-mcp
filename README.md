@@ -68,8 +68,9 @@ asking for that long.
 
 A PDP that you run yourself accepts only the key that it was started with, so it answers for one
 environment. For `http`, start it with the key that the Permit API gives for that environment at
-`GET /v2/api-key/{project}/{environment}`. A Nexus PDP does not accept the API key of an
-environment, so it does not work with this server.
+`GET /v2/api-key/{project}/{environment}`. A Nexus PDP has an API key of its own, and does not accept
+the one of the environment. So it does not work with `http`, and with `stdio` only when
+`PERMIT_API_KEY` is the key of that PDP.
 
 The tools send no attributes and no context. A PDP that evaluates ABAC rules uses the attributes
 that Permit has, so an application that sends its own can get another answer.

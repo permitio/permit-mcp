@@ -551,17 +551,19 @@ func TestStdioHidesItsKey(t *testing.T) {
 		log.Printf("unasked: %s", address)
 		return 0, io.EOF
 	})
-	var stdout, stderr strings.Builder
-	code := run(t.Context(), []string{"stdio"},
-		getenv(map[string]string{
-			config.APIKey: address, config.APIURL: gone.URL, config.PDPURL: gone.URL,
-		}),
-		io.MultiReader(strings.NewReader(call), unasked), &stdout, &stderr)
-	if code != exitOK || !strings.Contains(stderr.String(), "dial tcp [redacted]") ||
-		!strings.Contains(stderr.String(), "unasked: [redacted]") ||
-		strings.Contains(stderr.String()+stdout.String(), address) {
-		t.Errorf("exit code %d, stdout %s, stderr %s", code, stdout.String(), stderr.String())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var stdout, stderr strings.Builder
+		code := run(t.Context(), []string{"stdio"},
+			getenv(map[string]string{
+				config.APIKey: address, config.APIURL: gone.URL, config.PDPURL: gone.URL,
+			}),
+			io.MultiReader(strings.NewReader(call), unasked), &stdout, &stderr)
+		if code != exitOK || !strings.Contains(stderr.String(), "dial tcp [redacted]") ||
+			!strings.Contains(stderr.String(), "unasked: [redacted]") ||
+			strings.Contains(stderr.String()+stdout.String(), address) {
+			t.Errorf("exit code %d, stdout %s, stderr %s", code, stdout.String(), stderr.String())
+		}
+	})
 }
 
 type readerFunc func([]byte) (int, error)

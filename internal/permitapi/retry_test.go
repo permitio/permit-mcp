@@ -404,17 +404,19 @@ func TestTheWaitsDiffer(t *testing.T) {
 	})
 }
 
-// TestARealConnectionFails checks that what net/http says of a connection that a server closes is
-// what Read tries again after. It uses Get, as the network does not run with the clock of synctest.
+// TestARealConnectionFails checks that what net/http says of a server that is down or closes the
+// connection is what Read tries again after. It uses Get, as the network does not run with the
+// clock of synctest.
 func TestARealConnectionFails(t *testing.T) {
 	for name, tt := range map[string]struct {
-		http2 bool
-		text  string
+		down, http2 bool
+		text        string
 	}{
-		"before the answer":             {false, ""},
-		"in the answer":                 {false, "{"},
-		"before the answer over HTTP/2": {true, ""},
-		"in the answer over HTTP/2":     {true, "{"},
+		"down":                          {down: true},
+		"before the answer":             {},
+		"in the answer":                 {text: "{"},
+		"before the answer over HTTP/2": {http2: true},
+		"in the answer over HTTP/2":     {http2: true, text: "{"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			server := httptest.NewUnstartedServer(http.HandlerFunc(
@@ -431,6 +433,9 @@ func TestARealConnectionFails(t *testing.T) {
 			server.EnableHTTP2 = tt.http2
 			server.StartTLS()
 			t.Cleanup(server.Close)
+			if tt.down {
+				server.Close()
+			}
 			session := sessionOver(t, nil, bySubject{})
 			session.client = newClientWith(t, server.URL, bySubject{}, server.Client())
 			err := session.Get(t.Context(), &struct{}{}, nil, "v2", "users")
