@@ -130,7 +130,8 @@ func (k *keyServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if hang {
 		<-r.Context().Done()
-		return
+		// To return would send an empty answer, which can still reach a client that is leaving.
+		panic(http.ErrAbortHandler)
 	}
 	time.Sleep(delay)
 	if status != 0 {
