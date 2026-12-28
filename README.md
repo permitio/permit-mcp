@@ -45,6 +45,10 @@ The server logs to stderr: `http` in JSON, and `stdio` as text. Each call of a t
 and trace id, and nothing of its input or result. The outcome is `ok`, `unknown_tool`,
 `invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled` or `failed`.
 
+A client of `stdio` does not have to read stderr: its calls go on without that. Up to 1024 lines
+wait to be read, and the log says how many are missing after them. `http` drops no line: when
+nothing reads its stderr, its calls wait.
+
 Each caller can make 120 calls of tools in a minute, 30 of them at once, and all members of an
 organization together 600, 100 of them at once. A call may take 80 seconds.
 
