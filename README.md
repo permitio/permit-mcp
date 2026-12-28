@@ -235,8 +235,9 @@ up to one second for the rest to be read. `http` drops no line: when nothing rea
 calls wait.
 
 Each caller can make 30 calls of tools at once and then 120 a minute, and all members of an
-organization together 100 at once and then 600 a minute. A call may take 80 seconds, and one that
-waits for the answer of a person over stdio as long as the plan is valid.
+organization together 100 at once and then 600 a minute. A call may take 50 seconds, as many
+clients and proxies wait no longer than a minute. One that waits for the answer of a person over
+stdio may take as long as the plan is valid.
 
 Every replica counts these calls for itself, unless `PERMIT_MCP_VALKEY_URL` is set. Then all replicas
 count them together: 30 calls of a caller in each 15 seconds, and 100 of an organization in each 10.
@@ -252,8 +253,8 @@ and lists can be inside one another.
 
 A call over HTTP that is refused for a header, such as one that names another tool, has a
 `tool call` record too, with the outcome `invalid_input` and no tool. A request that is refused
-before the server has decoded its body, or that calls no tool, has none. The log has one of these
-for it:
+before the server has decoded its body, or that calls no tool, has none. For most of them, the log
+has one of these:
 
 - `refused an access token`, with the reason, when the token is not valid or does not grant
   `permit:read`, when the signing keys of its issuer cannot be fetched, and when a request has more
@@ -266,9 +267,11 @@ for it:
   message, and when the protocol version is not served or a header does not match the body: at most
   once a minute for each reason and caller.
 
-The log has nothing about other refusals of a request that calls no tool, such as those for its HTTP
-method, its `Accept` or `Content-Type` header, a missing `Mcp-Method` header, or an MCP method that
-the server does not have.
+The log has nothing about a request without a bearer token, as clients send one to find out where to
+sign in, or about one to a path that the server does not have. It has nothing about other refusals
+of a request that calls no tool either, such as those for its HTTP method, its `Accept` or
+`Content-Type` header, a missing `Mcp-Method` header, or an MCP method that the server does not
+have.
 
 ## Container image
 

@@ -227,12 +227,19 @@ func slowAPI(t *testing.T, log *audit.Log) (tools.Deps, <-chan struct{}) {
 			asked <- struct{}{}
 			<-r.Context().Done()
 			time.Sleep(50 * time.Millisecond)
-			return nil, r.Context().Err()
+			return nil, context.Cause(r.Context()) // As net/http does over HTTP/1.
 		})})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return tools.Deps{API: api, APIKey: true, Audit: log}, asked
+}
+
+// callWhoami is a call of whoami by a client of 2026-07-28.
+func callWhoami() request {
+	header := versioned(latest)
+	header.Set("Mcp-Name", "whoami")
+	return request{header: header, body: strings.Replace(call(latest), "planted", "whoami", 1)}
 }
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -274,11 +281,7 @@ func TestACallThatIsGivenUpHasARecord(t *testing.T) {
 				server.HTTPConfig{DrainTimeout: time.Second, Audit: log}))
 			cut := make(chan error, 1)
 			go func() {
-				header := versioned(latest)
-				header.Set("Mcp-Name", "whoami")
-				_, err := running.do(t.Context(), request{
-					header: header, body: strings.Replace(call(latest), "planted", "whoami", 1),
-				})
+				_, err := running.do(t.Context(), callWhoami())
 				cut <- err
 			}()
 			<-asked
@@ -293,6 +296,36 @@ func TestACallThatIsGivenUpHasARecord(t *testing.T) {
 				t.Error("the call was answered")
 			}
 		})
+	})
+}
+
+// TestACallThatAPersonStops has a client that closes its response, as one of 2026-07-28 does to
+// cancel a call. Nothing is wrong with the server then, so its log has nothing to alert anybody.
+func TestACallThatAPersonStops(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		logs := new(lockedBuffer)
+		logger := slog.New(slog.NewJSONHandler(logs, nil))
+		log := audit.New(logger, nil)
+		deps, asked := slowAPI(t, log)
+		running := serve(t, newHTTPServer(t, server.New("v1", deps, logger),
+			server.HTTPConfig{Audit: log}))
+		ctx, stop := context.WithCancel(t.Context())
+		go func() {
+			<-asked
+			stop()
+		}()
+		if _, err := running.do(ctx, callWhoami()); err == nil {
+			t.Error("the call was answered")
+		}
+		time.Sleep(time.Second) // The call takes a moment to end.
+		if got := outcomes(t, logs, ""); !slices.Equal(got, []string{"canceled"}) {
+			t.Errorf("the outcomes are %q", got)
+		}
+		for line := range strings.Lines(logs.String()) {
+			if !strings.Contains(line, `"level":"INFO"`) {
+				t.Errorf("the log has %s", line)
+			}
+		}
 	})
 }
 

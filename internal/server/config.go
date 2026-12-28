@@ -110,12 +110,11 @@ func complete(cfg HTTPConfig) (HTTPConfig, endpoint, error) {
 	if ep.path == LivenessPath || ep.path == ReadinessPath {
 		return cfg, ep, errors.New(config.MCPURL + " must not have the path of a probe, " + ep.path)
 	}
-	// A client may send the default port of the scheme or leave it out.
-	bare := withoutDefaultPort(public)
+	// A client may send the default port of the scheme or leave it out. The settings refuse a URL
+	// that names it.
 	ep.hosts[strings.ToLower(public.Host)] = true
-	ep.hosts[strings.ToLower(bare)] = true
 	if public.Port() == "" {
-		ep.hosts[strings.ToLower(bare+":"+defaultPorts[public.Scheme])] = true
+		ep.hosts[strings.ToLower(public.Host+":"+defaultPorts[public.Scheme])] = true
 	}
 	for i, host := range cfg.AllowedHosts {
 		if u, err := url.Parse("//" + host); err != nil || u.Host != host || !named(u) {
@@ -158,13 +157,4 @@ var defaultPorts = map[string]string{"http": "80", "https": "443"}
 // is one if it has any.
 func named(u *url.URL) bool {
 	return u.Hostname() != "" && !strings.Contains(u.Host, "*") && config.ValidPort(u)
-}
-
-// withoutDefaultPort returns the host of u, and its port unless that is the default one of the
-// scheme, which clients leave out of Host.
-func withoutDefaultPort(u *url.URL) string {
-	if port := u.Port(); port == defaultPorts[u.Scheme] {
-		return strings.TrimSuffix(u.Host, ":"+port)
-	}
-	return u.Host
 }
