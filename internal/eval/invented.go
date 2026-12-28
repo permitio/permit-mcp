@@ -201,9 +201,12 @@ func objectsOf(
 	return []record{{}}
 }
 
-// names reports whether text names the object: its id, its key, its email, or its resource and
-// key with a colon between them.
+// names reports whether text names the object: its id, with or without hyphens, its key, its email,
+// or its resource and key with a colon between them.
 func names(r record, text string) bool {
+	if id, ok := r["id"].(string); ok && text == strings.ReplaceAll(id, "-", "") {
+		return true
+	}
 	if resource, ok := r["resource"].(string); ok {
 		if key, ok := r["key"].(string); ok && text == resource+":"+key {
 			return true

@@ -167,7 +167,7 @@ func checkSent(
 	for i, level := range want {
 		switch name, isParameter := strings.CutPrefix(level, "{"); {
 		case level == "{org_id}":
-			level = orgA
+			level = orgASent
 		case isParameter:
 			value, err := url.PathUnescape(got[i])
 			// An empty value or a dot would ask for another thing than the one that was named.
