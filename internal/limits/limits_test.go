@@ -80,6 +80,33 @@ func TestKeysAreBounded(t *testing.T) {
 	})
 }
 
+// TestNoKeyIsForgottenWithoutNeed checks that the calls of a key that is there already, and a new
+// key that takes the place of an idle one, cost no other key its count.
+func TestNoKeyIsForgottenWithoutNeed(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := New(perMinute)
+		l.maxKeys = 2
+		take(t, l, "first", 0)
+		for range 3 {
+			take(t, l, "busy", 0)
+		}
+		take(t, l, "first", 0)
+		take(t, l, "first", 0)
+		take(t, l, "first", time.Second)
+	})
+	synctest.Test(t, func(t *testing.T) {
+		l := New(perMinute)
+		l.maxKeys = 2
+		take(t, l, "idle", 0)
+		time.Sleep(time.Second)
+		for range 3 {
+			take(t, l, "busy", 0)
+		}
+		take(t, l, "new", 0)
+		take(t, l, "busy", time.Second)
+	})
+}
+
 func TestTakeIsSafeForConcurrentUse(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := New(perMinute)

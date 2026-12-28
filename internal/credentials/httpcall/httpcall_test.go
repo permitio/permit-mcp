@@ -58,20 +58,27 @@ func TestHalfAnAnswerIsAnError(t *testing.T) {
 }
 
 // TestStopsReadingALongAnswer has a server whose answer does not end, so a client that reads all of
-// it runs into the deadline.
+// it runs into the deadline. The server goes on until the client hangs up.
 func TestStopsReadingALongAnswer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		var hungUp bool
 		server := httptest.NewTestServer(t, http.HandlerFunc(
 			func(w http.ResponseWriter, r *http.Request) {
 				_, _ = io.WriteString(w, "0123456789+")
 				_ = http.NewResponseController(w).Flush()
 				<-r.Context().Done()
+				hungUp = true
 			}))
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
 		status, body, err := call(ctx, t, server.Client(), "http://api.test")
 		if err == nil || errors.Is(err, context.DeadlineExceeded) {
 			t.Errorf("got %d, %q, %v", status, body, err)
+		}
+		time.Sleep(time.Second) // net/http first looks for a while whether the rest is short.
+		synctest.Wait()
+		if !hungUp {
+			t.Error("the connection is still open")
 		}
 	})
 }

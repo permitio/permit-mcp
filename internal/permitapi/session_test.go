@@ -298,6 +298,9 @@ func TestOpenForAMember(t *testing.T) {
 			if len(requests) != 3 {
 				t.Fatalf("two requests should open a session: %+v", requests)
 			}
+			if tt.asked == "" && requests[0].org != "" {
+				t.Errorf("the first request names an organization: %+v", requests[0])
+			}
 			for _, r := range requests[1:] {
 				if r.org != tt.want.String() || r.token != tokenOf("dana") {
 					t.Errorf("the request is %+v", r)
@@ -983,6 +986,7 @@ func TestRetryAfter(t *testing.T) {
 			// Nobody waits for longer than a day. The last one is 6 seconds once it has
 			// overflowed.
 			"86401": 0, "18446744080": 0, in(48 * time.Hour): 0,
+			"86400": 24 * time.Hour, in(24 * time.Hour): 24 * time.Hour,
 		} {
 			api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
 			api.status = map[string]int{"/v2/members/me": http.StatusTooManyRequests}
@@ -1006,14 +1010,18 @@ func TestSpans(t *testing.T) {
 	ctx, call := provider.Tracer("").Start(t.Context(), "call")
 	defer call.End()
 	api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
-	api.status = map[string]int{"/v2/planted": http.StatusBadGateway}
+	api.status = map[string]int{
+		"/v2/planted": http.StatusBadGateway, "/v2/refused": http.StatusBadRequest,
+	}
 	session, err := serve(t, api, bySubject{}).Open(ctx, callerNamed("dana"), orgA.String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	query := url.Values{"planted": {"planted"}}
-	if err := session.Get(ctx, &struct{}{}, query, "v2", "planted"); err == nil {
-		t.Error("a failed request gave no error")
+	for _, path := range []string{"planted", "refused"} {
+		if err := session.Get(ctx, &struct{}{}, query, "v2", path); err == nil {
+			t.Errorf("the request for %s gave no error", path)
+		}
 	}
 	gone, leave := context.WithCancel(ctx)
 	leave()
@@ -1021,10 +1029,10 @@ func TestSpans(t *testing.T) {
 		t.Error("a request without an answer gave no error")
 	}
 	ended := spans.GetSpans()
-	if len(ended) != 4 {
-		t.Fatalf("%d spans, want one for each of 4 requests", len(ended))
+	if len(ended) != 5 {
+		t.Fatalf("%d spans, want one for each of 5 requests", len(ended))
 	}
-	for i, wantStatus := range []int{200, 200, 502, 0} {
+	for i, wantStatus := range []int{200, 200, 502, 400, 0} {
 		span := ended[i]
 		want := []attribute.KeyValue{attribute.String("http.request.method", "GET")}
 		if wantStatus != 0 {

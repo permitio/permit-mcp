@@ -207,6 +207,9 @@ func TestCaller(t *testing.T) {
 	if text := fmt.Sprintf("%+v", info); strings.Contains(text, signed) {
 		t.Errorf("printing the token info shows the token: %s", text)
 	}
+	if env.log.Len() > 0 {
+		t.Errorf("a token that was accepted is in the log: %s", env.log)
+	}
 }
 
 // TestUserID gives the same subject to two issuers. The SDK ties a session to the UserID, so the
