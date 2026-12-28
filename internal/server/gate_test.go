@@ -83,9 +83,9 @@ func TestHeadersMatchTheBody(t *testing.T) {
 			refused: true,
 		},
 		{
-			name:    "broken Base64",
+			name:    "the name in broken Base64",
 			version: legacy,
-			header:  named(legacy, "=?base64?%?="),
+			header:  named(legacy, "=?base64?cGxhbnRlZA==%?="),
 			refused: true,
 		},
 		{
