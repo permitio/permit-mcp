@@ -276,6 +276,9 @@ var schemaEntries = map[string]Entry{
 			"resource set. Take the ids for parent_id and resource_id from list_condition_sets " +
 			"and list_resources: a plan takes no keys there.",
 		Fields: schemaConditionSetFields,
+		Effects: "Permit also stores conditions that it cannot make a policy from. Then the set " +
+			"has no effect, and get_condition_set says why in render_issue, a little after the " +
+			"change.",
 		Change: &Change{
 			Kind: KindCreate,
 			Before: Lookup{
@@ -304,7 +307,10 @@ var schemaEntries = map[string]Entry{
 		Effects: "conditions replaces all conditions of the set. That changes which users or " +
 			"resource instances it matches, and so who has access through every rule that names " +
 			"it or a set below it. parent_id moves the set below another one, whose conditions " +
-			"then apply too, and null takes it out from under its parent.",
+			"then apply too, and null takes it out from under its parent. Permit also stores " +
+			"conditions that it cannot make a policy from. Then the policy that the set had " +
+			"before stays in force, and get_condition_set says why in render_issue, a little " +
+			"after the change.",
 		Change: &Change{
 			Kind:   KindUpdate,
 			Before: Lookup{Read: "get_condition_set", Show: schemaConditionSetState},

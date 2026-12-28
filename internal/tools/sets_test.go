@@ -84,6 +84,27 @@ func TestPlanOfASetTakesIDsOnly(t *testing.T) {
 	}
 }
 
+// TestTheQuestionOfConditionsSaysWhenTheyDoNotCount has the writes of conditions. Permit stores
+// some that it cannot make a policy from, and neither the plan nor the answer to the write tells.
+func TestTheQuestionOfConditionsSaysWhenTheyDoNotCount(t *testing.T) {
+	t.Parallel()
+	for operation, want := range map[string]string{
+		"create_condition_set": "Then the set has no effect,",
+		"update_condition_set": "Then the policy that the set had before stays in force,",
+	} {
+		got := asks(t, operation, `{"condition_set_id": "berlin", "body": {"key": "berlin"}}`,
+			prepared{})
+		for _, part := range []string{
+			"Permit also stores conditions that it cannot make a policy from. " + want,
+			"render_issue",
+		} {
+			if !strings.Contains(got, part) {
+				t.Errorf("the question of %s does not say %q:\n%s", operation, part, got)
+			}
+		}
+	}
+}
+
 // TestPlanOfManySets deletes a set with so many below it that a plan cannot name all rules.
 func TestPlanOfManySets(t *testing.T) {
 	t.Parallel()
