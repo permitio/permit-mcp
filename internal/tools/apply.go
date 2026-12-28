@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -29,6 +30,10 @@ const writeTime = 20 * time.Second
 // stateTime is what reading the state has, so that it is not old when the write comes. A plan has
 // no more, as nobody could apply one that needs it.
 const stateTime = 10 * time.Second
+
+// confirmTime is what the last look at the organization has, which comes after the state and before
+// the write. The state must not get old while Permit is busy.
+const confirmTime = 5 * time.Second
 
 // The ends of the texts of an apply that did not change anything.
 const (
@@ -146,7 +151,7 @@ func runApply(
 	if err = checkArguments(c.registry.deps.Catalog, operation, in.Arguments); err != nil {
 		return applyOutput{}, err
 	}
-	c.record.Targets = append(c.record.Targets, ids(pathTexts(operation, in.Arguments))...)
+	c.aimAt(pathTexts(operation, in.Arguments))
 	session, err := c.open(ctx, in.OrganizationID)
 	if err != nil {
 		return applyOutput{}, err
@@ -163,7 +168,12 @@ func runApply(
 	if err != nil {
 		return applyOutput{}, err
 	}
-	planned, err := prepare(ctx, c, session, operation, in.Arguments)
+	asks := how == approvalAsked && c.reply.state == ""
+	arguments, at, err := newReader(c, session, operation, in.Arguments).pin(ctx, asks)
+	if err != nil {
+		return applyOutput{}, err
+	}
+	planned, err := prepare(ctx, c, session, operation, arguments)
 	if _, refused := errors.AsType[inputError](err); refused || err == nil &&
 		planned.state != ticket.State {
 		// With a plan for these arguments, what prepare refuses is the state too.
@@ -172,12 +182,13 @@ func runApply(
 	if err != nil {
 		return applyOutput{}, err
 	}
-	segments, query, err := request(operation, in.Arguments, session.Organization().ID.String())
+	c.aimAt(append(pathTexts(operation, arguments), planned.ids()...))
+	segments, query, err := request(operation, arguments, session.Organization().ID.String())
 	if err != nil {
 		return applyOutput{}, err
 	}
 	var body json.RawMessage
-	if value, given := in.Arguments[bodyInput]; given {
+	if value, given := arguments[bodyInput]; given {
 		// What was planned, as the plan id has the digest of it.
 		if body, err = json.Marshal(value); err != nil {
 			return applyOutput{}, fmt.Errorf("the body of %s: %w", operation.ID, err)
@@ -186,12 +197,15 @@ func runApply(
 	// A person sees what planned says. Their answer comes with a call that goes through all of the
 	// above again.
 	err = c.confirm(how,
-		planQuestion{operation, session.Organization(), in.Arguments, planned}, ticket)
+		planQuestion{operation, session.Organization(), at, in.Arguments, planned}, ticket)
 	if err != nil {
 		return applyOutput{}, err
 	}
 	// In another organization there can be nothing either where a plan creates something.
-	if err = session.Confirm(ctx); err != nil {
+	confirming, stop := context.WithTimeout(ctx, confirmTime)
+	err = session.Confirm(confirming)
+	stop()
+	if err != nil {
 		return applyOutput{}, err
 	}
 	if err = claim(ctx, c, ticket); err != nil {
@@ -213,8 +227,7 @@ func runApply(
 			return applyOutput{}, err
 		}
 	}
-	r := newReader(c, session, operation, in.Arguments)
-	out := r.readBack(ctx, planned, task.goesOn())
+	out := newReader(c, session, operation, arguments).readBack(ctx, planned, task.goesOn())
 	if slices.Contains(operation.Fields, "task_id") {
 		out.TaskID = task.ID
 	}
@@ -245,6 +258,78 @@ func taskOf(answer json.RawMessage) (task, error) {
 		return task{}, &applyError{audit.Unknown, textTaskFailed, errTaskFailed}
 	}
 	return task{}, &applyError{audit.Unknown, textUnknown, errNoTask}
+}
+
+// aimAt adds the ids among texts to what the record says that the call is about. The other texts
+// are keys, which can be personal data and are not for the log.
+func (c *call) aimAt(texts []string) {
+	for _, id := range ids(texts) {
+		if !slices.Contains(c.record.Targets, id) {
+			c.record.Targets = append(c.record.Targets, id)
+		}
+	}
+}
+
+// ids returns the ids of the objects that are there before the write.
+func (p prepared) ids() []string {
+	found := []string{text(p.before["id"])}
+	for _, one := range p.items {
+		found = append(found, text(one.before["id"]))
+	}
+	return found
+}
+
+// location is where an apply changes something, as Permit has it. What the write is not in is nil.
+// For a change in an environment, the project is nil too when nobody is asked about it, and when
+// the caller names it by its key or cannot see it.
+type location struct{ project, environment map[string]any }
+
+// pin returns the arguments with the ids of what the path of the write begins with, by whatever the
+// caller names it, and what Permit has there: the project and the environment, the project, or the
+// scope of a policy guard. When a member loses the grant in the organization of the session, the
+// Permit API runs their requests in another one. That can have the same keys, but no id is in two
+// organizations, so it finds nothing there. Nothing can be pinned for a write that is about the
+// whole organization, and for a member, who has the same id in each. asks says that this call asks
+// a person.
+func (r reader) pin(ctx context.Context, asks bool) (map[string]any, location, error) {
+	pinned, at := maps.Clone(r.arguments), location{}
+	var read string
+	var ids map[string]string // the field of the answer that has the id for each parameter
+	switch {
+	case pinned["env_id"] != nil:
+		read, ids = readEnvironment, map[string]string{"proj_id": "project_id", "env_id": "id"}
+	case pinned["proj_id"] != nil:
+		read, ids = "get_project", map[string]string{"proj_id": "id"}
+	case pinned["policy_guard_scope_id"] != nil:
+		read, ids = "get_policy_guard_scope", map[string]string{"policy_guard_scope_id": "id"}
+	default:
+		return pinned, at, nil
+	}
+	found, err := r.one(ctx, read)
+	if err != nil {
+		status, answered := errors.AsType[*permitapi.StatusError](err)
+		if before := r.write.Change.Before; before.Read == read && before.With == nil &&
+			answered && status.Code == http.StatusNotFound {
+			err = errPlanOutdated // It is what the plan was made from.
+		}
+		return nil, at, err
+	}
+	for parameter, field := range ids {
+		if pinned[parameter] = found[field]; !isID(text(found[field])) {
+			return nil, at, badAnswer(r.write)
+		}
+	}
+	switch read {
+	case "get_project":
+		at.project = found
+	case readEnvironment:
+		at.environment = found
+		// It has no more of its project than the id, in which no person reads what it is.
+		if sent := r.arguments["proj_id"]; asks && isID(text(sent)) {
+			at.project, err = r.called(ctx, "get_project", map[string]any{"proj_id": sent})
+		}
+	}
+	return pinned, at, err
 }
 
 // verify returns what the plan id of an apply holds, if it is for this call and that purpose.

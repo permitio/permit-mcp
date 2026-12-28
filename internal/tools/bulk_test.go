@@ -748,12 +748,12 @@ func TestAtOnceEnds(t *testing.T) {
 	for name, tt := range map[string]struct {
 		fail     func() error
 		want     error
-		panicked any
+		panicked bool
 	}{
-		"an error": {func() error { return first }, first, nil},
-		"a panic":  {func() error { panic("it") }, nil, "it"},
+		"an error": {func() error { return first }, first, false},
+		"a panic":  {func() error { panic("it") }, nil, true},
 		"the time is over": {
-			func() error { time.Sleep(callTimeout); return nil }, context.DeadlineExceeded, nil,
+			func() error { time.Sleep(callTimeout); return nil }, context.DeadlineExceeded, false,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -763,8 +763,8 @@ func TestAtOnceEnds(t *testing.T) {
 				defer cancel()
 				var running atomic.Int32
 				defer func() {
-					if panicked := recover(); panicked != tt.panicked {
-						t.Errorf("it panics with %v", panicked)
+					if with := recover(); (with != nil) != tt.panicked {
+						t.Errorf("it panics with %v", with)
 					}
 					if running.Load() != 0 {
 						t.Errorf("%d still run", running.Load())
@@ -788,3 +788,35 @@ func TestAtOnceEnds(t *testing.T) {
 		})
 	}
 }
+
+// TestAtOnceSaysWhereItPanicked has a bug in one of two calls, alone and after the other one has
+// failed. Only the stack of its goroutine leads to it.
+func TestAtOnceSaysWhereItPanicked(t *testing.T) {
+	t.Parallel()
+	for name, other := range map[string]error{
+		"alone": nil, "after an error": errors.New("the first"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				defer func() {
+					with, _ := recover().(interface{ Stack() []byte })
+					if with == nil || !strings.Contains(string(with.Stack()), "aBug") {
+						t.Error("nothing says where it panicked")
+					}
+				}()
+				err := atOnce(t.Context(), 2, func(_ context.Context, i int) error {
+					// Both have begun before one of them ends.
+					time.Sleep(time.Duration(i+1) * time.Second)
+					if i == 1 {
+						aBug()
+					}
+					return other
+				})
+				t.Errorf("it returns %v", err)
+			})
+		})
+	}
+}
+
+func aBug() { panic("it") }

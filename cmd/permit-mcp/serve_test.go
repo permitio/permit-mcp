@@ -167,7 +167,13 @@ func newUserAPI(t *testing.T) (string, func() []string) {
 	var mu sync.Mutex
 	var writes []string
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v2/facts/shop/dev/users/dana" {
+		switch r.URL.Path {
+		case "/v2/projects/shop/envs/dev":
+			_, _ = fmt.Fprintf(w, `{"id": %q, "project_id": %q, "key": "dev"}`, orgA, projectA)
+			return
+		case "/v2/facts/shop/dev/users/dana",
+			"/v2/facts/" + projectA + "/" + orgA + "/users/dana": // An apply goes by the ids.
+		default:
 			others.ServeHTTP(w, r)
 			return
 		}
@@ -491,6 +497,27 @@ func TestHTTP(t *testing.T) {
 	}
 
 	token := provider.token(t, testMCPURL, "a-client")
+	// The transport refuses these before a tool runs: another Host, and a call without a version.
+	for host, want := range map[string]int{
+		"other.example.test": http.StatusForbidden, "mcp.example.test": http.StatusBadRequest,
+	} {
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
+			"https://"+host+"/mcp", strings.NewReader(`{"jsonrpc": "2.0", "id": 1,
+				"method": "tools/call", "params": {"name": "whoami"}}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := proxy(address, token).Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := response.Body.Close(); err != nil {
+			t.Error(err)
+		}
+		if response.StatusCode != want {
+			t.Errorf("%s answers %s, want %d", host, response.Status, want)
+		}
+	}
 	session, err := connect(t, &mcp.StreamableClientTransport{
 		Endpoint: testMCPURL, HTTPClient: proxy(address, token),
 	})
@@ -542,6 +569,9 @@ func TestHTTP(t *testing.T) {
 			t.Errorf("the log holds %q: %s", secret, logs)
 		}
 	}
+	if !strings.Contains(logs, `"host":"other.example.test"`) {
+		t.Errorf("the log does not say which Host was refused: %s", logs)
+	}
 	var calls []string
 	for line := range strings.Lines(logs) {
 		var record struct {
@@ -556,13 +586,13 @@ func TestHTTP(t *testing.T) {
 		}
 		calls = append(calls, record.Tool+" "+record.Organization)
 		if record.Member != "member" || record.Client != "a-client" ||
-			record.Outcome != "ok" || len(record.TraceID) != 32 {
+			(record.Outcome == "ok") != (record.Tool != "") || len(record.TraceID) != 32 {
 			t.Errorf("a record is %s", line)
 		}
 	}
 	if !slices.Equal(
 		calls,
-		[]string{"whoami ", "whoami " + orgB, "read " + orgA, "check " + orgA},
+		[]string{" ", "whoami ", "whoami " + orgB, "read " + orgA, "check " + orgA},
 	) {
 		t.Errorf("the records are of %q: %s", calls, logs)
 	}
@@ -942,17 +972,19 @@ func TestStdioHidesItsKey(t *testing.T) {
 		log.Printf("unasked: %s", address)
 		return 0, io.EOF
 	})
-	var stdout, stderr strings.Builder
-	code := run(t.Context(), []string{"stdio"},
-		getenv(map[string]string{
-			config.APIKey: address, config.APIURL: gone.URL, config.PDPURL: gone.URL,
-		}),
-		io.MultiReader(strings.NewReader(call), unasked), &stdout, &stderr)
-	if code != exitOK || !strings.Contains(stderr.String(), "dial tcp [redacted]") ||
-		!strings.Contains(stderr.String(), "unasked: [redacted]") ||
-		strings.Contains(stderr.String()+stdout.String(), address) {
-		t.Errorf("exit code %d, stdout %s, stderr %s", code, stdout.String(), stderr.String())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		var stdout, stderr strings.Builder
+		code := run(t.Context(), []string{"stdio"},
+			getenv(map[string]string{
+				config.APIKey: address, config.APIURL: gone.URL, config.PDPURL: gone.URL,
+			}),
+			io.MultiReader(strings.NewReader(call), unasked), &stdout, &stderr)
+		if code != exitOK || !strings.Contains(stderr.String(), "dial tcp [redacted]") ||
+			!strings.Contains(stderr.String(), "unasked: [redacted]") ||
+			strings.Contains(stderr.String()+stdout.String(), address) {
+			t.Errorf("exit code %d, stdout %s, stderr %s", code, stdout.String(), stderr.String())
+		}
+	})
 }
 
 type readerFunc func([]byte) (int, error)

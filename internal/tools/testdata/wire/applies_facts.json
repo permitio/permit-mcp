@@ -388,12 +388,24 @@
           "after": "sales"
         },
         {
+          "path": "created_at",
+          "after": "2026-01-02T03:04:05Z"
+        },
+        {
           "path": "email",
           "after": "lee@example.com"
         },
         {
+          "path": "id",
+          "after": "10a00000-0000-4000-8000-000000000002"
+        },
+        {
           "path": "key",
           "after": "lee"
+        },
+        {
+          "path": "updated_at",
+          "after": "2026-03-04T05:06:07Z"
         }
       ]
     }
@@ -1528,10 +1540,17 @@
     ],
     "result": {
       "changes": [
+        {
+          "path": "associated_tenants",
+          "after": [{"tenant": "acme", "roles": [], "status": "active"}]
+        },
         {"path": "attributes.team", "after": "red"},
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
         {"path": "email", "after": "lee@example.com"},
         {"path": "first_name", "after": "Lee"},
-        {"path": "key", "after": "lee"}
+        {"path": "id", "after": "10a00000000040008000000000000001"},
+        {"path": "key", "after": "lee"},
+        {"path": "updated_at", "after": "2026-02-03T04:05:06Z"}
       ],
       "not_compared": ["role_assignments"],
       "note": "Permit made the change. Decisions can still come from the old data for a short time, because the PDP gets a change a little later. Permit does not show the fields in not_compared, so nobody can tell from here what they have now."

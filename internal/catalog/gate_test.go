@@ -22,6 +22,7 @@ const thing = `{"type":"object","properties":{
 	"settings":{"type":"object"},
 	"raw_attributes":{"type":"object"},
 	"text_or_map":{"anyOf":[{"type":"string"},{"type":"object"}]},
+	"key_or_owner":{"anyOf":[{"type":"string"},{"$ref":"#/$defs/Owner"}]},
 	"all_of":{"allOf":[{"$ref":"#/$defs/Owner"}]},
 	"actions":{"type":"object","additionalProperties":{"$ref":"#/$defs/Owner"}},
 	"levels":{"type":"object","additionalProperties":{"type":"array","items":{"type":"string"}}},
@@ -76,6 +77,7 @@ func TestNewAcceptsFields(t *testing.T) {
 					"attributes.*", "type_attributes.*", "conditions.*", "profile.attributes.*",
 					"actions.*.id", "levels.*", "actions.*.labels.*", "patterns.*.id", "mixed.id",
 					"extended.key", "all_of.id", "credentials.auth_type",
+					"key_or_owner", "key_or_owner.id",
 				},
 			}})
 			if err != nil {
@@ -155,6 +157,15 @@ func TestNewRefusesEntries(t *testing.T) {
 	}
 }
 
+// TestNewRefusesADeprecatedOperation has one that an update of the specification can bring.
+func TestNewRefusesADeprecatedOperation(t *testing.T) {
+	t.Parallel()
+	file := gateFile("POST", "/v2/things", ListNone)
+	file.Operations[0].Deprecated = true
+	refuses(t, file, Entry{Exposed: true, Tier: TierDataWrite, Description: "Adds."},
+		"is exposed, but the specification calls it deprecated")
+}
+
 func TestNewRefusesFields(t *testing.T) {
 	t.Parallel()
 	const (
@@ -177,6 +188,7 @@ func TestNewRefusesFields(t *testing.T) {
 		"profile.attributes":      object,
 		"settings":                object,
 		"text_or_map":             object,
+		"key_or_owner":            object,
 		"actions.*":               object,
 		"map_of_maps.*":           object,
 		"map_of_patterns.*":       object,
@@ -208,7 +220,8 @@ func TestNewRefusesFields(t *testing.T) {
 			t.Parallel()
 			refuses(t, gateFile("GET", "/v2/things", ListArray), Entry{
 				Exposed: true, Tier: TierRead, Description: "Lists things.",
-				Fields: []string{"key", field},
+				// That fields of an object are named does not make the object one of them.
+				Fields: []string{"key", "owner.id", "members.id", "actions.*.id", field},
 			}, fmt.Sprintf("the field %q: %s", field, want))
 		})
 	}
@@ -239,7 +252,7 @@ func TestNewRefusesFieldsLeftOut(t *testing.T) {
 		for _, field := range fields {
 			// Without the ".*" a field names the map itself.
 			for _, name := range []string{field, strings.TrimSuffix(field, ".*")} {
-				if checkField(file.Operations[at], name, file.Schemas) == nil {
+				if checkField(file.Operations[at], name, fields, file.Schemas) == nil {
 					t.Errorf("%q may show %q", id, name)
 				}
 			}

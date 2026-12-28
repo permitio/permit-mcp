@@ -105,7 +105,7 @@ linters:
         text: '^G(204|304|306|703):'
       # The packages that send HTTP requests, and the tests, which send them to local servers. eval
       # is no part of the server: it sends requests to the model API that it measures with.
-      - path: ^internal/(permitapi|credentials|oauth|eval)/|_test\.go$
+      - path: ^internal/((permitapi|credentials|oauth)/|eval/anthropic\.go$)|_test\.go$
         linters: [forbidigo]
         text: only permitapi, credentials and oauth send HTTP requests
       # The tests of the server add tools of their own.

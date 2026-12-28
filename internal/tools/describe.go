@@ -23,7 +23,7 @@ type describeOutput struct {
 	InputSchema  any      `json:"input_schema"       jsonschema:"The JSON Schema of the arguments"`
 	OutputFields []string `json:"output_fields"      jsonschema:"The fields that an answer keeps: each is a path from the answer, or from one item of a list, with dots between the names, where an array on the way stands for each of its items, a * for each key of a map, and .* at the end for everything below"`
 	Effects      string   `json:"effects,omitempty"  jsonschema:"What else changes"`
-	Note         string   `json:"note,omitempty"     jsonschema:"Why it cannot run"`
+	Note         string   `json:"note,omitempty"     jsonschema:"What else to know, such as why it cannot run"`
 }
 
 // describeOperation returns the tool that says what an operation takes and answers.
@@ -66,8 +66,11 @@ func runDescribeOperation(
 	if readable(operation) {
 		out.OutputFields = append(out.OutputFields, operation.Fields...)
 	}
-	if out.RunWith == "" {
+	switch {
+	case out.RunWith == "":
 		out.Note = noteCannotRun
+	case operation.Change != nil && operation.Change.Items != "":
+		out.Note = noteManyItems
 	}
 	return out, nil
 }

@@ -16,11 +16,10 @@ import (
 // token exchange fails for the same reasons, and its errors are not of this kind.
 var errConnection = fmt.Errorf("%w: the connection to the Permit API failed", ErrUnavailable)
 
-// Read does what Get does, for the tools that read and for opening a session. After a failure that
-// may be over soon it tries again, twice at most: when the connection failed, and when the answer
-// was 429 or any 5xx. It waits as long as the Permit API asks, or else for about half a second and
-// then a second. When that would last until the deadline of ctx, it returns the error at once
-// instead.
+// Read does what Get does, for everything that the tools read. After a failure that may be over
+// soon it tries again, twice at most: when the connection failed, and when the answer was 429 or
+// any 5xx. It waits as long as the Permit API asks, or else for about half a second and then a
+// second. When that would last until the deadline of ctx, it returns the error at once instead.
 func (s *Session) Read(ctx context.Context, out any, query url.Values, segments ...string) error {
 	return s.readIn(ctx, s.organization.ID, out, query, segments...)
 }

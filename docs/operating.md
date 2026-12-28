@@ -244,9 +244,10 @@ call may take 80 seconds, and one that waits over stdio for a person to confirm 
 as the plan is valid.
 
 `read` lists 30 items at a time unless it is asked for more, and up to 100, or 1000 where the Permit
-API allows it. A result has at most 64 KiB of data. The result says when something is left out, and
-how to get the rest. When the Permit API cannot be reached, or answers with 429 or a server error,
-`read` tries up to three times, and so does a plan. A write is sent once.
+API allows it. A result has at most 64 KiB of data. It says when something is left out, and for a
+list how to get the rest. One object of more than 64 KiB is not shown. When the Permit API cannot be
+reached, or answers with 429 or a server error, the tools ask it up to three times. A write is sent
+once.
 
 When 10 requests in a row to the Permit API, the PDP or the token endpoint fail, because there is no
 connection, no answer in time or one with a status from 502 up, the server sends that service
@@ -285,9 +286,11 @@ and no yes came that counts, `cannot_ask` when they should have confirmed it and
 ask them, and empty for all other calls.
 
 - The member is the `sub` of the access token. Over stdio there is no member and no client.
-- The target ids are the organization, and what the call named in the path of the operation, such as a
-  project or an environment, by its id (a UUID). What it named by a key is not there, and neither is
-  anything in the body of a write, such as the user and the role of an assignment.
+- The target ids are the organization, and what the call named in the path of the operation, such as
+  a project or an environment, by its id (a UUID). An apply tool adds the ids of the project, the
+  environment and the objects that the change finds there, also when the call has their keys.
+  Nothing else that a call names by a key is there, and neither is the rest of the body of a write,
+  such as the user and the role of a new assignment.
 
 With `PERMIT_MCP_GATEWAY_JWKS_URL`, the record of a call that came with a gateway's token also has
 the field `gateway`. It is `valid`, `invalid`, or `unchecked` when the server did not have the keys

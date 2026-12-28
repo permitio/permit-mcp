@@ -74,7 +74,7 @@ func (r reader) readOne(
 	if err != nil {
 		return applyOutput{}, err
 	}
-	found, err := r.compare(planned.changes, now)
+	found, err := r.compare(planned.outcome, planned.changes, now)
 	if err != nil {
 		return applyOutput{}, err
 	}
@@ -107,7 +107,7 @@ func (r reader) readEach(
 			of := r.forItem(bodies[i])
 			now, err := of.object(ctx)
 			if err == nil {
-				found[i], err = of.compare(one.changes, now)
+				found[i], err = of.compare(one.outcome, one.changes, now)
 			}
 			if err != nil {
 				after.note = noteItemNotRead
@@ -186,8 +186,10 @@ func (c compared) split(changes []change.Difference) (made []change.Difference, 
 
 // compare says of each planned change whether now, which is the object after the write or nil when
 // there is none, has it. It does not compare the whole object with one that was planned: Permit
-// adds an id, times and defaults of its own.
-func (r reader) compare(planned []change.Difference, now map[string]any) (compared, error) {
+// adds an id, times and defaults of its own. what says whether the object is new.
+func (r reader) compare(
+	what outcome, planned []change.Difference, now map[string]any,
+) (compared, error) {
 	write := r.write.Change
 	paths := r.shown(write.Before)
 	visible := newFields(paths)
@@ -223,7 +225,7 @@ func (r reader) compare(planned []change.Difference, now map[string]any) (compar
 			made = append(made, difference)
 		}
 	}
-	if write.Kind == catalog.KindCreate {
+	if what == outcomeCreated {
 		made = slices.DeleteFunc(change.Diff(nil, state, dataPaths(paths)),
 			func(difference change.Difference) bool { return out.missing[difference.Path] })
 	}

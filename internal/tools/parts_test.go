@@ -55,29 +55,38 @@ func usedAnswers() planned {
 	return answers
 }
 
-// TestPlanOfAPartIsThatOfTheType deletes one part of a resource type, and updates the type with a
-// body that leaves the part out. Permit does the same, so the plans show the same.
+// TestPlanOfAPartIsThatOfTheType deletes one part of a resource type, and updates and replaces the
+// type with a body that leaves the part out. Permit does the same, so the plans show the same.
 func TestPlanOfAPartIsThatOfTheType(t *testing.T) {
 	t.Parallel()
-	for operation, tt := range map[string]struct{ arguments, body string }{
+	const name = `"name": "Document"`
+	const actions = `, "actions": {"read": {}, "print": {}}`
+	// rest is what only a replacement needs: it takes away what it does not name.
+	for operation, tt := range map[string]struct{ arguments, body, rest string }{
 		"delete_resource_action": {
-			`"action_id": "print"`, `{"actions": {"read": {}}}`,
+			`"action_id": "print"`, `"actions": {"read": {}}`, name,
 		},
 		"delete_resource_attribute": {
-			`"attribute_id": "secret"`, `{"attributes": {"owner": {"type": "string"}}}`,
+			`"attribute_id": "secret"`, `"attributes": {"owner": {"type": "string"}}`,
+			name + actions,
 		},
 		"delete_resource_relation": {
-			`"relation_id": "twin"`, `{"relations": {"parent": "folder"}}`,
+			`"relation_id": "twin"`, `"relations": {"parent": "folder"}`, name + actions,
 		},
 		"delete_resource_role": {
-			`"role_id": "guest"`, `{"roles": {"viewer": {"name": "Viewer"}}}`,
+			`"role_id": "guest"`, `"roles": {"viewer": {"name": "Viewer"}}`, name + actions,
 		},
 	} {
 		t.Run(operation, func(t *testing.T) {
 			t.Parallel()
 			b, asked := planBench(t, false, usedAnswers())
-			update := b.plan("update_resource", `{"resource_id": "doc", "body": `+tt.body+`}`)
+			update := b.plan("update_resource", `{"resource_id": "doc", "body": {`+tt.body+`}}`)
 			reads := len(asked())
+			b, _ = planBench(t, false, usedAnswers())
+			replacement := b.plan("replace_resource",
+				`{"resource_id": "doc", "body": {`+tt.body+`, `+tt.rest+`}}`)
+			sameJSON(t, encoded(t, replacement.Changes), encoded(t, update.Changes))
+			sameJSON(t, encoded(t, replacement.GoesAlong), encoded(t, update.GoesAlong))
 			b, asked = planBench(t, false, usedAnswers())
 			got := b.plan(operation, `{"resource_id": "doc", `+tt.arguments+`}`)
 			sameJSON(t, encoded(t, got.Changes), encoded(t, update.Changes))

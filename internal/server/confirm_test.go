@@ -32,6 +32,11 @@ import (
 const (
 	confirmOrg = "aaaaaaaa-0000-4000-8000-00000000000a"
 	rolePath   = "/v2/schema/shop/prod/roles/editor"
+	// The project and the environment have the id of the organization too, by which an apply finds
+	// the role.
+	rolePathByID = "/v2/schema/" + confirmOrg + "/" + confirmOrg + "/roles/editor"
+	environment  = `{"id": "` + confirmOrg + `", "project_id": "` + confirmOrg + `",
+		"organization_id": "` + confirmOrg + `", "key": "prod", "name": "Production"}`
 )
 
 // oneRole has the Permit API know one role, which writes give a permission and delete. It returns
@@ -48,7 +53,10 @@ func oneRole(services *standin.Services) func() []string {
 		if method != http.MethodGet {
 			writes = append(writes, method)
 		}
+		path = strings.Replace(path, rolePathByID, rolePath, 1)
 		switch {
+		case path == "/v2/projects/shop/envs/prod":
+			return standin.Answer{Body: environment}, method == http.MethodGet
 		case method == http.MethodPost && path == rolePath+"/permissions":
 			role = strings.Replace(role, "[]", `["doc:read"]`, 1)
 		case path != rolePath: // What hangs on the role.

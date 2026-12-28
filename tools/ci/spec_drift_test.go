@@ -107,6 +107,9 @@ func TestSpecDrift(t *testing.T) {
 		opened = "--method POST repos/o/r/issues -f title=" + driftTitle +
 			" -F body=@body.md --jq .number"
 		updated = "--method PATCH repos/o/r/issues/7 -F body=@body.md --silent"
+		told    = "\ngh api --method POST repos/o/r/issues/7/comments" +
+			" -f body=The list has changed. --silent"
+		openIssue = "an open issue is updated"
 	)
 	type published map[string]string
 	for name, test := range map[string]struct {
@@ -130,14 +133,14 @@ func TestSpecDrift(t *testing.T) {
 				func(paths map[string]any) { delete(paths, "/allowed/bulk") })},
 			code: 1, output: "opened issue 9", write: opened, body: "`POST /allowed/bulk`",
 		},
-		"an open issue is updated": {
+		openIssue: {
 			served: published{apiPath: added, pdpPath: pdp},
 			// gh writes an array for each page.
 			files: map[string]string{
 				"issues.json": "[" + issue(3, "Another", "") + "]" +
 					"[" + issue(7, driftTitle, "") + "]",
 			},
-			code: 1, output: "updated issue 7", write: updated, body: addedLine,
+			code: 1, output: "updated issue 7", write: updated + told, body: addedLine,
 		},
 		"what is not the issue": {
 			served: published{apiPath: added, pdpPath: pdp},
@@ -224,6 +227,14 @@ func TestSpecDrift(t *testing.T) {
 			},
 			code: 2, output: "could not be updated", write: updated, body: addedLine,
 		},
+		"a comment that cannot be written": {
+			served: published{apiPath: added, pdpPath: pdp},
+			files: map[string]string{
+				"created": none, "issues.json": "[" + issue(7, driftTitle, "") + "]",
+			},
+			code: 2, output: "the comment that says so could not be written",
+			write: updated + told, body: addedLine,
+		},
 		"no token": {env: []string{"GH_TOKEN="}, code: 2, output: "GH_TOKEN is not set"},
 		"no repository": {
 			env: []string{"GITHUB_REPOSITORY="}, code: 2, output: "GITHUB_REPOSITORY is not set",
@@ -257,10 +268,11 @@ func TestSpecDrift(t *testing.T) {
 					s.write(file, content)
 				}
 			}
-			got := run(t, t.TempDir(), slices.Concat(s.env(env...), []string{
+			own := slices.Concat(s.env(env...), []string{
 				"GH_TOKEN=t", "GITHUB_REPOSITORY=o/r",
 				"PERMIT_API_URL=" + server.URL, "PDP_API_URL=" + server.URL,
-			}, test.env), script)
+			}, test.env)
+			got := run(t, t.TempDir(), own, script)
 			got.want(t, test.code, "")
 			outside := unguarded(got.output)
 			if name == "a specification that is refused" {
@@ -271,6 +283,15 @@ func TestSpecDrift(t *testing.T) {
 					" of guard.sh:\n%s", test.output, got.output)
 			}
 			checkIssueCalls(t, s, test.write, test.body)
+			if name != openIssue {
+				return
+			}
+			// The same list again, with the line ends of the website of GitHub, needs no comment.
+			text := strings.ReplaceAll(read(t, filepath.Join(s.dir, "body.md")), "\n", "\r\n")
+			s.write("issues.json", "["+issue(7, driftTitle, fmt.Sprintf(`, "body": %q`, text))+"]")
+			s.write("calls", "")
+			run(t, t.TempDir(), own, script).want(t, test.code, test.output)
+			checkIssueCalls(t, s, updated, test.body)
 		})
 	}
 	t.Cleanup(func() {

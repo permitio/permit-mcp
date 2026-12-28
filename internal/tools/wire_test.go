@@ -359,11 +359,10 @@ func (w wireCase) serve(services *standin.Services) error {
 		return nil
 	}
 	if w.changes() {
-		// Each request gets one answer. checkRequests sees when they come in another order. An
-		// apply reads again what its plan did, and once more after the answer of a person.
-		left := slices.Concat(w.planned, w.planned, w.Requests)
-		if w.asks {
-			left = slices.Concat(w.planned, left)
+		// Each request gets one answer. checkRequests sees when they come in another order.
+		left := slices.Clone(w.Requests)
+		if w.planned != nil {
+			left = slices.Concat(w.planned, slices.Concat(w.again()...), pinned(w.Requests))
 		}
 		services.Otherwise(func(
 			_ standin.Service, method, path string, query url.Values, _ string,
@@ -394,6 +393,43 @@ func (w wireCase) serve(services *standin.Services) error {
 	services.Answer(last.service(), last.Method, last.Path,
 		standin.Answer{Body: string(w.Answer)})
 	return nil
+}
+
+// again returns what an apply reads before it writes, step by step: what has the ids for its path,
+// and what its plan read. It does that once more after the answer of a person.
+func (w wireCase) again() [][]wireRequest {
+	steps := [][]wireRequest{w.pin(), pinned(w.planned)}
+	if w.asks {
+		steps = slices.Repeat(steps, 2)
+	}
+	return steps
+}
+
+// pin returns the request for what the path of the write begins with, which can have a key. There
+// is none for a write that is about a member or the whole organization.
+func (w wireCase) pin() []wireRequest {
+	var at, answer string
+	switch write := w.Requests[0].Path; {
+	case strings.Contains(write, "/shop/prod/"), strings.HasPrefix(write, environmentAt):
+		at, answer = environmentAt, anEnvironment
+	case strings.HasPrefix(write, projectAt):
+		at, answer = projectAt, `{"id": "`+shopID+`"}`
+	case strings.HasPrefix(write, guardAt):
+		at, answer = guardAt, `{"id": "`+guardID+`"}`
+	default:
+		return nil
+	}
+	return []wireRequest{{Method: http.MethodGet, Path: at, Answer: json.RawMessage(answer)}}
+}
+
+// pinned returns the requests as an apply sends them: with the ids of the project, the environment
+// and the scope of a policy guard, which the cases name by their keys.
+func pinned(requests []wireRequest) []wireRequest {
+	requests = slices.Clone(requests)
+	for i := range requests {
+		requests[i].Path = byIDs.Replace(requests[i].Path)
+	}
+	return requests
 }
 
 // callAs connects a client to server, in this process, calls a tool as caller, and returns the
@@ -491,14 +527,15 @@ func (w wireCase) checkRequests(got []standin.Request) error {
 	var steps [][]wireRequest
 	switch {
 	case w.planned != nil:
-		// The apply uses the token that its plan got by the exchange.
-		steps = [][]wireRequest{session, w.planned, session[1:], w.planned}
-		if w.asks {
-			// The answer of the person comes with a call of its own.
-			steps = append(steps, session[1:], w.planned)
+		// The apply uses the token that its plan got by the exchange. The answer of a person comes
+		// with a call of its own.
+		steps = [][]wireRequest{session, w.planned}
+		for read := range slices.Chunk(w.again(), 2) {
+			steps = append(append(steps, session[1:]), read...)
 		}
 		// It asks once more for the organization before it writes.
-		steps = append(steps, session[2:], w.Requests[:1], w.Requests[1:])
+		made := pinned(w.Requests)
+		steps = append(steps, session[2:], made[:1], made[1:])
 	case w.refusal == "":
 		steps = [][]wireRequest{session, w.Requests}
 	}

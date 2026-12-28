@@ -215,7 +215,7 @@ plan. [Tools](#tools) says what each of them does.
 - `bulk_unassign_role`: Takes many roles away from users at once and returns how many. Those that are not assigned are skipped. unassign_role takes away one.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: Ends the membership of a tenant for each user who has no role left in it and on its resource instances. The users stay, and lose the roles that role derivations gave them through these. Permit refuses the whole call when an item names a resource instance that is not in its tenant.
-- `list_role_assignments`: Lists which users have which roles in tenants and on resource instances, by their ids, and with detailed by their keys too. list_role_assignments_detailed takes the same filters and also has names and attributes.
+- `list_role_assignments`: Lists which users have which roles in tenants and on resource instances, by their keys and ids. list_role_assignments_detailed takes the same filters and also has names and attributes.
   - Scope `permit:read`. Runs with `read`.
 - `list_role_assignments_detailed`: Lists which users have which roles in tenants and on resource instances, by user, role, tenant, resource type or instance, with names, attributes and the permissions of the role. It has the roles that were assigned, not those that are derived through relationships.
   - Scope `permit:read`. Runs with `read`.
@@ -357,7 +357,7 @@ plan. [Tools](#tools) says what each of them does.
 
 - `get_detailed_audit_log`: Shows one recorded access decision by its id, with the same fields as list_audit_logs. An old one can also have the user, the tenant, the resource type and the action as they were at that time.
   - Scope `permit:read`. Runs with `read`.
-- `list_audit_logs`: Lists the access decisions that were recorded in an environment, newest first: the user, the action, the resource type, the tenant and whether it was allowed, but not why, nor for which resource instance. A time range needs both ends; one alone is ignored. list_activity_events has the changes that people made in Permit.
+- `list_audit_logs`: Lists the access decisions that were recorded in an environment, newest first: the user, the action, the resource type, the tenant and whether it was allowed, but not why, nor for which resource instance. A time range needs both ends, in seconds since 1970; one alone is ignored. list_activity_events has the changes that people made in Permit.
   - Scope `permit:read`. Runs with `read`.
 - `list_pdp_configs`: Lists the PDP configurations of an environment with their settings, without their keys. Several running PDPs can share one, and it does not say whether any is running.
   - Scope `permit:read`. Runs with `read`.

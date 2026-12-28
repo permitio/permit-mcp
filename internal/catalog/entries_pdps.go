@@ -20,8 +20,8 @@ var pdpsEntries = map[string]Entry{
 		Description: "Lists the access decisions that were recorded in an environment, newest " +
 			"first: the user, the action, the resource type, the tenant and whether it was " +
 			"allowed, but not why, nor for which resource instance. A time range needs both " +
-			"ends; one alone is ignored. list_activity_events has the changes that people made " +
-			"in Permit.",
+			"ends, in seconds since 1970; one alone is ignored. list_activity_events has the " +
+			"changes that people made in Permit.",
 		Fields: pdpsDecisionFields,
 	},
 	"get_detailed_audit_log": {

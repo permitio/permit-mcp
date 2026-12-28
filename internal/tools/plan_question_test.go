@@ -242,6 +242,45 @@ func TestQuestionStartsWithWhatMatters(t *testing.T) {
 	}
 }
 
+// TestQuestionNamesEachOfMany removes as many objects as one call takes, by their ids. What each is
+// called comes before the rest, for which there is no room.
+func TestQuestionNamesEachOfMany(t *testing.T) {
+	t.Parallel()
+	for operation, paths := range map[string][]string{
+		"bulk_delete_users":               {"key"},
+		"bulk_unassign_role":              {"resource_instance.key", "tenant.key", "user.key"},
+		"bulk_delete_relationship_tuples": {"object", "subject"},
+	} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			planned := prepared{outcome: outcomeRemoved}
+			var want []string
+			for i := range maxItems {
+				planned.items = append(planned.items, item{
+					outcome: outcomeRemoved, names: map[string]any{"it": roleID},
+				})
+				called := fmt.Sprintf("it-%d", i)
+				for _, name := range paths {
+					path := fmt.Sprintf("%d.%s", i, name)
+					planned.changes = append(planned.changes,
+						change.Difference{Path: path, Before: called})
+					want = append(want, fmt.Sprintf("- %q had %q", path, called))
+				}
+				planned.changes = append(planned.changes, change.Difference{
+					Path: fmt.Sprintf("%d.roles", i), Before: strings.Repeat("x", 100),
+				})
+			}
+			got := asks(t, operation, `{}`, planned)
+			lines := strings.Split(got, "\n")
+			missing := slices.DeleteFunc(want,
+				func(line string) bool { return slices.Contains(lines, line) })
+			if len(missing) > 0 || !strings.Contains(got, textNotAll) {
+				t.Errorf("the question does not have %q:\n%s", missing, got)
+			}
+		})
+	}
+}
+
 // TestQuestionAboutManyObjects has each object once: what names it is not among the changes again.
 func TestQuestionAboutManyObjects(t *testing.T) {
 	t.Parallel()

@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -124,6 +125,23 @@ func TestDescribeAWriteHasNoOutputFields(t *testing.T) {
 	fields, isList := got["output_fields"].([]any)
 	if got["run_with"] != toolPlan || !isList || len(fields) > 0 {
 		t.Errorf("it runs with %v and has the output fields %v", got["run_with"], fields)
+	}
+}
+
+// TestDescribeSaysHowManyItems has operations whose schemas have the limit of Permit, or none.
+func TestDescribeSaysHowManyItems(t *testing.T) {
+	t.Parallel()
+	b := writeBench(t, false, nil)
+	for id, want := range map[string]any{
+		"bulk_delete_users": fmt.Sprintf(
+			"One call takes at most %d items, whatever the input schema says.", maxItems),
+		"bulk_assign_role": fmt.Sprintf(
+			"One call takes at most %d items, whatever the input schema says.", maxItems),
+		"delete_user": nil,
+	} {
+		if got := describeText(t, b, id)["note"]; got != want {
+			t.Errorf("the note of %s is %v, want %v", id, got, want)
+		}
 	}
 }
 

@@ -539,10 +539,10 @@ func TestApplyReadsBackItems(t *testing.T) {
 			if want := strings.Join(slices.Insert(tt.notes, 0, noteLater), " "); out.Note != want {
 				t.Errorf("the note is %q, want %q", out.Note, want)
 			}
-			// It reads what the plan did before it asks a person and again after their answer, and
-			// then what the write changed.
+			// It reads the environment and what the plan did before it asks a person and again
+			// after their answer, and then what the write changed.
 			after, written := p.sent()
-			if len(after) != 2*len(before)+tt.reads || len(written) != 1 {
+			if len(after) != 2*(1+len(before))+tt.reads || len(written) != 1 {
 				t.Errorf("the plan read %q, the apply %q, and it wrote %q", before, after, written)
 			}
 		})
@@ -628,11 +628,11 @@ func TestApplyOfAsManyItemsAsFit(t *testing.T) {
 				b.t = t
 				var wrote atomic.Bool
 				b.through(subjects{}, hooked{inProcess{p}, func(r *http.Request) *http.Response {
-					takes := slowRead
+					takes, path := slowRead, byKeys.Replace(r.URL.Path)
 					switch {
 					case r.Method != http.MethodGet:
 						takes = slowWrite
-					case !strings.HasPrefix(r.URL.Path, factsAt):
+					case !strings.HasPrefix(path, factsAt):
 						return nil
 					case wrote.Load():
 						takes = tt.after
@@ -646,7 +646,7 @@ func TestApplyOfAsManyItemsAsFit(t *testing.T) {
 						wrote.Store(true)
 						return nil
 					}
-					key, one := strings.CutPrefix(r.URL.Path, factsAt+"/resource_instances/")
+					key, one := strings.CutPrefix(path, factsAt+"/resource_instances/")
 					if one {
 						return answered(http.StatusOK, "", `{"id": "id of `+key+`"}`)
 					}

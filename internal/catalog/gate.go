@@ -58,6 +58,9 @@ func check(
 	if entry.Description == "" {
 		refuse(" is exposed without a description")
 	}
+	if definition.Deprecated {
+		refuse(" is exposed, but the specification calls it deprecated")
+	}
 	if entry.Reason != "" {
 		refuse(" is exposed with a reason not to be")
 	}
@@ -68,15 +71,17 @@ func check(
 		refuse(": changes on this route are not offered, see PER-22070")
 	}
 	for _, field := range entry.Fields {
-		if err := checkField(definition, field, schemas); err != nil {
+		if err := checkField(definition, field, entry.Fields, schemas); err != nil {
 			refuse(": the field %q: %w", field, err)
 		}
 	}
 	return problems
 }
 
-// checkField returns what is wrong with a field of an exposed operation.
-func checkField(definition Definition, field string, schemas map[string]json.RawMessage) error {
+// checkField returns what is wrong with a field of an exposed operation, whose entry has fields.
+func checkField(
+	definition Definition, field string, fields []string, schemas map[string]json.RawMessage,
+) error {
 	if secretName.MatchString(field) && !slices.Contains(notSecret, field) {
 		return errors.New("it is named like a secret")
 	}
@@ -96,9 +101,15 @@ func checkField(definition Definition, field string, schemas map[string]json.Raw
 		at = below
 	}
 	everything := names[len(names)-1] == "*"
+	// What is a value in one answer can be an object in another. The entry then names the fields of
+	// that too, and no others are shown of it.
+	either := slices.ContainsFunc(at, func(s schema) bool { return !s.isObject() }) &&
+		slices.ContainsFunc(fields, func(other string) bool {
+			return strings.HasPrefix(other, field+".")
+		})
 	for _, s := range at {
 		switch {
-		case !s.isObject():
+		case !s.isObject(), either:
 		case !everything || !s.isFree():
 			return errors.New("it ends at an object, whose fields have to be named")
 		case !shownWhole.MatchString(field):

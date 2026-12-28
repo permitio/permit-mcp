@@ -89,7 +89,8 @@ what the plan was made from.
 - **It is applied once.** The server uses up the id before it sends the change, and sends the change
   once. It never repeats it, not even when no answer comes.
 - **It is applied to what was looked up.** The server reads the same things from Permit again, and
-  refuses when they are not those of the plan any more.
+  refuses when they are not those of the plan any more. The write goes to the id of the project and
+  the environment, or of the policy guard, also when the arguments have a key.
 - **Every change of the object that Permit shows is shown.** There is no plan id when nothing would
   change, or when some change was too long to show. A delete is the exception, as all of the object
   goes. Fields that are replaced without Permit showing what they have now are in `not_compared`.
@@ -134,9 +135,9 @@ A client cannot show the form when it does not say that it supports elicitation 
 
 This is a check of what the model does, and not of the client. A client can answer without showing the
 form to anybody, and the server cannot tell. A question can also name something by an id only, such as
-the project that the change is in, and says so. For what goes through without a question of the server,
-its instructions tell the model to show the plan and to wait for a yes, and a model can fail to do
-that. So have the client ask before it calls an apply tool, too.
+a project that the member cannot see, and says so. For what goes through without a question of the
+server, its instructions tell the model to show the plan and to wait for a yes, and a model can fail
+to do that. So have the client ask before it calls an apply tool, too.
 
 ## Where data and secrets go
 
@@ -160,10 +161,14 @@ of environments](operating.md#decisions) that the decision tools need. No tool s
   follow them, which is no guarantee. Give an agent no scope that it does not need.
 - **A change by someone else can be overwritten.** The Permit API has no conditional writes. A change
   between the second read and the write is not noticed.
-- **A change can land in another organization of the member.** That needs them to lose their access to
-  the organization of the plan in the moment before the write, as Permit then uses another one of
-  theirs. The server asks Permit for the organization right before each write. When the answer to the
-  write names another one, the result says so, and the record has the outcome `unknown`.
+- **A new project or policy guard, and the removal of a member, can land in another organization**
+  of whoever signed in. That needs them to lose their access to the organization of the plan in the
+  moment before the write, as Permit then uses another one of theirs. The server asks Permit for the
+  organization right before each write, and every other change has an id in it that only one
+  organization has. When the answer to the write names another organization, the result says so, and
+  the record has the outcome `unknown`. The answer to the removal of a member names none: a person
+  who is in both organizations then loses the access to the wrong one, and the result does not say
+  it.
 - **A key can name another object by then.** A plan that creates something does not notice when a key
   in its arguments, such as that of a role, belongs to an object that was deleted and made again
   since.
@@ -176,9 +181,11 @@ of environments](operating.md#decisions) that the decision tools need. No tool s
   it works until it ends. When the provider withdraws a signing key, the server can trust it for up
   to 10 minutes more, and for up to an hour while it cannot fetch the keys. Who loses write access to
   an environment can [ask for decisions a little longer](operating.md#decisions).
-- **The log does not say all that a change was about.** It names who, when, in which organization and
-  which operation, but not the user, role or tenant in the arguments. Over stdio it names nobody. The
-  [page on running the server](operating.md#logs-and-traces) has the details.
+- **The log does not say all that a change was about.** It names who, when, in which organization
+  and which operation, and has the ids of the objects that the change finds there. It does not have
+  what the arguments name by a key, such as the user, the role and the tenant of a new assignment.
+  Over stdio it names nobody. The [page on running the server](operating.md#logs-and-traces) has the
+  details.
 - **Permit's own API log does not say that an agent made a change.** The entry has the member or the
   API key, the IP address, the method and the path, as for any other request, and no field that names
   this server or the MCP client. The two logs share no id either: compare the time, the organization

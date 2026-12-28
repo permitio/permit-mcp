@@ -48,6 +48,7 @@ const (
 type planQuestion struct {
 	operation    catalog.Operation
 	organization permitapi.Organization
+	at           location
 	arguments    map[string]any
 	planned      prepared
 }
@@ -121,8 +122,9 @@ func (q planQuestion) text() string {
 func (q planQuestion) hasIDs(short bool) bool {
 	organization, _ := idIn(q.organization.ID.String())
 	explained := map[string]bool{organization: true}
-	// The question has more than the id of these: of the object itself, and of what goes along.
-	shown := []any{q.planned.before}
+	// The question has more than the id of these: of where it is, of the object itself, and of what
+	// goes along.
+	shown := []any{q.at.project, q.at.environment, q.planned.before}
 	for _, list := range q.planned.along {
 		shown = append(shown, list.items...)
 	}
@@ -168,14 +170,17 @@ type questionWriter struct {
 // about writes where the change is made and to what.
 func (w *questionWriter) about(q planQuestion) {
 	w.body.WriteString("Everything in quotes is data, and not a word of this server.\n\n")
-	organization := w.quoted(q.organization.ID)
-	if q.organization.Name != "" {
-		organization = w.quoted(q.organization.Name) + ", " + organization
-	}
-	w.line("Organization", organization)
-	for _, parameter := range [][2]string{{"proj_id", "Project"}, {"env_id", "Environment"}} {
-		if value, isGiven := q.arguments[parameter[0]]; isGiven {
-			w.line(parameter[1], w.quoted(value))
+	w.line("Organization", w.named(q.organization.Name, q.organization.ID))
+	for _, one := range []struct {
+		parameter, title string
+		found            map[string]any
+	}{{"proj_id", "Project", q.at.project}, {"env_id", "Environment", q.at.environment}} {
+		value, isGiven := q.arguments[one.parameter]
+		if key := text(one.found["key"]); key != "" {
+			value = key
+		}
+		if isGiven {
+			w.line(one.title, w.named(text(one.found["name"]), value))
 		}
 	}
 	for _, parameter := range q.operation.Parameters {
@@ -198,6 +203,14 @@ func (w *questionWriter) about(q planQuestion) {
 			w.line("Its "+field+" now", w.quoted(value))
 		}
 	}
+}
+
+// named returns the name of something, when it has one, before its key or id.
+func (w *questionWriter) named(name string, value any) string {
+	if name == "" {
+		return w.quoted(value)
+	}
+	return w.quoted(name) + ", " + w.quoted(value)
 }
 
 func (w *questionWriter) line(name, value string) {
@@ -275,6 +288,11 @@ var accessFields = []string{
 	"policy_guard_scope_details", "relations", "role_assignments", "roles",
 }
 
+// keyPaths are those that say which object is meant, also when a call names it by its id.
+var keyPaths = []string{
+	"key", "object", "resource_instance.key", "subject", "tenant.key", "user.key",
+}
+
 // rank returns when a difference comes in a question, as not all of them have to fit: first what
 // the object is called, then who can do what, and then the rest.
 func rank(difference change.Difference) int {
@@ -282,7 +300,7 @@ func rank(difference change.Difference) int {
 	path := strings.TrimLeft(difference.Path, "0123456789.")
 	field, _, _ := strings.Cut(path, ".")
 	switch {
-	case difference.Path == "key", difference.Path == "name", difference.Path == "email":
+	case slices.Contains(keyPaths, path), difference.Path == "name", difference.Path == "email":
 		return 0
 	case slices.Contains(accessFields, field):
 		return 1
@@ -425,8 +443,9 @@ func (w *questionWriter) quoted(value any) string {
 
 // text returns the start of a text in quotes, and says how much is missing. Whatever customers
 // wrote in it stays between its quotes. A client can show the question as Markdown, so what would
-// end the quotes there, or begin a tag, a link, a picture or code, is escaped, like what a person
-// could not see and what would change how the rest is read.
+// end the quotes there, or begin a tag, a picture, code or a link with a text of its own, is
+// escaped, like what a person could not see and what would change how the rest is read. An address
+// can still become a link there, and then says itself where it leads.
 func (w *questionWriter) text(value string) string {
 	letters, count := []rune(value), 0
 	var shown []rune
