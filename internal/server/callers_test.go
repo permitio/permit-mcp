@@ -80,6 +80,14 @@ func refusals(t *testing.T, logs *lockedBuffer) []refusal {
 // and why they are refused. It says so once, as the requests that follow would flood the log.
 func TestRefusalsAreLogged(t *testing.T) {
 	const tooLong = 64<<10 + 1
+	// list returns a body that names its version, as those of 2026-07-28 do.
+	list := func(version string) func() io.Reader {
+		return func() io.Reader {
+			return strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list",` +
+				`"params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"` + version +
+				`","io.modelcontextprotocol/clientCapabilities":{}}}}`)
+		}
+	}
 	for name, tt := range map[string]struct {
 		header http.Header
 		body   func() io.Reader
@@ -124,12 +132,17 @@ func TestRefusalsAreLogged(t *testing.T) {
 		},
 		"a header that names another method, for " + latest: {
 			header: http.Header{"Mcp-Protocol-Version": {latest}, "Mcp-Method": {"planted"}},
-			body: func() io.Reader {
-				return strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list",` +
-					`"params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"` + latest +
-					`","io.modelcontextprotocol/clientCapabilities":{}}}}`)
-			},
+			body:   list(latest),
 			reason: "header mismatch: Mcp-Method or Mcp-Name does not match the body",
+		},
+		"a body of another version": {
+			header: http.Header{"Mcp-Protocol-Version": {latest}, "Mcp-Method": {"tools/list"}},
+			body:   list("planted"),
+			reason: "header mismatch: Mcp-Protocol-Version does not match the body",
+		},
+		"a body of another version, for " + legacy: {
+			body:   list(latest),
+			reason: "header mismatch: Mcp-Protocol-Version does not match the body",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

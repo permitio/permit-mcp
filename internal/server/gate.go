@@ -106,15 +106,23 @@ func refuse(header http.Header, call *jsonrpc.Request) *jsonrpc.Error {
 		// Without a version the SDK would serve the request as 2025-03-26, batches included.
 		return unsupportedVersion(strings.Join(versions, ", "))
 	}
-	// The SDK compares these headers with the body for 2026-07-28 only, and logs nothing. A proxy
-	// that trusts them does not know that, so a false one is refused with every version.
-	if call != nil && !headersMatch(header, call) {
-		return &jsonrpc.Error{
-			Code:    mcp.CodeHeaderMismatch,
-			Message: "header mismatch: Mcp-Method or Mcp-Name does not match the body",
-		}
+	if call == nil {
+		return nil
 	}
-	return nil
+	// The SDK would refuse a version that is not that of the body, and log nothing. It compares the
+	// other two headers for 2026-07-28 only. A proxy that trusts them does not know that, so a
+	// false one is refused with every version.
+	named, _ := meta(call)[mcp.MetaKeyProtocolVersion].(string)
+	var wrong string
+	switch {
+	case named != "" && !slices.Equal(versions, []string{named}):
+		wrong = "Mcp-Protocol-Version does not match the body"
+	case !headersMatch(header, call):
+		wrong = "Mcp-Method or Mcp-Name does not match the body"
+	default:
+		return nil
+	}
+	return &jsonrpc.Error{Code: mcp.CodeHeaderMismatch, Message: "header mismatch: " + wrong}
 }
 
 // initializes reports whether call is initialize.
