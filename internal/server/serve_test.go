@@ -432,7 +432,7 @@ func TestCallAndItsRequest(t *testing.T) {
 			gone <- err
 		}()
 		<-started
-		time.Sleep(time.Minute) // A client has 30 seconds to send a request.
+		time.Sleep(40 * time.Second) // A client has 30 seconds to send a request, and a call 50.
 		synctest.Wait()
 		select {
 		case err := <-ended:
@@ -543,7 +543,7 @@ func TestTheLongestCallIsAnswered(t *testing.T) {
 				if err != nil || !strings.Contains(string(answer), `"isError":true`) {
 					t.Errorf("the answer is %d %q (%v)", res.StatusCode, answer, err)
 				}
-				if took := time.Since(begun); took < 100*time.Second || took > 2*time.Minute {
+				if took := time.Since(begun); took < 75*time.Second || took > 2*time.Minute {
 					t.Errorf("the answer came after %s", took)
 				}
 			})

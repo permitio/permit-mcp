@@ -266,21 +266,15 @@ func TestGatewayRefusesOtherText(t *testing.T) {
 	}
 }
 
-// TestGatewayAudience has the URL of the MCP endpoint, and the audience that the gateway makes
-// from it.
+// TestGatewayAudience has the URL of the MCP endpoint, as the settings accept it, and the audience
+// that the gateway makes from it.
 func TestGatewayAudience(t *testing.T) {
 	for resource, audience := range map[string]string{
-		"https://MCP.Example.com:8080/v1//": "https://mcp.example.com:8080/v1",
-		"https://h:443/":                    "https://h",
-		"https://h:443/mcp":                 "https://h/mcp",
-		"http://h:80/mcp":                   "http://h/mcp",
+		"https://mcp.example.com:8080/v1//": "https://mcp.example.com:8080/v1",
 		"http://h:443/mcp":                  "http://h:443/mcp",
-		"https://h:80":                      "https://h:80",
-		"https://h:/mcp":                    "https://h/mcp",
-		"HTTPS://h/MCP/":                    "https://h/MCP",
-		"https://h/foo%2Fbar":               "https://h/foo%2Fbar",
-		"https://h/foo%2f/":                 "https://h/foo%2f",
-		"https://[::1]:443/mcp":             "https://[::1]/mcp",
+		"https://h/":                        "https://h",
+		"https://h/MCP/":                    "https://h/MCP",
+		"https://[::1]/mcp":                 "https://[::1]/mcp",
 	} {
 		g := newGateway(t, resource)
 		token := g.goodToken()

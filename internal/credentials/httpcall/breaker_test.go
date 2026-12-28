@@ -304,7 +304,7 @@ func TestOneRequestGoesThroughWhenManyCome(t *testing.T) {
 		if sent.Load() != 1 || refused.Load() != 49 {
 			t.Errorf("%d requests were sent and %d refused", sent.Load(), refused.Load())
 		}
-		time.Sleep(time.Minute)
+		time.Sleep(6 * time.Second) // The request has 10.
 		refuses(t, b)
 		release()
 		callers.Wait()
