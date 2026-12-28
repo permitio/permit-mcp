@@ -170,8 +170,9 @@ func (w *questionWriter) about(q planQuestion) {
 	if q.planned.outcome != outcomeChanged {
 		return // The changes have all of the object.
 	}
-	// The arguments can name it by an id, in which nobody reads what it is.
-	for _, field := range []string{"key", "name"} {
+	// The arguments can name it by an id, in which nobody reads what it is. The key of an instance
+	// says nothing without its type and tenant.
+	for _, field := range []string{"key", "name", "resource", "tenant"} {
 		if value, _ := q.planned.before[field].(string); value != "" {
 			w.line("Its "+field+" now", w.quoted(value))
 		}
@@ -182,8 +183,8 @@ func (w *questionWriter) line(name, value string) {
 	w.body.WriteString(name + ": " + value + "\n")
 }
 
-// objects returns an entry for each object of a write on many, with its place in the list. Those
-// that nothing happens to come last.
+// objects returns an entry for each object of a write on many, with its place in the list, with
+// which the paths of its changes begin. Those that nothing happens to come last.
 func (w *questionWriter) objects(items []item) []string {
 	var found []string
 	for _, wanted := range []outcome{
@@ -191,7 +192,7 @@ func (w *questionWriter) objects(items []item) []string {
 	} {
 		for i, one := range items {
 			if one.outcome == wanted {
-				found = append(found, strings.TrimSpace(fmt.Sprintf("%d %s: %s %s", i,
+				found = append(found, strings.TrimSpace(fmt.Sprintf("object %d is %s: %s %s", i,
 					strings.ReplaceAll(string(wanted), "_", " "), w.quoted(one.names), one.note)))
 			}
 		}

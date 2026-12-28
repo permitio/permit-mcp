@@ -106,6 +106,24 @@ Replaced, and Permit does not show what is there now (1):
 
 What else it does: ` + effectsOf(t, "update_role"),
 		},
+		"an update of an instance by its id": {
+			"update_resource_instance", `{"instance_id": "` + roleID + `"}`,
+			part{
+				outcome: outcomeChanged,
+				before: map[string]any{
+					"id": strings.ReplaceAll(roleID, "-", ""), "key": "report",
+					"resource": "document", "tenant": "acme",
+				},
+			},
+			"Make this change at Permit? Update Resource Instance (update_resource_instance)\n" +
+				askedAbout + `instance_id: "` + roleID + `"
+What happens: changed
+Its key now: "report"
+Its resource now: "document"
+Its tenant now: "acme"
+
+What else it does: ` + effectsOf(t, "update_resource_instance"),
+		},
 		"a delete with what goes along": {
 			"delete_role", `{"proj_id": "shop", "env_id": "prod", "role_id": "editor"}`,
 			part{
@@ -233,9 +251,9 @@ missing_user_policy: "create"
 What happens: created
 
 Objects (3):
-- 1 created: {"role":"editor","tenant":"acme","user":"lee"} ` + noteNewUser + `
-- 2 created: {"role":"editor","tenant":"acme","user":"kim"}
-- 0 unchanged: {"role":"editor","tenant":"acme","user":"dana"}
+- object 1 is created: {"role":"editor","tenant":"acme","user":"lee"} ` + noteNewUser + `
+- object 2 is created: {"role":"editor","tenant":"acme","user":"kim"}
+- object 0 is unchanged: {"role":"editor","tenant":"acme","user":"dana"}
 
 Added (2):
 - "1.planted" gets "x"
@@ -251,7 +269,7 @@ What else it does: ` + effectsOf(t, "bulk_assign_role")
 			outcome: outcomeRemoved, names: map[string]any{"ident": "dana"},
 		}},
 	})
-	if !strings.Contains(got, "\n- 0 removed: {\"ident\":\"dana\"}\n") ||
+	if !strings.Contains(got, "\n- object 0 is removed: {\"ident\":\"dana\"}\n") ||
 		!strings.Contains(got, "\n\n"+textNotLookedUp+"\n\n") {
 		t.Errorf("the question is\n%s", got)
 	}
@@ -659,7 +677,7 @@ func TestQuestionHasRoomForManyObjects(t *testing.T) {
 	got := asks(t, "bulk_unassign_role", `{}`, prepared{
 		outcome: outcomeRemoved, items: objects,
 	})
-	if strings.Contains(got, textNotAll) || !strings.Contains(got, "\n- 49 removed: ") {
+	if strings.Contains(got, textNotAll) || !strings.Contains(got, "\n- object 49 is removed: ") {
 		t.Errorf("the question is\n%s", got)
 	}
 }
