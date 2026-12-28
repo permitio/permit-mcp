@@ -34,10 +34,6 @@ const errGroupID = inputError("Name the group in group_instance_key as type:key.
 // Up to maxReads come at once, and one of 4 MiB can take 200 MiB of memory once it is decoded.
 const maxWeight = 128 << 20
 
-// weightOfValue and weightOfObject are how many bytes a value in a list or an object takes in
-// memory beside its text, and an object beside its values. Both are rather too high.
-const weightOfValue, weightOfObject = 40, 300
-
 const errLongAnswer = inputError("What Permit answers about this is too long to be read, so it" +
 	" cannot be planned. When it is about many objects, try fewer at a time.")
 
@@ -428,7 +424,7 @@ func (r reader) ask(ctx context.Context, read catalog.Operation, values map[stri
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if r.weighed.Add(weight(answer)) > maxWeight {
+	if r.weighed.Add(permitapi.Weight(answer)) > maxWeight {
 		return nil, nil, nil, errLongAnswer
 	}
 	if value, err = decode(answer); err != nil {
@@ -446,27 +442,6 @@ func (r reader) ask(ctx context.Context, read catalog.Operation, values map[stri
 		err = badAnswer(read)
 	}
 	return value, items, counts, err
-}
-
-// weight returns about how much memory a JSON text takes once it is decoded: its own size, and more
-// for each value. A list of zeros takes 16 times its size, and one of small objects 46 times.
-func weight(text []byte) int64 {
-	total, quoted := len(text), false
-	for i := 0; i < len(text); i++ {
-		switch b := text[i]; {
-		case b == '\\':
-			// Only a text has one, and what comes after it does not end the text.
-			i++
-		case b == '"':
-			quoted = !quoted
-		case quoted:
-		case b == '{':
-			total += weightOfObject
-		case b == '[', b == ',', b == ':':
-			total += weightOfValue
-		}
-	}
-	return int64(total)
 }
 
 // badAnswer says that Permit answered something that a plan cannot be made from.

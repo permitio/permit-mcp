@@ -7,6 +7,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 )
@@ -52,6 +53,7 @@ func (c *call) open(ctx context.Context, organization string) (*permitapi.Sessio
 	if err = c.registry.serves(session); err != nil {
 		return nil, err
 	}
+	limits.CountFor(ctx, c.record.Organization.String())
 	if wait := c.registry.organization.Take(ctx, c.record.Organization.String()); wait > 0 {
 		return nil, &limitError{"The members of this organization make", wait}
 	}

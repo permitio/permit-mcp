@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"runtime/debug"
 	"time"
 	"uuid"
 
@@ -44,6 +46,17 @@ var (
 	callerLimit       = limits.Limit{PerMinute: 120, Burst: 30}
 	organizationLimit = limits.Limit{PerMinute: 600, Burst: 100}
 )
+
+// budgetSize returns how much memory the answers for all calls may take together, for a process
+// with that limit of its memory: half of it, but at least the room for one plan, which is its
+// answers and 4 MiB for each read that is under way. Without a limit it is what a process with
+// 1 GiB has.
+func budgetSize(limit int64) int64 {
+	if limit == math.MaxInt64 {
+		limit = 1 << 30
+	}
+	return max(limit/2, maxWeight+maxReads*(4<<20))
+}
 
 // Deps is what the tools work with.
 type Deps struct {
@@ -172,6 +185,8 @@ type registry struct {
 	caller *limits.Shared
 	// organization bounds the calls in one organization, by all its members together.
 	organization *limits.Shared
+	// budget bounds the memory that the answers for all calls take together.
+	budget *limits.Budget
 }
 
 // newRegistry returns a registry, and has s run every call and every list of tools through it.
@@ -188,6 +203,7 @@ func newRegistry(s *mcp.Server, deps Deps) *registry {
 		caller: limits.NewShared("caller", callerLimit, deps.Counter, deps.Logger),
 		organization: limits.NewShared(
 			"organization", organizationLimit, deps.Counter, deps.Logger),
+		budget: limits.NewBudget(budgetSize(debug.SetMemoryLimit(-1))),
 	}
 	s.AddReceivingMiddleware(r.record, r.list)
 	return r
@@ -234,6 +250,9 @@ func add[In, Out any](r *registry, d definition[In, Out]) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
+		// This covers every tool, and a panic too.
+		ctx, giveBack := r.budget.Begin(ctx)
+		defer giveBack()
 		// This is what is recorded when run panics.
 		c.record.Outcome = audit.Failed
 		c.record.Targets = ids(d.targets(in))

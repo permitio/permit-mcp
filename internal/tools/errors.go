@@ -10,6 +10,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 )
@@ -63,6 +64,9 @@ func tryAgain(wait time.Duration) string {
 	return fmt.Sprintf("Try again in %d seconds.", seconds)
 }
 
+// roomAfter is when to try again after there was no room for an answer. Most calls end sooner.
+const roomAfter = 10 * time.Second
+
 // The error codes of the Permit API for what it does not allow.
 const (
 	// policyGuard is for an environment that a policy guard protects.
@@ -88,6 +92,9 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 	switch {
 	case limited:
 		return audit.Limited, limit.Error()
+	case errors.Is(err, limits.ErrNoRoom):
+		return audit.Limited, "This server has no room left for more answers of Permit right" +
+			" now. " + tryAgain(roomAfter)
 	case invalid:
 		return audit.InvalidInput, input.Error()
 	case answered && status.Code == http.StatusTooManyRequests:
@@ -166,7 +173,7 @@ func (c *call) log(ctx context.Context, outcome audit.Outcome, err error) {
 	case outcome == audit.Failed:
 		// Nothing is known of such an error, and its text could hold what the call was about.
 		reason = fmt.Sprintf("%T", root(err))
-	case outcome == audit.Unavailable, outcome == audit.Unknown,
+	case outcome == audit.Unavailable, outcome == audit.Unknown, errors.Is(err, limits.ErrNoRoom),
 		errors.Is(err, permitapi.ErrCredentialRefused), errors.Is(err, permitapi.ErrSignInFirst):
 		// These errors promise to hold no secret and nothing of the account.
 	default:

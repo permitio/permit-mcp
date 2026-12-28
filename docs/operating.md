@@ -13,6 +13,7 @@ enough; the parts of this page that are about `stdio` too say so.
 - [Turning on changes](#turning-on-changes)
 - [Switches](#switches)
 - [Limits](#limits)
+- [Memory](#memory)
 - [Logs and traces](#logs-and-traces)
 - [Container image](#container-image)
 
@@ -84,6 +85,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_SWITCHES_FILE` | `http` | Optional: the path of a JSON file with [switches](#switches) that turn off changes, and say which organizations may use the server, without a restart. Without it changes are not turned off, and every organization may use the server |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. The log shows `[redacted]` in place of the value of a header with `key`, `token`, `secret` or `auth` in its name, and in place of any other value, or segment of the path of the URL, of 16 characters or more. Without a collector no trace leaves the server |
+| `GOMEMLIMIT` | both | Optional: how much [memory](#memory) the process should keep to, such as `921MiB` |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | both | Optional: the proxy for the requests that the server sends to `https` and to `http` URLs, and the hosts that it reaches without one |
 
 This is what a server that only reads needs. Put it into a file, `permit-mcp.env`, and replace every
@@ -340,6 +342,34 @@ Over HTTP there is a limit on all requests of a caller too, whatever they ask fo
 in bursts of up to 200, and no more than 20 that are being served. The server answers
 `429 Too Many Requests` to the others before it reads them. Every replica counts these for itself.
 The headers of a request can have 64 KiB, and its body as well.
+
+## Memory
+
+This holds for `stdio` too. An answer of Permit can take up to 60 times its size in memory, so the
+server limits what the answers for all its calls take together: half of `GOMEMLIMIT`, but at least
+160 MiB, and 512 MiB without that setting. The answers for one plan may take 128 MiB of it. A
+request that is under way counts as 4 MiB, the size of the longest answer that the server reads.
+
+1 GiB is enough for a replica. Set `GOMEMLIMIT` to 90% of what its container may take, which is
+`921MiB` then, as the server does not find that out by itself. Up to 115 requests to Permit can then
+be under way at once, and up to 86 of them for one organization.
+
+A call that finds no room waits for up to 3 seconds in all. Then it is refused with the outcome
+`limited` and told to try again. `a tool call failed` in the log has the reason: there is no room in
+the memory for answers. A change is refused only before it is sent, and its plan can still be used.
+After that, the result says that Permit made the change and that it could not be read back. When
+there is often no room, give each replica more memory, or run more of them.
+
+The calls of one organization get no more once they hold three times what would still be free. So
+one organization alone can take three quarters, and some stays free for the others. This holds for
+every organization: one whose own large calls overlap can be refused too. Only a call that is alone
+in its organization can take more, and a call counts for its organization once the server has asked
+Permit who the member is. While several organizations make many large calls, a plan that reads a lot
+can still be refused.
+
+Members of the same organization share what it gets. One with many large calls at the same time can
+take all of that, and then most changes of the others in that organization can be refused. The
+[records of the calls](#logs-and-traces) show which member that is.
 
 ## Logs and traces
 

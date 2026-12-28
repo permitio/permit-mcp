@@ -210,31 +210,51 @@ func (d *Decider) ask(ctx context.Context, query, result any, segments ...string
 		// The error of the encoder can quote the question.
 		return &PDPError{reason: errors.New("the question cannot be written as JSON")}
 	}
+	var answer []byte
+	err = withRoom(ctx, func() (_ []byte, err error) {
+		answer, err = d.answer(ctx, body, segments)
+		return answer, err
+	})
+	if errors.Is(err, ErrTooLong) {
+		// That one is about the Permit API.
+		err = httpcall.ErrTooLong
+	}
+	if _, known := errors.AsType[*PDPError](err); err != nil && !known {
+		err = &PDPError{reason: err}
+	}
+	if err != nil {
+		return err
+	}
+	// Version 2 also matches names exactly and refuses one that comes twice. Version 1 would read
+	// {"allow": false, "ALLOW": true} as an allow.
+	if json.Unmarshal(answer, result) != nil {
+		// The error of the decoder can quote the answer.
+		return &PDPError{reason: errUnclear}
+	}
+	return nil
+}
+
+// answer sends a question, and returns the body of the answer when that is a success.
+func (d *Decider) answer(ctx context.Context, body []byte, segments []string) ([]byte, error) {
 	client := d.pdp.client
 	ctx, cancel := httpcall.WithTimeout(ctx, client.timeout)
 	defer cancel()
 	req, err := client.newRequest(ctx, http.MethodPost, segments, nil, body)
 	if err != nil {
-		return &PDPError{reason: err}
+		return nil, &PDPError{reason: err}
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+d.key.Reveal())
 	answer, err := client.breaker.Do(client.http, req, "PDP POST", maxAnswerBytes)
 	if err != nil {
-		return &PDPError{reason: err}
+		return nil, &PDPError{reason: err}
 	}
 	if answer.Status == http.StatusUnauthorized || answer.Status == http.StatusForbidden {
 		// The key may have been rotated since it was fetched. The next call fetches it again.
 		d.pdp.keys.drop(d.id, d.key)
 	}
 	if answer.Status != http.StatusOK {
-		return &PDPError{Status: answer.Status, RetryAfter: answer.RetryAfter}
+		return nil, &PDPError{Status: answer.Status, RetryAfter: answer.RetryAfter}
 	}
-	// Version 2 also matches names exactly and refuses one that comes twice. Version 1 would read
-	// {"allow": false, "ALLOW": true} as an allow.
-	if json.Unmarshal(answer.Body, result) != nil {
-		// The error of the decoder can quote the answer.
-		return &PDPError{reason: errUnclear}
-	}
-	return nil
+	return answer.Body, nil
 }

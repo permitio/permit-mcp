@@ -25,6 +25,8 @@ var (
 // Write sends one request that changes something, and sends it once: the Permit API has nothing
 // that would tell a second one from the first. body is sent byte for byte, and may be nil.
 //
+// Call Reserve before it, as this takes no room for the answer.
+//
 // It returns the answer of the Permit API, which is empty when that has no body. The error is nil
 // when the Permit API answered with a success. It is ErrNotSent when surely nothing was sent,
 // ErrChangedElsewhere when the answer names another organization, and ErrOutcomeUnknown when nobody

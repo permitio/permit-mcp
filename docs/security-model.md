@@ -54,7 +54,8 @@ Each of these can only take something away from what the member or the API key c
   may use it](operating.md#switches) while it runs. That is a switch for operators and replaces neither
   permissions nor scopes: `whoami`, `search_operations` and `describe_operation` still answer a member
   of an organization that is not listed.
-- **Limits.** The calls of each member and of each organization [are counted](operating.md#limits).
+- **Limits.** The calls of each member and of each organization [are counted](operating.md#limits),
+  and the memory for the answers of all calls [is limited](operating.md#memory).
 
 The scopes are no line between giving access and taking it away. `permit:data:write` can give a user a
 role, and can replace attributes that decide who gets access. `permit:policy:write` can change the

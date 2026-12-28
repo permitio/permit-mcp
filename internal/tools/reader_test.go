@@ -5,29 +5,17 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-)
 
-func TestWeight(t *testing.T) {
-	t.Parallel()
-	for text, want := range map[string]int64{
-		`0`:        1,
-		`[0,0]`:    5 + 2*weightOfValue,
-		`{"a":0}`:  7 + weightOfObject + weightOfValue,
-		`",:[{"`:   6,
-		`"\",[{"`:  7,
-		`["\\",0]`: 8 + 2*weightOfValue,
-	} {
-		if got := weight([]byte(text)); got != want {
-			t.Errorf("%s weighs %d, want %d", text, got, want)
-		}
-	}
-}
+	"github.com/permitio/permit-mcp/v2/internal/permitapi"
+)
 
 // TestWeightCoversWhatDecodingTakes measures the memory that decoded lists keep. It must not run in
 // parallel with other tests, whose memory would count.
 func TestWeightCoversWhatDecodingTakes(t *testing.T) {
 	for _, item := range []string{
 		`0`, `""`, `[]`, `{}`, `[0]`, `{"a":0}`, `{"a":0,"b":{"c":"d"}}`,
+		`[[[[[[[[0]]]]]]]]`, `{"a":{"a":{"a":{"a":{"a":{"a":{}}}}}}}`,
+		`"` + strings.Repeat("long ", 100) + `"`, `"` + strings.Repeat(`\u00e9`, 100) + `"`,
 	} {
 		text := sameItems(item, 2000)
 		before := inUse()
@@ -37,7 +25,8 @@ func TestWeightCoversWhatDecodingTakes(t *testing.T) {
 		}
 		took := inUse() - before
 		runtime.KeepAlive(value)
-		if most := uint64(weight(text)); took > most { //nolint:gosec // it is never negative
+		most := uint64(permitapi.Weight(text)) //nolint:gosec // it is never negative
+		if took > most {
 			t.Errorf("a list of %s takes %d bytes, and weighs %d", item, took, most)
 		}
 	}

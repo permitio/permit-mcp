@@ -194,6 +194,9 @@ func runApply(
 	if err != nil {
 		return applyOutput{}, err
 	}
+	if err = session.Reserve(ctx); err != nil {
+		return applyOutput{}, err
+	}
 	// In another organization there can be nothing either where a plan creates something.
 	if err = session.Confirm(ctx); err != nil {
 		return applyOutput{}, err
