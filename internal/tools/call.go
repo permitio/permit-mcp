@@ -60,9 +60,15 @@ func (c *call) open(ctx context.Context, organization string) (*permitapi.Sessio
 // network of the server.
 func (c *call) refuse(ctx context.Context, err error) *mcp.CallToolResult {
 	outcome, text := explain(err, c.registry.deps.APIKey)
-	// A call that has sent a change goes on without its client.
-	if errors.Is(ctx.Err(), context.Canceled) && c.record.Outcome != audit.Unknown {
+	switch ended := ctx.Err(); {
+	// A call that has sent a change goes on without its client. Nothing takes the place of what is
+	// said then, as the client would send the change again.
+	case c.record.Outcome == audit.Unknown:
+	case ended == nil || !errors.Is(err, ended): // The end of the call is not why it failed.
+	case errors.Is(ended, context.Canceled):
 		outcome, text = audit.Canceled, "The call was canceled."
+	default:
+		text = "The call took too long and was given up."
 	}
 	c.record.Outcome = outcome
 	c.log(ctx, outcome, err)

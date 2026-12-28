@@ -17,7 +17,7 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/audit"
 )
 
-// stdioDrain is how long the calls in flight have to end once a connection comes to its end.
+// stdioDrain is how long the calls in flight have to end once a client has closed its end.
 const stdioDrain = 10 * time.Second
 
 // canceledCalls is how long calls that are canceled at the end have to return, and to leave their
@@ -34,8 +34,8 @@ const stdioWrites = 22 * time.Second
 //
 // A connection comes to its end when ctx or in does, or with a line of in that is not one message.
 // No further message is then taken, and the calls in flight have 10s to be answered, or until ctx
-// ends when in was first. Those that are not are canceled and have another 22s to return. It
-// returns an error for such a line, and for calls that were not answered in time.
+// ends. Those that are not are canceled and have another 22s to return. It returns an error for
+// such a line, and for calls that were not answered in time.
 //
 // log writes the records of the calls that are refused before a tool is looked for. It is the one
 // of the tools.
@@ -45,13 +45,16 @@ func ServeStdio(
 	lines := bufio.NewScanner(in)
 	lines.Buffer(nil, mcp.DefaultMaxLineLength)
 	// The connection outlives ctx, until the calls in flight are answered.
-	connection, pending := log.Follow(context.WithoutCancel(ctx), nil)
+	alive, hangUp := context.WithCancel(context.WithoutCancel(ctx))
+	defer hangUp()
+	connection, pending := log.Follow(alive, nil)
+	// It takes the calls that never began for refused ones, unless hangUp was called.
 	defer pending.Close(connection)
 	open := &calls{
 		open: map[jsonrpc.ID]bool{}, changed: make(chan struct{}, 1), pending: pending,
 	}
 	input := &messages{
-		lines: lines, calls: open, stop: ctx.Done(),
+		read: make(chan []byte), calls: open, stop: ctx.Done(),
 		ended: make(chan error, 1), release: make(chan struct{}),
 	}
 	session, err := s.Connect(connection, &mcp.IOTransport{
@@ -61,6 +64,7 @@ func ServeStdio(
 	if err != nil {
 		return fmt.Errorf("server: stdio: %w", err)
 	}
+	go input.scan(connection, lines)
 	var lost error // why the session has ended, to be read once closed is
 	closed := make(chan struct{})
 	go func() {
@@ -70,6 +74,7 @@ func ServeStdio(
 	var refused error
 	select {
 	case <-closed: // The SDK gave the connection up, as it does when out fails.
+		hangUp()
 		close(input.release)
 		if lost != nil && ctx.Err() == nil {
 			return fmt.Errorf("server: stdio: %w", lost)
@@ -81,11 +86,9 @@ func ServeStdio(
 
 	drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), stdioDrain)
 	defer cancel()
-	// A client that has closed in ends ctx with a signal when it waits no longer, and soon kills
-	// the process. The calls are canceled before that, so that they leave their audit records.
-	if ctx.Err() == nil {
-		defer context.AfterFunc(ctx, cancel)()
-	}
+	// A client ends ctx with a signal when it waits no longer, and soon kills the process. The
+	// calls are canceled before that, so that they leave their audit records.
+	defer context.AfterFunc(ctx, cancel)()
 	answered, broken := open.wait(drain.Done())
 	// The SDK learns now that there is no more input, and cancels the calls that still run.
 	close(input.release)
@@ -93,19 +96,27 @@ func ServeStdio(
 	go func() { _ = session.Close() }()
 	// It does not matter what lost is by now: it can be about the answer to a call that its client
 	// has canceled, and nobody waits for that one.
+	returned := true
 	select {
 	case <-closed:
 	case <-drain.Done():
 		select {
 		case <-closed:
 		case <-time.After(stdioWrites):
-			answered = false
+			returned = false
 		}
+	}
+	if !answered && broken == nil {
+		// The last answer can have been on its way out when the time was over.
+		answered, broken = open.state()
+	}
+	if broken != nil || !answered {
+		hangUp()
 	}
 	switch {
 	case broken != nil:
 		return fmt.Errorf("server: stdio: %w", broken)
-	case !answered:
+	case !answered || !returned:
 		return errors.New("server: stdio: calls were still running and were canceled")
 	case refused != nil:
 		return fmt.Errorf("server: stdio: %w", refused)
@@ -117,7 +128,7 @@ func ServeStdio(
 // does not. The SDK would serve a batch, which only 2025-03-26 has, when it comes before
 // initialize.
 type messages struct {
-	lines   *bufio.Scanner
+	read    chan []byte // the lines, once each is checked
 	calls   *calls
 	stop    <-chan struct{} // closed when no further message is to be taken
 	ended   chan error      // gets why there are no more messages, nil at the end of the stream
@@ -128,24 +139,30 @@ type messages struct {
 // Read reads the next message. After the last one it waits to be released: once the SDK learns
 // that there is nothing more to read, it cancels the calls in flight and answers none.
 func (m *messages) Read(p []byte) (int, error) {
-	if len(m.rest) == 0 && !m.next() {
-		<-m.release
-		return 0, io.EOF
+	if len(m.rest) == 0 {
+		select {
+		case m.rest = <-m.read:
+		case <-m.release:
+			return 0, io.EOF
+		}
 	}
 	n := copy(p, m.rest)
 	m.rest = m.rest[n:]
 	return n, nil
 }
 
-// next makes the next message the rest to read, and reports whether there is one to serve.
-func (m *messages) next() bool {
-	for m.lines.Scan() {
+// scan hands the messages of lines to Read until there are no more to serve. It has a goroutine of
+// its own, as nothing ends a read of the stdin of a process: Read has to return without it.
+func (m *messages) scan(ctx context.Context, lines *bufio.Scanner) {
+	for lines.Scan() {
 		select {
 		case <-m.stop:
-			return false
+			return
+		case <-m.release:
+			return
 		default:
 		}
-		line := bytes.TrimSpace(m.lines.Bytes())
+		line := bytes.TrimSpace(lines.Bytes())
 		if len(line) == 0 {
 			continue
 		}
@@ -153,17 +170,19 @@ func (m *messages) next() bool {
 		// DecodeMessage passes over what follows the first value of a line.
 		if err != nil || !json.Valid(line) {
 			m.ended <- errors.New("a line of input is not one JSON-RPC message")
-			return false
+			return
 		}
 		if request, ok := message.(*jsonrpc.Request); ok {
-			m.calls.note(request)
+			m.calls.note(ctx, request)
 		}
+		select {
 		// The line is in the buffer of the scanner, which the next Scan reuses.
-		m.rest = append(bytes.Clone(line), '\n')
-		return true
+		case m.read <- append(bytes.Clone(line), '\n'):
+		case <-m.release:
+			return
+		}
 	}
-	m.ended <- m.lines.Err()
-	return false
+	m.ended <- lines.Err()
 }
 
 // calls follows the calls of a connection until their answers are out.
@@ -187,8 +206,8 @@ func (c *calls) update(change func()) {
 }
 
 // note takes a request or a notification of the client into account.
-func (c *calls) note(request *jsonrpc.Request) {
-	c.pending.Read(context.Background(), request)
+func (c *calls) note(ctx context.Context, request *jsonrpc.Request) {
+	c.pending.Read(ctx, request)
 	if request.IsCall() {
 		c.update(func() { c.open[request.ID] = true })
 		return
@@ -199,14 +218,18 @@ func (c *calls) note(request *jsonrpc.Request) {
 	}
 }
 
+// state reports whether the answer to every call is out, and why none can be sent any more.
+func (c *calls) state() (answered bool, broken error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.open) == 0 && c.writing == 0, c.broken
+}
+
 // wait waits until the answer to every call is out, until none can be sent any more, or until done
-// is closed. It reports whether all are out, and why none can be sent.
+// is closed.
 func (c *calls) wait(done <-chan struct{}) (answered bool, broken error) {
 	for {
-		c.mu.Lock()
-		answered, broken = len(c.open) == 0 && c.writing == 0, c.broken
-		c.mu.Unlock()
-		if answered || broken != nil {
+		if answered, broken = c.state(); answered || broken != nil {
 			return answered, broken
 		}
 		select {

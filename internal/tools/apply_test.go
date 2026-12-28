@@ -771,24 +771,35 @@ func TestApplyWhilePermitIsBusy(t *testing.T) {
 }
 
 // TestApplyAfterTheMemberLeft has a member who loses the grant in the organization of the plan once
-// the session is open. The Permit API then uses their other organization and does not say so. What
-// the plan creates is not there either, so the state is the same.
+// the session is open. The Permit API then uses their other organization and does not say so, or
+// has none to use. What the plan creates is not there either, so the state is the same.
 func TestApplyAfterTheMemberLeft(t *testing.T) {
 	t.Parallel()
-	p := &permit{}
-	b, made := applyBench(t, p)
-	var applying, left bool
-	b.through(subjects{}, hooked{inProcess{p}, func(r *http.Request) *http.Response {
-		if r.URL.Path != "/v2/orgs/active/org" || !left {
-			left = left || applying && r.URL.Path == "/v2/orgs/active/org"
-			return nil
-		}
-		return answered(http.StatusOK, "", `{"id": "`+orgB+`", "key": "k", "name": "n"}`)
-	}})
-	planned := b.plan("create_tenant", newTenant)
-	applying = true
-	wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, newTenant),
-		refusal{"organization", audit.Refused}, true)
+	for name, tt := range map[string]struct {
+		status int
+		answer string
+	}{
+		"with another one": {http.StatusOK, `{"id": "` + orgB + `", "key": "k", "name": "n"}`},
+		"with none":        {http.StatusNotFound, `{}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := &permit{}
+			b, made := applyBench(t, p)
+			var applying, left bool
+			b.through(subjects{}, hooked{inProcess{p}, func(r *http.Request) *http.Response {
+				if r.URL.Path != "/v2/orgs/active/org" || !left {
+					left = left || applying && r.URL.Path == "/v2/orgs/active/org"
+					return nil
+				}
+				return answered(tt.status, "", tt.answer)
+			}})
+			planned := b.plan("create_tenant", newTenant)
+			applying = true
+			wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, newTenant),
+				refusal{"You have no access to this organization.", audit.Refused}, true)
+		})
+	}
 }
 
 // TestApplyInAnotherOrganization has a member who loses the grant after the last look at the
@@ -1025,6 +1036,24 @@ func TestApplyGoesOnWithoutItsClient(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestALateChangeIsNotGivenUp has the time of a call end while Permit works on its change. A client
+// that reads that the call was given up would send the change again.
+func TestALateChangeIsNotGivenUp(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := newBench(t, false, nil)
+		add(b.registry, planted(func(ctx context.Context, c *call, _ input) (output, error) {
+			c.record.Outcome = audit.Unknown // As runApply does before it sends the change.
+			<-ctx.Done()
+			return output{}, writeError(fmt.Errorf("planted: %w", ctx.Err()), false)
+		}))
+		text, failed := b.call("planted", input{})
+		if got := b.lastRecord()["outcome"]; !failed || text != textUnknown ||
+			got != string(audit.Unknown) {
+			t.Errorf("the answer is %q, an error: %t, and the record says %v", text, failed, got)
+		}
+	})
 }
 
 // TestApplyWorksOnce has many calls with one plan at the same time, and one more after them. The

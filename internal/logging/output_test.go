@@ -124,6 +124,18 @@ func TestASecretThatStartsAnother(t *testing.T) {
 	}
 }
 
+// TestARedactedRecordIsStillJSON has control characters whose escapes end in the letter that a JWT
+// starts with, such as \u000e.
+func TestARedactedRecordIsStillJSON(t *testing.T) {
+	for _, text := range []string{jwtLike("\x0eyJ"), jwtLike("\x1ewo"), jwtLike("\neyJ")} {
+		var out bytes.Buffer
+		logging.NewOutput(&out).JSON().Info("m", "k", text)
+		if !json.Valid(out.Bytes()) || strings.Contains(out.String(), "MARKER") {
+			t.Errorf("%q is logged as %s", text, out.String())
+		}
+	}
+}
+
 // TestLoggersKeepTheRest checks that what is no secret is logged as it is. Some of the names have
 // the letters in them that a JWT starts with.
 func TestLoggersKeepTheRest(t *testing.T) {

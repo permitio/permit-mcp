@@ -39,6 +39,14 @@ func gate(
 			http.Error(w, http.StatusText(status), status)
 			return
 		}
+		if nestedTooDeeply(body) {
+			refusal := &jsonrpc.Error{
+				Code: jsonrpc.CodeInvalidRequest, Message: "the body is nested too deeply",
+			}
+			refused.add(r.Context(), signedIn(r), refusal.Message)
+			writeRefusal(w, nil, refusal)
+			return
+		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		// The SDK decodes with this function too, so both see the same call.
 		message, err := jsonrpc.DecodeMessage(body)
@@ -88,6 +96,32 @@ func gate(
 		}
 		plain.ServeHTTP(w, r)
 	})
+}
+
+// deepest is how many objects and arrays of a body may be inside one another, the message included.
+const deepest = 32
+
+// nestedTooDeeply reports whether body has more. The SDK reads a value anew for every level that it
+// is in: a body of 64 KiB takes most of a second with a thousand levels, and some 20 milliseconds
+// with a few. Whether body is JSON does not matter here.
+func nestedTooDeeply(body []byte) bool {
+	depth, inText := 0, false
+	for i := 0; i < len(body); i++ {
+		switch c := body[i]; {
+		case inText && c == '\\':
+			i++ // The next one is part of the text, even when it is a quotation mark.
+		case c == '"':
+			inText = !inText
+		case inText:
+		case c == '{', c == '[':
+			if depth++; depth > deepest {
+				return true
+			}
+		case c == '}', c == ']':
+			depth--
+		}
+	}
+	return false
 }
 
 // signedIn returns the caller that Protect let through, or nil when it did not say who that is.

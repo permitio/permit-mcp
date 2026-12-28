@@ -135,9 +135,15 @@ func (found *inputs) look(schema any, at string) {
 					if isInput && namesIdentity(name) {
 						found.identities = append(found.identities, path+"/"+name)
 					}
+					if takesAnything(named) {
+						found.open = append(found.open, path+"/"+name)
+					}
 					found.look(named, path+"/"+name)
 				}
 			default:
+				if keyword == "items" && takesAnything(value) {
+					found.open = append(found.open, path)
+				}
 				found.look(value, path)
 			}
 		}
@@ -152,13 +158,29 @@ func isOpen(schema map[string]any) bool {
 	return isObject && schema["additionalProperties"] != false
 }
 
+// takesAnything reports whether schema says nothing about the type of a value, as that of a Go any
+// does not. The value can be an object then, with any names.
+func takesAnything(schema any) bool {
+	keywords, ok := schema.(map[string]any)
+	if !ok {
+		return schema == true
+	}
+	for _, keyword := range []string{"type", "properties", "enum", "$ref"} {
+		if _, says := keywords[keyword]; says {
+			return false
+		}
+	}
+	return true
+}
+
 var (
 	camelCase = regexp.MustCompile(`([a-z0-9])([A-Z])`)
 	separator = regexp.MustCompile(`[^a-z0-9]+`)
 	// userSet is a user set, which is a group in a policy and not a user.
 	userSet  = regexp.MustCompile(`user_?sets?(_|$)`)
-	identity = regexp.MustCompile(`user|member|request[eo]r|subject|principal|caller|impersonat` +
-		`|on_?behalf|(^|_)act(or|ing)|(^|_)(act|run)_?as(_|$)|(^|_)e?mail|(^|_)sub(_|$)`)
+	identity = regexp.MustCompile(`user|member|subject|principal|caller|impersonat|on_?behalf` +
+		`|(request|perform)([eo]r|ed_?by)|(^|_)act(or|ing)|(^|_)(acts?|run)_?as(_|$)` +
+		`|(^|_)e?mail|(^|_)(sub|identity)(_|$)`)
 )
 
 // namesIdentity reports whether the name of an input is one for an acting identity, in any case
@@ -244,6 +266,11 @@ type (
 		Operation string         `json:"operation"`
 		Arguments map[string]any `json:"arguments"`
 	}
+	anyInput struct {
+		Filter any   `json:"filter"`
+		Told   any   `json:"told"   jsonschema:"what to look for"`
+		List   []any `json:"list"`
+	}
 )
 
 func TestInputProblems(t *testing.T) {
@@ -291,7 +318,9 @@ func TestInputProblems(t *testing.T) {
 				"properties": {"check": {"$ref": "#/$defs/check"}},
 				"patternProperties": {"^actor$": {"type": "string"}},
 				"$defs": {"check": {"properties": {"subject": {"type": "string"}}}},
-				"allOf": [{"anyOf": [{"oneOf": [{"properties": {"requester": {}}}]}]}]
+				"allOf": [{"anyOf": [{"oneOf": [
+					{"properties": {"requester": {"type": "string"}}}
+				]}]}]
 			}`),
 			want: []string{
 				"planted: /$defs/check" + open,
@@ -312,7 +341,10 @@ func TestInputProblems(t *testing.T) {
 						"type": "object", "additionalProperties": false,
 						"properties": {"user": {"type": "string"}}
 					},
-					"query": {"default": {"properties": {"user": 1}}}
+					"query": {
+						"enum": [{"properties": {"user": 1}}],
+						"default": {"properties": {"user": 1}}
+					}
 				},
 				"$defs": {"user": {"type": "string"}}
 			}`),
@@ -324,6 +356,24 @@ func TestInputProblems(t *testing.T) {
 			name: "free-form object in the input",
 			add:  addTool[openInput](""),
 			want: []string{"planted: /properties/arguments" + open},
+		},
+		{
+			name: "inputs of any type",
+			add:  addTool[anyInput](""),
+			want: []string{
+				"planted: /properties/filter" + open, "planted: /properties/list/items" + open,
+				"planted: /properties/told" + open,
+			},
+		},
+		{
+			name: "input that is defined elsewhere and of any type",
+			add: addTool[map[string]any](`{
+				"type": "object",
+				"additionalProperties": false,
+				"properties": {"filter": {"$ref": "#/$defs/filter"}},
+				"$defs": {"filter": {"description": "what to look for"}}
+			}`),
+			want: []string{"planted: /$defs/filter" + open},
 		},
 		{
 			name: "objects at any depth that take other names",
@@ -411,7 +461,8 @@ func TestNamesIdentity(t *testing.T) {
 		"subject_id", "actor", "actorId", "actors", "acting_as", "act_as", "run_as",
 		"on_behalf_of", "onBehalfOf", "onbehalfof", "impersonate", "impersonated", "caller",
 		"principal", "member", "members", "member_id", "memberId", "email", "e-mail", "eMail",
-		"email_address", "contact_email", "sub", "sub_id", "jwt_sub",
+		"email_address", "contact_email", "sub", "sub_id", "jwt_sub", "requested_by",
+		"requestedBy", "performed_by", "performer", "acts_as", "identity", "identity_id",
 	} {
 		if !namesIdentity(name) {
 			t.Errorf("%s is not reported", name)
@@ -421,6 +472,7 @@ func TestNamesIdentity(t *testing.T) {
 		"user_set", "user_sets", "userSet", "userset", "user_set_key", "userSetId",
 		"resource", "resource_set", "role", "tenant", "action", "transaction", "relation", "object",
 		"attributes", "factor", "contact_address", "run_assertions", "subscription", "subtype",
+		"request_body", "performance", "facts_as_of",
 	} {
 		if namesIdentity(name) {
 			t.Errorf("%s is reported", name)

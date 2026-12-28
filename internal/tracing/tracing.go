@@ -3,11 +3,11 @@
 package tracing
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -95,9 +95,12 @@ func Read(getenv func(string) string) (Settings, error) {
 	if !settings.Export {
 		return settings, nil
 	}
-	protocol := cmp.Or(getenv(prefix+"TRACES_PROTOCOL"), getenv(prefix+"PROTOCOL"))
-	if strings.TrimSpace(protocol) == "grpc" {
-		return Settings{}, fmt.Errorf("%s must be http/protobuf or http/json", prefix+"PROTOCOL")
+	protocol := prefix + "TRACES_PROTOCOL"
+	if getenv(protocol) == "" {
+		protocol = prefix + "PROTOCOL"
+	}
+	if strings.TrimSpace(getenv(protocol)) == "grpc" {
+		return Settings{}, fmt.Errorf("%s must be http/protobuf or http/json", protocol)
 	}
 	for _, name := range []string{"HEADERS", "TRACES_HEADERS"} {
 		for header := range strings.SplitSeq(getenv(prefix+name), ",") {
@@ -141,13 +144,22 @@ func Start(
 	}
 	options := []sdktrace.TracerProviderOption{sdktrace.WithResource(described)}
 	if settings.Export {
-		exporter, err := otlptracehttp.New(ctx)
+		exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithProxy(proxy))
 		if err != nil {
 			return nil, fmt.Errorf("tracing: the exporter: %w", err)
 		}
 		options = append(options, sdktrace.WithBatcher(exporter))
 	}
 	return &Provider{sdktrace.NewTracerProvider(options...), logger}, nil
+}
+
+// proxy is asked for the proxy of every request to the collector, and refuses those that follow a
+// redirect. Go would send a header such as X-Api-Key along to another host.
+func proxy(r *http.Request) (*url.URL, error) {
+	if r.Response != nil { // the answer that r follows
+		return nil, errors.New("the collector answered with a redirect")
+	}
+	return http.ProxyFromEnvironment(r)
 }
 
 // Stop sends the spans that are left, for StopTimeout at most, and ends the traces.

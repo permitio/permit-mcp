@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -127,15 +128,62 @@ func TestTheExitCodeOfTheCommandIsKept(t *testing.T) {
 	}
 }
 
-func TestNoRun(t *testing.T) {
-	broken := filepath.Join(t.TempDir(), "broken")
-	if err := os.WriteFile(
-		broken,
-		[]byte("#!/bin/sh\necho planted >&2\nexit 3\n"),
-		0o700,
-	); err != nil {
+// TestThePermitAPITakesItsOwnTokensOnly checks the stand-in: a server that passed the token of its
+// caller on, which it must never do, would get nothing from it.
+func TestThePermitAPITakesItsOwnTokensOnly(t *testing.T) {
+	p, err := newPeers()
+	if err != nil {
 		t.Fatal(err)
 	}
+	p.endpoint = "http://127.0.0.1/mcp"
+	for _, path := range []string{
+		"/v2/members/me", "/v2/orgs", "/v2/orgs/active/org", "/v2/projects", "/v2/projects/x/envs",
+	} {
+		for aud, want := range map[string]int{
+			audience: http.StatusOK, p.endpoint: http.StatusUnauthorized,
+		} {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
+			req.Header.Set("Authorization", "Bearer "+p.token("conformance-1", aud, "client"))
+			answer := httptest.NewRecorder()
+			p.handler().ServeHTTP(answer, req)
+			if answer.Code != want {
+				t.Errorf("%s with a token for %s: status %d, want %d", path, aud, answer.Code, want)
+			}
+		}
+	}
+}
+
+// script writes a program that stands in for the server.
+func script(t *testing.T, lines string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "server")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+lines), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestAPanicIsNoRun has a server that panics during the run. The suite only sees a failed scenario
+// then, which may be one that is expected to fail.
+func TestAPanicIsNoRun(t *testing.T) {
+	const listens = `echo '{"msg":"serving MCP over HTTP","address":"127.0.0.1:1"}'`
+	for name, line := range map[string]string{
+		"of a method":  `{"level":"ERROR","msg":"server: a method panicked"}`,
+		"of a request": `http: panic serving 127.0.0.1:2: planted`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := script(t, "echo '"+line+"' >&2\n"+listens+"\nexec sleep 60\n")
+			var stdout, stderr strings.Builder
+			code := run(t.Context(), []string{"-server", server, "--", "true"}, &stdout, &stderr)
+			if code != exitNotRun || !strings.Contains(stderr.String(), line) {
+				t.Errorf("exit %d: %s", code, stderr.String())
+			}
+		})
+	}
+}
+
+func TestNoRun(t *testing.T) {
+	broken := script(t, "echo planted >&2\nexit 3\n")
 	for name, args := range map[string][]string{
 		"no arguments":       {},
 		"no command":         {"-server", broken},
