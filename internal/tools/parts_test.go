@@ -43,7 +43,9 @@ func usedAnswers() planned {
 			{"id": "c3", "key": "mine", "type": "resourceset", "resource_id": "` + docID + `",
 				"conditions": {"resource.owner": {"equals": "me"}}},
 			{"id": "c4", "key": "folders", "type": "resourceset", "resource_id": "f1",
-				"conditions": {"resource.secret": {"equals": true}}}]`,
+				"conditions": {"resource.secret": {"equals": true}}},
+			{"id": "c5", "key": "all", "type": "resourceset", "resource_id": "` + docID + `",
+				"conditions": {}}]`,
 		setRulesAt:                             `[{"id": "s1", "permission": "doc:print"}]`,
 		factsAt + "/role_assignments/detailed": `{"data": [{"id": "g1"}], "total_count": 1}`,
 		factsAt + "/user_invites":              `{"data": [{"id": "i1"}], "total_count": 1}`,
@@ -230,6 +232,19 @@ func TestPlanOfAPartWhoseKeyIsAnID(t *testing.T) {
 		errPolicyID)
 }
 
+// TestPlanOfAUserAttributeWhoseKeyIsAnID does so for users, whose type no argument names.
+func TestPlanOfAUserAttributeWhoseKeyIsAnID(t *testing.T) {
+	t.Parallel()
+	const id = "a3000000-0000-4000-8000-000000000001"
+	b, _ := planBench(t, false, planned{
+		schemaAt + "/resources/__user": `{"id": "u1", "key": "__user", "attributes": {
+			"level": {"id": "` + id + `", "type": "number"},
+			"` + id + `": {"id": "a9", "type": "string"}}}`,
+		setsAt: `[]`,
+	})
+	b.refuses("delete_user_attribute", `{"attribute_id": "`+id+`"}`, errPolicyID)
+}
+
 // TestPlanOfAWholeType deletes a resource type with all that it has.
 func TestPlanOfAWholeType(t *testing.T) {
 	t.Parallel()
@@ -276,7 +291,8 @@ func TestPlanOfAWholeType(t *testing.T) {
 			" starts with __autogen_": `[
 			{"id": "c1", "key": "secrets", "type": "resourceset"},
 			{"id": "c2", "key": "below", "type": "resourceset"},
-			{"id": "c3", "key": "mine", "type": "resourceset"}]`,
+			{"id": "c3", "key": "mine", "type": "resourceset"},
+			{"id": "c5", "key": "all", "type": "resourceset"}]`,
 		"environment roles, with the permissions and derived role rules that they lose": `[
 			{"id": "e1", "key": "admin", "permissions": ["doc:print", "doc:all"],
 				"granted_to": {"users_with_role": [` + rule + `"home"}]}}]`,

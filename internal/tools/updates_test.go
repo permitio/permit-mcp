@@ -455,7 +455,9 @@ func TestPlanFindsTheConditionsThatUseAnAttribute(t *testing.T) {
 	for condition, want := range map[string]bool{
 		`{"resource.secret": {"equals": true}}`:                                      true,
 		`{"resource.secret.level": {"equals": 1}}`:                                   true,
+		`{"resource.secret[0]": {"equals": 1}}`:                                      true,
 		`{"resource.secrets": {"equals": true}}`:                                     false,
+		`{"subject.secret": {"equals": true}}`:                                       false,
 		`{"user.secret": {"equals": true}}`:                                          false,
 		`{"tenant.secret": {"equals": true}}`:                                        false,
 		`{"secret": {"equals": true}}`:                                               false,
@@ -850,6 +852,15 @@ func TestPlanAddsUpWhatGoesWithEachPart(t *testing.T) {
 	sameJSON(t, encoded(t, list.Items), `[{"id": "g2"}, {"id": "g1"}]`)
 	if list.TotalCount == nil || *list.TotalCount != 121 || !list.More {
 		t.Errorf("the list is %+v", list)
+	}
+	// Permit does not count rules, so there is no total to say of them.
+	answers[setRulesAt+"?per_page=100&permission=a1"] = `[{"id": "s1"}]`
+	answers[setRulesAt+"?per_page=100&permission=a2"] = `[{"id": "s2"}]`
+	b, _ = planBench(t, false, answers)
+	list = b.plan("update_resource",
+		`{"resource_id": "doc", "body": {"actions": {}}}`).GoesAlong[0]
+	if len(list.Items) != 2 || list.TotalCount != nil || list.More {
+		t.Errorf("the rules are %+v", list)
 	}
 }
 
