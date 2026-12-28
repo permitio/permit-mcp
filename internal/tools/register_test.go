@@ -429,6 +429,27 @@ func TestOneRecordPerCall(t *testing.T) {
 	}
 }
 
+// TestAToolIsCheckedAgainstItsOwnScope has a tool that asks for another scope than all others do.
+func TestAToolIsCheckedAgainstItsOwnScope(t *testing.T) {
+	writes := planted(answers)
+	writes.scope, writes.tier = oauth.ScopeDataWrite, TierDataWrite
+	for outcome, caller := range map[string]*oauth.Caller{
+		"missing_scope": member("dana", oauth.ScopeRead),
+		"ok":            member("dana", oauth.ScopeDataWrite),
+	} {
+		b := newBench(t, false, api)
+		add(b.registry, writes)
+		b.caller = caller
+		text, failed := b.call("planted", input{})
+		if failed != (outcome != "ok") || strings.Contains(text, oauth.ScopeDataWrite) != failed {
+			t.Errorf("with %q the answer is %q", caller.Scopes, text)
+		}
+		if got := b.records(); len(got) != 1 || got[0]["outcome"] != outcome {
+			t.Errorf("with %q the records are %v, want %q", caller.Scopes, got, outcome)
+		}
+	}
+}
+
 // TestAnInvalidResultIsAFailure has a tool whose result does not fit its schema, which the SDK
 // finds out after the tool is done.
 func TestAnInvalidResultIsAFailure(t *testing.T) {
