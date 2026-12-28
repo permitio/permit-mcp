@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"log" //nolint:depguard // To check where it writes to.
 	"math/big"
@@ -604,19 +605,18 @@ func TestHTTPClientLeavesALostConnection(t *testing.T) {
 		upstream.EnableHTTP2 = true
 		network := as[*http.Transport](t, upstream.Client().Transport)
 
-		client := newHTTPClient()
-		transport := as[*http.Transport](t, client.Transport)
-		defer transport.CloseIdleConnections()
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // a test
 		var last *lossy
-		transport.DialContext = func(ctx context.Context, kind, address string) (net.Conn, error) {
+		client := newHTTPClient(func(ctx context.Context, kind, address string) (net.Conn, error) {
 			conn, err := network.DialTLSContext(ctx, kind, address)
 			if err != nil {
 				return nil, err
 			}
 			last = &lossy{Conn: as[*tls.Conn](t, conn).NetConn()}
 			return last, nil
-		}
+		})
+		transport := as[*http.Transport](t, client.Transport)
+		defer transport.CloseIdleConnections()
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // a test
 		// get returns the version of HTTP that the answer came with.
 		get := func() (int, error) {
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -644,5 +644,34 @@ func TestHTTPClientLeavesALostConnection(t *testing.T) {
 			}
 		}
 		t.Errorf("requests still fail %s after the connection was lost", time.Since(lost))
+	})
+}
+
+// TestHTTPClientGivesUpOnAnAddress: Go does not end an attempt to connect with the request that it
+// is for. Without a limit, the second address of a host is tried only once the operating system has
+// given up on the first, and every request fails until then.
+func TestHTTPClientGivesUpOnAnAddress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var limit time.Duration
+		client := newHTTPClient(func(ctx context.Context, _, _ string) (net.Conn, error) {
+			if deadline, ok := ctx.Deadline(); ok {
+				limit = time.Until(deadline)
+			}
+			return nil, errors.New("no address answers")
+		})
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.example.test", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			_ = resp.Body.Close()
+			t.Fatal("a request without a connection got an answer")
+		}
+		if limit != 5*time.Second {
+			t.Errorf("connecting may take %s, want 5s; 0s is no limit", limit)
+		}
 	})
 }

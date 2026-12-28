@@ -40,7 +40,7 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 	defer traces.Stop(ctx)
 	log := audit.New(logger, traces)
 
-	client := newHTTPClient()
+	client := newHTTPClient(new(net.Dialer).DialContext)
 	resource, err := oauth.New(settings.OAuth, client, logger)
 	if err != nil {
 		return err
@@ -110,7 +110,7 @@ func serveStdio(
 	if err != nil {
 		return fmt.Errorf("%s: %w", config.APIKey, err)
 	}
-	api, err := permitapi.New(settings.APIURL, key, newHTTPClient())
+	api, err := permitapi.New(settings.APIURL, key, newHTTPClient(new(net.Dialer).DialContext))
 	if err != nil {
 		return err
 	}
@@ -137,11 +137,24 @@ func observe(
 	return tracing.Start(ctx, settings, version(debug.ReadBuildInfo()), logger)
 }
 
-// newHTTPClient returns the client for the identity provider and the Permit API. Those who use it
-// set the deadline of each request.
-func newHTTPClient() *http.Client {
+// connectTimeout is how long connecting to a host may take. The addresses of the host share it, so
+// that one that does not answer leaves time for the next.
+const connectTimeout = 5 * time.Second
+
+// newHTTPClient returns the client for the identity provider and the Permit API. It connects with
+// dial. Those who use it set the deadline of each request.
+func newHTTPClient(
+	dial func(ctx context.Context, network, address string) (net.Conn, error),
+) *http.Client {
 	return &http.Client{Transport: &http.Transport{
-		Proxy:               http.ProxyFromEnvironment,
+		Proxy: http.ProxyFromEnvironment,
+		// The deadline of a request does not limit the dial for it: a later request can use the
+		// connection too.
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			ctx, cancel := context.WithTimeout(ctx, connectTimeout)
+			defer cancel()
+			return dial(ctx, network, address)
+		},
 		ForceAttemptHTTP2:   true,
 		TLSHandshakeTimeout: 10 * time.Second,
 		IdleConnTimeout:     90 * time.Second,
