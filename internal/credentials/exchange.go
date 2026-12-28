@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -331,32 +332,39 @@ func (e *Exchange) request(
 	return got, nil
 }
 
-// setupErrors are the error codes of RFC 6749 and RFC 8693 that are about how this server is set
-// up at the provider, and not about the token of the caller.
-var setupErrors = []string{
-	"invalid_client", "unauthorized_client", "unsupported_grant_type", "invalid_target",
+// aboutSetup has the error codes of RFC 6749 and RFC 8693, and whether they are always about how
+// this server is set up at the provider. The others can be about the token of the caller. Providers
+// differ in that: Keycloak answers invalid_request for an audience that this server may not ask for.
+var aboutSetup = map[string]bool{
+	"invalid_client": true, "unauthorized_client": true, "unsupported_grant_type": true,
+	"invalid_target": true, "invalid_request": false, "invalid_grant": false,
+	"invalid_scope": false,
 }
 
 // statusError is the error for an answer other than 200. Of its body it names only a code that is
-// one of setupErrors.
+// in aboutSetup.
 func statusError(status int, body []byte) error {
 	var refusal struct {
 		Code string `json:"error"`
 	}
 	// An answer that is not JSON has no code, and then only its status counts.
 	_ = json.Unmarshal(body, &refusal)
+	setup, known := aboutSetup[refusal.Code]
+	answered := "status " + strconv.Itoa(status)
+	if known {
+		answered += ": " + refusal.Code
+	}
 	switch {
 	case status == http.StatusUnauthorized:
 		return fmt.Errorf("%w: status %d: the client id or secret was not accepted",
 			ErrUnavailable, status)
-	case slices.Contains(setupErrors, refusal.Code):
-		return fmt.Errorf("%w: status %d: %s: check the client and the audience of this server"+
-			" at the provider", ErrUnavailable, status, refusal.Code)
+	case setup:
+		return fmt.Errorf("%w: %s: check the client and the audience of this server at the provider",
+			ErrUnavailable, answered)
 	case status == http.StatusBadRequest, status == http.StatusForbidden:
-		return fmt.Errorf("%w: the token exchange was answered with status %d", ErrRefused, status)
+		return fmt.Errorf("%w: the token exchange was answered with %s", ErrRefused, answered)
 	default:
-		return fmt.Errorf("%w: the token exchange was answered with status %d",
-			ErrUnavailable, status)
+		return fmt.Errorf("%w: the token exchange was answered with %s", ErrUnavailable, answered)
 	}
 }
 
