@@ -493,7 +493,10 @@ func TestAnswerKeepsNoOtherToken(t *testing.T) {
 func TestExchangeRefusesAnAnswerThatIsNotJSON(t *testing.T) {
 	p := newProvider(t, "a")
 	p.respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, marker) }
-	fails(t, newExchange(t, p), p.caller("user-1", time.Hour), ErrUnavailable, p)
+	said := fails(t, newExchange(t, p), p.caller("user-1", time.Hour), ErrUnavailable, p)
+	if !strings.HasSuffix(said, ": the answer to the token exchange is not JSON") {
+		t.Errorf("the error is %s", said)
+	}
 }
 
 func TestExchangeStatuses(t *testing.T) {
@@ -523,13 +526,14 @@ func TestExchangeStatuses(t *testing.T) {
 			}
 			e, caller := newExchange(t, p), p.caller("user-1", time.Hour)
 			err := fails(t, e, caller, tt.want, p)
-			if !strings.Contains(err, strconv.Itoa(tt.status)) {
-				t.Errorf("the error does not hold the status: %s", err)
+			says := ": the token exchange was answered with status " + strconv.Itoa(tt.status)
+			if tt.status == http.StatusUnauthorized {
+				// It can be about either, and does not say about which.
+				says = ": status 401: the client id or secret of this server, or the token of the" +
+					" caller, was not accepted"
 			}
-			// It can be about either, and does not say about which.
-			said := strings.Contains(err, "client id or secret of this server, or the token of the")
-			if said != (tt.status == http.StatusUnauthorized) {
-				t.Errorf("the error says %s", err)
+			if !strings.HasSuffix(err, says) {
+				t.Errorf("the error is %s, want one that ends in %q", err, says)
 			}
 			fails(t, e, caller, tt.want, p)
 			if kept := p.requests() == 1; kept != tt.kept {
@@ -570,7 +574,9 @@ func TestExchangeNamesTheErrorCode(t *testing.T) {
 				}
 				e, caller := newExchange(t, p), p.caller("user-1", time.Hour)
 				err := fails(t, e, caller, want, p)
-				if strings.Contains(err, code) != (code != unknown) {
+				setup := errors.Is(want, ErrUnavailable) && status != http.StatusUnauthorized
+				if strings.Contains(err, code) != (code != unknown) || setup != strings.Contains(
+					err, "check the client and the audience of this server at the provider") {
 					t.Errorf("the error is %s", err)
 				}
 				fails(t, e, caller, want, p)
@@ -609,7 +615,7 @@ func TestExchangeCannotReachTheProvider(t *testing.T) {
 			begun := time.Now()
 			said := fails(t, e, p.caller("user-1", time.Hour), ErrUnavailable, p)
 			if took := time.Since(begun); took != 10*time.Second ||
-				!strings.Contains(said, context.DeadlineExceeded.Error()) {
+				!strings.HasSuffix(said, ": token exchange: context deadline exceeded") {
 				t.Errorf("after %s: %s", took, said)
 			}
 		})
@@ -1067,7 +1073,8 @@ func TestExchangeGoesOnWhenACallerGivesUp(t *testing.T) {
 	cancel()
 	got := <-first
 	if !errors.Is(got.err, context.Canceled) || !errors.Is(got.err, ErrUnavailable) ||
-		got.token != "" {
+		got.token != "" ||
+		!strings.Contains(got.err.Error(), ": waiting for the token exchange: ") {
 		t.Errorf("the caller who gave up got %v", got.err)
 	}
 	noLeak(t, e, got.err, caller, p)

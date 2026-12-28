@@ -233,6 +233,9 @@ func checkUndecided(t *testing.T, got any, err error) PDPError {
 	if !ok {
 		t.Fatalf("got %v, %v, want a PDPError", got, err)
 	}
+	if !strings.HasPrefix(err.Error(), "the PDP gave no decision: ") {
+		t.Errorf("the error is %q", err)
+	}
 	for next := err; next != nil; next = errors.Unwrap(next) {
 		checkText(t, next)
 		text := fmt.Sprintf("%v %+v %#v", next, next, next)

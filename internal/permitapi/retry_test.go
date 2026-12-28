@@ -439,7 +439,8 @@ func TestARealConnectionFails(t *testing.T) {
 			session := sessionOver(t, nil, bySubject{})
 			session.client = newClientWith(t, server.URL, bySubject{}, server.Client())
 			err := session.Get(t.Context(), &struct{}{}, nil, "v2", "users")
-			if !errors.Is(err, errConnection) || !errors.Is(err, ErrUnavailable) {
+			if !errors.Is(err, errConnection) || !errors.Is(err, ErrUnavailable) ||
+				!strings.Contains(err.Error(), "the connection to the Permit API failed: ") {
 				t.Errorf("the error is %v", err)
 			}
 		})

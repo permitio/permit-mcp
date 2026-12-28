@@ -345,8 +345,12 @@ func TestFindWhileTheIssuerIsDown(t *testing.T) {
 		if got := log.warnings(); got != 1 {
 			t.Fatalf("one failed refresh made %d warnings: %s", got, log)
 		}
-		if !strings.Contains(log.String(), `"error":"`) || !strings.Contains(log.String(), "500") {
-			t.Errorf("the warning has no cause: %s", log)
+		for _, part := range []string{
+			`"msg":"could not fetch the signing keys"`, `"error":"`, "500",
+		} {
+			if !strings.Contains(log.String(), part) {
+				t.Errorf("the warning lacks %q: %s", part, log)
+			}
 		}
 		// Within the limit the stored result is reused, without a request or a warning.
 		time.Sleep(time.Nanosecond)

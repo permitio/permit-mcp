@@ -447,6 +447,20 @@ calls no tool, such as those for its HTTP method, its `Accept` or `Content-Type`
 and the secrets of the settings, if they have at least 8 characters, are taken out of everything that
 the server writes there.
 
+An alert can search the log for these texts, as a test fails when one of them changes:
+
+| Text | What it says |
+| --- | --- |
+| `could not fetch the signing keys` | The issuer, or the gateway, gives no keys. The ones that the server has can be used for an hour |
+| `a shared limit cannot be counted, so it is counted in memory` | The Valkey cannot be reached, so this replica [counts for itself](#limits) |
+| `the switches cannot be read, so the last ones hold` | An edit of the [switches](#switches) does not act |
+| `a tool call failed`, and in its reason: | |
+| `token exchange`, `the client id or secret of this server` or `at the provider` | The provider gave no token for Permit. The reason names its answer |
+| `the Permit API answered with the status`, `the connection to the Permit API failed` or `the request to the Permit API failed` | The Permit API is slow or down, or it refused the request |
+| `the PDP gave no decision` | The PDP is slow or down, or its answer cannot be read |
+| `the claim of a plan` | The Valkey cannot be reached, so the plan was not applied |
+| `there is no room in the memory for answers` | Too many long answers at once: see [Memory](#memory) |
+
 A client of `stdio` does not have to read stderr: its calls go on without that. Up to 1024 lines
 wait to be read, and the log says how many are missing after them. When the server ends, it waits
 up to one second for the rest to be read. `http` drops no line: when nothing reads its stderr, its

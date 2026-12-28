@@ -477,7 +477,7 @@ func TestApplyWithoutAClaim(t *testing.T) {
 	planned := b.plan("update_role", rename)
 	wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, rename),
 		refusal{textNoClaim, audit.Unavailable}, true)
-	if !strings.Contains(b.logs.String(), "no answer from the store") {
+	if !strings.Contains(b.logs.String(), "the claim of a plan: no answer from the store") {
 		t.Errorf("the log does not say why: %s", b.logs)
 	}
 }

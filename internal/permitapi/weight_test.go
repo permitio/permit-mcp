@@ -112,6 +112,10 @@ func TestAReadWithoutRoom(t *testing.T) {
 				if !errors.Is(err, tt.want) || out != nil {
 					t.Errorf("got %v and an answer of %d bytes, want %v", err, len(out), tt.want)
 				}
+				if errors.Is(tt.want, ErrTooLong) &&
+					!strings.Contains(err.Error(), "the request to the Permit API failed") {
+					t.Errorf("the error is %v", err)
+				}
 				if len(api.at) != tt.requests {
 					t.Errorf("%d requests were sent, want %d", len(api.at), tt.requests)
 				}

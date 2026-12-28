@@ -58,7 +58,8 @@ func TestAPermitAPIThatIsDownIsNotAsked(t *testing.T) {
 					_ = get(t.Context(), session)
 				}
 				err := get(t.Context(), session)
-				if !errors.Is(err, ErrUnavailable) || !errors.Is(err, httpcall.ErrOpen) {
+				if !errors.Is(err, ErrUnavailable) || !errors.Is(err, httpcall.ErrOpen) ||
+					!strings.Contains(err.Error(), "the request to the Permit API failed: ") {
 					t.Errorf("the error is %v", err)
 				}
 				checkText(t, err)
