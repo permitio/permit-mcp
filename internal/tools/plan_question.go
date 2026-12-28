@@ -445,8 +445,9 @@ func (w *questionWriter) quoted(value any) string {
 // text returns the start of a text in quotes, and says how much is missing. Whatever customers
 // wrote in it stays between its quotes. A client can show the question as Markdown, so what would
 // end the quotes there, or begin a tag, a picture, code or a link with a text of its own, is
-// escaped, like what a person could not see and what would change how the rest is read. An address
-// can still become a link there, and then says itself where it leads.
+// escaped, like what a person could not see and what would change how the rest is read. So are the
+// spaces after a space, which could move the rest to a line that looks like one of the server. An
+// address can still become a link there, and then says itself where it leads.
 func (w *questionWriter) text(value string) string {
 	letters, count := []rune(value), 0
 	var shown []rune
@@ -455,6 +456,7 @@ func (w *questionWriter) text(value string) string {
 		case letter == '\n':
 			shown = append(shown, '\\', 'n')
 		case !unicode.IsPrint(letter), strings.ContainsRune("\"\\<>&[]`\u2800", letter),
+			letter == ' ' && count > 0 && letters[count-1] == ' ',
 			unicode.Is(unicode.Other_Default_Ignorable_Code_Point, letter),
 			unicode.Is(unicode.Variation_Selector, letter):
 			for _, unit := range utf16.AppendRune(nil, letter) {
