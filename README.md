@@ -65,8 +65,8 @@ lists can be inside one another.
 
 A call over HTTP that is refused for a header, such as one that names another tool, has a
 `tool call` record too, with the outcome `invalid_input` and no tool. A request that is refused
-before the server has read its body, or that calls no tool, has none. The log has one of these for
-it:
+before the server has decoded its body, or that calls no tool, has none. The log has one of these
+for it:
 
 - `refused an access token`, with the reason, when the token is not valid or does not grant
   `permit:read`, when the signing keys of its issuer cannot be fetched, and when a request has more
