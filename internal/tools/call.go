@@ -59,8 +59,12 @@ func (c *call) open(ctx context.Context, organization string) (*permitapi.Sessio
 // network of the server.
 func (c *call) refuse(ctx context.Context, err error) *mcp.CallToolResult {
 	outcome, text := explain(err, c.registry.deps.APIKey)
-	if errors.Is(ctx.Err(), context.Canceled) {
+	switch ended := ctx.Err(); {
+	case ended == nil || !errors.Is(err, ended): // The end of the call is not why it failed.
+	case errors.Is(ended, context.Canceled):
 		outcome, text = audit.Canceled, "The call was canceled."
+	default:
+		text = "The call took too long and was given up."
 	}
 	c.record.Outcome = outcome
 	c.log(ctx, outcome, err)

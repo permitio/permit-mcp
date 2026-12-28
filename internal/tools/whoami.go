@@ -24,7 +24,7 @@ const (
 const (
 	noteChoose = "Call whoami again with the organization_id of one of the organizations to get" +
 		" its projects and environments."
-	noteCut = "The lists are not complete: this has the first 100 projects of an API key, the" +
+	noteCut = "The lists may not be complete: this has the first 100 projects of an API key, the" +
 		" environments of the first 20 projects, and the first 100 environments of each."
 )
 
@@ -156,20 +156,31 @@ func showLimit(limit limits.Limit) whoamiLimit {
 }
 
 // byOrganization returns the grants of each organization, with the key and the name that listed
-// has for it. The Permit API lists none for a grant of no_access.
+// has for it. An organization that listed does not have is not there any more, and is left out.
+// That does not hold for a grant of no_access, for which the Permit API lists none, and for an API
+// key, whose grant has no access level.
 func byOrganization(
 	grants []permitapi.Grant, listed []permitapi.Organization,
 ) []whoamiOrganization {
 	levels := map[string]string{"org": "organization", "env": "environment"}
+	byID := map[uuid.UUID]permitapi.Organization{}
+	for _, organization := range listed {
+		byID[organization.ID] = organization
+	}
 	organizations := []whoamiOrganization{}
 	at := map[uuid.UUID]int{}
 	for _, grant := range grants {
 		i, known := at[grant.OrganizationID]
 		if !known {
+			organization, there := byID[grant.OrganizationID]
+			if !there && grant.AccessLevel != "" && grant.AccessLevel != "no_access" {
+				continue
+			}
 			i = len(organizations)
 			at[grant.OrganizationID] = i
-			organizations = append(organizations,
-				whoamiOrganization{ID: grant.OrganizationID.String()})
+			organizations = append(organizations, whoamiOrganization{
+				ID: grant.OrganizationID.String(), Key: organization.Key, Name: organization.Name,
+			})
 		}
 		shown := whoamiGrant{
 			Level: grant.ObjectType, Access: grant.AccessLevel,
@@ -179,11 +190,6 @@ func byOrganization(
 			shown.Level = level
 		}
 		organizations[i].Grants = append(organizations[i].Grants, shown)
-	}
-	for _, organization := range listed {
-		if i, ok := at[organization.ID]; ok {
-			organizations[i].Key, organizations[i].Name = organization.Key, organization.Name
-		}
 	}
 	return organizations
 }

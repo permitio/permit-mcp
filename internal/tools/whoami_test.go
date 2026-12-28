@@ -208,6 +208,27 @@ func TestWhoamiForASuperuser(t *testing.T) {
 	}
 }
 
+// TestWhoamiLeavesOutWhatIsGone has a member with a grant in an organization that the Permit API
+// does not list, and one that keeps them out of another.
+func TestWhoamiLeavesOutWhatIsGone(t *testing.T) {
+	a := twoOrganizations()
+	a.organizations = "a"
+	result, _ := ask(t, a, false, struct{}{})
+	expect(t, result, map[string]string{
+		"organizations": `[{"id": "` + orgA + `", "key": "key-a", "name": "Org a",
+			"grants": [{"level": "organization", "access": "admin"}]}]`,
+	})
+
+	a.me = meWith(grantOf("org", "admin", orgA, "", ""), grantOf("org", "no_access", orgB, "", ""))
+	result, _ = ask(t, a, false, struct{}{})
+	expect(t, result, map[string]string{
+		"organizations": `[
+			{"id": "` + orgA + `", "key": "key-a", "name": "Org a",
+				"grants": [{"level": "organization", "access": "admin"}]},
+			{"id": "` + orgB + `", "grants": [{"level": "organization", "access": "no_access"}]}]`,
+	})
+}
+
 func TestWhoamiInAnOrganization(t *testing.T) {
 	result, text := ask(t, twoOrganizations(), false, map[string]any{"organization_id": orgA})
 	environments := `"environments": [
