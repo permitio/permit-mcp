@@ -433,14 +433,16 @@ func TestStdioAnswersACallThatReusesAnID(t *testing.T) {
 
 var errBroken = errors.New("planted: the output failed")
 
-// failingOut fails every Write once broken is set.
+// failingOut fails every Write once broken is set, after a wait of slow.
 type failingOut struct {
 	out    io.Writer
 	broken atomic.Bool
+	slow   time.Duration
 }
 
 func (f *failingOut) Write(p []byte) (int, error) {
 	if f.broken.Load() {
+		time.Sleep(f.slow)
 		return 0, errBroken
 	}
 	return f.out.Write(p)
@@ -484,6 +486,40 @@ func TestStdioEndsWhenItsOutputFails(t *testing.T) {
 			t.Errorf("ServeStdio returned %v after %s", err, waited)
 		}
 	})
+}
+
+// TestStdioSaysThatAnAnswerFailed has one call, whose answer cannot be sent. The server ends and
+// says so, whether its client still writes or not.
+func TestStdioSaysThatAnAnswerFailed(t *testing.T) {
+	for _, stdin := range []string{"open", "closed"} {
+		t.Run("stdin is "+stdin, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				srv := newServer()
+				addTool(srv, "planted", func() string { <-release; return "done" })
+				out := &failingOut{slow: time.Second}
+				s := serveStdioThrough(t, srv, func(w io.Writer) io.Writer {
+					out.out = w
+					return out
+				})
+				s.send(t, initialize(legacy))
+				s.receive(t, legacy)
+				s.send(t, initialized)
+				s.send(t, call(legacy))
+				if stdin == "closed" {
+					if err := s.in.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				synctest.Wait()
+				out.broken.Store(true)
+				close(release)
+				if err := <-s.done; !errors.Is(err, errBroken) {
+					t.Errorf("ServeStdio returned %v", err)
+				}
+			})
+		})
+	}
 }
 
 // TestStdioRefuses checks that a line that is not one message ends the connection. A batch, which

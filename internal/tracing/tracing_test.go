@@ -259,6 +259,7 @@ func TestOnlyKeysOfTheCollectorAreHidden(t *testing.T) {
 		"a long value":     {headers: "x-honeycomb-team=" + long, text: long, hidden: true},
 		"a long segment":   {path: "/ingest/" + long + "/otlp", text: long, hidden: true},
 		"an escaped slash": {path: "/planted%2F" + short, text: "planted%2F" + short, hidden: true},
+		"after that slash": {path: "/planted%2F" + long, text: long, hidden: true},
 		"as it is written": {path: "/a%2D" + long, text: "a%2D" + long, hidden: true},
 		"as it is meant":   {path: "/a%2D" + long, text: "a-" + long, hidden: true},
 		"an ID":            {headers: "x-scope-orgid=1", text: "1"},
@@ -318,9 +319,10 @@ func TestReadAcceptsPlainHTTP(t *testing.T) {
 
 func TestReadRefuses(t *testing.T) {
 	for name, vars := range map[string]map[string]string{
-		"gRPC":      {endpoint: "http://collector.test:4317", protocol: "grpc"},
-		"no scheme": {endpoint: "planted-secret:4318"},
-		"not a URL": {endpoint: "http://planted-secret:port"},
+		"gRPC":           {endpoint: "http://collector.test:4317", protocol: "grpc"},
+		"no scheme":      {endpoint: "planted-secret:4318"},
+		"another scheme": {endpoint: "grpc://planted-secret.test:4317"},
+		"not a URL":      {endpoint: "http://planted-secret:port"},
 		//nolint:gosec // G101: it is made up.
 		"a password":      {endpoint: "https://user:planted-secret@collector.test"},
 		"no host":         {endpoint: "https:///planted-secret"},
