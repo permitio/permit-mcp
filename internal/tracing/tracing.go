@@ -68,8 +68,7 @@ func (s *Settings) hide(text string, shortest int) {
 // Read reads the settings with getenv. An error names the variable and never says its value.
 func Read(getenv func(string) string) (Settings, error) {
 	var settings Settings
-	// The headers can hold a key. Without them, nothing that is sent is a secret.
-	keyed := getenv(prefix+"HEADERS")+getenv(prefix+"TRACES_HEADERS") != ""
+	headers := getenv(prefix+"HEADERS") + getenv(prefix+"TRACES_HEADERS")
 	// A variable for the traces takes the place of the one for all signals.
 	for _, name := range []string{"TRACES_ENDPOINT", "ENDPOINT"} {
 		text := strings.TrimSpace(getenv(prefix + name))
@@ -82,15 +81,17 @@ func Read(getenv func(string) string) (Settings, error) {
 			return Settings{}, fmt.Errorf("%s must be an http or https URL with a host, and"+
 				" without a user", prefix+name)
 		}
-		if keyed && !settings.Export { // The exporter uses the first one only.
+		for segment := range strings.SplitSeq(u.EscapedPath(), "/") {
+			settings.hide(segment, keyLength)
+		}
+		// The headers can hold a key, and so can the path, which is why some of it was just hidden.
+		// Without either, nothing that is sent is a secret. The exporter uses the first URL only.
+		if !settings.Export && (headers != "" || len(settings.Secrets) > 0) {
 			if err := config.RequireHTTPS(u, getenv); err != nil {
 				return Settings{}, fmt.Errorf("%s %w", prefix+name, err)
 			}
 		}
 		settings.Export = true
-		for segment := range strings.SplitSeq(u.EscapedPath(), "/") {
-			settings.hide(segment, keyLength)
-		}
 	}
 	if !settings.Export {
 		return settings, nil
