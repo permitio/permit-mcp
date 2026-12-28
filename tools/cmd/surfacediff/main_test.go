@@ -37,6 +37,8 @@ const base = `{
         "additionalProperties": false,
         "properties": {
           "a": {"type": "string"},
+          "any": true,
+          "anys": {"type": "array", "items": true},
           "e": {"type": "string", "enum": ["x", "y"]},
           "f": {"type": "object", "additionalProperties": {"type": "string"}},
           "list": {"type": "array", "items": {
@@ -355,6 +357,32 @@ func TestEachKindOfChange(t *testing.T) {
 		{
 			name: "an input that takes nothing now", edits: []edit{{in + "properties/a", false}},
 			want: []string{"BREAKING      t input.a: schema changed"},
+		},
+		{
+			// The snapshot has true for a field of the type any.
+			name:  "a description on a field of any kind",
+			edits: []edit{{out + "properties/any", map[string]any{"description": "What it is."}}},
+			want:  []string{"non-breaking  t output.any: description changed"},
+		},
+		{
+			name: "a description on items of any kind",
+			edits: []edit{
+				{out + "properties/anys/items", map[string]any{"description": "What they are."}},
+			},
+			want: []string{"non-breaking  t output.anys[]: description changed"},
+		},
+		{
+			name:  "a type for a field of any kind",
+			edits: []edit{{out + "properties/any", str}},
+			want:  []string{"BREAKING      t output.any: type changed from any to string"},
+		},
+		{
+			name: "types that are only written in another way",
+			edits: []edit{
+				{in + "properties/a/type", list("string")},
+				{in + "properties/n/type", list("integer", "null")},
+				{out + "properties/o/type", list("string", "null")},
+			},
 		},
 		{
 			name:  "enum numbers that became texts",

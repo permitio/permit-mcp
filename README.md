@@ -308,7 +308,7 @@ go run ./cmd/permit-mcp version
 | `internal/valkey` | Keeps in Valkey what the replicas share: the counts of the limits, and the ids of used plans. A server that runs alone keeps those ids in memory |
 | `internal/permitapi` | The only package that sends requests to the Permit API and the PDP. A session checks the member and the organization first |
 | `internal/credentials` | The credential for a call to the Permit API: an API key, or a token that the identity provider gives in exchange for the caller's |
-| `internal/credentials/httpcall` | Sends a request with a span of its own, bounds its answer, keeps the answer out of errors, and stops sending to a service that is down |
+| `internal/credentials/httpcall` | Sends a request, bounds its answer, keeps the answer out of errors, and stops sending to a service that is down. In the trace of a call of a tool the request has a span |
 | `internal/oauth` | Verifies the access token of a request, gives the tools the signed-in caller and its scopes, and writes the challenge for a missing scope |
 | `internal/logging` | The loggers of the commands, which redact credentials, and `Secret`, the type that keeps one out of logs |
 | `internal/tracing` | Starts the OpenTelemetry traces and sends them to a collector when there is one |

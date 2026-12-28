@@ -124,10 +124,13 @@ func (s *ResourceServer) Protect(next http.Handler) http.Handler {
 				}
 				return caller.tokenInfo(), nil
 			}
-			// The SDK sends the text of the error to the client, so the reason stays in the log.
-			s.logRefusal(ctx, err)
-			if errors.Is(err, errKeysUnavailable) {
-				answer.unavailable = true
+			answer.unavailable = errors.Is(err, errKeysUnavailable)
+			// The SDK sends the text of the error to the client, so the reason stays in the log. A
+			// client that hung up while it waited for the keys says nothing about them.
+			if !answer.unavailable || ctx.Err() == nil {
+				s.logRefusal(ctx, err)
+			}
+			if answer.unavailable {
 				return nil, errUnavailable
 			}
 			return nil, auth.ErrInvalidToken

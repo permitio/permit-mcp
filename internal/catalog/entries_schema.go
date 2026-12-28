@@ -305,7 +305,9 @@ var schemaEntries = map[string]Entry{
 	},
 	"update_condition_set": {
 		Exposed: true,
-		Tier:    TierPolicyWrite,
+		// It is decided that this is no delete, although new conditions can end access. As one, it
+		// would be refused with every client that cannot ask a person.
+		Tier: TierPolicyWrite,
 		Description: "Changes the name, description, conditions or parent of a condition set. " +
 			"Its key, type and resource cannot change. parent_id takes an id: a plan takes no " +
 			"key there. assign_set_permissions and unassign_set_permissions change the rules " +

@@ -33,13 +33,18 @@ const (
 	// end, as another one would not last longer.
 	expiryMargin = 10 * time.Second
 	// refusalKept is how long a token that the provider or the Permit API refused is not exchanged
-	// again, so that one caller cannot use up the exchanges that the provider allows for all.
+	// again, so that one caller cannot use up the exchanges that the provider allows for all. It
+	// is that long for an errPaused too.
 	refusalKept = 30 * time.Second
 	// maxEntries bounds the tokens that are kept.
 	maxEntries = 10_000
 )
 
-var errSignInExpired = fmt.Errorf("%w: the sign-in of the caller has expired", ErrRefused)
+var (
+	errSignInExpired = fmt.Errorf("%w: the sign-in of the caller has expired", ErrRefused)
+	// errPaused is an ErrUnavailable that asking again at once would not change.
+	errPaused = fmt.Errorf("%w", ErrUnavailable)
+)
 
 // Issuer is how the tokens of one identity provider are exchanged. Every field is needed.
 type Issuer struct {
@@ -65,9 +70,9 @@ type ExchangeConfig struct {
 
 // Exchange is the Source of a server that callers sign in to. It has the identity provider of a
 // caller exchange the caller's token for one for the Permit API, which never gets the first one.
-// The new tokens are kept in memory and used again until shortly before they or the sign-in expire.
-// An expired one is removed when the next exchange starts, and one that the Permit API refused when
-// the client says so.
+// The new tokens are kept in memory and used again until about when they expire, or until the
+// sign-in does. An expired one is removed when the next exchange starts, and one that the Permit
+// API refused when the client says so.
 type Exchange struct {
 	mcpURL  string
 	issuers map[string]Issuer
@@ -224,7 +229,7 @@ func (e *Exchange) lookup(ctx context.Context, issuer Issuer, caller oauth.Calle
 				expires = expires.Add(-expiryMargin)
 			}
 			added.expires = expires
-		case errors.Is(err, ErrRefused):
+		case errors.Is(err, ErrRefused), errors.Is(err, errPaused):
 			added.expires = added.given.Add(refusalKept)
 		case e.cache[k] == added:
 			// Any other failure is not kept, so that the next call tries again.
@@ -342,7 +347,7 @@ func (e *Exchange) request(
 var aboutSetup = map[string]bool{
 	"invalid_client": true, "unauthorized_client": true, "unsupported_grant_type": true,
 	"invalid_target": true, "invalid_request": false, "invalid_grant": false,
-	"invalid_scope": false,
+	"invalid_scope": false, "access_denied": false,
 }
 
 // statusError is the error for an answer other than 200. Of its body it names only a code that is
@@ -358,15 +363,19 @@ func statusError(status int, body []byte) error {
 	if known {
 		answered += ": " + refusal.Code
 	}
+	aboutToken := refusal.Code == "invalid_grant" || refusal.Code == "invalid_request"
 	switch {
-	case status == http.StatusUnauthorized:
-		return fmt.Errorf("%w: status %d: the client id or secret was not accepted",
-			ErrUnavailable, status)
+	case status == http.StatusUnauthorized && !aboutToken:
+		return fmt.Errorf("%w: %s: the client id or secret of this server, or the token of the"+
+			" caller, was not accepted", errPaused, answered)
 	case setup:
 		return fmt.Errorf("%w: %s: check the client and the audience of this server"+
-			" at the provider", ErrUnavailable, answered)
-	case status == http.StatusBadRequest, status == http.StatusForbidden:
+			" at the provider", errPaused, answered)
+	case status == http.StatusBadRequest, status == http.StatusUnauthorized,
+		status == http.StatusForbidden:
 		return fmt.Errorf("%w: the token exchange was answered with %s", ErrRefused, answered)
+	case status == http.StatusTooManyRequests:
+		return fmt.Errorf("%w: the token exchange was answered with %s", errPaused, answered)
 	default:
 		return fmt.Errorf("%w: the token exchange was answered with %s", ErrUnavailable, answered)
 	}

@@ -17,9 +17,11 @@ import (
 // credentials matches what has the shape of a credential, registered or not: a Permit API key, and
 // a JWT or its first parts. The first part of a JWT is a JSON object in Base64, which starts with
 // "{" and then a quote or white space, and has 19 characters at the least, for {"alg":"none"}. The
-// name of a host can start in the same way, but none of its parts is likely to be that long.
+// name of a host can start in the same way, but none of its parts is likely to be that long. An
+// escape such as \u000e, whose last letter can be the first one of a match, is a group, to be kept.
 var credentials = regexp.MustCompile(
-	`permit_key_[0-9A-Za-z_-]+|e(?:y[AJ]|w[0ko])[0-9A-Za-z_-]{16,}(?:\.[0-9A-Za-z_-]*){1,4}`)
+	`permit_key_[0-9A-Za-z_-]+|` +
+		`(?:(\\u00[01]e|\\x[01]e)|e)(?:y[AJ]|w[0ko])[0-9A-Za-z_-]{16,}(?:\.[0-9A-Za-z_-]*){1,4}`)
 
 // minSecretBytes is the length of the shortest secret that is hidden. A shorter one, such as a 1,
 // is part of times, ids and names, and hiding it would make every record useless.
@@ -68,7 +70,7 @@ func (o *Output) Write(p []byte) (int, error) {
 	for _, secret := range o.hidden {
 		line = bytes.ReplaceAll(line, secret, []byte(redacted))
 	}
-	if _, err := o.out.Write(credentials.ReplaceAll(line, []byte(redacted))); err != nil {
+	if _, err := o.out.Write(credentials.ReplaceAll(line, []byte("${1}"+redacted))); err != nil {
 		return 0, err
 	}
 	return len(p), nil

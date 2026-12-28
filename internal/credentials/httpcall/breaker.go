@@ -84,7 +84,8 @@ func outcomeOf(ctx context.Context, answer Answer, err error) outcome {
 	case ConnectionFailed(err), answer.Status >= http.StatusBadGateway,
 		errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(ctx), errSlow):
 		return failed
-	case err != nil && !errors.Is(err, ErrRedirect) && !errors.Is(err, ErrTooLong),
+	case err != nil && !errors.Is(err, ErrRedirect) && !errors.Is(err, ErrRedirects) &&
+		!errors.Is(err, ErrTooLong),
 		answer.Status >= http.StatusInternalServerError:
 		return unknown
 	}

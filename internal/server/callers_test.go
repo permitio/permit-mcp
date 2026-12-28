@@ -116,6 +116,10 @@ func TestRefusalsAreLogged(t *testing.T) {
 			body:   func() io.Reader { return strings.NewReader("[" + ping + "," + ping + "]") },
 			reason: "the body is not one JSON-RPC message",
 		},
+		"a body that is nested too deeply": {
+			body:   func() io.Reader { return strings.NewReader(nested(33)) },
+			reason: "the body is nested too deeply",
+		},
 		"no message": {
 			body:   func() io.Reader { return strings.NewReader(`{"planted":1}`) },
 			reason: "the body is not one JSON-RPC message",

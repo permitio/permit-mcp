@@ -239,16 +239,17 @@ build() {
 }
 
 # verify checks the SBOM and provenance of the built image, scans the images of both platforms and
-# runs the one of <platform>. It pulls each by digest.
+# runs the one of <platform>, whose version has to be <release> when there is one. It pulls each by
+# digest.
 verify() {
-  local platform=$1 tag=${2:-} each one
+  local platform=$1 release_tag=${2:-} each one
   attested "$image"
   for each in linux/amd64 linux/arm64; do
     one=$registry/permit-mcp@$(platform_digest "$each")
     docker pull --quiet "$one" >/dev/null || fail "pulling $one failed"
     pulled+=("$one")
     if [[ $each == "$platform" ]]; then
-      "$root/.github/scripts/check-image.sh" "$one" "$commit" ${tag:+"$tag"}
+      "$root/.github/scripts/check-image.sh" "$one" "$commit" ${release_tag:+"$release_tag"}
     fi
     docker save --output "$work/image.tar" "$one" || fail "saving the image failed"
     "$root/.github/scripts/scan-vulnerabilities.sh" --image "$work/image.tar"
@@ -284,22 +285,22 @@ publish() {
   [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_EVENT_NAME:-} == push &&
     (${GITHUB_REF:-} == refs/heads/main || ${GITHUB_REF:-} =~ $release) ]] ||
     fail "publish runs only in GitHub Actions, for a push to main or of a tag such as v2.0.1"
-  local repository=${1:-} target tag='' platform
+  local repository=${1:-} target tag platform release_tag=''
+  [[ $GITHUB_REF != refs/tags/* ]] || release_tag=${GITHUB_REF#refs/tags/}
   [[ -z $repository || $repository =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]] ||
     fail "the repository must be a registry and a path, without a tag or a digest"
   need buildx cosign trivy
-  if [[ $GITHUB_REF == refs/tags/* ]]; then
+  if [[ -n $release_tag ]]; then
     [[ -n $repository ]] || fail "the image of a release needs a repository"
-    tag=${GITHUB_REF#refs/tags/}
-    ! published "$repository" "$tag" || return 0
+    ! published "$repository" "$release_tag" || return 0
   fi
   platform=$(docker_platform)
   start
   build
-  verify "$platform" "$tag"
+  verify "$platform" "$release_tag"
   target=$registry/permit-mcp
   if [[ -n $repository ]]; then
-    tag=${tag:-sha-$commit}
+    tag=${release_tag:-sha-$commit}
     # Under a tag of this attempt until it is signed, so that the tag of the commit or of the
     # release never names an unsigned image.
     copy "$repository:sha-$commit-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}" "$image"

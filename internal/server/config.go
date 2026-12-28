@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -126,8 +125,9 @@ func complete(cfg HTTPConfig) (HTTPConfig, endpoint, error) {
 	}
 	for i, host := range cfg.AllowedHosts {
 		if u, err := url.Parse("//" + host); err != nil || u.Host != host || !named(u) {
-			return cfg, ep, fmt.Errorf("%s: entry %d is not a host or host:port",
-				config.AllowedHosts, i+1)
+			// The settings leave empty entries out.
+			return cfg, ep, fmt.Errorf("%s: entry %d is not a host or host:port, where empty"+
+				" entries do not count", config.AllowedHosts, i+1)
 		}
 		ep.hosts[strings.ToLower(host)] = true
 	}
@@ -163,11 +163,7 @@ var defaultPorts = map[string]string{"http": "80", "https": "443"}
 // named reports whether u names one host, as a request can: not a pattern, and with a port that
 // is one if it has any.
 func named(u *url.URL) bool {
-	if u.Hostname() == "" || strings.Contains(u.Host, "*") || strings.HasSuffix(u.Host, ":") {
-		return false
-	}
-	port, err := strconv.ParseUint(cmp.Or(u.Port(), "1"), 10, 16)
-	return err == nil && port > 0
+	return u.Hostname() != "" && !strings.Contains(u.Host, "*") && config.ValidPort(u)
 }
 
 // withoutDefaultPort returns the host of u, and its port unless that is the default one of the

@@ -25,6 +25,7 @@ func guard(logger *slog.Logger) mcp.Middleware {
 						stack = from.Stack() // It panicked on another goroutine.
 					}
 					// What the panic says may hold what the call did, so only the stack is logged.
+					// tools/cmd/conformancepeers looks for this message.
 					logger.ErrorContext(ctx, "server: a method panicked", "method", method,
 						"stack", string(stack))
 					res, err = nil, &jsonrpc.Error{
@@ -79,6 +80,9 @@ func (h fromWarn) Enabled(ctx context.Context, level slog.Level) bool {
 }
 
 func (h fromWarn) Handle(ctx context.Context, record slog.Record) error {
+	if record.Message == "method removed in the new protocol" {
+		return nil // It is about a request and not about the server, and its answer says so.
+	}
 	short := slog.NewRecord(record.Time, record.Level, record.Message, record.PC)
 	record.Attrs(func(attr slog.Attr) bool {
 		if text := attr.Value.String(); len(text) > maxValueBytes {

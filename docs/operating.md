@@ -43,9 +43,15 @@ provider is, it has to do this:
 How to arrange all of this is described for Permit on-prem only. With Permit's cloud, use
 `permit-mcp stdio`, unless Permit told you which issuer and audience to use.
 
-The server serves no web pages: a request with an `Origin` header, which a browser adds, gets
-`403 Forbidden`. `/livez` and `/readyz` answer probes. After SIGTERM the server finishes the calls in
-flight and sends the last traces, which can take 131 seconds: let a container run that long.
+The server serves no web pages: a request to the MCP endpoint with an `Origin` header, which a
+browser adds, gets `403 Forbidden`. `/livez` and `/readyz` answer probes. After SIGTERM the server
+finishes the calls in flight and sends the last traces, which can take 131 seconds: let a container
+run that long.
+
+`permit-mcp stdio` ends when its client closes stdin. The calls in flight then have 10 seconds to
+end, and SIGINT and SIGTERM cancel them at once. A call that has begun to change something is not
+canceled, and can take 22 seconds more. Do not kill the process before that, as nothing would say
+how the change ended.
 
 The proxy in front of the server has to do this:
 
@@ -70,7 +76,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_PDP_URL` | both | The policy decision point (PDP) that answers [decisions](#decisions). The questions go there with the API key of the environment that they are about. The default is the cloud PDP of Permit, `https://cloudpdp.api.permit.io`, which evaluates no ABAC rules and no custom Rego. It has no default when `PERMIT_API_URL` is not the default, as those keys would go to Permit's cloud |
 | `PERMIT_API_KEY` | `stdio` | The Permit API key. `http` refuses to start when it is set |
 | `PERMIT_API_AUDIENCE` | `http` | The audience of access tokens for the Permit API |
-| `PERMIT_MCP_URL` | `http` | The URL that clients use, such as `https://mcp.example.com/mcp`. It is also the audience of the access tokens that the server accepts |
+| `PERMIT_MCP_URL` | `http` | The URL that clients use, such as `https://mcp.example.com/mcp`. It must have a path, its host in lower case and no default port. It is also the audience of the access tokens that the server accepts |
 | `PERMIT_MCP_LISTEN` | `http` | The address to listen on. The default is `127.0.0.1:8080` |
 | `PERMIT_MCP_ALLOWED_HOSTS` | `http` | Optional: further values of the `Host` header to accept, separated by commas |
 | `PERMIT_MCP_ISSUER` | `http` | The issuer of the access tokens, exactly as in their `iss` claim |
@@ -80,17 +86,17 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_CLIENT_ID` | `http` | The client that the server is at the issuer |
 | `PERMIT_MCP_CLIENT_SECRET` | `http` | The secret of that client |
 | `PERMIT_MCP_VALKEY_URL` | `http` | Optional: the [Valkey](https://valkey.io) that the replicas share, such as `valkeys://valkey.example.com:6379`. It holds the counts of their [limits](#limits) and, with `PERMIT_MCP_PLAN_KEYS`, which needs it, the [ids of used plans](#valkey-and-plans). The URL can hold a user and a password, and the number of a database as its path. `valkey` is the scheme without TLS, and `rediss` and `redis` mean the same as the two. It has to be one server, not a cluster |
-| `PERMIT_MCP_GATEWAY_JWKS_URL` | `http` | Optional: where a [Permit MCP Gateway](#through-the-permit-mcp-gateway) publishes its signing keys, such as `https://example.agent.security/.well-known/gateway-jwks.json`. With it, the [record](#logs-and-traces) of a call says which gateway it came through. Without it, the token of a gateway is dropped and nothing is recorded of it |
+| `PERMIT_MCP_GATEWAY_JWKS_URL` | `http` | Optional: where a [Permit MCP Gateway](#through-the-permit-mcp-gateway) publishes its signing keys, on a host that exists there, such as `https://example.agent.security/.well-known/gateway-jwks.json`. With it, the [record](#logs-and-traces) of a call says which gateway it came through. Without it, the token of a gateway is dropped and nothing is recorded of it |
 | `PERMIT_MCP_PLAN_KEYS` | `http` | Optional: [turns on changes](#turning-on-changes). One or two keys that plans are signed with, of at least 32 characters each, separated by a comma, the current one first. Every replica needs the same ones. They are secrets: make them at random, such as with `openssl rand -base64 32`. `stdio` needs no setting for changes: it can always make them, as far as its API key may |
 | `PERMIT_MCP_SWITCHES_FILE` | `http` | Optional: the path of a JSON file with [switches](#switches) that turn off changes, and say which organizations may use the server, without a restart. Without it changes are not turned off, and every organization may use the server |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. The log shows `[redacted]` in place of the value of a header with `key`, `token`, `secret` or `auth` in its name, and in place of any other value, or segment of the path of the URL, of 16 characters or more. Without a collector no trace leaves the server |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. With `OTEL_EXPORTER_OTLP_HEADERS`, which can hold a key, the URL must use https like the others. The log shows `[redacted]` in place of the value of a header with `key`, `token`, `secret` or `auth` in its name, if it has 8 characters or more, and in place of any other value, or segment of the path of the URL, of 16 characters or more. Without a collector no trace leaves the server |
 | `GOMEMLIMIT` | both | Optional: how much [memory](#memory) the process should keep to, such as `921MiB` |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | both | Optional: the proxy for the requests that the server sends to `https` and to `http` URLs, and the hosts that it reaches without one |
 
-This is what a server that only reads needs. Put it into a file, `permit-mcp.env`, and replace every
-value that is not that of your provider. The file holds a secret: let nobody else read it. Git
-ignores it in a checkout of this repository.
+This is what a server that only reads needs. Put it into a file, `.env.permit-mcp`, and replace
+every value that is not that of your provider. The file holds a secret: let nobody else read it.
+Git ignores it in a checkout of this repository.
 
 ```sh
 PERMIT_API_AUDIENCE=permit-api
@@ -106,7 +112,7 @@ PERMIT_MCP_CLIENT_SECRET=replace-me
 [Build the command](../README.md#build-the-command), and start it with the settings of the file:
 
 ```sh
-(set -a && . ./permit-mcp.env && exec bin/permit-mcp http)
+(set -a && . ./.env.permit-mcp && exec bin/permit-mcp http)
 ```
 
 It starts without asking the issuer or Permit for anything. In another shell, the first of these
@@ -189,6 +195,10 @@ more.
 - The gateway also sends a token of its own, in `X-Gateway-Auth`. With `PERMIT_MCP_GATEWAY_JWKS_URL`
   the server checks it and records what it says. It never lets a request in, and a call goes on
   without it, with one that is not valid, and while the keys of the gateway cannot be fetched.
+- That URL has to name a host that exists in the gateway. Under any other name, such as that of a
+  service inside a cluster, the gateway does not give out its keys. The log of this server then has
+  `could not fetch the signing keys` with the issuer `agent-security-gateway`, and the record of
+  each call through the gateway says `unchecked`.
 
 ## Decisions
 
@@ -317,10 +327,10 @@ A server whose log has neither line has no switches, such as when the name of th
 
 ## Limits
 
-These hold for `stdio` too, but for the last paragraph. Each caller can make 120 calls of tools in a
-minute, 30 of them at once, and all members of an organization together 600, 100 of them at once. A
-call may take 80 seconds, and one that waits over stdio for a person to confirm a change up to as long
-as the plan is valid.
+These hold for `stdio` too, but for the last paragraph. Each caller can make 30 calls of tools at
+once and then 120 a minute, and all members of an organization together 100 at once and then 600 a
+minute. A call may take 80 seconds, and one that waits over stdio for a person to confirm a change
+up to as long as the plan is valid.
 
 `read` lists 30 items at a time unless it is asked for more, and up to 100, or 1000 where the Permit
 API allows it. A result has at most 64 KiB of data. It says when something is left out, and for a
@@ -339,10 +349,11 @@ each 10. When the Valkey cannot be reached, a replica logs a warning, counts for
 seconds and then asks the Valkey again, so the server starts and reads without it. The Valkey gets
 the counts under hashes of the caller and the organization, and nothing else of them.
 
-Over HTTP there is a limit on all requests of a caller too, whatever they ask for: 600 in a minute,
-in bursts of up to 200, and no more than 20 that are being served. The server answers
+Over HTTP there is a limit on all requests of a caller too, whatever they ask for: 200 right after
+one another and then 600 a minute, and no more than 20 that are being served. The server answers
 `429 Too Many Requests` to the others before it reads them. Every replica counts these for itself.
-The headers of a request can have 64 KiB, and its body as well.
+The headers of a request can have 64 KiB, and its body as well. In a body, no more than 32 objects
+and lists can be inside one another.
 
 ## Memory
 
@@ -408,23 +419,25 @@ of the gateway, because they could not be fetched or were still on their way. On
 are there `gateway_host`, `gateway_person` and `gateway_token_id`: the host of the gateway, the
 person who signed in there, and the id of the token.
 
-A request over HTTP that is refused before the server knows which tool it calls has no `tool call`
-record. The log has one of these instead:
+A call over HTTP that is refused for a header, such as one that names another tool, has a
+`tool call` record too, with the outcome `invalid_input` and no tool. A request that is refused
+before the server has decoded its body, or that calls no tool, has none. The log has one of these
+for it:
 
-- `refused an access token`, with the reason, when the token is not valid, cannot be checked or does
-  not grant `permit:read`, and when a request has more than one `Authorization` header: up to 60
-  times a minute for each reason.
+- `refused an access token`, with the reason, when the token is not valid or does not grant
+  `permit:read`, when the signing keys of its issuer cannot be fetched, and when a request has more
+  than one `Authorization` header: 60 times for each reason and then once a second at most.
 - `refused a request`, with the reason and the `Host`, when that is not the one of `PERMIT_MCP_URL`
   or in `PERMIT_MCP_ALLOWED_HOSTS`, and with the reason alone when the request has an `Origin`: at
   most once a minute for each of the two.
 - `refused a request`, with the reason, the member and the client, when there are too many requests,
-  when the body is too long, does not arrive in full or is not one JSON-RPC message, and when the
-  protocol version is not served or a header does not match the body: at most once a minute for each
-  reason and caller.
+  when the body is too long, does not arrive in full, is nested too deeply or is not one JSON-RPC
+  message, and when the protocol version is not served or a header does not match the body: at most
+  once a minute for each reason and caller.
 
-Other refusals have no line in the log, such as those of a request without a token, of an HTTP
-method, of an `Accept` or `Content-Type` header, of a missing `Mcp-Method` header, or of an MCP
-method that the server does not have.
+The log has nothing about a request without a token, nor about other refusals of a request that
+calls no tool, such as those for its HTTP method, its `Accept` or `Content-Type` header, a missing
+`Mcp-Method` header, or an MCP method that the server does not have.
 
 `a tool call failed` has the reason of a failure that the caller is told less about. API keys, tokens
 and the secrets of the settings, if they have at least 8 characters, are taken out of everything that
@@ -457,12 +470,12 @@ docker build --file Dockerfile --tag permit-mcp bin/image
 ```
 
 `permit-mcp version` in the image names the commit of the checkout. Run the server with the
-[settings](#settings) in a file, `permit-mcp.env`, of `NAME=value` lines:
+[settings](#settings) in a file, `.env.permit-mcp`, of `NAME=value` lines:
 
 ```sh
 docker run --rm permit-mcp version
 docker run --rm --read-only --cap-drop=ALL --stop-timeout 135 \
-  --publish 127.0.0.1:8080:8080 --env-file permit-mcp.env permit-mcp
+  --publish 127.0.0.1:8080:8080 --env-file .env.permit-mcp permit-mcp
 ```
 
 For one local client over stdio, with the API key of your environment:

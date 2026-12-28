@@ -142,11 +142,18 @@ func TestHTTPRefuses(t *testing.T) {
 		{"plain http to the gateway", config.GatewayJWKSURL, "http://gw.test", "must use https"},
 		{"a user at it", config.GatewayJWKSURL, "https://" + secret + "@gw.test", "without a user"},
 		{"no URL", config.TokenURL, "https://%zz" + secret, "http or https"},
+		{"no port that there is", config.APIURL, "https://api.example.test:99999", "a port from 1"},
+		{"port zero", config.JWKSURL, "https://issuer.example.test:0/keys", "a port from 1"},
+		{"an empty port", config.TokenURL, "https://issuer.example.test:/token", "a port from 1"},
 		{"a switch that is neither", config.AllowPlainHTTP, secret, "must be true or false"},
 		{
 			"a path that is written in two ways", config.MCPURL,
 			"https://mcp.example.test/" + secret + "%20", "must have a path without characters",
 		},
+		{"no path", config.MCPURL, "https://mcp.example.test", "must have a path"},
+		{"a host in capitals", config.MCPURL, "https://MCP.example.test/mcp", "in lower case"},
+		{"a scheme in capitals", config.MCPURL, "HTTPS://mcp.example.test/mcp", "in lower case"},
+		{"a default port", config.MCPURL, "https://mcp.example.test:443/mcp", "no default port"},
 		{"the end of a line", config.ClientSecret, secret + "\n", "has white space around it"},
 		{"nothing but white space", config.ClientID, " \t", "has white space around it"},
 		{"white space before", config.APIAudience, " " + secret, "has white space around it"},
@@ -190,15 +197,19 @@ func TestHTTPRefuses(t *testing.T) {
 func TestValkeyURLIsRefused(t *testing.T) {
 	const secret = "permit_key_FAKEsecret" //nolint:gosec // a fake key
 	const noTLS, noURL = "must use valkeys or rediss", "must be a valkey, valkeys, redis or rediss"
+	const noPort = "must have a port from 1 to 65535, or none"
 	for text, want := range map[string]string{
-		"valkey://:" + secret + "@valkey.test":     noTLS,
-		"redis://:" + secret + "@10.0.0.1":         noTLS,
-		"https://:" + secret + "@valkey.test":      noURL,
-		"valkeys://:" + secret + "@":               noURL,
-		"valkeys://valkey.test?password=" + secret: noURL,
-		"valkeys://valkey.test/" + secret:          noURL,
-		"valkeys://%zz" + secret:                   noURL,
-		"valkeys://:" + secret + "@valkey.test\n":  "has white space around it",
+		"valkey://:" + secret + "@valkey.test":       noTLS,
+		"redis://:" + secret + "@10.0.0.1":           noTLS,
+		"https://:" + secret + "@valkey.test":        noURL,
+		"valkeys://:" + secret + "@":                 noURL,
+		"valkeys://valkey.test?password=" + secret:   noURL,
+		"valkeys://valkey.test/" + secret:            noURL,
+		"valkeys://%zz" + secret:                     noURL,
+		"valkeys://:" + secret + "@valkey.test\n":    "has white space around it",
+		"valkeys://:" + secret + "@valkey.test:0":    noPort,
+		"valkeys://:" + secret + "@valkey.test:":     noPort,
+		"rediss://:" + secret + "@valkey.test:65536": noPort,
 	} {
 		vars := valid()
 		vars[config.ValkeyURL] = text

@@ -120,6 +120,7 @@ func TestCheckImage(t *testing.T) {
 		name  string
 		files map[string]string
 		env   []string
+		tag   string
 		code  int
 		want  string
 	}{
@@ -183,6 +184,10 @@ func TestCheckImage(t *testing.T) {
 			files: map[string]string{"version": "permit-mcp v2.0.0\n"},
 		},
 		{
+			name: "a release of this commit", tag: "v2.0.0", code: 0, want: "passed every check",
+			files: map[string]string{"version": "permit-mcp v2.0.0\n"},
+		},
+		{
 			name: "a changed checkout on a laptop", code: 0, want: "passed every check",
 			files: map[string]string{"version": strings.TrimSpace(version) + "+dirty\n"},
 		},
@@ -195,6 +200,11 @@ func TestCheckImage(t *testing.T) {
 			name: "a shell", code: 1, want: "bin/sh",
 			files: map[string]string{"fs.tar": tarball(t,
 				imageFiles(tarFile{name: "bin/sh", content: "\x7fELF", mode: 0o755}))},
+		},
+		{
+			name: "a shell that can only be run", code: 1, want: "bin/sh",
+			files: map[string]string{"fs.tar": tarball(t,
+				imageFiles(tarFile{name: "bin/sh", content: "\x7fELF", mode: 0o111}))},
 		},
 		{
 			name: "no server", code: 1, want: "programs",
@@ -223,6 +233,9 @@ func TestCheckImage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := newRepository(t)
 			commit := r.commit()
+			if tt.tag != "" {
+				r.git("tag", tt.tag)
+			}
 			s := newStubs(t)
 			s.write("docker", dockerStub)
 			s.write("curl", curlStub)
@@ -261,7 +274,7 @@ func TestCheckImageRunsLockedDown(t *testing.T) {
 
 	var server string
 	for line := range strings.SplitSeq(s.calls(), "\n") {
-		if strings.HasPrefix(line, "docker run -d ") {
+		if strings.HasPrefix(line, "docker create --read-only") {
 			server = line
 		}
 	}
@@ -276,44 +289,72 @@ func TestCheckImageRunsLockedDown(t *testing.T) {
 				server)
 		}
 	}
+	inOrder(t, s.calls(), "docker stop -t 60 ", "docker inspect --format {{.State.ExitCode}}")
 	if !strings.Contains(s.calls(), "Host: mcp.example.test") {
 		t.Error("/mcp is not asked for under the host of the server's URL")
 	}
 }
 
-// TestCheckImageOfARelease: the go command stamps the highest version of a commit, which can be
-// another one than the version whose image is checked.
-func TestCheckImageOfARelease(t *testing.T) {
-	r := newRepository(t)
-	commit := r.commit()
-	r.git("tag", "v2.0.0-rc.1")
-	r.git("tag", "v2.0.0")
+// TestCheckImageRelease: the image of a release names that release, and not another one of the
+// same commit.
+func TestCheckImageRelease(t *testing.T) {
+	for release, want := range map[string]struct {
+		code   int
+		output string
+	}{
+		"v2.0.0":      {0, "passed every check"},
+		"v2.0.0-rc.1": {1, "not the release v2.0.0-rc.1"},
+		"v2.01.0":     {1, "not the release v2.01.0"},
+	} {
+		t.Run(release, func(t *testing.T) {
+			r := newRepository(t)
+			commit := r.commit()
+			r.git("tag", "v2.0.0-rc.1")
+			r.git("tag", "v2.0.0")
+			s := checkStubs(t, dockerStub)
+			s.write("version", "permit-mcp v2.0.0\n")
+			r.script(s.env(), "check-image.sh", "img", commit, release).
+				want(t, want.code, want.output)
+		})
+	}
+}
+
+// TestCheckImageCleansUp: a server that does not start is removed too, and a container that
+// cannot be removed does not fail an image that passed.
+func TestCheckImageCleansUp(t *testing.T) {
+	t.Run("a server that does not start", func(t *testing.T) {
+		r := newRepository(t)
+		commit := r.commit()
+		stub := strings.Replace(dockerStub, "case $1 in\n", `case $1 in
+start) exit 125 ;;
+create) [[ $* != *--publish* ]] || { echo server1; exit; }; echo created1; exit ;;
+`, 1)
+		s := checkStubs(t, stub)
+		s.write("version", "permit-mcp v2.0.0-20261223154003-"+commit[:12]+"\n")
+		r.script(s.env(), "check-image.sh", "img", commit).want(t, 2, "starting the server failed")
+		inOrder(t, s.calls(), "docker rm --force --volumes created1 server1")
+	})
+	t.Run("a container that cannot be removed", func(t *testing.T) {
+		r := newRepository(t)
+		commit := r.commit()
+		stub := strings.Replace(dockerStub, "case $1 in\n", "case $1 in\nrm) exit 1 ;;\n", 1)
+		s := checkStubs(t, stub)
+		s.write("version", "permit-mcp v2.0.0-20261223154003-"+commit[:12]+"\n")
+		r.script(s.env(), "check-image.sh", "img", commit).want(t, 0, "was not removed")
+	})
+}
+
+// checkStubs stands in for Docker and curl with a good image; a test writes its version.
+func checkStubs(t *testing.T, docker string) stubs {
+	t.Helper()
 	s := newStubs(t)
-	s.write("docker", dockerStub)
+	s.write("docker", docker)
 	s.write("curl", curlStub)
 	s.write("config.json", "{"+goodUser+","+goodEnv+","+goodRun+"}")
 	s.write("fs.tar", tarball(t, imageFiles()))
 	s.write("running", "true\n")
 	s.write("exitcode", "0\n")
-	for _, tt := range []struct {
-		tag, stamped string
-		code         int
-		want         string
-	}{
-		{"v2.0.0-rc.1", "v2.0.0-rc.1", 0, "passed every check"},
-		{"v2.0.0-rc.1", "v2.0.0", 1, "is not v2.0.0-rc.1"},
-		{"v2.0.0", "v2.0.0+dirty", 1, "is not v2.0.0"},
-		{"", "v2.0.0", 0, "passed every check"},
-	} {
-		t.Run(tt.tag+" stamped "+tt.stamped, func(t *testing.T) {
-			s.write("version", "permit-mcp "+tt.stamped+"\n")
-			args := []string{"img", commit}
-			if tt.tag != "" {
-				args = append(args, tt.tag)
-			}
-			r.script(s.env(), "check-image.sh", args...).want(t, tt.code, tt.want)
-		})
-	}
+	return s
 }
 
 // TestCheckImageTakesAFullCommit: a short or a symbolic name would compare with any version.
@@ -624,6 +665,9 @@ func TestScanImage(t *testing.T) {
 			s.write("report", tt.report)
 			r.script(s.env(), "scan-vulnerabilities.sh", "--image", "image.tar").
 				want(t, tt.code, tt.want)
+			if !strings.Contains(s.calls(), "--severity HIGH,CRITICAL ") {
+				t.Errorf("Trivy is not asked for the high and critical findings:\n%s", s.calls())
+			}
 		})
 	}
 	r := newRepository(t)
@@ -747,16 +791,18 @@ func TestPublish(t *testing.T) {
 		t.Run(ref, func(t *testing.T) {
 			got, calls, commit := publish(t, ref)
 			got.want(t, 0, "verified")
-			check := "check-image.sh " + amd64 + " " + commit
 			if tag == "sha-" {
 				tag += commit
-			} else {
-				check += " " + tag
 			}
+			release := ""
+			if version, ok := strings.CutPrefix(ref, "refs/tags/"); ok {
+				release = " " + version
+			}
+			checked := "check-image.sh " + amd64 + " " + commit + release + "\n"
 			inOrder(t, calls,
 				"provenance-add-gha=false",
 				"docker pull --quiet "+amd64,
-				check+"\n", "docker save", amd64, "trivy image",
+				checked, "docker save", amd64, "trivy image",
 				"docker pull --quiet "+arm64, "docker save", arm64, "trivy image",
 				"buildx imagetools create --tag "+repository+":sha-"+commit+"-7-2 127.0.0.1:4711",
 				"cosign sign --yes --oidc-provider github-actions "+repository+index,

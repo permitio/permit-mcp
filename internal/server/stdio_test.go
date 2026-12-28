@@ -198,32 +198,37 @@ func TestStdioEnds(t *testing.T) {
 var connectionEnds = []struct {
 	name  string
 	end   func(t *testing.T, s stdio)
+	drain time.Duration // how long the calls in flight have to be answered
 	fails bool
 }{
-	{name: "the context ends", end: func(_ *testing.T, s stdio) { s.stop() }},
-	{name: "the client closes stdin", end: func(t *testing.T, s stdio) {
+	{name: "a signal", end: func(_ *testing.T, s stdio) { s.stop() }},
+	{name: "the client closes stdin", drain: 10 * time.Second, end: func(t *testing.T, s stdio) {
 		t.Helper()
 		if err := s.in.Close(); err != nil {
 			t.Fatal(err)
 		}
 	}},
-	{name: "a line is no message", fails: true, end: func(t *testing.T, s stdio) {
-		t.Helper()
-		s.send(t, "hello")
-	}},
+	{
+		name: "a line is no message", drain: 10 * time.Second, fails: true,
+		end: func(t *testing.T, s stdio) {
+			t.Helper()
+			s.send(t, "hello")
+		},
+	},
 }
 
 // TestStdioAnswersTheCallInFlight checks that a call that runs when its connection comes to an end
-// is not cut off, that its answer is sent, and that no further call is started.
+// is not cut off, unless by a signal, and that its answer is sent.
 func TestStdioAnswersTheCallInFlight(t *testing.T) {
 	for _, tt := range connectionEnds {
+		if tt.drain == 0 {
+			continue
+		}
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				started, release := make(chan struct{}), make(chan struct{})
-				var runs atomic.Int64
 				s := serveStdio(t, func() string {
-					runs.Add(1)
-					started <- struct{}{}
+					close(started)
 					<-release
 					return "done"
 				})
@@ -233,27 +238,19 @@ func TestStdioAnswersTheCallInFlight(t *testing.T) {
 				s.send(t, call(legacy))
 				<-started
 				tt.end(t, s)
-				if tt.name == "the context ends" {
-					// A client that has not learned of the end goes on calling.
-					second := strings.Replace(call(legacy), `"id":1`, `"id":2`, 1)
-					go func() { _, _ = io.WriteString(s.in, second+"\n") }()
-				}
 				stillServes(t, s.done)
 				close(release)
 				s.receive(t, `"text":"done"`)
 				if err := <-s.done; (err != nil) != tt.fails {
 					t.Errorf("ServeStdio returned %v", err)
 				}
-				if got := runs.Load(); got != 1 {
-					t.Errorf("%d calls were started", got)
-				}
 			})
 		})
 	}
 }
 
-// TestStdioGivesUp checks that a call that does not end, although it is canceled after 10s, does
-// not keep the server for longer than one that has just begun to change something.
+// TestStdioGivesUp checks that a call that does not end, although it is canceled, does not keep the
+// server for longer than one that has just begun to change something.
 func TestStdioGivesUp(t *testing.T) {
 	for _, tt := range connectionEnds {
 		t.Run(tt.name, func(t *testing.T) {
@@ -275,7 +272,7 @@ func TestStdioGivesUp(t *testing.T) {
 				err := <-s.done
 				waited := time.Since(before)
 				if err == nil || !strings.Contains(err.Error(), "still running") ||
-					waited != 32*time.Second {
+					waited != tt.drain+22*time.Second {
 					t.Errorf("ServeStdio returned %v after %s for a call that does not end",
 						err, waited)
 				}
@@ -286,45 +283,69 @@ func TestStdioGivesUp(t *testing.T) {
 }
 
 // addEndlessTool adds a tool that runs until its call is canceled, and returns what is closed once
-// it runs.
-func addEndlessTool(s *mcp.Server) <-chan struct{} {
-	started := make(chan struct{})
+// it runs, and once it has ended. It takes one call.
+func addEndlessTool(s *mcp.Server) (started, ended <-chan struct{}) {
+	runs, over := make(chan struct{}), make(chan struct{})
 	mcp.AddTool(s, &mcp.Tool{Name: "planted"}, func(
 		ctx context.Context, _ *mcp.CallToolRequest, _ struct{},
 	) (*mcp.CallToolResult, any, error) {
-		close(started)
+		close(runs)
+		defer close(over)
 		<-ctx.Done()
 		return nil, nil, ctx.Err()
 	})
-	return started
+	return runs, over
 }
 
-// TestStdioStopsForAClientThatWaitsNoLonger ends the server as MCP clients do. They close its
-// stdin, send it a signal when it still runs after some seconds, and kill it a few seconds later.
-// The calls have to be canceled before that, as they would leave no audit record.
-func TestStdioStopsForAClientThatWaitsNoLonger(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		srv := newServer()
-		started := addEndlessTool(srv.Server)
-		s := serveStdioOn(t, srv)
-		s.send(t, initialize(legacy))
-		s.receive(t, legacy)
-		s.send(t, initialized)
-		s.send(t, call(legacy))
-		<-started
-		if err := s.in.Close(); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(2 * time.Second)
-		stillServes(t, s.done)
-		before := time.Now()
-		s.stop()
-		err := <-s.done
-		if waited := time.Since(before); waited != 0 || err == nil ||
-			!strings.Contains(err.Error(), "still running") {
-			t.Errorf("ServeStdio returned %v, %s after the signal", err, waited)
-		}
-	})
+// TestStdioStopsAtASignal ends the server as MCP clients do. Some close its stdin first and wait
+// for some seconds, others do not. Either way they soon kill a server that goes on after the
+// signal. The calls have to be canceled before that, as they would leave no audit record.
+func TestStdioStopsAtASignal(t *testing.T) {
+	for _, stdin := range []string{"open", "closed"} {
+		t.Run("stdin is "+stdin, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				srv := newServer()
+				started, ended := addEndlessTool(srv.Server)
+				inReader, inWriter := io.Pipe()
+				outReader, outWriter := io.Pipe()
+				ctx, stop := context.WithCancel(t.Context())
+				done := make(chan error, 1)
+				// serveStdio would close stdin once the server has returned. That of a process
+				// stays open.
+				go func() { done <- server.ServeStdio(ctx, srv, discard, inReader, outWriter) }()
+				s := stdio{in: inWriter, out: bufio.NewScanner(outReader), stop: stop, done: done}
+				s.send(t, initialize(legacy))
+				s.receive(t, legacy)
+				s.send(t, initialized)
+				s.send(t, call(legacy))
+				<-started
+				if stdin == "closed" {
+					if err := s.in.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				time.Sleep(2 * time.Second)
+				stillServes(t, s.done)
+				before := time.Now()
+				s.stop()
+				err := <-s.done
+				if waited := time.Since(before); waited != 0 || err == nil ||
+					!strings.Contains(err.Error(), "still running") {
+					t.Errorf("ServeStdio returned %v, %s after the signal", err, waited)
+				}
+				select {
+				case <-ended:
+				default:
+					t.Error("the call still runs")
+				}
+				// A client that has not learned of the end goes on calling.
+				go func() { _, _ = io.WriteString(s.in, call(legacy)+"\n") }()
+				synctest.Wait()
+				_ = s.in.Close()
+				_ = outReader.Close()
+			})
+		})
+	}
 }
 
 // TestStdioForgetsCancelledCalls checks that the server does not wait to answer a call that its
@@ -344,7 +365,7 @@ func TestStdioForgetsCancelledCalls(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				srv := newServer()
-				started := addEndlessTool(srv.Server)
+				started, _ := addEndlessTool(srv.Server)
 				s := serveStdioOn(t, srv)
 				meta := ""
 				if tt.version == legacy {

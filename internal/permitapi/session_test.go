@@ -531,15 +531,25 @@ func TestOrganizationsOfASuperuser(t *testing.T) {
 	checkOrganizations(t, &session.Account, orgA, orgB)
 }
 
+// TestOrganizationsOfASuperuserAreBounded has more grants than are looked up. Those that are not
+// come without a name: one that is left out counts as gone.
 func TestOrganizationsOfASuperuserAreBounded(t *testing.T) {
-	grants := []string{grant(orgA, "admin")}
+	grants, ids := []string{grant(orgA, "admin")}, []uuid.UUID{orgA}
 	for range 3 * maxNamed {
-		grants = append(grants, grant(uuid.New(), "read"))
+		id := uuid.New()
+		grants, ids = append(grants, grant(id, "read")), append(ids, id)
+	}
+	want := []Organization{{ID: orgA, Key: "key-a", Name: "Org a"}}
+	for _, id := range ids[maxNamed:] {
+		want = append(want, Organization{ID: id})
 	}
 	api := superuser(grants...)
 	session := opened(t, api)
 	before := len(api.received())
-	checkOrganizations(t, &session.Account, orgA)
+	listed, err := session.Organizations(t.Context())
+	if err != nil || !slices.Equal(listed, want) {
+		t.Errorf("got %+v, %v", listed, err)
+	}
 	if sent := len(api.received()) - before; sent != maxNamed {
 		t.Errorf("%d requests were sent, want %d", sent, maxNamed)
 	}
@@ -665,7 +675,7 @@ func TestOpenByStatus(t *testing.T) {
 		{memberPath, dana, http.StatusNotFound, ErrUnavailable},
 		{orgPath, dana, http.StatusUnauthorized, ErrCredentialRefused},
 		{orgPath, dana, http.StatusForbidden, ErrOrganizationNotGranted},
-		{orgPath, dana, http.StatusNotFound, ErrOrganizationNotGranted},
+		{orgPath, dana, http.StatusNotFound, ErrNoOrganization},
 		{orgPath, dana, http.StatusBadGateway, ErrUnavailable},
 		{keyPath, nil, http.StatusUnauthorized, ErrCredentialRefused},
 		{keyPath, nil, http.StatusForbidden, ErrCredentialRefused},
@@ -698,6 +708,16 @@ func TestOpenByStatus(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestOpenAnOrganizationThatIsGone has a member ask for the only organization that they have a
+// grant in, which is not there any more. TestOpenByStatus asks for none.
+func TestOpenAnOrganizationThatIsGone(t *testing.T) {
+	api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
+	api.status = map[string]int{"/v2/orgs/active/org": http.StatusNotFound}
+	client := serve(t, api, bySubject{})
+	session, err := client.Open(t.Context(), callerNamed("dana"), orgA.String())
+	checkRefused(t, session, err, ErrOrganizationNotGranted)
 }
 
 func scope(org uuid.UUID) string {

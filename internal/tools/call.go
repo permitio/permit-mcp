@@ -60,14 +60,22 @@ func (c *call) open(ctx context.Context, organization string) (*permitapi.Sessio
 	return session, nil
 }
 
+const textCanceled = "The call was canceled."
+
 // refuse returns the answer to a call that failed with err, and records how it ended. The user is
 // told what to do next. Why it failed is for the log, as an error can name what is inside the
 // network of the server.
 func (c *call) refuse(ctx context.Context, err error) *mcp.CallToolResult {
 	outcome, text := explain(err, c.registry.deps.APIKey)
-	// A call that has sent a change goes on without its client.
-	if errors.Is(ctx.Err(), context.Canceled) && c.record.Outcome != audit.Unknown {
-		outcome, text = audit.Canceled, "The call was canceled."
+	switch ended := ctx.Err(); {
+	// A call that has sent a change goes on without its client. Nothing takes the place of what is
+	// said then, as the client would send the change again.
+	case c.record.Outcome == audit.Unknown:
+	case ended == nil || !errors.Is(err, ended): // The end of the call is not why it failed.
+	case errors.Is(ended, context.Canceled):
+		outcome, text = audit.Canceled, textCanceled
+	default:
+		text = "The call took too long and was given up."
 	}
 	c.record.Outcome = outcome
 	c.log(ctx, outcome, err)
