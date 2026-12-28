@@ -172,6 +172,10 @@ func runApply(
 	if err != nil {
 		return applyOutput{}, err
 	}
+	// It comes before the state is read, as the state can change during a wait for room.
+	if err = session.Reserve(ctx); err != nil {
+		return applyOutput{}, err
+	}
 	asks := how == approvalAsked && c.reply.state == ""
 	arguments, at, err := newReader(c, session, operation, in.Arguments).pin(ctx, asks)
 	if err != nil {
@@ -203,9 +207,6 @@ func runApply(
 	err = c.confirm(how,
 		planQuestion{operation, session.Organization(), at, in.Arguments, planned}, ticket)
 	if err != nil {
-		return applyOutput{}, err
-	}
-	if err = session.Reserve(ctx); err != nil {
 		return applyOutput{}, err
 	}
 	// In another organization there can be nothing either where a plan creates something.

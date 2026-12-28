@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
+	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 )
 
@@ -33,6 +34,11 @@ const errGroupID = inputError("Name the group in group_instance_key as type:key.
 // maxWeight is how much all answers for one plan may weigh together, or those after one write.
 // Up to maxReads come at once, and one of 4 MiB can take 200 MiB of memory once it is decoded.
 const maxWeight = 128 << 20
+
+// madeOfAnswer is how many times the weight of an answer a plan takes beside it, for what it makes
+// of the answer: the fields that it shows, the texts that it compares, and the sorted state that
+// it takes a digest of. TestAPlanTakesNoMoreThanItHolds measures it.
+const madeOfAnswer = 2
 
 const errLongAnswer = inputError("What Permit answers about this is too long to be read, so it" +
 	" cannot be planned. When it is about many objects, try fewer at a time.")
@@ -424,8 +430,16 @@ func (r reader) ask(ctx context.Context, read catalog.Operation, values map[stri
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if r.weighed.Add(permitapi.Weight(answer)) > maxWeight {
+	weight := permitapi.Weight(answer)
+	if r.weighed.Add(weight) > maxWeight {
 		return nil, nil, nil, errLongAnswer
+	}
+	err = limits.Take(ctx, madeOfAnswer*weight)
+	if errors.Is(err, limits.ErrNeverFits) {
+		return nil, nil, nil, errLongAnswer
+	}
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	if value, err = decode(answer); err != nil {
 		return nil, nil, nil, fmt.Errorf("the answer to %s: %w", read.ID, err)

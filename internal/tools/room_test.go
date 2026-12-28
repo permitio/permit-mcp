@@ -2,9 +2,11 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"io"
 	"math"
 	"net/http"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,6 +17,7 @@ import (
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/limits"
+	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 )
 
 const (
@@ -45,12 +48,60 @@ func TestBudgetSize(t *testing.T) {
 	t.Parallel()
 	const mib = 1 << 20
 	for limit, want := range map[int64]int64{
-		921 * mib: 921 * mib / 2, math.MaxInt64: 512 * mib, 100 * mib: 160 * mib,
+		921 * mib: 921 * mib / 2, math.MaxInt64: 512 * mib, 100 * mib: 416 * mib,
 	} {
 		if got := budgetSize(limit); got != want {
 			t.Errorf("with a limit of %d it is %d, want %d", limit, got, want)
 		}
 	}
+}
+
+// TestTheBudgetIsForTheLimitOfTheProcess must not run in parallel with other tests, as the limit is
+// that of the whole process.
+func TestTheBudgetIsForTheLimitOfTheProcess(t *testing.T) {
+	const limit = 4 << 30
+	defer debug.SetMemoryLimit(debug.SetMemoryLimit(limit))
+	ctx, end := newBench(t, false, api).registry.budget.Begin(t.Context())
+	defer end()
+	if err := limits.Take(ctx, limit/2); err != nil {
+		t.Errorf("half of the limit: %v", err)
+	}
+	if err := limits.Take(ctx, 1); !errors.Is(err, limits.ErrNeverFits) {
+		t.Errorf("more than half of the limit: %v", err)
+	}
+}
+
+// TestAPlanHoldsWhatItMakesOfItsAnswers has room for three times what a long answer weighs, and
+// then for a little less. A read makes nothing of its answer.
+func TestAPlanHoldsWhatItMakesOfItsAnswers(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const mib = 1 << 20
+		role := heavyRole(t, 50_000)
+		weight := permitapi.Weight([]byte(role))
+		b, _ := planBench(t, false, roleAnswers(role))
+		rename, look := planIn("update_role", renaming), planIn("get_role", `{"role_id":"editor"}`)
+		for name, tt := range map[string]struct {
+			tool         string
+			in           map[string]any
+			size, others int64
+			want         string
+		}{
+			// 4 MiB are for the next request, and the other answers weigh less than the last one.
+			"a plan":               {toolPlan, rename, 3*weight + 5*mib, 0, ""},
+			"a plan with too much": {toolPlan, rename, 3*weight - mib, 0, string(errLongAnswer)},
+			"a plan beside others": {toolPlan, rename, 4 * weight, weight + mib, noRoom},
+			"a read":               {toolRead, look, weight + 5*mib, 0, ""},
+		} {
+			b.registry.budget = limits.NewBudget(tt.size)
+			leave := crowd(t, b.registry.budget, tt.others)
+			text, failed := b.call(tt.tool, tt.in)
+			if failed != (tt.want != "") || failed && text != tt.want {
+				t.Errorf("%s answers %.200s", name, text)
+			}
+			leave()
+		}
+	})
 }
 
 // TestTheSmallestBudgetHasRoomForOnePlan plans with one answer that takes most of what a plan may
@@ -235,10 +286,9 @@ func TestNoRoomBeforeAWriteKeepsThePlan(t *testing.T) {
 		b, made := applyBench(t, p)
 		b.registry.budget = limits.NewBudget(maxWeight)
 		planned := b.plan("update_role", renaming)
-		// With 6 MiB there is room for each read of the state, and for none beside the answer to
-		// the write.
+		// With 6 MiB there is room for the answer to the write, and for no read beside it.
 		for name, free := range map[string]int64{
-			"for the state": 3 << 20, "for the answer to the write": 6 << 20,
+			"for the answer to the write": 3 << 20, "for the state": 6 << 20,
 		} {
 			leave := crowd(t, b.registry.budget, maxWeight-free)
 			text, failed := b.call(planned.ApplyWith, applyIn(planned, renaming))
@@ -257,20 +307,60 @@ func TestNoRoomBeforeAWriteKeepsThePlan(t *testing.T) {
 	})
 }
 
-// TestChangesTurnedOffWhileAnApplyWaits has the last wait for room before the write end after the
-// changes were turned off.
+// onceReading has f run while the first request for path is under way.
+func onceReading(p *permit, path string, f func()) http.RoundTripper {
+	var once sync.Once
+	return hooked{inProcess{p}, func(r *http.Request) *http.Response {
+		if byKeys.Replace(r.URL.Path) == path {
+			once.Do(f)
+		}
+		return nil
+	}}
+}
+
+// TestAnApplyHasItsRoomBeforeTheState has others take the room while the state is read, but for
+// that of one more request. A wait for room after it would leave time for another change.
+func TestAnApplyHasItsRoomBeforeTheState(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		p := &permit{now: roleAnswers(aRole)}
+		b, _ := applyBench(t, p)
+		b.registry.budget = limits.NewBudget(maxWeight)
+		planned := b.plan("update_role", renaming)
+		b.through(subjects{}, onceReading(p, schemaAt+"/roles/editor", func() {
+			// The read gives back nearly 4 MiB when it ends.
+			t.Cleanup(crowd(t, b.registry.budget, maxWeight-1<<20))
+		}))
+		start := time.Now()
+		b.apply(planned, renaming)
+		if waited := time.Since(start); waited > 0 {
+			t.Errorf("it waited %v for room", waited)
+		}
+	})
+}
+
+// TestChangesTurnedOffWhileAnApplyWaits has the last wait for room before the write, which is that
+// of Confirm, end after the changes were turned off.
 func TestChangesTurnedOffWhileAnApplyWaits(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := newSwitched(t)
 		s.registry.budget = limits.NewBudget(maxWeight)
 		in := s.input("apply_data_change")
-		// There is room for each read of the state, and for none beside the answer to the write.
-		leave := crowd(t, s.registry.budget, maxWeight-6<<20)
-		time.AfterFunc(time.Second, func() {
-			s.turn(turned{false, []string{orgA}})
-			leave()
-		})
+		s.through(subjects{}, onceReading(s.permit, factsAt+"/tenants/acme", func() {
+			// The others get their room when the read gives back its own. That leaves a byte less
+			// than the next request needs.
+			others, leave := s.registry.budget.Begin(t.Context())
+			go func() {
+				if err := limits.Take(others, maxWeight-s.registry.budget.Held()+1); err != nil {
+					t.Error(err)
+				}
+				time.Sleep(time.Second)
+				s.turn(turned{false, []string{orgA}})
+				leave()
+			}()
+			synctest.Wait()
+		}))
 		start := time.Now()
 		wantRefusal(t, s.bench, s.permit, s.made, "apply_data_change", in,
 			refusal{textChangesOff, audit.Refused}, true)

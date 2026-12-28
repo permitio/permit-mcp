@@ -359,12 +359,14 @@ and lists can be inside one another.
 
 This holds for `stdio` too. An answer of Permit can take up to 60 times its size in memory, so the
 server limits what the answers for all its calls take together: half of `GOMEMLIMIT`, but at least
-160 MiB, and 512 MiB without that setting. The answers for one plan may take 128 MiB of it. A
-request that is under way counts as 4 MiB, the size of the longest answer that the server reads.
+416 MiB, and 512 MiB without that setting. A request that is under way counts as 4 MiB, the size of
+the longest answer that the server reads. The answers for one plan may take 128 MiB, and they count
+three times, because the plan also holds what it compares and shows of them.
 
-1 GiB is enough for a replica. Set `GOMEMLIMIT` to 90% of what its container may take, which is
-`921MiB` then, as the server does not find that out by itself. Up to 115 requests to Permit can then
-be under way at once, and up to 86 of them for one organization.
+1 GiB is enough for a replica, and with half of that one plan with long answers could take it all.
+Set `GOMEMLIMIT` to 90% of what its container may take, which is `921MiB` then, as the server does
+not find that out by itself. Up to 115 requests to Permit can then be under way at once, and up to 86
+of them for one organization.
 
 A call that finds no room waits for up to 3 seconds in all. Then it is refused with the outcome
 `limited` and told to try again. `a tool call failed` in the log has the reason: there is no room in

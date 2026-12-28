@@ -49,13 +49,13 @@ var (
 
 // budgetSize returns how much memory the answers for all calls may take together, for a process
 // with that limit of its memory: half of it, but at least the room for one plan, which is its
-// answers and 4 MiB for each read that is under way. Without a limit it is what a process with
-// 1 GiB has.
+// answers, what it makes of them, and 4 MiB for each read that is under way. Without a limit it is
+// what a process with 1 GiB has.
 func budgetSize(limit int64) int64 {
 	if limit == math.MaxInt64 {
 		limit = 1 << 30
 	}
-	return max(limit/2, maxWeight+maxReads*(4<<20))
+	return max(limit/2, (1+madeOfAnswer)*maxWeight+maxReads*(4<<20))
 }
 
 // Deps is what the tools work with.
