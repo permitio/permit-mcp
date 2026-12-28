@@ -18,7 +18,8 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 )
 
-// Lifetime is how long a plan can be applied.
+// Lifetime is how long a plan can be applied. The description of plan_change and the README have it
+// in words.
 const Lifetime = 5 * time.Minute
 
 // minKeyLength is the length of the shortest key, which is that of the hash.

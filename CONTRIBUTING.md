@@ -159,7 +159,8 @@ the operation can do, not by the HTTP method: `read` changes nothing, `data_writ
 tenants, role assignments and other data, `policy_write` changes what the policy allows, `delete`
 removes something, also as a side effect, and `admin` is for the organization, its projects,
 environments, members and keys. `Fields` lists what a caller needs of the answer, and never a
-secret. A second person reviews each entry. The operation needs a wire case too, as below.
+secret. No tool shows the answer to a write yet, only what a read has afterwards. A second person
+reviews each entry. The operation needs a wire case too, as below.
 
 `spec-drift.yml` compares the published specifications with the pins every Tuesday, or when started
 by hand. It compares what the generator makes of them, so what that leaves out does not count, such
