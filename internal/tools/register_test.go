@@ -71,9 +71,8 @@ func newBench(t *testing.T, apiKey bool, api http.HandlerFunc) *bench {
 	if api == nil {
 		api = http.NotFound
 	}
-	backend := httptest.NewServer(api)
-	t.Cleanup(backend.Close)
-	client, err := permitapi.New(backend.URL, subjects{}, backend.Client())
+	backend := httptest.NewTestServer(t, api)
+	client, err := permitapi.New("http://api.permit.test", subjects{}, backend.Client())
 	if err != nil {
 		t.Fatal(err)
 	}

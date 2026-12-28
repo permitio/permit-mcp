@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -201,12 +202,13 @@ func servePDP(t *testing.T, handler http.HandlerFunc) (*Decider, <-chan pdpReque
 		handler(w, r)
 	}))
 	t.Cleanup(server.Close)
-	return newDecider(t, server.URL), received
+	return newDecider(t, server), received
 }
 
-func newDecider(t *testing.T, baseURL string) *Decider {
+func newDecider(t *testing.T, server *httptest.Server) *Decider {
 	t.Helper()
-	pdp, err := NewPDP(baseURL, &http.Client{})
+	client := server.Client() // A server in memory has no URL before this.
+	pdp, err := NewPDP(server.URL, client)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,53 +487,54 @@ func TestPDPRedirects(t *testing.T) {
 	}
 }
 
-// TestPDPIsBounded has servers that do not answer, answer too much or stop within the answer.
+// TestPDPIsBounded has servers that do not answer, answer too much or stop within the answer. It
+// runs on the clock of synctest, which stands still but for the wait until the deadline.
 func TestPDPIsBounded(t *testing.T) {
-	closed := httptest.NewServer(http.NotFoundHandler())
-	closed.Close()
 	for name, method := range pdpMethods() {
 		for what, tt := range map[string]struct {
 			handler http.HandlerFunc
 			want    error
+			took    time.Duration
 		}{
-			// Without a deadline in the client this answers in the end, and the test fails.
-			"slow": {func(w http.ResponseWriter, r *http.Request) {
-				select {
-				case <-r.Context().Done():
-				case <-time.After(5 * time.Second):
-					_, _ = io.WriteString(w, method.answer)
-				}
-			}, context.DeadlineExceeded},
+			// Without a deadline in the client this never ends, for which synctest fails the test.
+			"slow": {func(_ http.ResponseWriter, r *http.Request) {
+				// Only once it has read the question does the server see that nobody waits.
+				_, _ = io.Copy(io.Discard, r.Body)
+				<-r.Context().Done()
+			}, context.DeadlineExceeded, callTimeout},
 			// It is right in everything but its length.
 			"long": {
 				answeringWith(http.StatusOK, method.answer+strings.Repeat(" ", maxAnswerBytes)),
-				httpcall.ErrTooLong,
+				httpcall.ErrTooLong, 0,
 			},
 			// What arrives is a whole answer, but the server announced more.
 			"broken off": {func(w http.ResponseWriter, _ *http.Request) {
 				w.Header().Set("Content-Length", strconv.Itoa(len(method.answer)+1))
 				_, _ = io.WriteString(w, method.answer)
-			}, nil},
-			"gone": {nil, nil},
+			}, nil, 0},
+			"gone": {nil, nil, 0},
 		} {
 			t.Run(name+"/"+what, func(t *testing.T) {
-				decider := newDecider(t, closed.URL)
-				if tt.handler != nil {
-					decider, _ = servePDP(t, tt.handler)
-				}
-				if what == "slow" {
-					decider.pdp.client.timeout = 50 * time.Millisecond
-				}
-				got, err := method.ask(t.Context(), decider)
-				failed := checkUndecided(t, got, err)
-				if failed.Status != 0 || (tt.want != nil && !errors.Is(err, tt.want)) {
-					t.Errorf(
-						"the status is %d and the error %v, want %v",
-						failed.Status,
-						err,
-						tt.want,
-					)
-				}
+				synctest.Test(t, func(t *testing.T) {
+					server := httptest.NewTestServer(t, tt.handler)
+					if what == "gone" {
+						// A connection in memory would wait. The loopback interface refuses it.
+						server.Start()
+						server.Close()
+					}
+					decider := newDecider(t, server)
+					begun := time.Now()
+					got, err := method.ask(t.Context(), decider)
+					took := time.Since(begun)
+					failed := checkUndecided(t, got, err)
+					if failed.Status != 0 || (tt.want != nil && !errors.Is(err, tt.want)) {
+						t.Errorf("the status is %d and the error %v, want %v",
+							failed.Status, err, tt.want)
+					}
+					if took != tt.took {
+						t.Errorf("it took %s, want %s", took, tt.took)
+					}
+				})
 			})
 		}
 	}
