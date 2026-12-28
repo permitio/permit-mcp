@@ -907,7 +907,7 @@
             "description": "The JSON Schema of the arguments"
           },
           "note": {
-            "description": "Why it cannot run",
+            "description": "What else to know, such as why it cannot run",
             "type": "string"
           },
           "output_fields": {

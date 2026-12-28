@@ -26,6 +26,9 @@ const (
 	maxReads = 8
 )
 
+// noteManyItems is about the input schema of a write on many objects, which is that of Permit.
+const noteManyItems = "One call takes at most 50 items, whatever the input schema says."
+
 // Why a write on many objects is refused before it is sent.
 const (
 	errNoItems   = inputError("The list of items is empty, so there is nothing to do.")
