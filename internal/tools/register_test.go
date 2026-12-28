@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -661,6 +662,9 @@ func TestAnOrganizationHasALimit(t *testing.T) {
 func TestExplain(t *testing.T) {
 	const host = "internal-host.example"
 	unavailable := fmt.Errorf("%w: dial %s", permitapi.ErrUnavailable, host)
+	// The time for the connection is over before it begins, so nothing is sent.
+	late := net.Dialer{Deadline: time.Unix(1, 0)}
+	_, noConnection := late.DialContext(t.Context(), "tcp", "127.0.0.1:1")
 	for name, tt := range map[string]struct {
 		err     error
 		apiKey  bool
@@ -686,6 +690,10 @@ func TestExplain(t *testing.T) {
 		"too slow": {
 			fmt.Errorf("%w: %w", unavailable, context.DeadlineExceeded), false,
 			audit.Unavailable, "took too long to answer",
+		},
+		"no connection in time": {
+			fmt.Errorf("%w: %w", unavailable, noConnection), false,
+			audit.Unavailable, "cannot be reached",
 		},
 		"429 with a time": {
 			&permitapi.StatusError{Code: 429, RetryAfter: 1500 * time.Millisecond}, false,
