@@ -360,6 +360,9 @@ func TestReadRefuses(t *testing.T) {
 		"not a URL":      {endpoint: "http://planted-secret:port"},
 		//nolint:gosec // G101: it is made up.
 		"a password":      {endpoint: "https://user:planted-secret@collector.test"},
+		"a query":         {endpoint: "https://collector.test/?key=planted-secret"},
+		"a fragment":      {endpoint: "https://collector.test/#planted-secret"},
+		"port zero":       {endpoint: "https://planted-secret.test:0"},
 		"no host":         {endpoint: "https:///planted-secret"},
 		"the traces' own": {"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "planted-secret"},
 		"a key over plain http": {
