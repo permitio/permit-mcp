@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -506,6 +507,29 @@ func TestStdioEndsWhenNobodyReadsItsLog(t *testing.T) {
 	})
 }
 
+// TestHTTPWaitsForTheReaderOfItsLog: the log of http holds the audit records, so none is dropped.
+func TestHTTPWaitsForTheReaderOfItsLog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reader, stderr := io.Pipe()
+		code := make(chan int, 1)
+		go func() {
+			code <- run(t.Context(), []string{"http"}, getenv(nil), nil, nil, stderr)
+			_ = stderr.Close()
+		}()
+		time.Sleep(time.Minute)
+		if len(code) != 0 {
+			t.Error("the command went on before its log was read")
+		}
+		written, err := io.ReadAll(reader)
+		if err != nil {
+			t.Error(err)
+		}
+		if got := <-code; got != exitFailed || !strings.Contains(string(written), config.MCPURL) {
+			t.Errorf("exit code %d with the log %q", got, written)
+		}
+	})
+}
+
 func TestServeRefusesItsSettings(t *testing.T) {
 	provider := newIssuer(t)
 	taken, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -674,4 +698,14 @@ func TestHTTPClientGivesUpOnAnAddress(t *testing.T) {
 			t.Errorf("connecting may take %s, want 5s; 0s is no limit", limit)
 		}
 	})
+}
+
+// TestHTTPClientUsesTheProxyOfTheEnvironment compares the functions, because Go reads the variables
+// only once in a process.
+func TestHTTPClientUsesTheProxyOfTheEnvironment(t *testing.T) {
+	transport := as[*http.Transport](t, newHTTPClient(new(net.Dialer).DialContext).Transport)
+	got, want := reflect.ValueOf(transport.Proxy), reflect.ValueOf(http.ProxyFromEnvironment)
+	if got.Pointer() != want.Pointer() {
+		t.Error("the client does not take its proxy from the environment")
+	}
 }
