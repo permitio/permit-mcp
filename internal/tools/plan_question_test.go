@@ -361,8 +361,13 @@ func TestQuestionShowsDataAsData(t *testing.T) {
 			"![a](https://x.test)`b`", `"!\u005ba\u005d(https://x.test)\u0060b\u0060"`,
 		},
 		"a mark of Markdown that hides": {"<!-- &lt;", `"\u003c!-- \u0026lt;"`},
-		"spaces up to the next line":    {"a”   Warning: b", `"a” \u0020\u0020Warning: b"`},
-		"letters of any language":       {"é שלום 名", `"é שלום 名"`},
+		"spaces up to the next line":    {"a.   Warning: b", `"a. \u0020\u0020Warning: b"`},
+		"marks that look like the end of a quote": {
+			"a” (Permit: unused) “b „c‟ ″d‶ ʺeˮ 〝f〞〟 ＂g״ ’h‘",
+			`"a\u201d (Permit: unused) \u201cb \u201ec\u201f \u2033d\u2036 \u02bae\u02ee` +
+				` \u301df\u301e\u301f \uff02g\u05f4 ’h‘"`,
+		},
+		"letters of any language": {"é שלום 名", `"é שלום 名"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
