@@ -31,11 +31,16 @@ const (
 )
 
 func main() {
-	// SIGTERM is how a container is stopped, and SIGINT how a terminal stops a command.
+	os.Exit(run(untilSignal(), os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr))
+}
+
+// untilSignal returns a context that ends with the first SIGTERM, which is how a container is
+// stopped, or SIGINT, which is how a terminal stops a command. A second one ends the process at
+// once.
+func untilSignal() context.Context {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	// A second signal ends the process at once.
 	context.AfterFunc(ctx, stop)
-	os.Exit(run(ctx, os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr))
+	return ctx
 }
 
 // run runs the command that args names until it is done or ctx ends, and returns the exit code of

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/permitio/permit-mcp/v2/internal/config"
 )
@@ -89,65 +90,41 @@ func TestBinary(t *testing.T) {
 	}
 }
 
-// TestStdioOutlivesItsClient has a client that is gone before its calls have ended. A write to the
+// TestStdioOutlivesItsClient has a client that does not read the answer to its call. A write to the
 // real stdout, when nobody reads it, ends a process by SIGPIPE unless it handles that, and calls
-// that still run then leave no audit record.
+// that still run then leave no audit records. The client sends no second call, as the answer to the
+// first one can end the server before that is read.
 //
 // It is not parallel, because no other process may be started while it runs. Until a new process
 // executes its program, it has a copy of each open file of this one, such as the end of stdout that
 // this test closes, and a write to stdout succeeds for as long as that is open.
 func TestStdioOutlivesItsClient(t *testing.T) {
-	const calls = 3
-	reached, gone := make(chan struct{}, calls), make(chan struct{})
+	const call = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{` +
+		`"name":"whoami","arguments":{},"_meta":{` +
+		`"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
+		`"io.modelcontextprotocol/clientCapabilities":{}}}}` + "\n"
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		reached <- struct{}{} // Each call sends one request, as that one is refused.
-		<-gone
 		w.WriteHeader(http.StatusForbidden)
 	}))
 	defer api.Close()
 
 	cmd := exec.CommandContext(t.Context(), build(t), "stdio")
 	cmd.Env = []string{config.APIKey + "=" + testAPIKey, config.APIURL + "=" + api.URL}
+	reader, stdout, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stdout.Close()
+	if err = reader.Close(); err != nil {
+		t.Fatal(err)
+	}
 	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	for id := range calls {
-		_, err = fmt.Fprintf(stdin, `{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{`+
-			`"name":"whoami","arguments":{},"_meta":{`+
-			`"io.modelcontextprotocol/protocolVersion":"2026-07-28",`+
-			`"io.modelcontextprotocol/clientCapabilities":{}}}}`+"\n", id)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	ended := make(chan error, 1)
-	go func() { ended <- cmd.Wait() }()
-	for range calls {
-		select {
-		case <-reached:
-		case err = <-ended:
-			t.Fatalf("the command ended with %v before each call had reached the API: %s",
-				err, stderr.String())
-		}
-	}
-	for _, pipe := range []io.Closer{stdin, stdout} {
-		if err = pipe.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	close(gone)
-	if err = <-ended; cmd.ProcessState.ExitCode() != exitFailed {
-		t.Errorf("the command ended with %v: %s", err, stderr.String())
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = strings.NewReader(call), stdout, &stderr
+	err = cmd.Run()
+	records := strings.Count(stderr.String(), `msg="tool call"`)
+	if cmd.ProcessState.ExitCode() != exitFailed || records != 1 {
+		t.Errorf("the command ended with %v and left %d records of the call: %s",
+			err, records, &stderr)
 	}
 }
 
@@ -187,21 +164,31 @@ func TestASignalEndsTheServer(t *testing.T) {
 	}
 }
 
-// TestASecondSignalEndsTheProcess has a server that goes on for five seconds after the first one.
+// TestASecondSignalEndsTheProcess runs itself as a process that has more to do after the first one.
 func TestASecondSignalEndsTheProcess(t *testing.T) {
-	cmd := exec.CommandContext(t.Context(), build(t), "http")
-	for name, value := range newIssuer(t).settings() {
-		cmd.Env = append(cmd.Env, name+"="+value)
+	const child = "PERMIT_MCP_TEST_CHILD"
+	if os.Getenv(child) != "" {
+		ctx := untilSignal()
+		fmt.Println("ready")
+		<-ctx.Done()
+		time.Sleep(time.Minute) // This only ends a test that would hang.
+		return
 	}
-	stderr, err := cmd.StderrPipe()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), self, "-test.run=^"+t.Name()+"$")
+	cmd.Env = append(os.Environ(), child+"=yes")
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = bufio.NewReader(stderr).ReadString('\n'); err != nil { // It serves now.
-		t.Fatal(err)
+	if line, readErr := bufio.NewReader(stdout).ReadString('\n'); line != "ready\n" {
+		t.Fatalf("the process wrote %q, %v", line, readErr)
 	}
 	ended := make(chan error, 1)
 	go func() { ended <- cmd.Wait() }()
@@ -211,7 +198,7 @@ func TestASecondSignalEndsTheProcess(t *testing.T) {
 		signals++
 	}
 	if err = <-ended; cmd.ProcessState.ExitCode() != -1 {
-		t.Errorf("the command ended with %v after %d signals, and by none", err, signals)
+		t.Errorf("the process ended with %v after %d signals, and by none", err, signals)
 	}
 }
 
