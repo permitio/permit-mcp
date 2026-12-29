@@ -104,6 +104,15 @@ func recording(t *testing.T, answer http.HandlerFunc) (*recorder, *Session) {
 	return api, sessionAt(t, server.URL, server.Client())
 }
 
+// recordingInMemory is recording without a real network, so that a test can run it in a synctest
+// bubble.
+func recordingInMemory(t *testing.T, answer http.HandlerFunc) (*recorder, *Session) {
+	t.Helper()
+	api := &recorder{answer: answer}
+	server := httptest.NewTestServer(t, api)
+	return api, sessionAt(t, server.URL, server.Client())
+}
+
 func write(ctx context.Context, session *Session) error {
 	return session.Write(ctx, http.MethodPost, json.RawMessage(`{"key":"editor"}`), nil,
 		"v2", "schema", "roles")
@@ -346,9 +355,7 @@ func TestWriteWithoutAnAnswer(t *testing.T) {
 	silent := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
 	t.Run("the time runs out", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			api := &recorder{answer: silent}
-			server := httptest.NewTestServer(t, api)
-			session := sessionAt(t, server.URL, server.Client())
+			api, session := recordingInMemory(t, silent)
 			begun := time.Now()
 			err := write(t.Context(), session)
 			checkEnd(t, err, unknown)
@@ -363,12 +370,11 @@ func TestWriteWithoutAnAnswer(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			api := &recorder{answer: func(w http.ResponseWriter, r *http.Request) {
+			api, session := recordingInMemory(t, func(w http.ResponseWriter, r *http.Request) {
 				cancel()
 				silent(w, r)
-			}}
-			server := httptest.NewTestServer(t, api)
-			err := write(ctx, sessionAt(t, server.URL, server.Client()))
+			})
+			err := write(ctx, session)
 			checkEnd(t, err, unknown)
 			if !errors.Is(err, context.Canceled) {
 				t.Errorf("the error is %v", err)
@@ -507,26 +513,30 @@ func TestWriteThatIsNotSent(t *testing.T) {
 // TestWritesAndReadsShareABreaker has a Permit API that is down for one and then for the other.
 func TestWritesAndReadsShareABreaker(t *testing.T) {
 	t.Run("reads stop writes", func(t *testing.T) {
-		api, session := recording(t, replying(502, ""))
-		for range failures {
-			_ = get(t.Context(), session)
-		}
-		err := write(t.Context(), session)
-		checkEnd(t, err, notSent)
-		if !errors.Is(err, httpcall.ErrOpen) {
-			t.Errorf("the error is %v", err)
-		}
-		api.checkArrived(t, failures)
+		synctest.Test(t, func(t *testing.T) {
+			api, session := recordingInMemory(t, replying(502, ""))
+			for range failures {
+				_ = get(t.Context(), session)
+			}
+			err := write(t.Context(), session)
+			checkEnd(t, err, notSent)
+			if !errors.Is(err, httpcall.ErrOpen) {
+				t.Errorf("the error is %v", err)
+			}
+			api.checkArrived(t, failures)
+		})
 	})
 	t.Run("writes stop reads", func(t *testing.T) {
-		api, session := recording(t, replying(502, ""))
-		for range failures {
-			checkEnd(t, write(t.Context(), session), unknown)
-		}
-		if err := get(t.Context(), session); !errors.Is(err, httpcall.ErrOpen) {
-			t.Errorf("the error is %v", err)
-		}
-		api.checkArrived(t, failures)
+		synctest.Test(t, func(t *testing.T) {
+			api, session := recordingInMemory(t, replying(502, ""))
+			for range failures {
+				checkEnd(t, write(t.Context(), session), unknown)
+			}
+			if err := get(t.Context(), session); !errors.Is(err, httpcall.ErrOpen) {
+				t.Errorf("the error is %v", err)
+			}
+			api.checkArrived(t, failures)
+		})
 	})
 }
 

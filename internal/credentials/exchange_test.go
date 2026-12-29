@@ -1204,21 +1204,23 @@ func TestExchangeStopsAskingAProviderThatNeverAnswers(t *testing.T) {
 // TestExchangeStopsAskingAProviderThatIsDown has one provider that keeps failing, and another that
 // is well.
 func TestExchangeStopsAskingAProviderThatIsDown(t *testing.T) {
-	down, well := newProvider(t, "a"), newProvider(t, "b")
-	down.respond = func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
-	}
-	e := newExchange(t, down, well)
-	caller := down.caller("user-1", time.Hour)
-	for range 10 {
+	synctest.Test(t, func(t *testing.T) {
+		down, well := newProvider(t, "a"), newProvider(t, "b")
+		down.respond = func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+		}
+		e := newExchange(t, down, well)
+		caller := down.caller("user-1", time.Hour)
+		for range 10 {
+			fails(t, e, caller, ErrUnavailable, down, well)
+		}
 		fails(t, e, caller, ErrUnavailable, down, well)
-	}
-	fails(t, e, caller, ErrUnavailable, down, well)
-	if _, err := e.Token(t.Context(), caller); !errors.Is(err, httpcall.ErrOpen) {
-		t.Errorf("the error is %v", err)
-	}
-	if down.requests() != 10 {
-		t.Errorf("the provider that is down got %d requests, want 10", down.requests())
-	}
-	exchanged(t, e, well.caller("user-1", time.Hour))
+		if _, err := e.Token(t.Context(), caller); !errors.Is(err, httpcall.ErrOpen) {
+			t.Errorf("the error is %v", err)
+		}
+		if down.requests() != 10 {
+			t.Errorf("the provider that is down got %d requests, want 10", down.requests())
+		}
+		exchanged(t, e, well.caller("user-1", time.Hour))
+	})
 }
