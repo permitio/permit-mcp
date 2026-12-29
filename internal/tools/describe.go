@@ -7,8 +7,10 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
 
-// noteCannotRun is for an operation that no tool of this server runs.
-const noteCannotRun = "This server cannot run this operation yet."
+// noteCannotRun is for an operation that no tool of this server runs. On one where changes are on
+// there is none, as each write that is exposed has a plan.
+const noteCannotRun = "This server only reads, so no tool runs this operation. Whoever runs the" +
+	" server can turn changes on."
 
 type describeInput struct {
 	Operation string `json:"operation" jsonschema:"The id of the operation, from search_operations"`

@@ -1,7 +1,8 @@
 package catalog
 
 import (
-	"bytes"
+	"encoding/json"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -123,44 +124,95 @@ func TestOverwritesAreDeletes(t *testing.T) {
 	}
 }
 
-// neverSent are the arguments that no write of an administrator has: who may sign users in to
-// Elements, and in whose name an invite is sent.
-var neverSent = []string{"jwks", "inviter_name", "inviter_email"}
+// takenOfAdministrators are the names of everything that the writes of administrators take, however
+// deep. Permit can add a field to one at any time, and a test fails until somebody has put it here
+// or into Refused. A secret does not belong here, nor who may sign users in, an address that Permit
+// calls, or in whose name something happens.
+var takenOfAdministrators = map[string]string{
+	"associate_policy_guard_scope": "policy_guard_scope_id project_id wait",
+	"copy_environment_async": "custom_branch_name custom_policies description env_id exclude " +
+		"include key name new proj_id resource_sets resources roles scope settings target_env " +
+		"user_sets wait",
+	"create_environment": "custom_branch_name description key name proj_id settings",
+	"create_organization_members": "access_level email environment_id id object_type " +
+		"organization_id permissions project_id",
+	"create_policy_guard_rule": "action_key attribute is_allowed key operator " +
+		"policy_guard_scope_id resource_key resource_set role_key user_set value wait",
+	"create_policy_guard_scope": "key policy_guard_scope_details project_id",
+	"create_project": "custom_branch_name description initial_environments key name settings " +
+		"urn_namespace",
+	"delete_environment":         "env_id proj_id",
+	"delete_organization_member": "member_id",
+	"delete_organization_permissions": "access_level environment_id id object_type " +
+		"organization_id permissions project_id",
+	"delete_policy_guard_rule": "action_key attribute key operator policy_guard_scope_id " +
+		"resource_key resource_set role_key user_set value",
+	"delete_policy_guard_scope":       "policy_guard_scope_id",
+	"delete_project":                  "proj_id",
+	"disassociate_policy_guard_scope": "policy_guard_scope_id project_id",
+	"update_environment": "custom_branch_name description env_id name " +
+		"proj_id settings",
+	"update_project": "description name proj_id settings",
+}
 
-// TestNeverSent looks for them in all that such a write takes, however deep.
-func TestNeverSent(t *testing.T) {
+func TestWhatAdministratorsSend(t *testing.T) {
 	t.Parallel()
 	c, err := Default()
 	if err != nil {
 		t.Fatal(err)
 	}
-	checked := 0
+	found := map[string]string{}
 	for _, operation := range c.Operations() {
 		if !operation.Exposed || operation.Tier != TierAdmin {
 			continue
 		}
-		checked++
+		var names []string
 		for _, parameter := range operation.Parameters {
-			if slices.Contains(neverSent, parameter.Name) {
-				t.Errorf("%q takes %q", operation.ID, parameter.Name)
+			names = append(names, parameter.Name)
+		}
+		if operation.Body != nil {
+			schema, err := c.Bundle(operation.Body.Schema)
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		if operation.Body == nil {
-			continue
-		}
-		schema, err := c.Bundle(operation.Body.Schema)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, name := range neverSent {
-			if bytes.Contains(schema, []byte(`"`+name+`":`)) {
-				t.Errorf("the body of %q has %q", operation.ID, name)
+			var body any
+			if err := json.Unmarshal(schema, &body); err != nil {
+				t.Fatal(err)
 			}
+			names = append(names, fieldNames(body)...)
+		}
+		slices.Sort(names)
+		found[operation.ID] = strings.Join(slices.Compact(names), " ")
+	}
+	for id := range takenOfAdministrators {
+		if _, ok := found[id]; !ok {
+			t.Errorf("%q is no write of administrators", id)
 		}
 	}
-	if checked == 0 {
-		t.Error("there is no write of an administrator, so this test checks nothing")
+	for id, names := range found {
+		if names != takenOfAdministrators[id] {
+			t.Errorf("%q takes %q, want %q", id, names, takenOfAdministrators[id])
+		}
 	}
+}
+
+// fieldNames returns the names of the fields in a schema, and in all the schemas that it has.
+func fieldNames(schema any) []string {
+	var names []string
+	switch schema := schema.(type) {
+	case []any:
+		for _, part := range schema {
+			names = append(names, fieldNames(part)...)
+		}
+	case map[string]any:
+		if fields, ok := schema["properties"].(map[string]any); ok {
+			names = slices.Collect(maps.Keys(fields))
+		}
+		for _, part := range schema {
+			names = append(names, fieldNames(part)...)
+		}
+	}
+	return names
 }
 
 // TestTextsNameExposedOperations checks that no text sends a model to an operation it cannot use.

@@ -225,6 +225,40 @@ func TestNoPlanSwitchesTheRepository(t *testing.T) {
 	}
 }
 
+// TestPlanOfAGuardOverManyProjects: reading each project would take longer than a plan has. The
+// others are in the plan by their ids, so one of them that changes is noticed too.
+func TestPlanOfAGuardOverManyProjects(t *testing.T) {
+	t.Parallel()
+	const arguments = `{"policy_guard_scope_id": "guard"}`
+	id := func(i int) string { return fmt.Sprintf("10200000-0000-4000-8000-%012d", i) }
+	guard := func(last int) string {
+		var details []string
+		for i := range maxNamed {
+			details = append(details, `{"project_id": "`+id(i)+`"}`)
+		}
+		return asPermit(
+			`{"id": "` + guardID + `", "key": "guard", "policy_guard_scope_details": [` +
+				`{"project_id": "` + id(last) + `"},` + strings.Join(details, ",") + `]}`,
+		)
+	}
+	now := planned{guardAt: guard(maxNamed), rulesAt: `[]`}
+	for i := range maxNamed {
+		// Permit does not have the last project here, so a plan that reads it fails.
+		now["/v2/projects/"+id(i)] = asPermit(`{"id": "` + id(i) + `", "key": "p", "name": "P"}`)
+	}
+	p := &permit{now: now}
+	b, made := applyBench(t, p)
+	out := b.planInOrg(deleteGuard, arguments)
+	if out.PlanID == "" || out.GoesAlong[0].What != whatGuarded {
+		t.Fatalf("the plan is %+v", out)
+	}
+	p.change(guardAt, guard(maxNamed+1))
+	in := inOrg(deleteGuard, arguments)
+	in["plan_id"] = out.PlanID
+	wantRefusal(t, b, p, made, out.ApplyWith, in,
+		refusal{string(errPlanOutdated), audit.InvalidInput}, true)
+}
+
 // TestPlanNamesTheGuardedProjects has writes about a policy guard, whose arguments do not say which
 // projects it is for. Another project after the plan makes it another write.
 func TestPlanNamesTheGuardedProjects(t *testing.T) {

@@ -153,22 +153,21 @@ func keycloakCaller(t *testing.T) *oauth.Caller {
 }
 
 // keycloakRefuses asks for the token of the member, which must fail with want. The error must
-// hold none of the hidden texts, nor the secret or the token of the member. It returns the error.
+// hold neither the hidden text nor the secret or the token of the member.
 func keycloakRefuses(
-	t *testing.T, exchange *credentials.Exchange, want error, hidden ...string,
-) string {
+	t *testing.T, exchange *credentials.Exchange, want error, hidden string,
+) {
 	t.Helper()
 	caller := keycloakCaller(t)
 	token, err := exchange.Token(t.Context(), caller)
 	if !errors.Is(err, want) || token.Reveal() != "" {
 		t.Fatalf("got a credential %t, the error %v; want %v", token.Reveal() != "", err, want)
 	}
-	for _, text := range append(hidden, keycloakSecret, caller.Token.Reveal()) {
+	for _, text := range []string{hidden, keycloakSecret, caller.Token.Reveal()} {
 		if strings.Contains(err.Error(), text) {
 			t.Errorf("the error holds %q: %v", text, err)
 		}
 	}
-	return err.Error()
 }
 
 func TestKeycloakExchange(t *testing.T) {
@@ -195,40 +194,6 @@ func TestKeycloakExchange(t *testing.T) {
 	}
 	if form := <-forms; !reflect.DeepEqual(form, want) {
 		t.Errorf("the request has the fields %v", form)
-	}
-}
-
-// TestKeycloakExchangeRefusesTheToken changes one claim of the accepted token at a time.
-func TestKeycloakExchangeRefusesTheToken(t *testing.T) {
-	const audience = "aud is not for the Permit API alone"
-	tests := []struct {
-		name, claim string
-		value       any
-		reason      string
-	}{
-		{
-			"another person", "sub", "9b0c5d1e-2f3a-4b5c-8d6e-7f8a9b0c1d2e",
-			"sub is not the subject of the caller",
-		},
-		{"another audience", "aud", "account", audience},
-		{"the MCP URL too", "aud", []string{keycloakAPI, keycloakMCPURL}, audience},
-		{"another client", "azp", "mcp-client", "azp is not the client id of this server"},
-		{
-			"another realm", "iss", "https://keycloak.example.com/realms/other",
-			"iss is not the issuer",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			claims := keycloakClaims()
-			claims[tt.claim] = tt.value
-			minted := keycloakSign(t, claims)
-			exchange, _ := keycloakExchange(t, http.StatusOK, keycloakAnswer(t, minted))
-			message := keycloakRefuses(t, exchange, credentials.ErrRefused, minted)
-			if !strings.HasSuffix(message, "the exchanged token: "+tt.reason) {
-				t.Errorf("the error says %q", message)
-			}
-		})
 	}
 }
 

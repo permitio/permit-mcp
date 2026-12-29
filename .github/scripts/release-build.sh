@@ -42,8 +42,9 @@ mkdir "$work/programs" "$work/files"
 
 toolchain=$(go -C "$root" mod edit -json | jq -er .Toolchain) || fail "go.mod names no toolchain"
 commit_time=$(git -C "$root" log -1 --format=%ct) || fail "this is not a checkout"
-"$scripts/guard.sh" go -C "$root/tools" build -o "$work/archive" ./cmd/archive ||
-  fail "building tools/cmd/archive failed"
+# With the toolchain of go.mod, as the compressor of another Go can make other archives.
+GOTOOLCHAIN=$toolchain "$scripts/guard.sh" go -C "$root/tools" build -o "$work/archive" \
+  ./cmd/archive || fail "building tools/cmd/archive failed"
 
 # Everything is built outside of the checkout, as a new file in it would mark the version as +dirty.
 platforms=(darwin/amd64 darwin/arm64 linux/amd64 linux/arm64 windows/amd64 windows/arm64)

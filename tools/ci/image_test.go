@@ -368,7 +368,8 @@ func TestCheckImageTakesAFullCommit(t *testing.T) {
 	}
 }
 
-// cosignStub signs nothing: a reference is signed when it is $SIGNED.
+// cosignStub signs nothing: a reference is signed when it is $SIGNED. The first $UNANSWERED times
+// it says that there is no signature, as cosign does when a registry fails to answer it.
 const cosignStub = `#!/usr/bin/env bash
 printf 'cosign %s\n' "$*" >>"$STUB/calls"
 case $1 in
@@ -381,7 +382,8 @@ verify)
     echo "Error: dial tcp: connection refused"
     exit 1
   fi
-  [[ ${!#} == "$SIGNED" && -z ${REJECT_ALL:-} ]] ||
+  [[ ${!#} == "$SIGNED" && -z ${REJECT_ALL:-} &&
+    $(grep -c '^cosign verify ' "$STUB/calls") -gt ${UNANSWERED:-0} ]] ||
     { echo "Error: ${REASON:-no signatures found}"; exit 10; }
   ;;
 esac
@@ -749,6 +751,7 @@ func image(
 			s.write(name, content)
 		}
 	}
+	s.write("sleep", "#!/bin/sh\n")
 	r.write("bin/cosign", cosignStub, 0o700)
 	r.write("bin/trivy", trivyStub, 0o700)
 	r.write(".github/scripts/check-image.sh", `#!/usr/bin/env bash
@@ -847,6 +850,11 @@ func TestPublishNeverMovesAVersion(t *testing.T) {
 	}{
 		{"this workflow published it", []string{"PUBLISHED=" + digest}, 0, "is there already"},
 		{
+			"a registry that gives the signature late",
+			[]string{"PUBLISHED=" + digest, "UNANSWERED=4"},
+			0, "is there already",
+		},
+		{
 			"without a signature",
 			[]string{"PUBLISHED=" + digest, "REJECT_ALL=1"},
 			1, "is not signed by this workflow",
@@ -897,7 +905,7 @@ func TestPublishNeverMovesAVersion(t *testing.T) {
 }
 
 // TestWithoutARepository keeps that the image of a pull request, and the one of a push that has no
-// repository to go to, is checked and signed as one that is publicImage, and stays in its run.
+// repository to go to, is checked and signed as one that is published, and stays in its run.
 func TestWithoutARepository(t *testing.T) {
 	for command, sign := range map[string]string{
 		"check": "--key ", "publish": "--oidc-provider github-actions " + ofTheRun + index,

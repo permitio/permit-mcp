@@ -254,7 +254,7 @@
         "target_env.new.name"
       ],
       "task_id": "10700000000040008000000000000001",
-      "note": "Permit took the change and is still working on it, so it is not done. What is in not_confirmed is not there yet. Look with read later whether it is, as Permit can still fail, and do not repeat this call."
+      "note": "Permit took the change and is still working on it, so it is not done and can still fail. Call read with get_copy_environment_async_result and this task_id later: it says whether the copy has ended. The new environment is there before that. Do not repeat this call."
     }
   }
 ]

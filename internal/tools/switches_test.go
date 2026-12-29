@@ -220,7 +220,12 @@ func TestNoScopeIsNeededWhileChangesAreOff(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.caller = member("dana", oauth.ScopeRead)
-			usual, targets := s.registry.byName[tool].Needs(arguments)
+			// The client can show a person the question that some changes need.
+			forms := mcp.Meta{
+				mcp.MetaKeyProtocolVersion:    newProtocol,
+				mcp.MetaKeyClientCapabilities: map[string]any{"elicitation": map[string]any{}},
+			}
+			usual, targets := s.registry.byName[tool].Needs(arguments, forms)
 			if usual == oauth.ScopeRead || len(targets) == 0 {
 				t.Fatalf("it needs %q for %v", usual, targets)
 			}
@@ -228,7 +233,7 @@ func TestNoScopeIsNeededWhileChangesAreOff(t *testing.T) {
 				refusal{usual, audit.MissingScope}, false)
 
 			s.turn(turned{false, []string{orgA}})
-			got, same := s.registry.byName[tool].Needs(arguments)
+			got, same := s.registry.byName[tool].Needs(arguments, forms)
 			if got != oauth.ScopeRead || !slices.Equal(same, targets) {
 				t.Errorf("while changes are off it needs %q for %v", got, same)
 			}

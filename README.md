@@ -291,9 +291,14 @@ also needs a C compiler.
 
 ```sh
 go run ./cmd/permit-mcp version
+```
 
-.github/scripts/fetch-tool.sh gitleaks  # once: the tests of the CI scripts run it
-.github/scripts/test.sh                 # every test, with the race detector and the coverage gate
+Get gitleaks once, as the tests of the CI scripts run it. `test.sh` runs every test, with the race
+detector and the coverage gate:
+
+```sh
+.github/scripts/fetch-tool.sh gitleaks
+.github/scripts/test.sh
 ```
 
 [CONTRIBUTING.md](CONTRIBUTING.md) has the Git hooks and the command of every other check.

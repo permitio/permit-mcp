@@ -20,7 +20,8 @@ cat "$STUB/environment"
 `
 
 const reviewed = `{"name":"release","can_admins_bypass":false,"protection_rules":[` +
-	`{"type":"required_reviewers","reviewers":[{"type":"Team"}]},{"type":"branch_policy"}]}`
+	`{"type":"required_reviewers","prevent_self_review":true,"reviewers":[{"type":"Team"}]},` +
+	`{"type":"branch_policy"}]}`
 
 // releaseCheck runs release-check.sh in the checkout of a tag. The commit of the tag is on main,
 // unless the tag is named in offMain.
@@ -98,6 +99,12 @@ func TestReleaseCheck(t *testing.T) {
 		{
 			name: "a rule without reviewers", tag: "v2.0.0", code: 1, want: "asks no reviewer",
 			environment: strings.Replace(reviewed, `[{"type":"Team"}]`, "[]", 1),
+		},
+		{
+			name: "a reviewer may approve what they tagged", tag: "v2.0.0", code: 1,
+			want: "Prevent self-review",
+			environment: strings.Replace(reviewed, `"prevent_self_review":true`,
+				`"prevent_self_review":false`, 1),
 		},
 		{
 			name: "admins may bypass the reviewers", tag: "v2.0.0", code: 1, want: "bypass",

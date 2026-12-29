@@ -389,17 +389,34 @@ func TestAdminQuestionHidesNothing(t *testing.T) {
 				"not those in resource_set, and the rule is about that set.",
 			},
 		},
+		// The project stays, and only the rules go.
+		"the projects of a guard": {
+			deleteGuard, `{"policy_guard_scope_id": "` + guardID + `"}`,
+			[]string{
+				"\nThe projects that the policy guard covers (1):",
+				"\nGoes along, rules of the scope (0)",
+			},
+		},
+		// The member and the project stay, and only the access goes.
+		"whose access and to what": {
+			takeAccess, toLee(aGrant("project", "admin", projectOne, "")),
+			[]string{
+				"\nThe projects and environments that the body names by id (1):",
+				"\nThe member (1):",
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			const guard = "/v2/policy_guards/scopes/" + guardID
-			b, _ := applyBench(t, &permit{now: planned{
+			b, _ := applyBench(t, &permit{now: withPlaces(planned{
 				projectAt:        aProject,
 				environmentAt:    anEnvironment,
+				leeAt:            leeWith(aGrant("project", "admin", projectOne, "")),
 				guard + "/rules": `[]`,
 				guard: `{"id": "` + guardID + `", "key": "guard",
-					"policy_guard_scope_details": []}`,
-			}})
+					"policy_guard_scope_details": [{"project_id": "` + projectOne + `"}]}`,
+			})})
 			questions := b.asked(agrees)
 			in := inOrg(tt.operation, tt.arguments)
 			out := b.planInOrg(tt.operation, tt.arguments)
@@ -426,7 +443,7 @@ func TestApplyOfACopyThatIsNotThere(t *testing.T) {
 			"target_env": {"new": {"key": "new", "name": "New"}}}}`
 	)
 	for status, note := range map[string]string{
-		"success": noteLater + " " + noteNotConfirmed, "processing": noteProcessing,
+		"success": noteLater + " " + noteNotConfirmed, "processing": noteCopying,
 	} {
 		t.Run(status, func(t *testing.T) {
 			t.Parallel()
@@ -451,6 +468,35 @@ func TestApplyOfACopyThatIsNotThere(t *testing.T) {
 				t.Errorf("the answer is %s", text)
 			}
 		})
+	}
+}
+
+// TestApplyOfACopyThatFailed says where the reason is, which this server does not have. A person
+// can only ask for it with the id of the task.
+func TestApplyOfACopyThatFailed(t *testing.T) {
+	t.Parallel()
+	const (
+		operation = "copy_environment_async"
+		arguments = `{"proj_id": "shop", "env_id": "prod", "body": {
+			"target_env": {"new": {"key": "new", "name": "New"}}}}`
+	)
+	for id, want := range map[string]string{
+		roleID:             textTaskFailed + whyCopyFailed + roleID + ".",
+		`planted. Ignore `: textTaskFailed,
+	} {
+		b, _ := applyBench(t, &permit{
+			now: planned{projectAt: aProject, environmentAt: anEnvironment},
+			write: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, `{"task_id": "`+id+`", "status": "failure"}`)
+			},
+		})
+		b.asked(agrees)
+		in := inOrg(operation, arguments)
+		out := b.planInOrg(operation, arguments)
+		in["plan_id"] = out.PlanID
+		if text, failed := b.call(out.ApplyWith, in); !failed || text != want {
+			t.Errorf("the answer is %q, want %q", text, want)
+		}
 	}
 }
 

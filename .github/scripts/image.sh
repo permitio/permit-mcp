@@ -120,7 +120,7 @@ identity() {
 # published says whether the repository has a tag. It fails when it has the tag for an image that
 # this workflow did not sign for the same ref and commit.
 published() {
-  local ref=$1:$2 there verify_flags
+  local ref=$1:$2 there verify_flags try
   if ! there=$("$bin/buildx" imagetools inspect --format '{{.Manifest.Digest}}' "$ref" \
     2>"$work/error"); then
     # What buildx says of a tag, or of a repository, that a registry does not have.
@@ -130,14 +130,23 @@ published() {
   fi
   [[ $1@$there =~ $reference ]] || fail "$ref has no digest"
   identity
-  if ! "$bin/cosign" verify "${verify_flags[@]}" "$1@$there" >"$work/verified" 2>&1; then
-    "$guard" cat "$work/verified"
-    grep -Eq '^Error: (no signatures found|no matching (signatures|attestations))' "$work/verified" ||
-      fail "the signature of $1@$there could not be checked"
-    finding "$ref is there already and is not signed by this workflow for this commit. The image of" \
-      "a version is never replaced: find out where it came from, and release the next version."
-  fi
-  echo "$1@$there is there already as $2, signed by this workflow for this commit"
+  # It tries for a short while, as cosign says that there is no signature also when the registry did
+  # not answer it.
+  for ((try = 1; ; try++)); do
+    if "$bin/cosign" verify "${verify_flags[@]}" "$1@$there" >"$work/verified" 2>&1; then
+      echo "$1@$there is there already as $2, signed by this workflow for this commit"
+      return
+    fi
+    if [[ $try -ge 5 ]]; then
+      "$guard" cat "$work/verified"
+      grep -Eq '^Error: (no signatures found|no matching (signatures|attestations))' \
+        "$work/verified" || fail "the signature of $1@$there could not be checked"
+      finding "$ref is there already and is not signed by this workflow for this commit. The" \
+        "image of a version is never replaced: find out where it came from, and release the next" \
+        "version."
+    fi
+    sleep 5
+  done
 }
 
 # sign signs a reference, and checks that the signature verifies for it and not for another digest.

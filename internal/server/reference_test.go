@@ -15,6 +15,8 @@ import (
 	"testing"
 	"unicode"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	settings "github.com/permitio/permit-mcp/v2/internal/config"
 	"github.com/permitio/permit-mcp/v2/internal/server"
@@ -76,17 +78,21 @@ func pageTools(t *testing.T, operations *catalog.Catalog) []pageTool {
 	return found
 }
 
-// callScopes asks a tool what a call for each operation needs, and returns the scopes that are not
-// the one of the tool.
+// callScopes asks a tool what a call for each operation needs of a client that shows forms, and
+// returns the scopes that are not the one of the tool.
 func callScopes(t *testing.T, info tools.Info, operations *catalog.Catalog) []string {
 	t.Helper()
 	var scopes []string
+	forms := mcp.Meta{
+		mcp.MetaKeyProtocolVersion:    latest,
+		mcp.MetaKeyClientCapabilities: map[string]any{"elicitation": map[string]any{}},
+	}
 	for _, operation := range operations.Operations() {
 		arguments, err := json.Marshal(map[string]string{"operation": operation.ID})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if scope, _ := info.Needs(arguments); scope != info.Scope {
+		if scope, _ := info.Needs(arguments, forms); scope != info.Scope {
 			scopes = append(scopes, scope)
 		}
 	}

@@ -318,7 +318,9 @@ func (r reader) along(
 	total, more := counted(read, items, counts)
 	picked, _ := newFields(r.shown(along.Lookup)).pick(items)
 	items, _ = picked.([]any)
-	return alongList{what: along.What, items: items, total: total, more: more}, nil
+	return alongList{
+		what: along.What, explains: along.Explains, items: items, total: total, more: more,
+	}, nil
 }
 
 // shown returns the paths of what a plan shows of the answer to a read.

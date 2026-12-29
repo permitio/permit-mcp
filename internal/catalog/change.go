@@ -152,6 +152,9 @@ type Along struct {
 
 	// What says what the items are, such as "role assignments".
 	What string
+	// Explains says that the items do not go along, or not all of them. They tell what the write is
+	// about, or decide what else it does, as What says. It is for a list without Of.
+	Explains bool
 	// Of is the field of an object that has parts by their keys, such as the roles of a resource
 	// type. The list is then of what goes along with the parts that go: those that an update leaves
 	// out, the Part of a delete, or else all parts of what is deleted. There is none when no part

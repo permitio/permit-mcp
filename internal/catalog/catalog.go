@@ -132,7 +132,8 @@ type Entry struct {
 	// Effects says what else changes, such as what is deleted along with it. It is empty when
 	// nothing does.
 	Effects string
-	// Change says how a write is planned. It is nil for a read, and for a write that cannot be yet.
+	// Change says how a write is planned. It is nil for a read, and can be for a write that is not
+	// Exposed.
 	Change *Change
 }
 

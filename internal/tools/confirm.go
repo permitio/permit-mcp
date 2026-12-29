@@ -114,11 +114,14 @@ func replyOf(req *mcp.CallToolRequest) reply {
 	if client := req.Session.InitializeParams(); client != nil {
 		found.canAsk = showsForms(client.Capabilities)
 	}
-	// In the newer version each request says it for itself, and over stdio only the first connects.
-	if req.ProtocolVersion() >= "2026-07-28" && showsForms(req.ClientCapabilities()) {
-		found.canAsk = true
-	}
+	found.canAsk = found.canAsk || asksForItself(req)
 	return found
+}
+
+// asksForItself reports whether a request says that its client can show a person a form of the
+// server. In the newer version each one does, and over stdio only the first connects.
+func asksForItself(req *mcp.CallToolRequest) bool {
+	return req.ProtocolVersion() >= "2026-07-28" && showsForms(req.ClientCapabilities())
 }
 
 // showsForms reports whether a client says that it can show a form of the server.

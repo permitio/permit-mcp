@@ -15,8 +15,8 @@ func TestPendingForgetsAnsweredCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log := New(slog.New(slog.DiscardHandler), nil)
-	ctx, pending := log.Follow(t.Context(), nil, oauth.Gateway{})
+	ctx, pending := New(slog.New(slog.DiscardHandler), nil).
+		Follow(t.Context(), nil, oauth.Gateway{})
 	pending.Read(ctx, &jsonrpc.Request{ID: id, Method: "tools/call"})
 	pending.begun(id)
 	pending.Answered(ctx, id)

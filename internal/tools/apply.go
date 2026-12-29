@@ -67,6 +67,8 @@ const (
 	// textTaskFailed is for what Permit does after it took the change, of which a part can stay.
 	textTaskFailed = "Permit took the change and could not finish it, so a part of it may be" +
 		" there. Do not repeat this call. Look with read at what is there now."
+	// whyCopyFailed follows textTaskFailed, before the id of the task, when that can be asked for.
+	whyCopyFailed = " get_copy_environment_async_result says why, with the task_id "
 	textElsewhere = "Permit made this change in another organization of yours: you lost your" +
 		" access to the one of the plan just before it. Do not repeat this call. Tell the person," +
 		" call whoami to see your organizations, and look there with read at what has changed."
@@ -236,7 +238,7 @@ func runApply(
 	}
 	var task task
 	if operation.Change.Task {
-		if task, err = taskOf(answer); err != nil {
+		if task, err = taskOf(operation, answer); err != nil {
 			return applyOutput{}, err
 		}
 	}
@@ -257,9 +259,12 @@ type task struct {
 // goesOn reports whether Permit is not done yet.
 func (t task) goesOn() bool { return t.Status == "processing" }
 
+// copyEnvironment is the one write whose task can be asked for when it has ended.
+const copyEnvironment = "copy_environment_async"
+
 // taskOf returns the task of an answer, or how an apply ended whose task did not end well. Permit
 // answers with a success also when the task failed.
-func taskOf(answer json.RawMessage) (task, error) {
+func taskOf(operation catalog.Operation, answer json.RawMessage) (task, error) {
 	var found task
 	if json.Unmarshal(answer, &found) != nil {
 		return task{}, &applyError{audit.Unknown, textUnknown, errNoTask}
@@ -268,7 +273,11 @@ func taskOf(answer json.RawMessage) (task, error) {
 	case "processing", "success":
 		return found, nil
 	case "failure", "cancelled":
-		return task{}, &applyError{audit.Unknown, textTaskFailed, errTaskFailed}
+		says := textTaskFailed
+		if id := idOf(found.ID); id != "" && operation.ID == copyEnvironment {
+			says += whyCopyFailed + id + "."
+		}
+		return task{}, &applyError{audit.Unknown, says, errTaskFailed}
 	}
 	return task{}, &applyError{audit.Unknown, textUnknown, errNoTask}
 }
