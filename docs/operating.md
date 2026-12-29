@@ -130,10 +130,10 @@ curl -s http://127.0.0.1:8080/.well-known/oauth-protected-resource/mcp
 
 Over HTTP, an access token grants scopes. The server accepts no token without `permit:read`, which
 is all that reading and [decisions](#decisions) need. To plan a change and to apply it, the token
-also needs the scope of the operation. `permit:read` is enough for what the server refuses with any
-token: the plan of a change that it
-[refuses from this client](security-model.md#who-is-asked-to-confirm), and planning and applying
-while a [switch](#switches) turns changes off.
+also needs the scope of the operation. There are two exceptions, as the server makes no change in
+either: `permit:read` is enough to see the plan of a change that it
+[refuses from this client](security-model.md#who-is-asked-to-confirm) whatever the token grants,
+and to plan and apply while a [switch](#switches) turns changes off.
 
 | Scope | Operations that | Applied with |
 | --- | --- | --- |
@@ -431,7 +431,7 @@ the field `gateway`. It is `valid`, `invalid`, or `unchecked` when the server di
 of the gateway, because they could not be fetched or were still on their way. For an invalid one, the
 line `refused the token of a gateway` in the log has the reason. Only for a valid token are there
 `gateway_host`, `gateway_person` and `gateway_token_id`: the host of the gateway, the person who
-signed in there, and the id of the token.
+signed in there, and the id of the token, which many calls share.
 
 A call over HTTP that is refused for a header, such as one that names another tool, has a
 `tool call` record too, with the outcome `invalid_input` and no tool. A request that is refused

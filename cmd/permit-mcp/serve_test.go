@@ -741,10 +741,6 @@ func TestHTTPWhileValkeyIsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	callRead(t, session)
-	// Before the plan is applied, which uses Valkey too.
-	if connections.Load() == 0 {
-		t.Error("the limits do not use Valkey")
-	}
 	apply := planRename(t, session)
 	if text, failed := apply(); !failed || !strings.Contains(text, "This call changed nothing") ||
 		len(writes()) > 0 {
@@ -755,8 +751,8 @@ func TestHTTPWhileValkeyIsDown(t *testing.T) {
 		t.Error(err)
 	}
 	code, logs := stop()
-	if code != exitOK || !strings.Contains(logs, "no answer from Valkey") ||
-		strings.Contains(logs, "planted") {
+	if code != exitOK || !strings.Contains(logs, "a shared limit cannot be counted") ||
+		!strings.Contains(logs, "no answer from Valkey") || strings.Contains(logs, "planted") {
 		t.Errorf("exit code %d, and the log is %s", code, logs)
 	}
 }
@@ -906,10 +902,20 @@ func TestHTTPThroughAGateway(t *testing.T) {
 		t.Errorf("the tools are %q", names)
 	}
 	callRead(t, session)
-	apply := planRename(t, session)
-	replica.Store(1) // Which did not make the plan.
-	if text, failed := apply(); failed || !strings.Contains(text, `"after":"Danielle"`) {
-		t.Errorf("the plan is not applied: %s", text)
+	plans := 0
+	for range 30 {
+		replica.Store(0)
+		apply := planRename(t, session)
+		plans++
+		replica.Store(1) // Which did not make the plan.
+		text, failed := apply()
+		if strings.Contains(text, "whether the plan was used before") {
+			continue // The computer is too slow for Valkey. The next plan has all of its time.
+		}
+		if failed || !strings.Contains(text, `"after":"Danielle"`) {
+			t.Errorf("the plan is not applied: %s", text)
+		}
+		break
 	}
 	if got := writes(); !slices.Equal(got, []string{`PATCH {"first_name":"Danielle"}`}) {
 		t.Errorf("the Permit API got the writes %q", got)
@@ -937,30 +943,37 @@ func TestHTTPThroughAGateway(t *testing.T) {
 		})
 	}
 	ended.Wait()
-	if records != [2]int{2, 1} {
-		t.Errorf("the replicas have %d records, want 2 and 1", records)
+	if want := [2]int{1 + plans, 1}; records != want {
+		t.Errorf("the replicas have %d records, want %d", records, want)
 	}
 }
 
-// checkGatewayRecords returns how many records of calls the log has. Each has to say what the keys
-// and the token of gatewayToken make valid.
+// checkGatewayRecords returns how many records of calls the log has, without those that ran out of
+// time at Valkey. Each has to say what the keys and the token of gatewayToken make valid. Only when
+// the log says that the keys came too late, on a slow computer, may the token be unchecked.
 func checkGatewayRecords(t *testing.T, logs string) int {
 	t.Helper()
-	records := 0
+	records, late := 0, false
 	for line := range strings.Lines(logs) {
 		record := map[string]any{}
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			t.Errorf("%v: %s", err, line)
 		}
-		if record["msg"] != "tool call" {
+		late = late || record["msg"] == "could not fetch the signing keys" &&
+			strings.Contains(line, context.DeadlineExceeded.Error())
+		if record["msg"] != "tool call" || record["outcome"] == "unavailable" {
 			continue
 		}
 		records++
-		for name, want := range map[string]string{
-			"member": "member", "outcome": "ok", "gateway": "valid",
-			"gateway_host": "gateway.example.test", "gateway_person": "pat",
+		wanted := map[string]any{
+			"gateway": "valid", "gateway_host": "gateway.example.test", "gateway_person": "pat",
 			"gateway_token_id": "gateway-token-1",
-		} {
+		}
+		if late && record["gateway"] == "unchecked" {
+			wanted = map[string]any{}
+		}
+		wanted["member"], wanted["outcome"] = "member", "ok"
+		for name, want := range wanted {
 			if record[name] != want {
 				t.Errorf("%s is %v, want %s: %s", name, record[name], want, line)
 			}

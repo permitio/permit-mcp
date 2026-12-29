@@ -46,6 +46,8 @@ type gateway struct {
 	key       ed25519.PrivateKey
 }
 
+// newGateway returns one whose keys can be fetched. A test that fetches them runs in a bubble: a
+// slow computer would use up the two seconds that the verifier has for it.
 func newGateway(t *testing.T, resource string) *gateway {
 	t.Helper()
 	g := &gateway{log: &logs{}, key: edKey(t)}
@@ -134,16 +136,18 @@ func TestGatewayValid(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			g := newGateway(t, testResource)
-			token := g.goodToken()
-			tt.change(token.claims)
-			value := tt.scheme + token.sign(t)
-			g.check(t, goodGateway, value)
-			// The gateway sends the same token with many requests.
-			g.check(t, goodGateway, value)
-			if got := g.published.requests(); got != 1 || g.log.String() != "" {
-				t.Errorf("there were %d requests for keys, and the log is %s", got, g.log)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				g := newGateway(t, testResource)
+				token := g.goodToken()
+				tt.change(token.claims)
+				value := tt.scheme + token.sign(t)
+				g.check(t, goodGateway, value)
+				// The gateway sends the same token with many requests.
+				g.check(t, goodGateway, value)
+				if got := g.published.requests(); got != 1 || g.log.String() != "" {
+					t.Errorf("there were %d requests for keys, and the log is %s", got, g.log)
+				}
+			})
 		})
 	}
 }
@@ -218,13 +222,15 @@ func TestGatewayRefuses(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			g := newGateway(t, testResource)
-			token := g.goodToken()
-			tt.change(g, token)
-			g.checkInvalid(t, tt.reason, "Bearer "+token.sign(t))
-			if got := g.published.requests(); got != tt.requests {
-				t.Errorf("there were %d requests for keys, want %d", got, tt.requests)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				g := newGateway(t, testResource)
+				token := g.goodToken()
+				tt.change(g, token)
+				g.checkInvalid(t, tt.reason, "Bearer "+token.sign(t))
+				if got := g.published.requests(); got != tt.requests {
+					t.Errorf("there were %d requests for keys, want %d", got, tt.requests)
+				}
+			})
 		})
 	}
 }
@@ -276,12 +282,14 @@ func TestGatewayAudience(t *testing.T) {
 		"https://h/MCP/":                    "https://h/MCP",
 		"https://[::1]/mcp":                 "https://[::1]/mcp",
 	} {
-		g := newGateway(t, resource)
-		token := g.goodToken()
-		token.claims["aud"] = audience
-		g.check(t, goodGateway, "Bearer "+token.sign(t))
-		token.claims["aud"] = audience + "/"
-		g.checkInvalid(t, errAudience, "Bearer "+token.sign(t))
+		synctest.Test(t, func(t *testing.T) {
+			g := newGateway(t, resource)
+			token := g.goodToken()
+			token.claims["aud"] = audience
+			g.check(t, goodGateway, "Bearer "+token.sign(t))
+			token.claims["aud"] = audience + "/"
+			g.checkInvalid(t, errAudience, "Bearer "+token.sign(t))
+		})
 	}
 }
 
