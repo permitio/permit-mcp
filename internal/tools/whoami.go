@@ -36,7 +36,7 @@ type whoamiInput struct {
 type whoamiOutput struct {
 	ActingAs       string               `json:"acting_as"                 jsonschema:"Who the tools act as: member is the member who signed in; api_key is the API key that the server was started with"`
 	Member         *whoamiMember        `json:"member"                    jsonschema:"The member who signed in. It is null with an API key, which stands for no member"`
-	Organizations  []whoamiOrganization `json:"organizations"             jsonschema:"Every organization that the member has a grant in, or the one of the API key"`
+	Organizations  []whoamiOrganization `json:"organizations"             jsonschema:"The organizations that the member has a grant in, as far as Permit lists them, or the one of the API key"`
 	OrganizationID string               `json:"organization_id,omitempty" jsonschema:"The organization that the projects are of"`
 	Projects       []whoamiProject      `json:"projects"                  jsonschema:"The projects of the organization. It is null when there are several organizations and none was asked for"`
 	Scopes         []string             `json:"scopes"                    jsonschema:"What the sign-in allows. It is null with an API key, which has no scopes"`
@@ -106,7 +106,9 @@ func runWhoami(ctx context.Context, c *call, in whoamiInput) (whoamiOutput, erro
 	session, err := c.open(ctx, in.OrganizationID)
 	if choose, ok := errors.AsType[*permitapi.ChooseOrganizationError](err); ok {
 		out, failed := describe(ctx, c, choose.Account)
-		out.Note = noteChoose
+		if len(out.Organizations) > 0 {
+			out.Note = noteChoose
+		}
 		return out, failed
 	}
 	if err != nil {
@@ -157,9 +159,9 @@ func showLimit(limit limits.Limit) whoamiLimit {
 }
 
 // byOrganization returns the grants of each organization, with the key and the name that listed
-// has for it. An organization that listed does not have is not there any more, and is left out.
-// That does not hold for a grant of no_access, for which the Permit API lists none, and for an API
-// key, whose grant has no access level.
+// has for it. An organization that listed does not have was deleted, or the grant in it is too new
+// for the Permit API, and is left out. That does not hold for a grant of no_access, for which the
+// Permit API lists none, and for an API key, whose grant has no access level.
 func byOrganization(
 	grants []permitapi.Grant, listed []permitapi.Organization,
 ) []whoamiOrganization {
@@ -171,12 +173,12 @@ func byOrganization(
 	organizations := []whoamiOrganization{}
 	at := map[uuid.UUID]int{}
 	for _, grant := range grants {
+		organization, there := byID[grant.OrganizationID]
+		if !there && grant.AccessLevel != "" && grant.AccessLevel != "no_access" {
+			continue
+		}
 		i, known := at[grant.OrganizationID]
 		if !known {
-			organization, there := byID[grant.OrganizationID]
-			if !there && grant.AccessLevel != "" && grant.AccessLevel != "no_access" {
-				continue
-			}
 			i = len(organizations)
 			at[grant.OrganizationID] = i
 			organizations = append(organizations, whoamiOrganization{

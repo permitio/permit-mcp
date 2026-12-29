@@ -17,8 +17,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -320,10 +322,19 @@ type roundTripper func(*http.Request) (*http.Response, error)
 
 func (f roundTripper) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
+// connect connects a client, and checks what the server says about itself.
 func connect(t *testing.T, transport mcp.Transport) (*mcp.ClientSession, error) {
 	t.Helper()
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-	return client.Connect(t.Context(), transport, nil)
+	session, err := client.Connect(t.Context(), transport, nil)
+	if err != nil {
+		return nil, err
+	}
+	if info := session.InitializeResult().ServerInfo; info.Name != "permit-mcp" ||
+		info.Version != version(debug.ReadBuildInfo()) {
+		t.Errorf("the server is %+v", info)
+	}
+	return session, nil
 }
 
 // TestHTTP runs whoami as a member, and has the spans sent to a collector when the server ends.
@@ -346,36 +357,10 @@ func TestHTTP(t *testing.T) {
 	settings[config.PDPURL] = newPDP(t)
 	address, stop := startHTTP(t, settings)
 
-	for path, want := range map[string]int{
-		"/readyz": http.StatusOK,
-		"/mcp":    http.StatusUnauthorized,
-		"/.well-known/oauth-protected-resource/mcp": http.StatusOK,
-	} {
-		request, err := http.NewRequestWithContext(
-			t.Context(), http.MethodGet, "https://mcp.example.test"+path, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		response, err := proxy(address, "").Do(request)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := response.Body.Close(); err != nil {
-			t.Error(err)
-		}
-		if response.StatusCode != want {
-			t.Errorf("%s answers %s, want %d", path, response.Status, want)
-		}
-	}
-
-	token := provider.token(t, testMCPURL, "a-client")
-	// The transport refuses these before a tool runs: another Host, and a call without a version.
-	for host, want := range map[string]int{
-		"other.example.test": http.StatusForbidden, "mcp.example.test": http.StatusBadRequest,
-	} {
-		request, err := http.NewRequestWithContext(t.Context(), http.MethodPost,
-			"https://"+host+"/mcp", strings.NewReader(`{"jsonrpc": "2.0", "id": 1,
-				"method": "tools/call", "params": {"name": "whoami"}}`))
+	ask := func(method, url, token, body string) int {
+		t.Helper()
+		request, err := http.NewRequestWithContext(t.Context(), method, url,
+			strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -386,18 +371,25 @@ func TestHTTP(t *testing.T) {
 		if err := response.Body.Close(); err != nil {
 			t.Error(err)
 		}
-		if response.StatusCode != want {
-			t.Errorf("%s answers %s, want %d", host, response.Status, want)
+		return response.StatusCode
+	}
+	for url, want := range map[string]int{
+		testMCPURL:                        http.StatusUnauthorized,
+		"https://mcp.example.test/readyz": http.StatusOK,
+		"https://mcp.example.test/.well-known/oauth-protected-resource/mcp": http.StatusOK,
+		"https://other.example.test/mcp":                                    http.StatusForbidden,
+	} {
+		if got := ask(http.MethodGet, url, "", ""); got != want {
+			t.Errorf("%s answers %d, want %d", url, got, want)
 		}
 	}
+
+	token := provider.token(t, testMCPURL, "a-client")
 	session, err := connect(t, &mcp.StreamableClientTransport{
 		Endpoint: testMCPURL, HTTPClient: proxy(address, token),
 	})
 	if err != nil {
 		t.Fatalf("a member with a token for the server cannot connect: %v", err)
-	}
-	if name := session.InitializeResult().ServerInfo.Name; name != "permit-mcp" {
-		t.Errorf("the server is %q", name)
 	}
 	all := callWhoami(t, session, nil)
 	if all.Member == nil || all.Member.Email != "dana@permit.test" || all.ActingAs != "member" ||
@@ -415,6 +407,12 @@ func TestHTTP(t *testing.T) {
 	if err := session.Close(); err != nil {
 		t.Error(err)
 	}
+	// This call names no version of the protocol, so it is refused before a tool is looked for.
+	if got := ask(http.MethodPost, testMCPURL, token,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami"}}`,
+	); got != http.StatusBadRequest {
+		t.Errorf("a call without a version is answered %d", got)
+	}
 
 	other := provider.token(t, testAudience, "a-client")
 	if _, err := connect(t, &mcp.StreamableClientTransport{
@@ -431,6 +429,9 @@ func TestHTTP(t *testing.T) {
 	if code != exitOK {
 		t.Errorf("exit code %d after the signal, want %d; the log is %s", code, exitOK, logs)
 	}
+	if !strings.Contains(logs, "the Host header is neither") {
+		t.Errorf("the log does not say why a host was refused: %s", logs)
+	}
 	for _, secret := range []string{
 		token, other, testAPIKey, "eyJ", "planted", "dana@", "asked-user",
 	} {
@@ -438,14 +439,14 @@ func TestHTTP(t *testing.T) {
 			t.Errorf("the log holds %q: %s", secret, logs)
 		}
 	}
-	if !strings.Contains(logs, `"host":"other.example.test"`) {
-		t.Errorf("the log does not say which Host was refused: %s", logs)
-	}
-	var calls []string
+	type outcome struct{ Tool, Outcome, Organization string }
+	var calls []outcome
 	for line := range strings.Lines(logs) {
 		var record struct {
-			Msg, Member, Client, Tool, Outcome, Organization string
-			TraceID                                          string `json:"trace_id"`
+			outcome
+
+			Msg, Member, Client string
+			TraceID             string `json:"trace_id"`
 		}
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			t.Fatalf("%v: %s", err, line)
@@ -453,22 +454,29 @@ func TestHTTP(t *testing.T) {
 		if record.Msg != "tool call" {
 			continue
 		}
-		calls = append(calls, record.Tool+" "+record.Organization)
-		if record.Member != "member" || record.Client != "a-client" ||
-			(record.Outcome == "ok") != (record.Tool != "") || len(record.TraceID) != 32 {
+		calls = append(calls, record.outcome)
+		if record.Member != "member" || record.Client != "a-client" || len(record.TraceID) != 32 {
 			t.Errorf("a record is %s", line)
 		}
 	}
-	if !slices.Equal(
-		calls,
-		[]string{" ", "whoami ", "whoami " + orgB, "read " + orgA, "check " + orgA},
-	) {
+	if !slices.Equal(calls, []outcome{
+		{"whoami", "ok", ""},
+		{"whoami", "ok", orgB},
+		{"read", "ok", orgA},
+		{"check", "ok", orgA},
+		{"", "invalid_input", ""},
+	}) {
 		t.Errorf("the records are of %q: %s", calls, logs)
 	}
 }
 
-// TestStdio runs three tools with an API key, and has the spans sent to a collector.
-func TestStdio(t *testing.T) {
+// TestStdio runs three tools with an API key, and has the spans sent to a collector. The servers
+// are on the network, so the clock of the bubble stands still, and the command never gives up on
+// its log, as it does after a second.
+func TestStdio(t *testing.T) { synctest.Test(t, testStdio) }
+
+func testStdio(t *testing.T) {
+	t.Helper()
 	var spans strings.Builder // Only the handler uses it until the command has ended.
 	collector := httptest.NewServer(http.HandlerFunc(
 		func(_ http.ResponseWriter, r *http.Request) {
@@ -499,9 +507,6 @@ func TestStdio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if name := session.InitializeResult().ServerInfo.Name; name != "permit-mcp" {
-		t.Errorf("the server is %q", name)
-	}
 	got := callWhoami(t, session, nil)
 	if got.ActingAs != "api_key" || got.Member != nil || got.OrganizationID != orgA ||
 		len(got.Organizations) != 1 || len(got.Projects) != 1 {
@@ -526,6 +531,7 @@ func TestStdio(t *testing.T) {
 	// JSON has the ids in upper case.
 	for _, want := range []string{
 		strings.ToUpper(trace), "tools/call whoami", "Permit API GET", "PDP POST",
+		`"` + version(debug.ReadBuildInfo()) + `"`,
 	} {
 		if !strings.Contains(spans.String(), want) {
 			t.Errorf("the spans have no %q: %s", want, spans.String())
@@ -548,12 +554,12 @@ func TestStdioHidesItsKey(t *testing.T) {
 		`"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}` + "\n" +
 		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"whoami"}}` + "\n"
-	// net/http logs what a server sends unasked with the package log, and that can be the key.
-	unasked := readerFunc(func([]byte) (int, error) {
-		log.Printf("unasked: %s", address)
-		return 0, io.EOF
-	})
 	synctest.Test(t, func(t *testing.T) {
+		// net/http logs what a server sends unasked with the package log, and that can be the key.
+		unasked := readerFunc(func([]byte) (int, error) {
+			log.Printf("unasked: %s", address)
+			return 0, io.EOF
+		})
 		var stdout, stderr strings.Builder
 		code := run(t.Context(), []string{"stdio"},
 			getenv(map[string]string{
@@ -693,6 +699,11 @@ func TestServeRefusesItsSettings(t *testing.T) {
 			with("OTEL_EXPORTER_OTLP_ENDPOINT", "permit_key_FAKE.test"),
 			"OTEL_EXPORTER_OTLP_ENDPOINT must be",
 		},
+		{
+			"a collector without a scheme for stdio", "stdio",
+			with(config.APIKey, testAPIKey, "OTEL_EXPORTER_OTLP_ENDPOINT", "permit_key_FAKE.test"),
+			"OTEL_EXPORTER_OTLP_ENDPOINT must be",
+		},
 		{"a key as the address", "http", with(config.Listen, testAPIKey), "[redacted]"},
 		{
 			"the client secret as the address", "http",
@@ -707,21 +718,23 @@ func TestServeRefusesItsSettings(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// A server that accepts the settings logs that it serves, and does until ctx ends.
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			var stdout strings.Builder
-			stderr := firstWrite{then: cancel}
-			code := run(ctx, []string{tt.command}, getenv(tt.vars),
-				strings.NewReader(""), &stdout, &stderr)
-			if code != exitFailed || !strings.Contains(stderr.String(), tt.want) {
-				t.Errorf("exit code %d with stderr %q, want %d and %q",
-					code, stderr.String(), exitFailed, tt.want)
-			}
-			if stdout.Len() > 0 || strings.Contains(stderr.String(), testAPIKey) ||
-				strings.Contains(stderr.String(), "planted") {
-				t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
-			}
+			synctest.Test(t, func(t *testing.T) {
+				// A server that accepts the settings logs that it serves, and does until ctx ends.
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				var stdout strings.Builder
+				stderr := firstWrite{then: cancel}
+				code := run(ctx, []string{tt.command}, getenv(tt.vars),
+					strings.NewReader(""), &stdout, &stderr)
+				if code != exitFailed || !strings.Contains(stderr.String(), tt.want) {
+					t.Errorf("exit code %d with stderr %q, want %d and %q",
+						code, stderr.String(), exitFailed, tt.want)
+				}
+				if stdout.Len() > 0 || strings.Contains(stderr.String(), testAPIKey) ||
+					strings.Contains(stderr.String(), "planted") {
+					t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
+				}
+			})
 		})
 	}
 }
@@ -750,6 +763,22 @@ func as[T any](t *testing.T, v any) T {
 	return typed
 }
 
+// get sends a request with client, and returns the version of HTTP that its answer came with.
+func get(t *testing.T, client *http.Client, url string) (int, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	return resp.ProtoMajor, resp.Body.Close()
+}
+
 // TestHTTPClientLeavesALostConnection: HTTP/2 sends every request over one connection, so when that
 // one is lost, all of them fail until the client gives it up.
 func TestHTTPClientLeavesALostConnection(t *testing.T) {
@@ -771,33 +800,22 @@ func TestHTTPClientLeavesALostConnection(t *testing.T) {
 		transport := as[*http.Transport](t, client.Transport)
 		defer transport.CloseIdleConnections()
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // a test
-		// get returns the version of HTTP that the answer came with.
-		get := func() (int, error) {
-			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, upstream.URL, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			req.URL.Scheme = "https"
-			resp, err := client.Do(req)
-			if err != nil {
-				return 0, err
-			}
-			return resp.ProtoMajor, resp.Body.Close()
-		}
+		url := strings.Replace(upstream.URL, "http:", "https:", 1)
 
-		if version, err := get(); err != nil || version != 2 {
+		if version, err := get(t, client, url); err != nil || version != 2 {
 			t.Fatalf("the first request used HTTP/%d (%v)", version, err)
 		}
 		last.lost.Store(true)
 		lost := time.Now()
-		for time.Since(lost) < 30*time.Second {
-			if _, err := get(); err == nil {
-				return
+		for time.Since(lost) < time.Minute {
+			if _, err := get(t, client, url); err == nil {
+				break
 			}
 		}
-		t.Errorf("requests still fail %s after the connection was lost", time.Since(lost))
+		// The client asks after 10 seconds without an answer, and waits 5 for a reply.
+		if waited := time.Since(lost); waited != 15*time.Second {
+			t.Errorf("requests fail for %s after the connection was lost", waited)
+		}
 	})
 }
 
@@ -813,19 +831,68 @@ func TestHTTPClientGivesUpOnAnAddress(t *testing.T) {
 			}
 			return nil, errors.New("no address answers")
 		})
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.example.test", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, err := client.Do(req)
-		if err == nil {
-			_ = resp.Body.Close()
+		if _, err := get(t, client, "https://api.example.test"); err == nil {
 			t.Fatal("a request without a connection got an answer")
 		}
 		if limit != 5*time.Second {
 			t.Errorf("connecting may take %s, want 5s; 0s is no limit", limit)
+		}
+	})
+}
+
+// TestHTTPClientGivesUpOnAHandshake: this goes on without the request that it is for, too.
+func TestHTTPClientGivesUpOnAHandshake(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		closed := make(chan struct{})
+		client := newHTTPClient(func(context.Context, string, string) (net.Conn, error) {
+			conn, host := net.Pipe()
+			go func() {
+				defer close(closed)
+				_, _ = io.Copy(io.Discard, host) // The host reads and does not answer.
+			}()
+			return conn, nil
+		})
+		begun := time.Now()
+		if _, err := get(t, client, "https://api.example.test"); err == nil {
+			t.Fatal("a request without a handshake got an answer")
+		}
+		<-closed
+		if waited := time.Since(begun); waited != 10*time.Second {
+			t.Errorf("the connection was closed after %s", waited)
+		}
+	})
+}
+
+// TestHTTPClientKeepsConnections checks that requests use the connections of earlier ones, as many
+// as that were, and that a connection that is not used is closed.
+func TestHTTPClientKeepsConnections(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const atOnce = 32
+		upstream := httptest.NewTestServer(t, http.HandlerFunc(
+			func(http.ResponseWriter, *http.Request) { time.Sleep(time.Second) }))
+		var reached [http.StateClosed + 1]atomic.Int64 // how many connections were in a state
+		upstream.Config.ConnState = func(_ net.Conn, state http.ConnState) { reached[state].Add(1) }
+		client := newHTTPClient(as[*http.Transport](t, upstream.Client().Transport).DialContext)
+		for range 2 {
+			var requests sync.WaitGroup
+			for range atOnce {
+				requests.Go(func() {
+					if _, err := get(t, client, upstream.URL); err != nil {
+						t.Error(err)
+					}
+				})
+			}
+			requests.Wait()
+		}
+		if opened := reached[http.StateNew].Load(); opened != atOnce {
+			t.Errorf("twice %d requests took %d connections", atOnce, opened)
+		}
+		for wait, want := range []int64{0, atOnce} {
+			time.Sleep([]time.Duration{90*time.Second - 1, 1}[wait])
+			synctest.Wait()
+			if closed := reached[http.StateClosed].Load(); closed != want {
+				t.Errorf("%d connections are closed, want %d", closed, want)
+			}
 		}
 	})
 }

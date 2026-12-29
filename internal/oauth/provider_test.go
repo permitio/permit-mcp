@@ -148,8 +148,11 @@ func (e *environment) call(
 			request.Header.Add("Authorization", value)
 		}
 	}
-	answer := httptest.NewRecorder()
+	answer, headers := httptest.NewRecorder(), len(request.Header)
 	e.server.Protect(endpoint).ServeHTTP(answer, request)
+	if len(request.Header) != headers {
+		t.Error("Protect changed the headers of its request")
+	}
 	return answer, reached
 }
 

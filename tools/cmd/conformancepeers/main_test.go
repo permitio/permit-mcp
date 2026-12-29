@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -163,16 +164,18 @@ func script(t *testing.T, lines string) string {
 	return path
 }
 
+// listens is what a stand-in for the server does to say that it listens.
+const listens = `echo '{"msg":"serving MCP over HTTP","address":"127.0.0.1:1"}'` + "\n"
+
 // TestAPanicIsNoRun has a server that panics during the run. The suite only sees a failed scenario
 // then, which may be one that is expected to fail.
 func TestAPanicIsNoRun(t *testing.T) {
-	const listens = `echo '{"msg":"serving MCP over HTTP","address":"127.0.0.1:1"}'`
 	for name, line := range map[string]string{
 		"of a method":  `{"level":"ERROR","msg":"server: a method panicked"}`,
 		"of a request": `http: panic serving 127.0.0.1:2: planted`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			server := script(t, "echo '"+line+"' >&2\n"+listens+"\nexec sleep 60\n")
+			server := script(t, "echo '"+line+"' >&2\n"+listens+"exec sleep 60\n")
 			var stdout, stderr strings.Builder
 			code := run(t.Context(), []string{"-server", server, "--", "true"}, &stdout, &stderr)
 			if code != exitNotRun || !strings.Contains(stderr.String(), line) {
@@ -182,14 +185,31 @@ func TestAPanicIsNoRun(t *testing.T) {
 	}
 }
 
+// TestAServerThatEndsIsNoRun has a server that ends by itself during the run, and the command ends
+// once it has. A program that it started still holds its output then.
+func TestAServerThatEndsIsNoRun(t *testing.T) {
+	alive := filepath.Join(t.TempDir(), "alive") // open for as long as the server runs
+	if err := syscall.Mkfifo(alive, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	server := script(t, listens+"exec 3>'"+alive+"'\nsleep 1 3>&- &\nexit 3\n")
+	var stdout, stderr strings.Builder
+	code := run(t.Context(), []string{"-server", server, "--", "cat", alive}, &stdout, &stderr)
+	if code != exitNotRun || !strings.Contains(stderr.String(), "exit status 3") {
+		t.Errorf("exit %d: %s", code, stderr.String())
+	}
+}
+
 func TestNoRun(t *testing.T) {
 	broken := script(t, "echo planted >&2\nexit 3\n")
+	missing := filepath.Join(t.TempDir(), "missing")
 	for name, args := range map[string][]string{
 		"no arguments":       {},
 		"no command":         {"-server", broken},
 		"no server":          {"--", "true"},
 		"an unknown flag":    {"-nope"},
-		"a missing server":   {"-server", filepath.Join(t.TempDir(), "missing"), "--", "true"},
+		"a missing server":   {"-server", missing, "--", "true"},
+		"a missing command":  {"-server", script(t, listens+"exec sleep 60\n"), "--", missing},
 		"a server that ends": {"-server", broken, "--", "true"},
 	} {
 		t.Run(name, func(t *testing.T) {

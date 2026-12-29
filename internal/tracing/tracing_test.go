@@ -275,7 +275,7 @@ func TestTheKeyOfTheCollectorStaysWithIt(t *testing.T) {
 // TestOnlyKeysOfTheCollectorAreHidden has settings that hold a key, and ones that tell the data of
 // a collector apart, whose text can be a word of any record.
 func TestOnlyKeysOfTheCollectorAreHidden(t *testing.T) {
-	const short, long = "planted-key", "a-long-planted-key"
+	const short, long, shortest = "planted-key", "a-long-planted-key", "a-planted-key-16"
 	for name, tt := range map[string]struct {
 		path, headers, text string
 		hidden              bool
@@ -286,7 +286,12 @@ func TestOnlyKeysOfTheCollectorAreHidden(t *testing.T) {
 		"after a scheme": {headers: "authorization=Basic%20" + short, text: short, hidden: true},
 		// The name of this one does not say that it is for a key, which it is.
 		"a long value":     {headers: "x-honeycomb-team=" + long, text: long, hidden: true},
+		"the shortest one": {headers: "x-honeycomb-team=" + shortest, text: shortest, hidden: true},
 		"a long segment":   {path: "/ingest/" + long + "/otlp", text: long, hidden: true},
+		// None of its parts is long, and the collector gets it without the white space.
+		"a value of parts": {
+			headers: "x-team= key/of/some/parts ", text: "key/of/some/parts", hidden: true,
+		},
 		"an escaped slash": {path: "/planted%2F" + short, text: "planted%2F" + short, hidden: true},
 		"after that slash": {path: "/planted%2F" + long, text: long, hidden: true},
 		"as it is written": {path: "/a%2D" + long, text: "a%2D" + long, hidden: true},
@@ -355,6 +360,9 @@ func TestReadRefuses(t *testing.T) {
 		"not a URL":      {endpoint: "http://planted-secret:port"},
 		//nolint:gosec // G101: it is made up.
 		"a password":      {endpoint: "https://user:planted-secret@collector.test"},
+		"a query":         {endpoint: "https://collector.test/?key=planted-secret"},
+		"a fragment":      {endpoint: "https://collector.test/#planted-secret"},
+		"port zero":       {endpoint: "https://planted-secret.test:0"},
 		"no host":         {endpoint: "https:///planted-secret"},
 		"the traces' own": {"OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "planted-secret"},
 		"a key over plain http": {

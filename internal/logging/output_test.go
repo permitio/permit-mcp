@@ -21,7 +21,7 @@ import (
 // clientSecret has the characters that JSON, Go and URLs each write in a way of their own.
 //
 //nolint:gosec // G101: it is made up.
-const clientSecret = "s3\"cr\\et <&> é/+ =MARKER"
+const clientSecret = "s3\"cr\\et <&> é/+ =\x7fMARKER"
 
 // jwtLike returns a token with the shape of a JWT whose header starts with start.
 func jwtLike(start string) string {

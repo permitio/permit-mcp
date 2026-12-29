@@ -427,6 +427,10 @@ func TestExchangeRefusesTheAnswer(t *testing.T) {
 		{name: "another token_type", word: "token_type", reply: setField("token_type", "N_A")},
 		{name: "no access_token", word: "access_token", reply: setField("access_token", nil)},
 		{name: "not a JWT", word: "access_token", reply: setField("access_token", other)},
+		{
+			name: "a long JWT", word: "access_token: oauth: malformed token: longer than",
+			claims: setClaim("groups", strings.Repeat("g", 16<<10)),
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -732,6 +736,12 @@ func TestExchangeCachesPerCaller(t *testing.T) {
 		t.Error("another token of the same subject was given the cached one")
 	}
 
+	other := a.caller("user-3", time.Hour)
+	exchanged(t, e, other)
+	if requested(t, e, a, caller) || requested(t, e, a, other) {
+		t.Error("two callers cannot be in the cache at once")
+	}
+
 	// The same token and subject under another issuer.
 	moved := *caller
 	moved.Issuer = b.issuer
@@ -952,26 +962,31 @@ func TestExchangeBoundsTheCache(t *testing.T) {
 	p := newProvider(t, "a")
 	e := newExchange(t, p)
 	move := clock(e)
-	e.maxEntries = 2
-	// The one that expires first is not the oldest.
-	late, soon, middle := p.caller("late", 30*time.Minute), p.caller("soon", 10*time.Minute),
-		p.caller("middle", 20*time.Minute)
-	for _, caller := range []*oauth.Caller{late, soon, middle} {
+	// So many that nobody finds the one that expires first by chance. It is not the oldest.
+	e.maxEntries = 20
+	var late []*oauth.Caller
+	for i := range e.maxEntries {
+		late = append(late, p.caller(fmt.Sprint("late", i), 30*time.Minute))
+	}
+	soon := p.caller("soon", 10*time.Minute)
+	for _, caller := range slices.Insert(slices.Clone(late), 7, soon) {
 		exchanged(t, e, caller)
 	}
-	if len(e.cache) != 2 {
+	if len(e.cache) != e.maxEntries {
 		t.Fatalf("the cache holds %d entries", len(e.cache))
 	}
-	if requested(t, e, p, late) || requested(t, e, p, middle) {
-		t.Error("another entry than the one that expires first was removed")
+	for _, caller := range late {
+		if requested(t, e, p, caller) {
+			t.Errorf("%s was removed, which does not expire first", caller.Subject)
+		}
 	}
 	if !requested(t, e, p, soon) {
 		t.Error("the entry that expires first was kept")
 	}
 
 	// A new entry removes every expired one, even when there is room.
-	e.maxEntries = 10
-	move(late.ExpiresAt)
+	e.maxEntries++
+	move(late[len(late)-1].ExpiresAt)
 	exchanged(t, e, p.caller("new", time.Hour))
 	if len(e.cache) != 1 {
 		t.Errorf("the cache holds %d entries", len(e.cache))

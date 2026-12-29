@@ -75,11 +75,9 @@ func Read(getenv func(string) string) (Settings, error) {
 		if text == "" {
 			continue
 		}
-		u, err := url.Parse(text)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
-			u.User != nil {
-			return Settings{}, fmt.Errorf("%s must be an http or https URL with a host, and"+
-				" without a user", prefix+name)
+		u, err := config.ParseURL(text)
+		if err != nil {
+			return Settings{}, fmt.Errorf("%s %w", prefix+name, err)
 		}
 		for segment := range strings.SplitSeq(u.EscapedPath(), "/") {
 			settings.hide(segment, keyLength)

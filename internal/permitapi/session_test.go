@@ -48,8 +48,8 @@ type account struct {
 }
 
 // backend is a stand-in for the Permit API. Like the real one, it ignores an active organization
-// that the account has no grant in and uses another, writes a UUID as 32 hex digits, and sets a
-// cookie that names the organization.
+// that the account has no grant in and uses another, or none when it knows of none. It writes a
+// UUID as 32 hex digits, and sets a cookie that names the organization.
 type backend struct {
 	accounts map[string]account
 	// status, when it is set, is the answer to every request for the path.
@@ -96,7 +96,10 @@ func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusUnauthorized)
 		return
 	}
-	active := who.orgs[0]
+	var active uuid.UUID
+	if len(who.orgs) > 0 {
+		active = who.orgs[0]
+	}
 	if asked, err := uuid.Parse(r.Header.Get("X-Permit-Active-Org-Id")); err == nil &&
 		slices.Contains(who.orgs, asked) {
 		active = asked
@@ -120,6 +123,8 @@ func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			listed[i] = organization(id)
 		}
 		_, _ = io.WriteString(w, "["+strings.Join(listed, ",")+"]")
+	case r.URL.Path == "/v2/orgs/active/org" && len(who.orgs) == 0:
+		refuse(w, http.StatusNotFound)
 	case r.URL.Path == "/v2/orgs/active/org", r.URL.Path == "/v2/echo":
 		_, _ = io.WriteString(w, organization(active))
 	case strings.HasPrefix(r.URL.Path, "/v2/orgs/"):
@@ -292,6 +297,9 @@ func TestOpenForAMember(t *testing.T) {
 			requests := api.received()
 			if len(requests) != 3 {
 				t.Fatalf("two requests should open a session: %+v", requests)
+			}
+			if tt.asked == "" && requests[0].org != "" {
+				t.Errorf("the first request names an organization: %+v", requests[0])
 			}
 			for _, r := range requests[1:] {
 				if r.org != tt.want.String() || r.token != tokenOf("dana") {
@@ -606,18 +614,27 @@ func TestOrganizationsOfASession(t *testing.T) {
 	})
 }
 
-// TestOpenRefusesAnOrganizationThatTheBackendSwaps has a member whose grant in B the backend does
-// not know of yet: it uses A and does not say so.
-func TestOpenRefusesAnOrganizationThatTheBackendSwaps(t *testing.T) {
-	api := member(me("dana", notSuperuser, grant(orgA, "admin"), grant(orgB, "admin")), orgA)
-	client := serve(t, api, bySubject{})
-	session, err := client.Open(t.Context(), callerNamed("dana"), orgB.String())
-	checkRefused(t, session, err, ErrOrganizationNotGranted)
-
-	// One who has no other grant need not name it, so that error would not help them.
-	api = member(me("dana", notSuperuser, grant(orgB, "admin")), orgA)
-	session, err = serve(t, api, bySubject{}).Open(t.Context(), callerNamed("dana"), "")
-	checkRefused(t, session, err, ErrOrganizationNotActive)
+// TestOpenAnOrganizationThatTheBackendDoesNotKnowOfYet has a member whose grant in B is new. The
+// backend uses A and does not say so, or finds none when B is the first one of the member.
+func TestOpenAnOrganizationThatTheBackendDoesNotKnowOfYet(t *testing.T) {
+	inA, inB := grant(orgA, "admin"), grant(orgB, "admin")
+	for _, tt := range []struct {
+		name, asked string
+		grants      []string
+		known       []uuid.UUID
+	}{
+		{"asked for", orgB.String(), []string{inA, inB}, []uuid.UUID{orgA}},
+		{"in place of another", "", []string{inB}, []uuid.UUID{orgA}},
+		{"the first", "", []string{inB}, nil},
+		{"the first, asked for", orgB.String(), []string{inB}, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			api := member(me("dana", notSuperuser, tt.grants...), tt.known...)
+			session, err := serve(t, api, bySubject{}).
+				Open(t.Context(), callerNamed("dana"), tt.asked)
+			checkRefused(t, session, err, ErrOrganizationNotActive)
+		})
+	}
 }
 
 // TestOpenNeedsTheIDOfAnOrganization has answers without one, which must not match each other.
@@ -652,7 +669,7 @@ func TestOpenByStatus(t *testing.T) {
 		{memberPath, dana, http.StatusNotFound, ErrUnavailable},
 		{orgPath, dana, http.StatusUnauthorized, ErrCredentialRefused},
 		{orgPath, dana, http.StatusForbidden, ErrOrganizationNotActive},
-		{orgPath, dana, http.StatusNotFound, ErrNoOrganization},
+		{orgPath, dana, http.StatusNotFound, ErrOrganizationNotActive},
 		{orgPath, dana, http.StatusBadGateway, ErrUnavailable},
 		{keyPath, nil, http.StatusUnauthorized, ErrCredentialRefused},
 		{keyPath, nil, http.StatusForbidden, ErrCredentialRefused},
@@ -694,7 +711,7 @@ func TestOpenAnOrganizationThatIsGone(t *testing.T) {
 	api.status = map[string]int{"/v2/orgs/active/org": http.StatusNotFound}
 	client := serve(t, api, bySubject{})
 	session, err := client.Open(t.Context(), callerNamed("dana"), orgA.String())
-	checkRefused(t, session, err, ErrOrganizationNotGranted)
+	checkRefused(t, session, err, ErrOrganizationNotActive)
 }
 
 func scope(org uuid.UUID) string {
@@ -970,8 +987,10 @@ func TestGetErrors(t *testing.T) {
 	if source.refused != 1 {
 		t.Errorf("%d answers said that the token was refused, not only the 401", source.refused)
 	}
-	if err := session.Get(t.Context(), &struct{}{}, nil, "v2", ".."); !errors.Is(err, ErrSegment) {
-		t.Errorf("a path that leaves its level gave %v", err)
+	before := len(api.received())
+	left := session.Get(t.Context(), &struct{}{}, nil, "v2", "..")
+	if !errors.Is(left, ErrSegment) || len(api.received()) != before {
+		t.Errorf("a path that leaves its level gave %v", left)
 	}
 }
 
@@ -1027,6 +1046,7 @@ func TestRetryAfter(t *testing.T) {
 			// Nobody waits for longer than a day. The last one is 6 seconds once it has
 			// overflowed.
 			"86401": 0, "18446744080": 0, in(48 * time.Hour): 0,
+			"86400": 24 * time.Hour, in(24 * time.Hour): 24 * time.Hour,
 		} {
 			api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
 			api.status = map[string]int{"/v2/later": http.StatusTooManyRequests}
@@ -1054,14 +1074,18 @@ func TestSpans(t *testing.T) {
 	ctx, call := provider.Tracer("").Start(t.Context(), "call")
 	defer call.End()
 	api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
-	api.status = map[string]int{"/v2/planted": http.StatusBadGateway}
+	api.status = map[string]int{
+		"/v2/planted": http.StatusBadGateway, "/v2/refused": http.StatusBadRequest,
+	}
 	session, err := serve(t, api, bySubject{}).Open(ctx, callerNamed("dana"), orgA.String())
 	if err != nil {
 		t.Fatal(err)
 	}
 	query := url.Values{"planted": {"planted"}}
-	if err := session.Get(ctx, &struct{}{}, query, "v2", "planted"); err == nil {
-		t.Error("a failed request gave no error")
+	for _, path := range []string{"planted", "refused"} {
+		if err := session.Get(ctx, &struct{}{}, query, "v2", path); err == nil {
+			t.Errorf("the request for %s gave no error", path)
+		}
 	}
 	gone, leave := context.WithCancel(ctx)
 	leave()
@@ -1069,10 +1093,10 @@ func TestSpans(t *testing.T) {
 		t.Error("a request without an answer gave no error")
 	}
 	ended := spans.GetSpans()
-	if len(ended) != 4 {
-		t.Fatalf("%d spans, want one for each of 4 requests", len(ended))
+	if len(ended) != 5 {
+		t.Fatalf("%d spans, want one for each of 5 requests", len(ended))
 	}
-	for i, wantStatus := range []int{200, 200, 502, 0} {
+	for i, wantStatus := range []int{200, 200, 502, 400, 0} {
 		span := ended[i]
 		want := []attribute.KeyValue{attribute.String("http.request.method", "GET")}
 		if wantStatus != 0 {

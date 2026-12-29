@@ -8,6 +8,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
@@ -117,6 +118,16 @@ func TestNew(t *testing.T) {
 				t.Errorf("the server answered %q, not %s", methods, tt.method)
 			}
 		})
+	}
+}
+
+// TestAnUnknownTool checks that a client hears from the SDK what is wrong with its call.
+func TestAnUnknownTool(t *testing.T) {
+	_, err := connect(t, newServer(), legacy).CallTool(t.Context(),
+		&mcp.CallToolParams{Name: "none"})
+	refusal, ok := errors.AsType[*jsonrpc.Error](err)
+	if !ok || refusal.Code != jsonrpc.CodeInvalidParams {
+		t.Errorf("the error is %v", err)
 	}
 }
 
