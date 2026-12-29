@@ -379,11 +379,11 @@ reads it again every 10 seconds. When the file is missing or wrong then, the las
   ```
 
 - **The member is blocked.** Every tool refuses, and `whoami` too, and nobody is asked to grant a scope.
-  They can still sign in and list the tools. With a login whose `member` is not in the list, only a call
-  that asks Permit is refused like this: `search_operations` and `describe_operation` still answer, and a
-  call can first be told that its input is wrong or that it needs a scope. None of this shows anything of
-  an organization. The text gives no reason, and names Permit's support, also when you run the server
-  yourself:
+  They can still sign in and list the tools. With a login whose `member` is not in the list, a call is
+  refused like this once Permit has said who the member is. `search_operations` and `describe_operation`
+  do not ask, so they still answer, and a call that fails before that gets its usual answer, such as for
+  a wrong input or a missing scope. None of this shows anything of an organization. The text gives no
+  reason, and names Permit's support, also when you run the server yourself:
 
   ```text
   This server is not open to you, and this call did nothing. Do not call it again. Tell the person to write to Permit's support at support@permit.io.
@@ -414,7 +414,10 @@ To see that an edit has arrived, look for its line in the log of each replica:
 - `the switches are set`, at the level Info, when the server starts and when an edit has arrived. It
   has `changes`, in `organizations` how many ids are listed, and in `every_organization` whether the
   list is `["*"]`. When the file has `blocked`, `blocked_organizations` and `blocked_members` say how
-  many ids each list has, so a member with both ids counts twice. The line does not say which.
+  many ids each list has, so a member with both ids counts twice. `blocked_member_ids` says how many
+  different ones of `blocked.members` are UUIDs, as every `member_id` is. Look at it after an edit: a
+  `member_id` that is no UUID, such as one with a digit missing, counts as a `member` and blocks nobody.
+  With a provider whose `sub` is a UUID, those count here too. The line does not say which ids it means.
 - `the switches cannot be read, so the last ones hold`, at the level Warn, when the file is missing or
   wrong. It has the `reason`, and comes once for each reason. When the name `blocked` is misspelt, or
   any field comes twice, the reason names only the two fields that are required.

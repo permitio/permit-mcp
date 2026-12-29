@@ -708,17 +708,22 @@ func TestHTTPWithABlockedMember(t *testing.T) {
 	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
 	t.Run("member", func(t *testing.T) {
 		t.Parallel()
-		blockedMember(t, "member", `"member":"member","member_id":""`)
+		blockedMember(t, "member", 0, `"member":"member","member_id":""`)
 	})
 	t.Run("member_id", func(t *testing.T) {
 		t.Parallel()
-		blockedMember(t, strings.ToUpper(projectA), `"member":"member","member_id":"`+projectA+`"`)
+		blockedMember(
+			t,
+			strings.ToUpper(projectA),
+			1,
+			`"member":"member","member_id":"`+projectA+`"`,
+		)
 	})
 }
 
 // blockedMember has a member who is blocked by entry call a tool, and looks for who they are in the
-// record.
-func blockedMember(t *testing.T, entry, recorded string) {
+// record. ids is how many ids at Permit the entry is.
+func blockedMember(t *testing.T, entry string, ids int, recorded string) {
 	t.Helper()
 	provider := newIssuer(t)
 	settings := provider.settings()
@@ -752,7 +757,8 @@ func blockedMember(t *testing.T, entry, recorded string) {
 	code, logs := stop()
 	if code != exitOK || !strings.Contains(logs, recorded) ||
 		!strings.Contains(logs, `"outcome":"refused"`) ||
-		!strings.Contains(logs, `"blocked_organizations":0,"blocked_members":1`) {
+		!strings.Contains(logs, fmt.Sprintf(
+			`"blocked_organizations":0,"blocked_members":1,"blocked_member_ids":%d}`, ids)) {
 		t.Errorf("exit code %d, and the log is %s", code, logs)
 	}
 }

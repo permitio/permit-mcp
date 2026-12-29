@@ -444,36 +444,54 @@ func TestBlocked(t *testing.T) {
 		}{
 			{
 				"", false, true, true,
-				[]any{0, true, 1, 1},
+				[]any{0, true, 1, 1, 0},
 			},
 			{
 				file(a+", "+b, `{"organizations": [`+a+`]}`), false, true, false,
-				[]any{2, false, 1, 0},
+				[]any{2, false, 1, 0, 0},
 			},
 			{
 				file(a, `{"organizations": [`+a+`]}`), false, false, false,
-				[]any{1, false, 1, 0},
+				[]any{1, false, 1, 0, 0},
 			},
 			{
 				file(a, `{"organizations": [`+b+`]}`), true, false, false,
-				[]any{1, false, 1, 0},
+				[]any{1, false, 1, 0, 0},
 			},
 			{ // An id is read as in the other list.
 				file(`"*"`, `{"organizations": ["`+
 					strings.ToUpper(strings.ReplaceAll(idA, "-", ""))+`"]}`), false, true, false,
-				[]any{0, true, 1, 0},
+				[]any{0, true, 1, 0, 0},
 			},
 			{
 				file(a, `{"members": ["`+eve+`"]}`), true, false, true,
-				[]any{1, false, 0, 1},
+				[]any{1, false, 0, 1, 0},
 			},
 			{
 				file(a, `{"members": ["another"]}`), true, false, false,
-				[]any{1, false, 0, 1},
+				[]any{1, false, 0, 1, 0},
+			},
+			{ // One id in two spellings, and one that is the sub of a token.
+				file(a, `{"members": [`+a+`, "`+strings.ToUpper(idA)+`", `+b+`, "`+eve+`"]}`),
+				true, false, true,
+				[]any{1, false, 0, 4, 2},
+			},
+			// An id with a typing mistake is taken for the sub of a token.
+			{
+				file(a, `{"members": ["`+idA[1:]+`"]}`), true, false, false,
+				[]any{1, false, 0, 1, 0},
+			},
+			{
+				file(a, `{"members": ["`+idA+"\u200b"+`", `+b+`]}`), true, false, false,
+				[]any{1, false, 0, 2, 1},
+			},
+			{ // The nil UUID is the id of nobody.
+				file(a, `{"members": ["`+uuid.Nil().String()+`"]}`), true, false, false,
+				[]any{1, false, 0, 1, 0},
 			},
 			{
 				file(a, `{"organizations": [], "members": []}`), true, false, false,
-				[]any{1, false, 0, 0},
+				[]any{1, false, 0, 0, 0},
 			},
 		} {
 			if tt.content != "" {
@@ -487,7 +505,7 @@ func TestBlocked(t *testing.T) {
 			}
 			logs.want(t, fmt.Sprintf(`level=INFO msg="the switches are set" changes=true`+
 				" organizations=%d every_organization=%t blocked_organizations=%d"+
-				" blocked_members=%d\n", tt.logged...))
+				" blocked_members=%d blocked_member_ids=%d\n", tt.logged...))
 		}
 		// These say the same in other words.
 		for _, content := range []string{file(a, `{}`), onlyA} {

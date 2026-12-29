@@ -59,6 +59,7 @@ type state struct {
 	blockedOrganizations map[uuid.UUID]bool
 	blockedMembers       map[string]bool
 	// blockedIDs are those of blockedMembers that are UUIDs, as the ids of members at Permit are.
+	// The nil UUID is never one of them, as it stands for an id that is not known.
 	blockedIDs map[uuid.UUID]bool
 }
 
@@ -104,7 +105,7 @@ func (f *File) Serves(organization uuid.UUID) bool {
 // the nil UUID when it is not known.
 func (f *File) Blocks(login string, id uuid.UUID) bool {
 	now := f.now.Load()
-	return now.blockedMembers[login] || id != uuid.Nil() && now.blockedIDs[id]
+	return now.blockedMembers[login] || now.blockedIDs[id]
 }
 
 // keepReading reads the file until Close. It compares what the file says and not its time or size,
@@ -143,8 +144,9 @@ func (f *File) set(s *state) {
 		"organizations", len(s.organizations), "every_organization", s.everybody,
 	}
 	if s.blockedMembers != nil {
+		// An id with a typing mistake is missing in the last number, which nothing else tells.
 		said = append(said, "blocked_organizations", len(s.blockedOrganizations),
-			"blocked_members", len(s.blockedMembers))
+			"blocked_members", len(s.blockedMembers), "blocked_member_ids", len(s.blockedIDs))
 	}
 	f.logger.Info("the switches are set", said...)
 }
@@ -229,7 +231,7 @@ func (s *state) block(field jsontext.Value) bool {
 				s.blockedMembers[member] = true
 				// Nobody can tell a UUID that is the sub of a token from one of Permit, so it is
 				// both.
-				if id, err := uuid.Parse(member); err == nil {
+				if id, err := uuid.Parse(member); err == nil && id != uuid.Nil() {
 					s.blockedIDs[id] = true
 				}
 			}
