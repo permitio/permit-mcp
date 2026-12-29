@@ -156,6 +156,10 @@ func shapeList(
 		// All are here.
 	case paged:
 		out.More = asked.number < pages
+		// Permit gives only the pages that end within its limit. It counts none past the last one.
+		if pages > 0 {
+			reachable = min(reachable, pages*asked.size)
+		}
 	case counted || limited:
 		out.More = before+asked.size < reachable
 	default:
