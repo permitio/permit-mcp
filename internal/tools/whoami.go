@@ -3,7 +3,6 @@ package tools
 import (
 	"context"
 	"errors"
-	"net/http"
 	"net/url"
 	"strconv"
 	"uuid"
@@ -234,26 +233,22 @@ func listProjects(
 		return nil, false, err
 	}
 	cut = cut || len(found) > maxProjects
-	projects = make([]whoamiProject, 0, len(found))
-	for i, entry := range found {
-		project := whoamiProject{ID: entry.ID.String(), Key: entry.Key, Name: entry.Name}
-		if i < maxProjects {
-			environments, err := get("v2", "projects", project.ID, "envs")
-			status, answered := errors.AsType[*permitapi.StatusError](err)
-			switch {
-			case answered && status.Code == http.StatusNotFound:
-				continue // The project was deleted after it was listed.
-			case err != nil:
-				return nil, false, err
-			}
-			project.Environments = make([]whoamiEnvironment, len(environments))
-			for j, environment := range environments {
-				project.Environments[j] = whoamiEnvironment{
-					environment.ID.String(), environment.Key, environment.Name,
-				}
+	projects = make([]whoamiProject, len(found))
+	for i, project := range found {
+		projects[i] = whoamiProject{ID: project.ID.String(), Key: project.Key, Name: project.Name}
+		if i >= maxProjects {
+			continue
+		}
+		environments, err := get("v2", "projects", projects[i].ID, "envs")
+		if err != nil {
+			return nil, false, err
+		}
+		projects[i].Environments = make([]whoamiEnvironment, len(environments))
+		for j, environment := range environments {
+			projects[i].Environments[j] = whoamiEnvironment{
+				environment.ID.String(), environment.Key, environment.Name,
 			}
 		}
-		projects = append(projects, project)
 	}
 	return projects, cut, nil
 }
