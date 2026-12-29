@@ -502,7 +502,7 @@ func TestWhoamiFailsAsAWhole(t *testing.T) {
 		{"/v2/projects/" + projectA + "/envs", orgA},
 	} {
 		for name, failures := range map[string]int64{"once": 1, "always": math.MaxInt64} {
-			t.Run(tt.path+" for "+tt.organization+" fails "+name, func(t *testing.T) {
+			t.Run(tt.path+" of "+tt.organization+" fails "+name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					a := twoOrganizations()
 					var asked atomic.Int64

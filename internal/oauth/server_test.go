@@ -204,24 +204,32 @@ func TestProviderDown(t *testing.T) {
 	if got := answer.Header().Values("WWW-Authenticate"); got != nil {
 		t.Errorf("the challenge is %q, want none", got)
 	}
-	if !strings.Contains(env.log.String(), `"reason":"`+errKeysUnavailable.Error()+`"`) {
-		t.Errorf("the log is %s", env.log)
+	for _, want := range []string{
+		`"reason":"` + errKeysUnavailable.Error() + `"`, `"issuer":"` + testIssuer + `"`,
+	} {
+		if !strings.Contains(env.log.String(), want) {
+			t.Errorf("the log has no %s: %s", want, env.log)
+		}
 	}
 	env.checkSecrecy(t, token, answer)
 }
 
 // TestAClientThatHangsUpIsNoOutage has one that leaves while it waits for the keys that another
-// request fetches. Nothing has failed, so the log must not say that the keys cannot be had.
+// request fetches. Nothing has failed, so the log must not say that the keys cannot be had. A token
+// that is no good is logged all the same.
 func TestAClientThatHangsUpIsNoOutage(t *testing.T) {
 	env := newEnvironment(t, testConfig())
 	env.server.issuers[testIssuer].keys.refreshing <- struct{}{} // What the other request does.
 	ctx, hangUp := context.WithCancel(t.Context())
 	hangUp()
-	request := httptest.NewRequestWithContext(ctx, http.MethodPost, testResource, nil)
-	request.Header.Set("Authorization", "Bearer "+env.goodToken().sign(t))
-	env.server.Protect(http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), request)
-	if env.log.Len() != 0 {
-		t.Errorf("the log is %s", env.log)
+	for token, lines := range map[string]int{env.goodToken().sign(t): 0, "x": 1} {
+		env.log.Reset()
+		request := httptest.NewRequestWithContext(ctx, http.MethodPost, testResource, nil)
+		request.Header.Set("Authorization", "Bearer "+token)
+		env.server.Protect(http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), request)
+		if strings.Count(env.log.String(), "\n") != lines {
+			t.Errorf("the log is %q, want %d lines", env.log, lines)
+		}
 	}
 }
 

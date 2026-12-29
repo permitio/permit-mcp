@@ -209,6 +209,16 @@ func TestVersions(t *testing.T) {
 		{name: "a batch of " + legacy, versions: []string{legacy}, body: batch, status: 400},
 		{name: "a batch of " + latest, versions: []string{latest}, body: batch, status: 400},
 		{name: "an initialize in a batch", body: "[" + initialize(legacy) + "]"},
+		{
+			name: "an initialize without an id",
+			body: strings.Replace(initialize(legacy), `"id":1,`, "", 1),
+		},
+		{
+			name:     "an initialize of a later version",
+			versions: []string{"2027-01-01"},
+			body: strings.Replace(initialize("2027-01-01"), `"params":{`,
+				`"params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2027-01-01"},`, 1),
+		},
 		{name: "initialize", body: initialize(legacy), status: 200, answered: legacy},
 		{
 			name:     "initialize of 2025-06-18",

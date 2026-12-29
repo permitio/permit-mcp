@@ -429,13 +429,15 @@ func TestAddRefuses(t *testing.T) {
 	}
 	t.Run("a name twice", func(t *testing.T) {
 		b := newBench(t, false, nil)
-		add(b.registry, planted(answers))
+		d := planted(answers)
+		d.name = strings.Repeat("n", 64) // The longest name is fine once.
+		add(b.registry, d)
 		defer func() {
 			if recover() == nil {
 				t.Error("the tool was registered")
 			}
 		}()
-		add(b.registry, planted(answers))
+		add(b.registry, d)
 	})
 }
 
@@ -699,8 +701,9 @@ func TestAnInvalidResultIsAFailure(t *testing.T) {
 	if records := b.records(); len(records) != 1 || records[0]["outcome"] != "failed" {
 		t.Errorf("the records are %v", records)
 	}
-	if strings.Contains(b.logs.String(), secret) {
-		t.Errorf("the log has the result: %s", b.logs)
+	if logs := b.logs.String(); strings.Contains(logs, secret) ||
+		!strings.Contains(logs, `"a tool gave a result that is not valid","tool":"planted"`) {
+		t.Errorf("the log is %s", logs)
 	}
 }
 

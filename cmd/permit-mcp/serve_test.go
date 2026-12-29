@@ -506,10 +506,10 @@ func TestHTTP(t *testing.T) {
 	settings[config.SwitchesFile] = newSwitches(t, `{"changes": true, "organizations": ["*"]}`)
 	address, stop := startHTTP(t, settings)
 
-	ask := func(method, target, token, body string) int {
+	ask := func(method, url, token, body string) int {
 		t.Helper()
-		request, err := http.NewRequestWithContext(
-			t.Context(), method, target, strings.NewReader(body))
+		request, err := http.NewRequestWithContext(t.Context(), method, url,
+			strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -522,27 +522,18 @@ func TestHTTP(t *testing.T) {
 		}
 		return response.StatusCode
 	}
-	for path, want := range map[string]int{
-		"/readyz": http.StatusOK,
-		"/mcp":    http.StatusUnauthorized,
-		"/.well-known/oauth-protected-resource/mcp": http.StatusOK,
+	for url, want := range map[string]int{
+		testMCPURL:                        http.StatusUnauthorized,
+		"https://mcp.example.test/readyz": http.StatusOK,
+		"https://mcp.example.test/.well-known/oauth-protected-resource/mcp": http.StatusOK,
+		"https://other.example.test/mcp":                                    http.StatusForbidden,
 	} {
-		if got := ask(http.MethodGet, "https://mcp.example.test"+path, "", ""); got != want {
-			t.Errorf("%s answers %d, want %d", path, got, want)
+		if got := ask(http.MethodGet, url, "", ""); got != want {
+			t.Errorf("%s answers %d, want %d", url, got, want)
 		}
 	}
 
 	token := provider.token(t, testMCPURL, "a-client")
-	// The transport refuses these before a tool runs: another Host, and a call without a version.
-	for host, want := range map[string]int{
-		"other.example.test": http.StatusForbidden, "mcp.example.test": http.StatusBadRequest,
-	} {
-		if got := ask(http.MethodPost, "https://"+host+"/mcp", token,
-			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami"}}`,
-		); got != want {
-			t.Errorf("%s answers %d, want %d", host, got, want)
-		}
-	}
 	session, err := connect(t, &mcp.StreamableClientTransport{
 		Endpoint: testMCPURL, HTTPClient: proxy(address, token),
 	})
@@ -568,6 +559,12 @@ func TestHTTP(t *testing.T) {
 	if err := session.Close(); err != nil {
 		t.Error(err)
 	}
+	// This call names no version of the protocol, so it is refused before a tool is looked for.
+	if got := ask(http.MethodPost, testMCPURL, token,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami"}}`,
+	); got != http.StatusBadRequest {
+		t.Errorf("a call without a version is answered %d", got)
+	}
 
 	other := provider.token(t, testAudience, "a-client")
 	if _, err := connect(t, &mcp.StreamableClientTransport{
@@ -587,15 +584,15 @@ func TestHTTP(t *testing.T) {
 	if strings.Count(logs, `"msg":"the switches are set","changes":true`) != 1 {
 		t.Errorf("the log does not say once how the switches are set: %s", logs)
 	}
+	if !strings.Contains(logs, "the Host header is neither") {
+		t.Errorf("the log does not say why a host was refused: %s", logs)
+	}
 	for _, secret := range []string{
 		token, other, testAPIKey, "eyJ", "planted", "dana@", "asked-user",
 	} {
 		if strings.Contains(logs, secret) {
 			t.Errorf("the log holds %q: %s", secret, logs)
 		}
-	}
-	if !strings.Contains(logs, `"host":"other.example.test"`) {
-		t.Errorf("the log does not say which Host was refused: %s", logs)
 	}
 	type outcome struct{ Tool, Outcome, Organization string }
 	var calls []outcome
@@ -618,11 +615,11 @@ func TestHTTP(t *testing.T) {
 		}
 	}
 	if !slices.Equal(calls, []outcome{
-		{"", "invalid_input", ""},
 		{"whoami", "ok", ""},
 		{"whoami", "ok", orgB},
 		{"read", "ok", orgA},
 		{"check", "ok", orgA},
+		{"", "invalid_input", ""},
 	}) {
 		t.Errorf("the records are of %q: %s", calls, logs)
 	}
@@ -1219,6 +1216,11 @@ func TestServeRefusesItsSettings(t *testing.T) {
 		{
 			"a collector without a scheme", "http",
 			with("OTEL_EXPORTER_OTLP_ENDPOINT", "permit_key_FAKE.test"),
+			"OTEL_EXPORTER_OTLP_ENDPOINT must be",
+		},
+		{
+			"a collector without a scheme for stdio", "stdio",
+			with(config.APIKey, testAPIKey, "OTEL_EXPORTER_OTLP_ENDPOINT", "permit_key_FAKE.test"),
 			"OTEL_EXPORTER_OTLP_ENDPOINT must be",
 		},
 		{"a key as the address", "http", with(config.Listen, testAPIKey), "[redacted]"},
