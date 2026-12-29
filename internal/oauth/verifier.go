@@ -128,8 +128,10 @@ func (s *ResourceServer) callerOf(
 	if subject == "" {
 		return nil, errSubject
 	}
+	// An azp that is there decides, also when it names no app. Two claims that disagree are not for
+	// the server to choose from.
 	client, _ := claims["azp"].(string)
-	if client == "" {
+	if claims["azp"] == nil {
 		client, _ = claims["client_id"].(string) // The name of RFC 9068.
 	}
 	if client == "" {

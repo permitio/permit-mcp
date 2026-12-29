@@ -175,6 +175,9 @@ func TestRefuses(t *testing.T) {
 		{"an empty subject", claim("sub", ""), errSubject},
 		{"a subject that is a number", claim("sub", 7), errSubject},
 		{"no client", without("azp"), errClient},
+		{"a client that is no text, beside another", func(_ *environment, token *testToken) {
+			token.claims["azp"], token.claims["client_id"] = []string{leak}, "client"
+		}, errClient},
 
 		{"bound to a key", claim("cnf", map[string]any{"jkt": leak}), errBoundToken},
 		{"bound to nothing", claim("cnf", nil), errBoundToken},

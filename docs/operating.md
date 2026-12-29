@@ -221,6 +221,10 @@ PERMIT_MCP_ALLOWED_CLIENTS=client-id-of-the-gateway
 PERMIT_MCP_CONNECT_URL=https://example.agent.security/mcp/permit
 ```
 
+At the issuer, this client has to need a secret, and may have only the grants for the authorization code
+and the refresh token, and only the redirect address of the gateway, as people could otherwise get a
+token of this client themselves.
+
 - The server compares the client in `azp`, or in `client_id` when there is no `azp`, to the letter,
   once it has checked the token.
 - A token of another app gets `403 Forbidden`, on every request and with every version of the

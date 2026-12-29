@@ -56,28 +56,29 @@ type notServedError struct {
 // Error implements error.
 func (*notServedError) Error() string { return "the server is not open to the organization" }
 
-// serves returns an error unless the server is open to the organization of session, which the
-// Permit API has confirmed.
-func (r *registry) serves(session *permitapi.Session) error {
-	switches := r.deps.Switches
-	if switches != nil && !switches.Serves(session.Organization().ID) {
-		return &notServedError{&session.Account}
-	}
-	return nil
-}
-
 // blocks reports whether the caller is a member who is blocked now.
 func (r *registry) blocks(caller *oauth.Caller) bool {
 	return r.deps.Switches != nil && caller != nil && r.deps.Switches.Blocks(caller.Subject)
 }
 
-// mayChange returns an error unless the caller may change something in the organization of session
-// now.
-func (c *call) mayChange(session *permitapi.Session) error {
+// serves returns an error unless the server is open to the organization of session, which the
+// Permit API has confirmed, and to the caller. authorize has asked about the caller before. This
+// asks again after the organization, as one edit can open that and block the caller meanwhile.
+func (c *call) serves(session *permitapi.Session) error {
+	switches := c.registry.deps.Switches
+	if switches != nil && !switches.Serves(session.Organization().ID) {
+		return &notServedError{&session.Account}
+	}
 	if c.registry.blocks(c.caller) {
 		return errBlocked
 	}
-	if err := c.registry.serves(session); err != nil {
+	return nil
+}
+
+// mayChange returns an error unless the caller may change something in the organization of session
+// now.
+func (c *call) mayChange(session *permitapi.Session) error {
+	if err := c.serves(session); err != nil {
 		return err
 	}
 	if c.registry.changesAreOff() {

@@ -50,7 +50,7 @@ func (c *call) authorize(req *mcp.CallToolRequest, scope string) error {
 
 // open opens a session in the organization with that id, which may be empty for a member of only
 // one and for an API key. A tool opens one session for each call. A call that ends without a
-// session counts for its caller only, and so does one in an organization that is not served.
+// session counts for its caller only, and so does one that serves refuses.
 func (c *call) open(ctx context.Context, organization string) (*permitapi.Session, error) {
 	//nolint:forbidigo // This is the one place that opens sessions.
 	session, err := c.registry.deps.API.Open(ctx, c.caller, organization)
@@ -59,7 +59,7 @@ func (c *call) open(ctx context.Context, organization string) (*permitapi.Sessio
 	}
 	// The Permit API has confirmed that the caller has access, so the call counts for it.
 	c.record.Organization = session.Organization().ID
-	if err = c.registry.serves(session); err != nil {
+	if err = c.serves(session); err != nil {
 		return nil, err
 	}
 	limits.CountFor(ctx, c.record.Organization.String())

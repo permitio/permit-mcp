@@ -36,6 +36,9 @@ func TestOnlyListedAppsGetIn(t *testing.T) {
 	named := func(claim string, client any) jwt.MapClaims {
 		return jwt.MapClaims{"azp": nil, claim: client}
 	}
+	beside := func(azp any) jwt.MapClaims {
+		return jwt.MapClaims{"azp": azp, "client_id": "app-one"}
+	}
 	for _, tt := range []struct {
 		name   string
 		claims jwt.MapClaims
@@ -58,6 +61,11 @@ func TestOnlyListedAppsGetIn(t *testing.T) {
 		{"two ids", named("azp", "app-one,app-two"), http.StatusForbidden},
 		{"no app", named("azp", nil), http.StatusUnauthorized},
 		{"an empty app", named("azp", ""), http.StatusUnauthorized},
+		// Here client_id has a listed app. It counts only when there is no azp.
+		{"an app as a list", beside([]string{"app-three"}), http.StatusUnauthorized},
+		{"an app as a number", beside(3), http.StatusUnauthorized},
+		{"an app as an object", beside(jwt.MapClaims{"id": "app-three"}), http.StatusUnauthorized},
+		{"an empty app beside a listed one", beside(""), http.StatusUnauthorized},
 		{
 			"an app that is not listed, without the scope to read",
 			jwt.MapClaims{"azp": "app-three", "scope": "openid"},

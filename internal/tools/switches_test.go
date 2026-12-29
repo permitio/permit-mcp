@@ -427,6 +427,44 @@ func TestBlockedDuringAnApply(t *testing.T) {
 	}
 }
 
+// opening are switches with an edit that opens the organization A and blocks Dana, who is in it. It
+// arrives when a call asks about the organization, so after the call has asked about them.
+type opening struct{ *switches }
+
+// Serves implements Switches.
+func (o opening) Serves(organization uuid.UUID) bool {
+	o.block("dana")
+	o.turn(allOn)
+	return o.switches.Serves(organization)
+}
+
+// TestBlockedWhileACallBegins has a call that neither the switches before the edit nor those after
+// it allow. A mix of the two would.
+func TestBlockedWhileACallBegins(t *testing.T) {
+	t.Parallel()
+	for _, tool := range append(
+		slices.Collect(maps.Keys(decisionTools())), toolRead, toolPlan, "whoami") {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			s := newSwitched(t)
+			s.addWhoami()
+			in := map[string]any{"organization_id": orgA}
+			if tool != "whoami" {
+				in = s.input(tool)
+			}
+			s.turn(turned{true, []string{orgB}})
+			s.registry.deps.Switches = opening{s.switches}
+			charged := s.charged()
+			wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+				refusal{blockedText, audit.Refused}, false)
+			if s.asked.Load() > 0 || s.charged() != charged {
+				t.Errorf("the PDP got %d questions, and %d calls were charged",
+					s.asked.Load(), s.charged()-charged)
+			}
+		})
+	}
+}
+
 // TestBlockedInTheFile has a server that reads the file itself, whose edits block an organization
 // and a member and let them in again.
 func TestBlockedInTheFile(t *testing.T) {

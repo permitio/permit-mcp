@@ -234,6 +234,8 @@ of environments](operating.md#decisions) that the decision tools need. No tool s
   only the tokens of its app](operating.md#only-through-the-gateway) or your network keeps them out.
 - **The list of apps is about tokens, not about who sends them.** A token says which app it was issued
   to. Somebody who gets hold of one that was issued to the gateway can use it without the gateway until
-  it ends, and your identity provider has to give the id of the gateway to no other app.
+  it ends. At your identity provider, the client of the gateway has to need a secret, and may have only
+  the grants for the authorization code and the refresh token, and only the redirect address of the
+  gateway, as people could otherwise get a token of this client themselves.
 
 [SECURITY.md](../SECURITY.md) says how to report a vulnerability.
