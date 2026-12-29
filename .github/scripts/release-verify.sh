@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # release-verify.sh <tag> <image repository> gets a published release of 2.x as a user would, and
-# checks it: the release and its nine files, the checksums, the signature of the checksums, the
-# build provenance of each listed file, the version of the binary, and the image with its
-# signature, platforms, SBOM, provenance, user and version. It downloads the files without a
-# token, and runs nothing that it has not verified. It reads GITHUB_REPOSITORY and GITHUB_SHA, the
-# commit of the tag, and needs curl, jq, gh, Docker and, from .github/scripts/fetch-tool.sh, cosign
-# and buildx.
+# checks it: that nobody can change the release any more, its nine files, the checksums, the
+# signature of the checksums, the build provenance of each listed file, the version of the binary,
+# and the image with its signature, platforms, SBOM, provenance, user and version. It downloads the
+# files without a token, and runs nothing that it has not verified. It reads GITHUB_REPOSITORY and
+# GITHUB_SHA, the commit of the tag, and needs curl, jq, gh, Docker and, from
+# .github/scripts/fetch-tool.sh, cosign and buildx.
 #
 # gh reads the release and checks the provenance, with GH_TOKEN, which can only read. Without one,
 # GitHub answers 60 calls an hour for an address, which runners can share, and gh verifies nothing.

@@ -446,10 +446,23 @@ func (w *questionWriter) quoted(value any) string {
 	return fmt.Sprintf("%s... (%d more characters)", shown.String(), missing)
 }
 
-// escaped are the marks that text escapes, wherever they are: those with a meaning in JSON, HTML or
-// Markdown, a letter that looks empty, and the quotation marks that look like the ones of text.
-const escaped = "\"\\<>&[]`\u2800" +
-	"\u201c\u201d\u201e\u201f\u2033\u2036\u02ba\u02ee\u05f4\u301d\u301e\u301f\uff02"
+const (
+	// escaped are the marks that text escapes, wherever they are: those with a meaning in JSON,
+	// HTML or Markdown, a letter that looks empty, and the quotation marks that look like the ones
+	// of text.
+	escaped = "\"\\<>&[]`\u2800" +
+		"\u201c\u201d\u201e\u201f\u2033\u2036\u02ba\u02dd\u02ee\u05f4\u275d\u275e" +
+		"\u301d\u301e\u301f\u3003\uff02"
+	// halves are the single ones, of which two look like one of these.
+	halves = "'\u00b4\u2018\u2019\u201a\u201b\u2032\u2035\u02b9\u02bb\u02bc\u05f3" +
+		"\u275b\u275c\uff07"
+)
+
+// follows reports whether the letter at i is one of marks, right after another one of them.
+func follows(letters []rune, i int, marks string) bool {
+	return i > 0 && strings.ContainsRune(marks, letters[i]) &&
+		strings.ContainsRune(marks, letters[i-1])
+}
 
 // text returns the start of a text in quotes, and says how much is missing. Whatever customers
 // wrote in it stays between its quotes. A client can show the question as Markdown, so what would
@@ -465,7 +478,7 @@ func (w *questionWriter) text(value string) string {
 		case letter == '\n':
 			shown = append(shown, '\\', 'n')
 		case !unicode.IsPrint(letter), strings.ContainsRune(escaped, letter),
-			letter == ' ' && count > 0 && letters[count-1] == ' ',
+			follows(letters, count, " "), follows(letters, count, halves),
 			unicode.Is(unicode.Other_Default_Ignorable_Code_Point, letter),
 			unicode.Is(unicode.Variation_Selector, letter):
 			for _, unit := range utf16.AppendRune(nil, letter) {

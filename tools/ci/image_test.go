@@ -398,6 +398,7 @@ func signing(t *testing.T) (repository, stubs) {
 	t.Helper()
 	r := newRepository(t)
 	s := newStubs(t)
+	s.write("sleep", "#!/bin/sh\n")
 	r.write("bin/cosign", cosignStub, 0o700)
 	return r, s
 }
@@ -409,6 +410,7 @@ func TestSignWithAThrowawayKey(t *testing.T) {
 		want      string
 	}{
 		{"signed", "", 0, "verified"},
+		{"a registry that gives the signature late", "UNANSWERED=4", 0, "verified"},
 		{"any digest passes", "ACCEPT_ALL=1", 1, "another digest"},
 		{"the signed digest fails", "REJECT_ALL=1", 1, "does not verify"},
 		{"the other digest cannot be checked", "NETWORK_DOWN=1", 2, "could not be checked"},
