@@ -224,11 +224,16 @@ PERMIT_MCP_CONNECT_URL=https://example.agent.security/mcp/permit
 - The server compares the client in `azp`, or in `client_id` when there is no `azp`, to the letter,
   once it has checked the token.
 - A token of another app gets `403 Forbidden`, on every request and with every version of the
-  protocol. The text says to connect to `PERMIT_MCP_CONNECT_URL` instead. No challenge asks the app to
-  sign in again or for more scopes, as neither would help. Not every MCP client shows the text to its
-  user.
-- A request without a valid token still gets `401 Unauthorized` and a challenge. Its text names the
-  address too, and so does `resource_documentation` in the metadata that tells clients where to sign in.
+  protocol. No challenge asks the app to sign in again or for more scopes, as neither would help.
+- A request without a valid token still gets `401 Unauthorized` and a challenge.
+- The body of both starts with the line below, and the reason is on the next one. Not every MCP client
+  shows it to its user. The address is also the `resource_documentation` in the metadata that tells
+  clients where to sign in.
+
+  ```text
+  This server is not used directly. Connect your app to https://example.agent.security/mcp/permit instead.
+  ```
+
 - `X-Gateway-Auth` plays no part in this. A request without it is served when its token is of an app on
   the list.
 
@@ -530,6 +535,7 @@ An alert can search the log for these texts, as a test fails when one of them ch
 | --- | --- |
 | `could not fetch the signing keys` | The issuer, or the gateway, gives no keys. The ones that the server has can be used for an hour |
 | `a shared limit cannot be counted, so it is counted in memory` | The Valkey cannot be reached, so this replica [counts for itself](#limits) |
+| `only the apps on the list are accepted` | The server has started with a [list of apps](#only-through-the-gateway). One that starts without this line accepts every app |
 | `the app of the token is not on the list` | Somebody comes another way than [through the gateway](#only-through-the-gateway). When there are many and `client` is the same in all, the gateway may have got another client, and then nobody gets in |
 | `the switches cannot be read, so the last ones hold` | An edit of the [switches](#switches) does not act |
 | `a tool call failed`, and in its reason: | |
