@@ -55,7 +55,7 @@ func (s *scopes) refuse(w http.ResponseWriter, r *http.Request, call *jsonrpc.Re
 	if !known {
 		return false
 	}
-	scope, targets := tool.Needs(params.Arguments)
+	scope, targets := tool.Needs(params.Arguments, meta(call))
 	if caller.HasScope(scope) {
 		return false
 	}

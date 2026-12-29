@@ -649,8 +649,9 @@ func TestPlanForASuperuser(t *testing.T) {
 	}
 }
 
-// TestPlanAsksForTheScopeOfItsOperation checks what the HTTP server asks a client for, before the
-// tool runs: the scope of an operation that can be planned, and the usual one for any other.
+// TestPlanAsksForTheScopeOfItsOperation checks what the HTTP server asks a client that shows forms
+// for, before the tool runs: the scope of an operation that can be planned, and the usual one for
+// any other.
 func TestPlanAsksForTheScopeOfItsOperation(t *testing.T) {
 	t.Parallel()
 	c, err := defaultCatalog()
@@ -661,7 +662,7 @@ func TestPlanAsksForTheScopeOfItsOperation(t *testing.T) {
 		"create_user": oauth.ScopeDataWrite, "create_role": oauth.ScopePolicyWrite,
 		"delete_role": oauth.ScopeDelete, "get_role": oauth.ScopeRead, "no_such": oauth.ScopeRead,
 	} {
-		got, _ := planChange(c).needs([]byte(`{"operation":"` + operation + `"}`))
+		got, _ := planChange(c).needs([]byte(`{"operation":"`+operation+`"}`), true)
 		if got != want {
 			t.Errorf("a plan of %s asks for %s, want %s", operation, got, want)
 		}

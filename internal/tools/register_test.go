@@ -426,7 +426,7 @@ func deletesInB(
 	run func(context.Context, *call, input) (output, error),
 ) definition[input, output] {
 	d := planted(run)
-	d.scopeOf = func(in input) string {
+	d.scopeOf = func(in input, _ bool) string {
 		if in.Organization == orgB {
 			return oauth.ScopeDelete
 		}
@@ -464,11 +464,11 @@ func TestNeeds(t *testing.T) {
 			if tt.target != "" {
 				want = []uuid.UUID{uuid.MustParse(tt.target)}
 			}
-			scope, targets := b.registry.byName["planted"].Needs([]byte(tt.arguments))
+			scope, targets := b.registry.byName["planted"].Needs([]byte(tt.arguments), nil)
 			if scope != tt.scope || !slices.Equal(targets, want) {
 				t.Errorf("got %q and %v, want %q and %v", scope, targets, tt.scope, want)
 			}
-			scope, targets = b.registry.byName["usual"].Needs([]byte(tt.arguments))
+			scope, targets = b.registry.byName["usual"].Needs([]byte(tt.arguments), nil)
 			if scope != oauth.ScopeRead || !slices.Equal(targets, want) {
 				t.Errorf("without scopeOf got %q and %v", scope, targets)
 			}
@@ -481,9 +481,9 @@ func TestNeeds(t *testing.T) {
 func TestAPanicOfScopeOfIsLeftToTheHandler(t *testing.T) {
 	b := newBench(t, false, nil)
 	d := planted(answers)
-	d.scopeOf = func(input) string { panic(secret) }
+	d.scopeOf = func(input, bool) string { panic(secret) }
 	add(b.registry, d)
-	if scope, _ := b.registry.byName["planted"].Needs(nil); scope != oauth.ScopeRead {
+	if scope, _ := b.registry.byName["planted"].Needs(nil, nil); scope != oauth.ScopeRead {
 		t.Errorf("the scope is %q", scope)
 	}
 	if text, failed := b.call("planted", input{}); !failed || strings.Contains(text, secret) {

@@ -25,7 +25,7 @@ type plantedInput struct {
 // ran.
 func RegisterPlanted(s *mcp.Server, deps Deps, ran func()) []Info {
 	r := newRegistry(s, deps)
-	plant := func(name string, tier catalog.Tier, scopeOf func(plantedInput) string) {
+	plant := func(name string, tier catalog.Tier, scopeOf func(plantedInput, bool) string) {
 		add(r, definition[plantedInput, output]{
 			name: name, title: "t", description: "d", operation: "test." + name,
 			scope: tier.Scope(), tier: tier, destructive: tier == catalog.TierDelete,
@@ -40,7 +40,7 @@ func RegisterPlanted(s *mcp.Server, deps Deps, ran func()) []Info {
 	for _, tier := range PlantedTiers {
 		plant(string(tier), tier, nil)
 	}
-	plant("change", catalog.TierPolicyWrite, func(in plantedInput) string {
+	plant("change", catalog.TierPolicyWrite, func(in plantedInput, _ bool) string {
 		if in.Delete {
 			return oauth.ScopeDelete
 		}

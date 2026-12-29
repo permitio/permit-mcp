@@ -129,7 +129,10 @@ because the permissions or actions that it sends replace all that are there.
 
 The [tool reference](tools.md) has the scope of every tool and operation. `tools/list` shows a caller
 only the tools whose scope the token grants, so each apply tool appears once the token has its scope.
-`plan_change` is listed with `permit:read`, and a call of it asks for the scope of its operation.
+`plan_change` is listed with `permit:read`, and a call of it asks for the scope of its operation. It
+does not for a change that the server
+[refuses from this client](security-model.md#who-is-asked-to-confirm) whatever the token grants:
+`permit:read` is enough to see that plan.
 
 What a client is told depends on what is wrong with its token:
 

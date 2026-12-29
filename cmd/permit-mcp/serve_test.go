@@ -233,13 +233,13 @@ func planRename(t *testing.T, session *mcp.ClientSession) func() (string, bool) 
 	}
 }
 
-// planDelete plans a delete, whose scope the tokens of the tests do not grant. The client is told
-// which scopes to ask for, and where.
-func planDelete(t *testing.T, client *http.Client) {
+// planRole plans a change of the policy, whose scope the tokens of the tests do not grant. The
+// client is told which scopes to ask for, and where.
+func planRole(t *testing.T, client *http.Client) {
 	t.Helper()
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, testMCPURL,
 		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{`+
-			`"name":"plan_change","arguments":{"operation":"delete_role"}}}`))
+			`"name":"plan_change","arguments":{"operation":"create_role"}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,10 +255,10 @@ func planDelete(t *testing.T, client *http.Client) {
 	}
 	const want = `Bearer error="insufficient_scope", ` +
 		`resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource/mcp", ` +
-		`scope="permit:read permit:data:write permit:delete"`
+		`scope="permit:read permit:data:write permit:policy:write"`
 	got := response.Header.Get("WWW-Authenticate")
 	if response.StatusCode != http.StatusForbidden || got != want {
-		t.Errorf("the plan of a delete is answered with %s and %q", response.Status, got)
+		t.Errorf("the plan of a role is answered with %s and %q", response.Status, got)
 	}
 }
 
@@ -648,7 +648,7 @@ func TestHTTPWhileValkeyIsDown(t *testing.T) {
 		len(writes()) > 0 {
 		t.Errorf("the plan is applied: %s, with the writes %q", text, writes())
 	}
-	planDelete(t, member)
+	planRole(t, member)
 	if err := session.Close(); err != nil {
 		t.Error(err)
 	}

@@ -167,13 +167,22 @@ func TestAPlanIsChallengedForItsOperation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for operation, scope := range map[string]string{
-		"create_user": oauth.ScopeDataWrite, "create_role": oauth.ScopePolicyWrite,
-		"delete_role": oauth.ScopeDelete,
+	for operation, needs := range map[string]struct {
+		scope string
+		// asked says that the server makes the change only once a person said yes to its question.
+		asked bool
+	}{
+		"create_user":        {oauth.ScopeDataWrite, false},
+		"create_role":        {oauth.ScopePolicyWrite, false},
+		"delete_role":        {oauth.ScopeDelete, true},
+		"delete_environment": {oauth.ScopeAdmin, true},
 	} {
-		for _, version := range []string{latest, legacy} {
-			for _, granted := range [][]string{{oauth.ScopeRead}, {oauth.ScopeRead, scope}} {
-				t.Run(version+" "+operation+" "+strings.Join(granted, " "), func(t *testing.T) {
+		for client, version := range map[string]string{
+			"with forms": latest, "without forms": latest, "that is older": legacy,
+		} {
+			for _, granted := range [][]string{{oauth.ScopeRead}, {oauth.ScopeRead, needs.scope}} {
+				name := operation + " of a client " + client + " " + strings.Join(granted, " ")
+				t.Run(name, func(t *testing.T) {
 					t.Parallel()
 					logs := new(lockedBuffer)
 					logger := slog.New(slog.NewJSONHandler(logs, nil))
@@ -181,14 +190,20 @@ func TestAPlanIsChallengedForItsOperation(t *testing.T) {
 					deps.Audit, deps.Catalog = audit.New(logger, nil), operations
 					r := callOf(version, "plan_change")
 					r.body = strings.Replace(r.body, `{}`, `{"operation":"`+operation+`"}`, 1)
+					forms := client == "with forms"
+					if forms {
+						r.body = strings.Replace(r.body, `Capabilities":{}`,
+							`Capabilities":{"elicitation":{"form":{}}}`, 1)
+					}
 					res := sendTo(t, server.New("v9.9.9", deps, logger), deps.Audit,
 						signInWith(granted...), r)
 
-					// With the scope the tool runs, and misses what the operation takes.
+					// With the scope the tool runs, and misses what the operation takes. It also
+					// does where no scope would let the client apply the plan.
 					status, challenges, outcome := http.StatusOK, []string(nil), "invalid_input"
-					if len(granted) == 1 {
+					if len(granted) == 1 && (forms || !needs.asked) {
 						status, outcome = http.StatusForbidden, "missing_scope"
-						challenges = []string{challengeFor(oauth.ScopeRead + " " + scope)}
+						challenges = []string{challengeFor(oauth.ScopeRead + " " + needs.scope)}
 					}
 					got := res.header.Values("WWW-Authenticate")
 					if res.status != status || !slices.Equal(got, challenges) {

@@ -94,10 +94,12 @@ func planChange(operations *catalog.Catalog) definition[planInput, planOutput] {
 		scope: oauth.ScopeRead, operation: "catalog.plan", tier: catalog.TierRead,
 		idempotent: true,
 		// A call needs what applying its plan does. A client does not see the tools whose scope it
-		// lacks, so this is where it finds out that it can ask for more.
-		scopeOf: func(in planInput) string {
+		// lacks, so this is where it finds out that it can ask for more. Nobody is asked to grant a
+		// scope for a plan that this client could not apply with it.
+		scopeOf: func(in planInput, canAsk bool) string {
 			operation, _ := operations.Operation(in.Operation)
-			if !operation.Exposed || operation.Change == nil {
+			if !operation.Exposed || operation.Change == nil ||
+				approvalOf(operation, canAsk) == approvalRefused {
 				return ""
 			}
 			return operation.Tier.Scope()
