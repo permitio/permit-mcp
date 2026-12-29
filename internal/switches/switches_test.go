@@ -458,6 +458,11 @@ func TestBlocked(t *testing.T) {
 				file(a, `{"organizations": [`+b+`]}`), true, false, false,
 				[]any{1, false, 1, 0},
 			},
+			{ // An id is read as in the other list.
+				file(`"*"`, `{"organizations": ["`+
+					strings.ToUpper(strings.ReplaceAll(idA, "-", ""))+`"]}`), false, true, false,
+				[]any{0, true, 1, 0},
+			},
 			{
 				file(a, `{"members": ["`+eve+`"]}`), true, false, true,
 				[]any{1, false, 0, 1},

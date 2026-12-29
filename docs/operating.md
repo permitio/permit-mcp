@@ -226,9 +226,10 @@ PERMIT_MCP_CONNECT_URL=https://example.agent.security/mcp/permit
 - A token of another app gets `403 Forbidden`, on every request and with every version of the
   protocol. No challenge asks the app to sign in again or for more scopes, as neither would help.
 - A request without a valid token still gets `401 Unauthorized` and a challenge.
-- The body of both starts with the line below, and the reason is on the next one. Not every MCP client
-  shows it to its user. The address is also the `resource_documentation` in the metadata that tells
-  clients where to sign in.
+- The body of both starts with the line below, which names your `PERMIT_MCP_CONNECT_URL`. The next line
+  is `the app of the access token is not on the list` for the 403, and `no bearer token` or `invalid
+  token` for the 401. Not every MCP client shows this to its user. The address is also the
+  `resource_documentation` in the metadata that tells clients where to sign in.
 
   ```text
   This server is not used directly. Connect your app to https://example.agent.security/mcp/permit instead.
@@ -360,11 +361,20 @@ reads it again every 10 seconds. When the file is missing or wrong then, the las
   the server is not open to this one. It does not say which ones are listed. `whoami` still shows the
   caller's organizations with their ids, so that they can ask you for access, but no projects.
   `search_operations` and `describe_operation` work in no organization, so they still answer.
-- **The organization is blocked.** This is the same as when it is not listed, down to the text.
+- **The organization is blocked.** This is the same as when it is not listed. The text is the same too:
+
+  ```text
+  This server is not open to this organization. Whoever runs the server decides which organizations may use it. To ask them for access, call whoami for the id of the organization.
+  ```
+
 - **The member is blocked.** Every tool refuses, and `whoami` too, and nobody is asked to grant a scope.
-  The text names Permit's support, also when you run the server yourself, and gives no reason: `This
-  server is not open to you, and this call did nothing. Do not call it again. Tell the person to write to
-  Permit's support at support@permit.io.` They can still sign in and list the tools.
+  They can still sign in and list the tools. The text gives no reason, and names Permit's support, also
+  when you run the server yourself:
+
+  ```text
+  This server is not open to you, and this call did nothing. Do not call it again. Tell the person to write to Permit's support at support@permit.io.
+  ```
+
 - **One of several organizations is listed.** A member of several still has to say which one a call is
   for. The server does not take the listed one by itself, as an edit of the list would then move their
   calls to another organization without telling them. In the listed one, `read` can list all
