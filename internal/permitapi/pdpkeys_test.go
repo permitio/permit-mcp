@@ -380,28 +380,30 @@ func accountOrgs(caller *oauth.Caller) []uuid.UUID {
 // TestAFetchHoldsUpNoOther has an answer that comes only once another key has been fetched. Were
 // that fetch held up, the request that waits for the answer would run into its deadline.
 func TestAFetchHoldsUpNoOther(t *testing.T) {
-	s := newStage(t, byCaller{}, nil)
-	dana := s.session(t, callerNamed("dana"), orgA)
-	waiting, fetched := make(chan struct{}), make(chan struct{})
-	s.permit = func(r received) (int, string) {
-		if r.path == shopProdKey {
-			close(waiting)
-			<-fetched
+	synctest.Test(t, func(t *testing.T) {
+		s := newStage(t, byCaller{}, nil)
+		dana := s.session(t, callerNamed("dana"), orgA)
+		waiting, fetched := make(chan struct{}), make(chan struct{})
+		s.permit = func(r received) (int, string) {
+			if r.path == shopProdKey {
+				close(waiting)
+				<-fetched
+			}
+			return answerKey(r)
 		}
-		return answerKey(r)
-	}
-	var group sync.WaitGroup
-	group.Go(func() {
-		defer close(fetched)
-		<-waiting
-		if _, err := s.pdp.Open(t.Context(), dana, "shop", "staging"); err != nil {
+		var group sync.WaitGroup
+		group.Go(func() {
+			defer close(fetched)
+			<-waiting
+			if _, err := s.pdp.Open(t.Context(), dana, "shop", "staging"); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := s.ask(t, dana, "shop", "prod"); err != nil {
 			t.Error(err)
 		}
+		group.Wait()
 	})
-	if err := s.ask(t, dana, "shop", "prod"); err != nil {
-		t.Error(err)
-	}
-	group.Wait()
 }
 
 // TestOpenWithoutAKey has answers with no key that can be used. No failure is remembered: each
