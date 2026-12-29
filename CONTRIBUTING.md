@@ -6,12 +6,15 @@ contributing guide. Open an issue before a large change.
 
 ## Setup
 
-You need Go 1.27 or newer (the `toolchain` line of `go.mod` picks the exact release), `jq`, `curl`
-and a Unix shell. On Linux, the race detector also needs a C compiler. Install the pinned tools
-into `bin/` and the Git hooks:
+You need Go 1.27 or newer, `jq`, `curl` and a Unix shell. A Go that is older than the release in the
+`toolchain` line of `go.mod` fetches that release, and a newer one is used as it is. On Linux, the
+race detector also needs a C compiler, and the check of the image needs Docker. Install the pinned
+tools into `bin/` and the Git hooks:
 
 ```sh
-for tool in prek golangci-lint gitleaks trivy; do .github/scripts/fetch-tool.sh "$tool"; done
+for tool in prek golangci-lint gitleaks trivy buildx cosign; do
+  .github/scripts/fetch-tool.sh "$tool"
+done
 bin/prek install
 ```
 
@@ -23,8 +26,12 @@ bin/prek install
 | --- | --- |
 | Format and lint | `bin/prek run --all-files` |
 | Tests | `.github/scripts/test.sh` |
+| Tests | `.github/scripts/fuzz.sh` |
+| Tests | `.github/scripts/surface-changes.sh origin/main` |
+| Conformance | `.github/scripts/conformance.sh` |
 | Secrets | `.github/scripts/scan-secrets.sh origin/main..HEAD` |
 | Vulnerabilities | `.github/scripts/scan-vulnerabilities.sh` |
+| Image (amd64), Image (arm64) | `.github/scripts/image.sh check` |
 
 CodeQL and GitHub's dependency review of new dependencies run in CI only. The `CI` job fails unless
 every other job succeeded. Start `ci.yml` by hand on `main` only: on another branch no dependency
@@ -41,8 +48,56 @@ About the commands:
 
 - zizmor runs its online audits only with `GH_TOKEN` set, as CI does.
 - The tests must cover 90% of the statements of the root module. No test may skip.
+- No test may depend on the speed of the machine. On the real clock it waits for events, never for a
+  fixed time. One that holds up an answer runs in a `synctest` bubble, or a limit of the code could
+  run out before the next step of the test.
+- `fuzz.sh` runs each fuzz target of the root module for 10 seconds, or for `FUZZ_TIME`. An input
+  that fails stays under `testdata/fuzz/`; commit it with the fix.
 - The scripts exit 0 when they pass, 1 on a finding and 2 when they did not complete.
 - A vulnerability without a fix is a warning. Once a release fixes it, it fails the scan.
+- `image.sh check` builds the image for both platforms with an SBOM and provenance, scans both and
+  signs the image, in a registry and a builder that it removes when it ends. It starts and checks
+  the image of Docker's own platform, or of the one that you name, such as `linux/amd64`, which can
+  need emulation. Its key is made for the run, and no transparency log records it.
+
+A push to `main`, or of a tag such as `v2.0.1` on a commit of `main`, also signs the image with the
+identity of the workflow, once `CI` passed. The public transparency log of Sigstore keeps that
+signature, with the repository, the ref and the commit. The image is published nowhere yet.
+
+### What clients see
+
+`internal/server/testdata/surface.json` holds the server's instructions and, for each tool, what
+`tools/list` says of it and the scope that a call needs. A test fails when it is out of date. Update
+it, check the diff and commit it with the change:
+
+```sh
+go test ./internal/server -run '^TestSurfaceSnapshot$' -update
+```
+
+On a pull request, CI compares it with the one of the base branch and writes each change to the log
+and the job summary, as BREAKING or non-breaking. A label fails nothing. `surface-changes.sh` prints
+the same for any base, compared with the last commit that the branch shares with it.
+
+### MCP conformance
+
+`conformance.sh` runs the [MCP conformance suite](https://github.com/modelcontextprotocol/conformance)
+against the built `permit-mcp http`, for each version of the protocol that the server serves. It
+takes the Node version of `tools/conformance/.nvmrc` and pnpm:
+
+```sh
+.github/scripts/fetch-tool.sh pnpm
+.github/scripts/conformance.sh
+```
+
+`tools/cmd/conformancepeers` stands in for the identity provider and the Permit API, all on
+loopback, and adds a token to each request of the suite, which cannot send one. The suite checks no
+authorization of a server; the tests of `internal/oauth` and `internal/server` do.
+
+`tools/conformance/expected-failures.yml` lists the checks that may fail, with the reason: most need
+the tools, prompts and resources of the suite's example server. Another failure fails the run, and so
+does a listed check that passes. The suite scores only some of its scenarios for a version of the
+protocol and only reports on the others; `conformance.sh` also runs `http-header-validation` on its
+own, which it does not score. Do not list a failure that shows a defect of the server.
 
 ## Slack messages
 
@@ -80,11 +135,23 @@ real secret is revoked, never accepted.
 
 ## Updating versions
 
-Dependabot updates the Go modules, the actions and the hooks. By hand, to the newest release that
-is at least 7 days old, move:
+Dependabot updates the Go modules, the actions, the hooks, the MCP conformance suite and the base of
+the image in `Dockerfile`. Before you merge a new base, verify the signature of its digest:
+
+```sh
+bin/cosign verify --certificate-oidc-issuer https://accounts.google.com \
+  --certificate-identity keyless@distroless.iam.gserviceaccount.com \
+  "gcr.io/distroless/static-debian13@sha256:<digest>"
+```
+
+By hand, to the newest release that is at least 7 days old, move:
 
 - the Go `toolchain` line of both `go.mod` files;
-- `tools/binaries.lock`, with the checksums that the release publishes.
+- `tools/binaries.lock`, with the checksums that the release publishes. pnpm's version is in
+  `tools/conformance/package.json` too;
+- the Node version, in `tools/conformance/.nvmrc`;
+- the images in `.github/scripts/image.sh`, by version and digest: BuildKit, the scanner that writes
+  the SBOM and the registry of a run.
 
 ## Commits and pull requests
 

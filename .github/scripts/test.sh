@@ -43,4 +43,5 @@ if ! awk -v total="$total" -v min="$min" 'BEGIN { exit !(total >= min) }'; then
   echo "::error title=Coverage::The tests cover $total% of statements, less than $min%."
   exit 1
 fi
-check_module tools
+# These tests start many small programs, and macOS checks each new one: that takes a Mac minutes.
+check_module tools -timeout 10m

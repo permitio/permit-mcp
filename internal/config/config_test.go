@@ -1,0 +1,233 @@
+package config_test
+
+import (
+	"fmt"
+	"maps"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/permitio/permit-mcp/v2/internal/config"
+	"github.com/permitio/permit-mcp/v2/internal/credentials"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
+)
+
+// valid returns the variables that the HTTP mode needs, and no other.
+func valid() map[string]string {
+	return map[string]string{
+		config.MCPURL:       "https://mcp.example.test/mcp",
+		config.Issuer:       "https://issuer.example.test/",
+		config.JWKSURL:      "https://issuer.example.test/keys",
+		config.TokenURL:     "https://issuer.example.test/token",
+		config.Algorithms:   "RS256",
+		config.APIAudience:  "https://api.example.test/",
+		config.ClientID:     "permit-mcp",
+		config.ClientSecret: "permit_key_FAKEsecret",
+	}
+}
+
+func getenv(vars map[string]string) func(string) string {
+	return func(name string) string { return vars[name] }
+}
+
+func TestStdio(t *testing.T) {
+	vars := map[string]string{config.APIKey: "permit_key_FAKE"}
+	got, err := config.Stdio(getenv(vars))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.APIURL != "https://api.permit.io" || got.APIKey.Reveal() != "permit_key_FAKE" {
+		t.Errorf("the API URL is %q and the key %q", got.APIURL, got.APIKey.Reveal())
+	}
+
+	vars[config.APIURL] = "http://localhost:8000"
+	if got, err = config.Stdio(getenv(vars)); err != nil || got.APIURL != vars[config.APIURL] {
+		t.Errorf("the API URL is %q, %v", got.APIURL, err)
+	}
+
+	if _, err = config.Stdio(getenv(nil)); err == nil ||
+		err.Error() != "PERMIT_API_KEY is not set" {
+		t.Errorf("without a key: %v", err)
+	}
+}
+
+func TestHTTP(t *testing.T) {
+	got, err := config.HTTP(getenv(valid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.APIURL != "https://api.permit.io" || got.Listen != "127.0.0.1:8080" ||
+		got.MCPURL != "https://mcp.example.test/mcp" || got.AllowedHosts != nil {
+		t.Errorf("the settings are %+v", got)
+	}
+	// The packages accept what was read, so no variable went to a wrong field unnoticed.
+	if _, err = credentials.NewExchange(got.Exchange, &http.Client{}); err != nil {
+		t.Error(err)
+	}
+	if err = checkOAuth(got.OAuth); err != nil {
+		t.Error(err)
+	}
+	exchange := got.Exchange.Issuers[0]
+	if exchange.ClientSecret.Reveal() != "permit_key_FAKEsecret" ||
+		exchange.ClientID != "permit-mcp" ||
+		exchange.TokenEndpoint != "https://issuer.example.test/token" ||
+		exchange.Audience != "https://api.example.test/" ||
+		got.Exchange.MCPURL != got.MCPURL {
+		t.Errorf("the exchange is %+v", got.Exchange)
+	}
+
+	vars := valid()
+	vars[config.Listen] = ":9000"
+	vars[config.AllowedHosts] = " mcp.internal:8080, ,other.test "
+	vars[config.Algorithms] = " RS256, ES256\n"
+	if got, err = config.HTTP(getenv(vars)); err != nil {
+		t.Fatal(err)
+	}
+	if got.Listen != ":9000" ||
+		!slices.Equal(got.AllowedHosts, []string{"mcp.internal:8080", "other.test"}) ||
+		!slices.Equal(got.OAuth.Issuers[0].Algorithms, []string{"RS256", "ES256"}) {
+		t.Errorf("the settings are %+v", got)
+	}
+}
+
+func checkOAuth(got oauth.Config) error {
+	issuer := got.Issuers[0]
+	if got.Resource != "https://mcp.example.test/mcp" ||
+		issuer.URL != "https://issuer.example.test/" ||
+		issuer.JWKSURL != "https://issuer.example.test/keys" ||
+		issuer.PermitAudience != "https://api.example.test/" ||
+		!slices.Equal(issuer.Algorithms, []string{"RS256"}) {
+		return fmt.Errorf("the OAuth configuration is %+v", got)
+	}
+	return nil
+}
+
+// TestHTTPTakesTheURLOfClients has URLs that clients send as they are.
+func TestHTTPTakesTheURLOfClients(t *testing.T) {
+	for _, text := range []string{
+		"https://mcp.example.test/", "https://mcp.example.test/mcp/",
+		"https://mcp.example.test:8443/a/mcp", "https://192.0.2.1/mcp",
+		"https://[2001:db8::1]:8443/mcp", "http://127.0.0.1:8080/mcp", "http://localhost/mcp",
+		"https://mcp.v2/mcp", "https://xn--tda.example.test/mcp",
+	} {
+		vars := valid()
+		vars[config.MCPURL] = text
+		if got, err := config.HTTP(getenv(vars)); err != nil || got.MCPURL != text {
+			t.Errorf("%s gave %q, %v", text, got.MCPURL, err)
+		}
+	}
+}
+
+// TestHTTPNamesEveryMissingVariable starts with nothing set: one run says all that is needed.
+func TestHTTPNamesEveryMissingVariable(t *testing.T) {
+	_, err := config.HTTP(getenv(nil))
+	if err == nil {
+		t.Fatal("no error")
+	}
+	lines := strings.Split(err.Error(), "\n")
+	slices.Sort(lines)
+	var want []string
+	for _, name := range slices.Sorted(maps.Keys(valid())) {
+		want = append(want, name+" is not set")
+	}
+	if !slices.Equal(lines, want) {
+		t.Errorf("the errors are %q, want %q", lines, want)
+	}
+}
+
+func TestHTTPRefuses(t *testing.T) {
+	const secret = "permit_key_FAKEsecret" //nolint:gosec // a fake key
+	tests := []struct{ name, variable, value, want string }{
+		{"an API key", config.APIKey, secret, "is for the stdio mode only"},
+		{"plain http to the API", config.APIURL, "http://api.example.test", "must use https"},
+		{"plain http from clients", config.MCPURL, "http://mcp.example.test", "must use https"},
+		{"plain http to the keys", config.JWKSURL, "http://10.0.0.1/keys", "must use https"},
+		{"plain http to the token URL", config.TokenURL, "http://idp.test/token", "must use https"},
+		{"a host that looks local", config.TokenURL, "http://localhost.test/", "must use https"},
+		{"a user", config.APIURL, "https://user:" + secret + "@api.example.test", "without a user"},
+		{"a query", config.Issuer, "https://issuer.example.test/?" + secret, "without a user"},
+		{"a fragment", config.Issuer, "https://issuer.example.test/#" + secret, "without a user"},
+		{"no host", config.JWKSURL, "https:///" + secret, "with a host"},
+		{"another scheme", config.JWKSURL, "ftp://localhost/" + secret, "http or https"},
+		{"no URL", config.TokenURL, "https://%zz" + secret, "http or https"},
+		{"no port that there is", config.APIURL, "https://api.example.test:99999", "a port from 1"},
+		{"port zero", config.JWKSURL, "https://issuer.example.test:0/keys", "a port from 1"},
+		{"an empty port", config.TokenURL, "https://issuer.example.test:/token", "a port from 1"},
+		{"a switch that is neither", config.AllowPlainHTTP, secret, "must be true or false"},
+		{
+			"a path that is written in two ways", config.MCPURL,
+			"https://mcp.example.test/" + secret + "%20", "must have a path without characters",
+		},
+		{"no path", config.MCPURL, "https://mcp.example.test", "must have a path"},
+		{"a host in capitals", config.MCPURL, "https://MCP.example.test/mcp", "in lower case"},
+		{"a scheme in capitals", config.MCPURL, "HTTPS://mcp.example.test/mcp", "in lower case"},
+		{"a default port", config.MCPURL, "https://mcp.example.test:443/mcp", "no default port"},
+		{"the default port of http", config.MCPURL, "http://127.0.0.1:80/mcp", "no default port"},
+		{"a zero before a port", config.MCPURL, "https://mcp.example.test:08443/mcp", "no zero"},
+		{"two dots in the path", config.MCPURL, "https://mcp.example.test/a/../mcp", "or .. in"},
+		{"a dot in the path", config.MCPURL, "https://mcp.example.test/mcp/.", "or .. in"},
+		{"an empty part of the path", config.MCPURL, "https://mcp.example.test//mcp", "no empty"},
+		{"a long IPv6 address", config.MCPURL, "https://[2001:db8:0::1]/mcp", "like 192.0.2.1"},
+		{"an IPv6 zone", config.MCPURL, "https://[fe80::1%25en0]/mcp", "like 192.0.2.1"},
+		{"a short IPv4 address", config.MCPURL, "https://192.1/mcp", "like 192.0.2.1"},
+		{"an IPv4 address as a number", config.MCPURL, "https://3221225985/mcp", "like 192.0.2.1"},
+		{"a dot after an IPv4 address", config.MCPURL, "https://192.0.2.1./mcp", "like 192.0.2.1"},
+		{"a zero in an IPv4 address", config.MCPURL, "https://192.0.2.08/mcp", "like 192.0.2.1"},
+		{"a hexadecimal IPv4 address", config.MCPURL, "https://192.0.2.0x1/mcp", "like 192.0.2.1"},
+		{"an IPv4 address in IPv6", config.MCPURL, "https://[::ffff:192.0.2.1]/mcp", "like 192."},
+		{"a host beyond ASCII", config.MCPURL, "https://\u00fc.example.test/mcp", "like xn--"},
+		{"an escaped host", config.MCPURL, "https://%C3%BC.example.test/mcp", "like xn--"},
+		{"the end of a line", config.ClientSecret, secret + "\n", "has white space around it"},
+		{"nothing but white space", config.ClientID, " \t", "has white space around it"},
+		{"white space before", config.APIAudience, " " + secret, "has white space around it"},
+		{
+			"white space around a URL", config.MCPURL, " https://mcp.example.test/" + secret,
+			"has white space around it",
+		},
+		{
+			"white space around what has a default", config.Listen, ":8080 ",
+			"has white space around it",
+		},
+		{"a list without an entry", config.Algorithms, " , ", "is not set"},
+		{"a shared secret", config.Algorithms, "RS256,HS256", "has an entry that is not one of"},
+		{
+			"the audience of this server", config.APIAudience, "https://mcp.example.test/mcp",
+			"must differ from " + config.MCPURL,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			vars := valid()
+			vars[tt.variable] = tt.value
+			_, err := config.HTTP(getenv(vars))
+			if err == nil || !strings.HasPrefix(err.Error(), tt.variable+" ") ||
+				!strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("the error is %v, want one that %s %s", err, tt.variable, tt.want)
+			}
+			if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "\n") {
+				t.Errorf("the error says a value, or more than one thing: %v", err)
+			}
+		})
+	}
+}
+
+func TestPlainHTTP(t *testing.T) {
+	for _, host := range []string{"localhost:8000", "LOCALHOST", "127.0.0.1:8000", "[::1]:8000"} {
+		vars := valid()
+		vars[config.APIURL] = "http://" + host
+		if _, err := config.HTTP(getenv(vars)); err != nil {
+			t.Errorf("%s: %v", host, err)
+		}
+	}
+	vars := valid()
+	vars[config.TokenURL] = "http://keycloak:8080/token"
+	vars[config.AllowPlainHTTP] = "false"
+	if _, err := config.HTTP(getenv(vars)); err == nil {
+		t.Error("plain http is accepted although it is not allowed")
+	}
+	vars[config.AllowPlainHTTP] = "true"
+	if _, err := config.HTTP(getenv(vars)); err != nil {
+		t.Errorf("plain http is refused although it is allowed: %v", err)
+	}
+}

@@ -92,9 +92,14 @@ while IFS= read -r line || [[ -n $line ]]; do
 done <"$lock"
 
 [[ $found == true ]] || fail "$lock_name has no [$name] entry"
-for key in version url archive binary; do
+for key in version url archive; do
   [[ -n ${!key} ]] || fail "[$name] has no $key"
 done
+case $archive in
+tar.gz) [[ -n $binary ]] || fail "[$name] has no binary" ;;
+none) [[ -z $binary ]] || fail "[$name] takes no binary, as the download is the program itself" ;;
+*) fail "[$name] archive $archive is not supported; want tar.gz or none" ;;
+esac
 sha_re='^[0-9a-f]{64}$'
 for each in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
   var=sha_${each/\//_}
@@ -102,7 +107,6 @@ for each in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
     "darwin/arm64, darwin/amd64, linux/amd64 and linux/arm64"
   [[ ${!var} =~ $sha_re ]] || fail "[$name] sha256.$each ${!var} is not 64 lowercase hex digits"
 done
-[[ $archive == tar.gz ]] || fail "[$name] archive $archive is not supported; want tar.gz"
 want_var=sha_${os}_${arch}
 want=${!want_var}
 
@@ -138,12 +142,16 @@ got=${got%% *}
 [[ $got == "$want" ]] ||
   fail "sha256 mismatch for $url: got $got, want $want ($lock_name); nothing was installed"
 
-mkdir "$tmp/unpacked" || fail "creating $tmp/unpacked failed"
-tar -xzf "$download" -C "$tmp/unpacked" "$binary" || fail "extracting $binary from $url failed"
-[[ -f $tmp/unpacked/$binary ]] || fail "extracting $binary from $url failed: not a regular file"
+program=$download
+if [[ $archive == tar.gz ]]; then
+  mkdir "$tmp/unpacked" || fail "creating $tmp/unpacked failed"
+  tar -xzf "$download" -C "$tmp/unpacked" "$binary" || fail "extracting $binary from $url failed"
+  program=$tmp/unpacked/$binary
+  [[ -f $program ]] || fail "extracting $binary from $url failed: not a regular file"
+fi
 mkdir -p "$root/bin" || fail "creating bin/ failed"
 staged=$root/bin/.$name.$$
-if ! cp "$tmp/unpacked/$binary" "$staged" || ! chmod 0755 "$staged" ||
+if ! cp "$program" "$staged" || ! chmod 0755 "$staged" ||
   ! mv -f "$staged" "$installed"; then
   rm -f -- "$staged"
   fail "installing bin/$name failed"

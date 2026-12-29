@@ -1,0 +1,129 @@
+package tools
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
+	"github.com/permitio/permit-mcp/v2/internal/permitapi"
+)
+
+// limitError says that a call is over a limit of this server.
+type limitError struct {
+	// who says whose limit it is, as the start of a sentence.
+	who  string
+	wait time.Duration
+}
+
+// Error implements error.
+func (e *limitError) Error() string {
+	return fmt.Sprintf("%s too many calls. %s", e.who, tryAgain(e.wait))
+}
+
+// tryAgain says when to try again. A wait of zero is one that is not known.
+func tryAgain(wait time.Duration) string {
+	if wait <= 0 {
+		return "Try again in a minute."
+	}
+	// Rounded up, so that a call that waits this long is not too early.
+	seconds := (wait + time.Second - 1) / time.Second
+	if seconds == 1 {
+		return "Try again in 1 second."
+	}
+	return fmt.Sprintf("Try again in %d seconds.", seconds)
+}
+
+// explain returns how a call that failed with err ended, and what to tell the user: what to do
+// next, in a text that has nothing of what the error says about the server or the account.
+func explain(err error, apiKey bool) (audit.Outcome, string) {
+	limit, limited := errors.AsType[*limitError](err)
+	status, answered := errors.AsType[*permitapi.StatusError](err)
+	_, choose := errors.AsType[*permitapi.ChooseOrganizationError](err)
+	switch {
+	case limited:
+		return audit.Limited, limit.Error()
+	case answered && status.Code == http.StatusTooManyRequests:
+		return audit.Limited, "The Permit API allows no more requests now. " +
+			tryAgain(status.RetryAfter)
+	case choose:
+		return audit.InvalidInput, "You have access to several organizations. Call whoami to see" +
+			" them, and then give the organization_id of the one to use."
+	case errors.Is(err, oauth.ErrInsufficientScope):
+		// It comes from authorize alone, and names the scope and nothing else.
+		return audit.MissingScope, err.Error()
+	case errors.Is(err, oauth.ErrNoCaller):
+		return audit.Refused, "Sign in to use this server."
+	case errors.Is(err, permitapi.ErrSuperuser):
+		return audit.Refused, "A Permit superuser can only read here, and only in the" +
+			" organizations that they have a grant in. Call whoami to see them."
+	case errors.Is(err, permitapi.ErrSignInFirst):
+		return audit.Refused, "Permit does not accept you as a member. If you have never signed" +
+			" in to the Permit dashboard, sign in there once, and then try again. If you have," +
+			" sign in to this server again, because your sign-in may have ended. Members who" +
+			" sign in to the dashboard with single sign-on (SSO) are not supported."
+	case errors.Is(err, permitapi.ErrNoOrganization):
+		return audit.Refused, "You have access to no organization at Permit. Create one in the" +
+			" Permit dashboard, or ask an administrator of an organization to invite you."
+	case errors.Is(err, permitapi.ErrOrganizationNotActive):
+		return audit.Refused, "Permit lists a grant of yours in the organization, but does not" +
+			" let you use it at the moment. That can be so for a while after your access has" +
+			" changed, or because the organization was deleted. Try again in a minute, and ask an" +
+			" administrator of the organization when it goes on."
+	case errors.Is(err, permitapi.ErrOrganizationNotGranted) && apiKey:
+		return audit.Refused, "The API key of this server is for one organization only, and" +
+			" organization_id is not its id. Leave organization_id out to use it."
+	case errors.Is(err, permitapi.ErrOrganizationNotGranted):
+		return audit.Refused, "You have no access to this organization. Call whoami without" +
+			" organization_id to see the ids of those that you can use, or ask an administrator" +
+			" of the organization to invite you."
+	case errors.Is(err, permitapi.ErrCredentialRefused) && apiKey:
+		return audit.Refused, "Permit does not accept the API key of this server. Set" +
+			" PERMIT_API_KEY to a valid one and start the server again."
+	case errors.Is(err, permitapi.ErrCredentialRefused):
+		return audit.Refused, "Permit does not accept your sign-in. Sign in again."
+	case errors.Is(err, permitapi.ErrUnavailable):
+		return audit.Unavailable, "Permit cannot be reached at the moment. Try again in a minute."
+	case answered && status.Code == http.StatusForbidden:
+		return audit.Refused, "You have no access to this at Permit. Ask an administrator of the" +
+			" organization for it."
+	}
+	return audit.Failed, "Something went wrong in this server. Try again, and tell whoever runs" +
+		" the server when it goes on."
+}
+
+// log writes down why a call failed, when the operator of the server may have to know.
+func (c *call) log(ctx context.Context, outcome audit.Outcome, err error) {
+	reason := err.Error()
+	status, answered := errors.AsType[*permitapi.StatusError](err)
+	switch {
+	case answered && (outcome == audit.Failed || outcome == audit.Limited):
+		reason = status.Error() // It has the status and nothing else.
+	case outcome == audit.Failed:
+		// Nothing is known of such an error, and its text could hold what the call was about.
+		reason = fmt.Sprintf("%T", root(err))
+	case outcome == audit.Unavailable, errors.Is(err, permitapi.ErrCredentialRefused),
+		errors.Is(err, permitapi.ErrSignInFirst):
+		// These errors promise to hold no secret and nothing of the account.
+	default:
+		return
+	}
+	c.registry.deps.Logger.WarnContext(ctx, "a tool call failed", "reason", reason,
+		"trace_id", trace.SpanContextFromContext(ctx).TraceID().String())
+}
+
+// root returns the error at the start of err.
+func root(err error) error {
+	for {
+		next := errors.Unwrap(err)
+		if next == nil {
+			return err
+		}
+		err = next
+	}
+}

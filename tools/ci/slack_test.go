@@ -81,8 +81,8 @@ func TestSlackLastSteps(t *testing.T) {
 	)
 	want := map[string]struct{ secret, status, text string }{
 		"ci.yml notify": {
-			rnd, "always()", ":red_circle: permitio/permit-mcp: CI did not pass on main. " +
-				"It ended with cancelled.",
+			rnd, "always()", ":red_circle: permitio/permit-mcp: a push to main or of a v2 tag " +
+				"did not pass. CI ended with cancelled, the image with skipped.",
 		},
 		"security.yml notify": {
 			security, "always()", ":rotating_light: permitio/permit-mcp: the security scan of " +
@@ -129,6 +129,7 @@ exit "$EXIT"
 					"${{ github.repository }}", "permitio/permit-mcp", "${{ github.run_id }}", "42",
 					"${{ github.server_url }}", "https://github.com",
 					"${{ needs.ci.result }}", "cancelled",
+					"${{ needs.image-publish.result }}", "skipped",
 					"${{ secrets."+w.secret+" }}", webhook+w.secret,
 				)
 				for key, value := range p.last.Env {

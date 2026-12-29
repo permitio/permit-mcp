@@ -3,6 +3,7 @@
 /permit-mcp
 *.test
 coverage.out
+node_modules/
 
 # Secrets
 .env*
@@ -14,6 +15,9 @@ coverage.out
 *.tfstate*
 credentials*
 .npmrc
+# The credentials package and the Go files under internal are source, whatever their name.
+!/internal/credentials/
+!/internal/**/*.go
 
 # Local settings
 .claude/

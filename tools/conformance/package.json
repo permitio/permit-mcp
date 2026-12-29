@@ -1,0 +1,8 @@
+{
+  "name": "permit-mcp-conformance",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "devDependencies": {
+    "@modelcontextprotocol/conformance": "0.2.0"
+  }
+}
