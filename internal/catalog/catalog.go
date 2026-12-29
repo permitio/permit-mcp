@@ -121,7 +121,9 @@ type Entry struct {
 	// ".*" takes everything below it, which is for data of the customer that has no schema.
 	Fields []string
 	// Whole says that the Permit API ignores page and per_page here, and always sends the whole
-	// list.
+	// list. Should it begin to follow them, the server would take a page for the whole list, and no
+	// test in this repository would notice. The end-to-end tests of PER-21789 would: they read each
+	// of these lists from a real Permit in two pages, and look for every item in them.
 	Whole bool
 	// Effects says what else changes, such as what is deleted along with it. It is empty when
 	// nothing does.

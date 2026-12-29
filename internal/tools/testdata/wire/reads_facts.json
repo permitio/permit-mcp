@@ -71,7 +71,7 @@
       "name": "Billing",
       "mapping_rules": [
         {
-          "url": "https://api.example.com/reports",
+          "url": "https://planted:planted@api.example.com/reports?key=planted",
           "url_type": "regex",
           "http_method": "get",
           "resource": "document",
@@ -91,8 +91,6 @@
         "name": "Billing",
         "mapping_rules": [
           {
-            "url": "https://api.example.com/reports",
-            "url_type": "regex",
             "http_method": "get",
             "resource": "document",
             "action": "read",
@@ -121,7 +119,7 @@
       "name": "Billing",
       "mapping_rules": [
         {
-          "url": "https://api.example.com/reports",
+          "url": "https://planted:planted@api.example.com/reports?key=planted",
           "url_type": "regex",
           "http_method": "get",
           "resource": "document",
@@ -141,8 +139,6 @@
         "name": "Billing",
         "mapping_rules": [
           {
-            "url": "https://api.example.com/reports",
-            "url_type": "regex",
             "http_method": "get",
             "resource": "document",
             "action": "read",
@@ -381,7 +377,7 @@
         "name": "Billing",
         "mapping_rules": [
           {
-            "url": "https://api.example.com/reports",
+            "url": "https://planted:planted@api.example.com/reports?key=planted",
             "url_type": "regex",
             "http_method": "get",
             "resource": "document",
@@ -403,8 +399,6 @@
           "name": "Billing",
           "mapping_rules": [
             {
-              "url": "https://api.example.com/reports",
-              "url_type": "regex",
               "http_method": "get",
               "resource": "document",
               "action": "read",
