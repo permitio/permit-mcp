@@ -50,10 +50,14 @@ func tryAgain(wait time.Duration) string {
 // policyGuard is the error code of the Permit API for what a policy guard does not allow.
 const policyGuard = "POLICY_GUARD_PROTECTED"
 
+// readLess is what to do when read takes too long again.
+const readLess = " If read still takes too long then, ask for fewer items with per_page, or" +
+	" narrow the request by the filters of the operation."
+
 // explain returns how a call that failed with err ended, and what to tell the user: what to do
 // next, in a text that has nothing of what the error says about the server or the account.
 func explain(err error, apiKey bool) (audit.Outcome, string) {
-	if outcome, text, ok := explainDecision(err); ok {
+	if outcome, text, ok := explainDecision(err, apiKey); ok {
 		return outcome, text
 	}
 	limit, limited := errors.AsType[*limitError](err)
@@ -109,9 +113,8 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 			" items with per_page, or narrow the request by the filters of the operation."
 	// A connection that takes too long is a DeadlineExceeded for net, and nobody was asked yet.
 	case errors.Is(err, context.DeadlineExceeded) && !httpcall.ConnectionFailed(err):
-		return audit.Unavailable, "Permit took too long to answer. Try again in a minute. If read" +
-			" still takes too long then, ask for fewer items with per_page, or narrow the" +
-			" request by the filters of the operation."
+		return audit.Unavailable, "Permit took too long to answer. Try again in a minute." +
+			readLess
 	case errors.Is(err, permitapi.ErrUnavailable):
 		return audit.Unavailable, "Permit cannot be reached at the moment. Try again in a minute."
 	case errors.Is(err, permitapi.ErrSegment):
@@ -139,9 +142,13 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 func (c *call) log(ctx context.Context, outcome audit.Outcome, err error) {
 	reason := err.Error()
 	status, answered := errors.AsType[*permitapi.StatusError](err)
+	failed, decided := errors.AsType[*permitapi.PDPError](err)
 	switch {
 	case answered && (outcome == audit.Failed || outcome == audit.Limited):
 		reason = status.Error() // It has the status and nothing else.
+	case decided && outcome == audit.Limited:
+		// All who use this server share this limit, so its operator has to know.
+		reason = failed.Error()
 	case outcome == audit.Failed:
 		// Nothing is known of such an error, and its text could hold what the call was about.
 		reason = fmt.Sprintf("%T", root(err))

@@ -249,7 +249,7 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 		// A panic passes through here on its way to the guard of the server.
 		defer record.End(ctx)
 
-		c := &call{registry: r, record: record}
+		c := &call{registry: r, record: record, tier: info.Tier}
 		if wait := r.callers.Take(caller.Key()); wait > 0 {
 			return c.refuse(ctx, &limitError{"You make", wait}), nil
 		}
