@@ -194,15 +194,9 @@
     }
   ],
   "defaultDefaultClientScopes": [
-    "basic",
-    "permit-mcp-audience",
-    "permit:read"
+    "basic"
   ],
   "defaultOptionalClientScopes": [
-    "permit:data:write",
-    "permit:policy:write",
-    "permit:delete",
-    "permit:admin",
     "profile",
     "email"
   ],

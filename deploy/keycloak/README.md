@@ -19,6 +19,7 @@ Scripts tested this on Keycloak 26.8.4:
   self-registration, and an exchange with a wrong secret or for another audience.
 - A refresh token worked only once, also one of `offline_access`. In the realm that existed, it worked
   twice until **Revoke Refresh Token** was on.
+- A client that was added to the imported realm for something else got no token for the MCP server.
 - Ways around the server were tested on the realm that this one is made from.
 
 This was not tested yet:
@@ -84,7 +85,9 @@ You need `kubectl`, `jq` and the admin of Keycloak's `master` realm. The command
 in this directory. Back up the database of Keycloak first.
 
 **1. Check the version and sign in.** Older packages of Permit have an older Keycloak: upgrade first when
-the first command shows less than 26.8.2. The second asks for the password:
+the first command shows less than 26.8.2. The second asks for the password. The last block makes the
+command `kcadm` for the steps below. It reads nothing from the terminal, or it would take the lines that
+you paste after it:
 
 ```sh
 kubectl exec -n permit-platform deploy/keycloak -- /opt/keycloak/bin/kc.sh --version
@@ -98,7 +101,6 @@ kubectl exec -it -n permit-platform deploy/keycloak -- /opt/keycloak/bin/kcadm.s
 ```sh
 REALM=permit-platform
 kcadm() {
-  # Otherwise it would read the lines that you paste after it.
   if [ -t 0 ]; then kcadm "$@" < /dev/null; return; fi
   kubectl exec -i -n permit-platform deploy/keycloak -- \
     /opt/keycloak/bin/kcadm.sh "$@" --config /tmp/kcadm.config
@@ -223,7 +225,8 @@ keep other passwords.
 
 ## Settings of the MCP server
 
-For the realm `permit-platform` of an installed Permit:
+For the realm `permit-platform` of an installed Permit. For the realm of the file, write `permit` in its
+place, here and below, and the address of your Keycloak:
 
 ```sh
 PERMIT_API_URL=https://permit.example.com
@@ -283,6 +286,9 @@ the settings of the realm decide who can get one without the MCP server.
 - **No client scope carries the audience of the Permit API.** A client that can ask for the scope would
   get such a token itself. Put an **Audience** mapper on each client that needs it instead: the
   dashboard's and the MCP server's.
+- **Only MCP clients have `permit-mcp-audience` and the `permit:` scopes.** The MCP server accepts a token
+  of any client that can get them. So they are no default scopes of the realm: Keycloak would give them
+  to every client that you add.
 - **The client of the Permit API has no roles of its own.** Keycloak's scope `roles` puts a client into
   the audience of every member who has a role of it, at any client with **Full scope allowed**.
 - **The dashboard's client has only https URLs of the dashboard as redirect URIs**: no `localhost`, no
@@ -321,11 +327,11 @@ To open it, in the admin console:
    that the host that sends the request must match. Leave on that the URIs of the client must match. Add
    the hosts that clients may send people back to, such as `127.0.0.1` and `localhost`.
 2. **Allowed Client Scopes** there: add `openid`, which some clients ask for. Add no other scope.
-3. **Client scopes**, in a realm that existed before: set the assigned type of `permit-mcp-audience` and
-   `permit:read` to **Default**, and of the other `permit:` scopes to **Optional**. Every client that is
-   made after that gets the default ones. It gets the optional ones too, unless it names scopes when it
-   registers: then it has only those, and Keycloak answers `invalid_scope` when it asks for more. Add the
-   missing scopes to that client yourself.
+3. **Client scopes**: set the assigned type of `permit-mcp-audience` and `permit:read` to **Default**, and
+   of the other `permit:` scopes to **Optional**. Every client that is made after that gets the default
+   ones. It gets the optional ones too, unless it names scopes when it registers: then it has only those,
+   and Keycloak answers `invalid_scope` when it asks for more. Add the missing scopes to that client
+   yourself. A client that you add for something else gets them all: remove them from it.
 4. At the proxy in front of Keycloak, let only `clients-registrations/openid-connect` of the realm
    through, and refuse the other paths under `clients-registrations/`. On `default`, a client can choose
    how long its tokens last. This was not tested.

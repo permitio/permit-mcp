@@ -126,8 +126,8 @@ func checkRealm(f *findings, r realm) {
 		"realm: a refresh token works more than once")
 }
 
-// checkScopes checks that each scope of the server can be granted, and that only the one for
-// reading is granted without being asked for.
+// checkScopes checks that the realm has each scope of the server, and that a client gets none of
+// them just because it is in the realm.
 func checkScopes(f *findings, r realm, scopes []string) {
 	var ours []string
 	for _, s := range r.ClientScopes {
@@ -141,15 +141,12 @@ func checkScopes(f *findings, r realm, scopes []string) {
 	}
 	f.unless(sameSet(ours, scopes), "the scopes are %q, and the server has %q", ours, scopes)
 
-	f.unless(
-		sameSet(r.DefaultDefaultClientScopes, []string{"basic", audienceScope, oauth.ScopeRead}),
-		"realm: the default scopes are %q",
-		r.DefaultDefaultClientScopes,
-	)
-	for _, name := range scopes {
-		f.unless(name == oauth.ScopeRead || slices.Contains(r.DefaultOptionalClientScopes, name),
-			"realm: %s is not optional", name)
-	}
+	// Keycloak gives these to each client that is added, also to one that is not for MCP, and asks
+	// the user nothing. The server accepts the tokens of any client.
+	f.unless(sameSet(r.DefaultDefaultClientScopes, []string{"basic"}),
+		"realm: the default scopes are %q", r.DefaultDefaultClientScopes)
+	f.unless(sameSet(r.DefaultOptionalClientScopes, []string{"profile", "email"}),
+		"realm: the optional scopes are %q", r.DefaultOptionalClientScopes)
 }
 
 // checkMappers checks who puts which audience into a token. A client scope must not carry that of
@@ -373,9 +370,13 @@ func TestCheckFindsMistakes(t *testing.T) {
 		"users":  {after(top, "", `"users": [],`), `unknown field "users"`},
 		"keys":   {after(top, "", `"components": {},`), `unknown field "components"`},
 		"secret": {after(server, ",", `, "secret": "x",`), `unknown field "secret"`},
-		"admin by default": {
-			after(`"defaultDefaultClientScopes": [`, "", `"permit:admin",`),
+		"a scope for every client": {
+			after(`"defaultDefaultClientScopes": [`, "", `"permit:read",`),
 			"realm: the default scopes",
+		},
+		"admin for every client that asks": {
+			after(`"defaultOptionalClientScopes": [`, "", `"permit:admin",`),
+			"realm: the optional scopes",
 		},
 		"shared API audience":      {after(read, mappers, apiAudience), "the audiences are"},
 		"MCP client with audience": {after(mcp, mappers, apiAudience), "the audiences are"},
