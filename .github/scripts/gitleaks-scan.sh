@@ -68,6 +68,50 @@ id = "permit-api-key"
 description = "Permit API key"
 regex = '''permit_key_[A-Za-z0-9]{20,}'''
 keywords = ["permit_key_"]
+
+# internal/docs/content/ on the branches of 2.0 is for a copy of the public docs (PER-22282). Their
+# samples hold these values where a reader puts their own, and the .gitleaks.toml of permitio/docs
+# accepts them too. Any other value is reported. The scans read the history of every branch, so
+# main has the same list, and a value stays when the docs drop it.
+[[allowlists]]
+description = "Sample values in the text of the public docs"
+targetRules = ["curl-auth-header", "curl-auth-user", "generic-api-key"]
+condition = "AND"
+paths = ['''^internal/docs/content/''']
+regexes = [
+  '''^API_SECRET_KEY$''',
+  '''^YOUR_[A-Z_]+$''',
+  '''^permit_env_api_key$''',
+  # The logins of sample web apps, which run on the reader's machine.
+  '''^(johns|janes)-session$''',
+  '''^session-of-(john|jane)$''',
+  '''^demo-(john|jane)$''',
+  '''^john-token$''',
+  '''^'(john|jane)@permit\.io:only-for-this-test'$''',
+  # An Erlang function.
+  '''^evaluations/2$''',
+]
+
+# The default rule private-key needs 64 characters, so it reads on from a short sample to the next
+# key, and accepting the sample would hide that key. The folder has a rule of its own instead, which
+# takes each key for itself, however short, and one without its END line too.
+[[allowlists]]
+description = "Private keys in the text of the public docs, which docs-private-key finds"
+targetRules = ["private-key"]
+paths = ['''^internal/docs/content/''']
+
+[[rules]]
+id = "docs-private-key"
+description = "Private key in the text of the public docs"
+path = '''^internal/docs/content/'''
+regex = '''(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----(?:[\s\S]*?KEY(?: BLOCK)?-----|[\s\S]{0,200}?[a-z0-9+/=]{40,})'''
+keywords = ["-----begin"]
+[[rules.allowlists]]
+regexes = [
+  '''^-----BEGIN [A-Z ]+-----\s+\[Your [A-Za-z ]+\]\s+-----END [A-Z ]+-----$''',
+  # The start that every OpenSSH key has, cut short with "...".
+  '''^-----BEGIN [A-Z ]+-----\s+b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAA\.\.\.\s+-----END [A-Z ]+-----$''',
+]
 TOML
 ignores="$RUNNER_TEMP/gitleaks-ignores"
 mkdir -p "$ignores"

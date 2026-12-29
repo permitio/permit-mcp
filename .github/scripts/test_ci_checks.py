@@ -1117,6 +1117,96 @@ def test_an_accepted_fingerprint_hides_only_its_own_finding_and_only_once_merged
     assert merged.returncode == 0, merged.stdout + merged.stderr
 
 
+# The samples of the docs text that .gitleaks.toml accepts in internal/docs/content/, and values
+# that it must not accept there, each with the rule that finds it. They are put together here, so
+# that no scan of this repository finds them.
+DOCS_TEXT = "internal/docs/content"
+MADE_UP = "q7Rz" + "W4nB" + "x8Lk" + "P2vT"
+OPENSSH_START = "b3BlbnNzaC1rZXktdjE" + "AAAAABG5vbmUAAAAEbm9uZQAAAAA"
+
+
+def header(token: str) -> tuple[str, str]:
+    return "curl-auth-header", f"{'cu' + 'rl'} -H 'Authorization: Bearer {token}' localhost:8080"
+
+
+def login(user: str) -> tuple[str, str]:
+    return "curl-auth-user", f"{'cu' + 'rl'} -u '{user}' localhost:8080"
+
+
+def pem(kind: str, body: str) -> str:
+    return f"-----BEGIN {kind} KEY-----\n{body}\n-----END {kind} KEY-----\n"
+
+
+PLACEHOLDER = pem("PRIVATE", "[Your private key content]")
+WHOLE = pem("RSA PRIVATE", MADE_UP * 4)
+SAMPLES = [
+    *map(header, ["API_SECRET_KEY", "YOUR_API_KEY", "permit_env_api_key", "john-token"]),
+    *map(header, ["johns-session", "janes-session", "session-of-john", "session-of-jane"]),
+    *map(header, ["demo-john", "demo-jane"]),
+    *(login(f"{user}@permit.io:only-for-this-test") for user in ("john", "jane")),
+    ("generic-api-key", "permitio_authzen:" + "evaluations/2 sends several evaluations"),
+    # Too short for the rule private-key, which reads on to the end of the next key.
+    ("private-key", PLACEHOLDER + pem("PUBLIC", "a")),
+    ("private-key", pem("OPENSSH PRIVATE", "[Your SSH private key]") + pem("PUBLIC", "a")),
+    ("private-key", pem("OPENSSH PRIVATE", f"{OPENSSH_START}...")),
+]
+OTHER_VALUES = [
+    header(MADE_UP),
+    login(f"john@permit.io:{MADE_UP}"),
+    ("generic-api-key", f"api_key = {MADE_UP}"),
+    ("docs-private-key", pem("PRIVATE", MADE_UP)),
+    ("docs-private-key", pem("PRIVATE", f"[Your private key content]\n{MADE_UP}")),
+    ("docs-private-key", pem("OPENSSH PRIVATE", OPENSSH_START + MADE_UP)),
+    # A sample does not hide the key behind it, whole or not.
+    ("docs-private-key", PLACEHOLDER + WHOLE),
+    ("docs-private-key", PLACEHOLDER + WHOLE.replace("KEY--", "KEY BLOCK--")),
+    ("docs-private-key", PLACEHOLDER + WHOLE.replace("END RSA PRIVATE KEY", "END CERTIFICATE")),
+    ("docs-private-key", PLACEHOLDER + WHOLE.split("-----END")[0]),
+    ("permit-api-key", "permit_key_" + "FAKE" + MADE_UP),
+]
+
+
+def plant(repo: Path, folder: str, texts: list[tuple[str, str]]) -> set[tuple[str, str]]:
+    """Commit each text in a file of its own in `folder`; return each one's rule and file."""
+    (repo / folder).mkdir(parents=True, exist_ok=True)
+    names = [f"{folder}/{number}.md" for number in range(len(texts))]
+    for name, (_, text) in zip(names, texts, strict=True):
+        (repo / name).write_text(f"{text}\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "--quiet", "-m", f"plant {folder}")
+    return {(rule, name) for name, (rule, _) in zip(names, texts, strict=True)}
+
+
+def findings(completed: subprocess.CompletedProcess[str]) -> set[tuple[str, str]]:
+    """Return the rule and the file of each finding that the scan printed."""
+    pattern = r"^RuleID: +(\S+)\nEntropy: .*\nFile: +(\S+)$"
+    return set(re.findall(pattern, completed.stdout, re.MULTILINE))
+
+
+def test_the_samples_of_the_docs_text_are_accepted_only_in_its_folder(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "--quiet")
+    plant(repo, DOCS_TEXT, SAMPLES)
+    accepted = real_scan(tmp_path, repo)
+    assert accepted.returncode == 0, accepted.stdout + accepted.stderr
+    # The whole key shows that docs-private-key is a rule for the folder only.
+    outside = plant(repo, "internal/docs", [*SAMPLES, ("private-key", WHOLE)])
+    completed = real_scan(tmp_path, repo)
+    assert completed.returncode == 1, completed.stdout + completed.stderr
+    assert findings(completed) == outside
+
+
+def test_any_other_value_in_the_docs_text_is_reported(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "--quiet")
+    planted = plant(repo, DOCS_TEXT, OTHER_VALUES)
+    completed = real_scan(tmp_path, repo)
+    assert completed.returncode == 1, completed.stdout + completed.stderr
+    assert findings(completed) == planted
+
+
 def test_weekly_scan_uses_the_reviewed_list_and_reports_new_findings(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
