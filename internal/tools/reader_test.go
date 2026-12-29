@@ -3,6 +3,8 @@ package tools
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
 	"runtime"
 	"runtime/debug"
 	"runtime/metrics"
@@ -41,10 +43,27 @@ func TestWeightCoversWhatDecodingTakes(t *testing.T) {
 }
 
 // TestAPlanTakesNoMoreThanItHolds compares the most memory that is in use while a plan is made of a
-// long answer with what the plan holds of the budget. It can take a quarter more for a moment. It
-// must not run in parallel with other tests, whose memory would count.
+// long answer with what the plan holds of the budget. It measures in a process of its own, which
+// stops while its garbage is collected. A collector that works beside the program counts all that
+// is made meanwhile as in use, and on a busy computer that can be more than the plan itself.
 func TestAPlanTakesNoMoreThanItHolds(t *testing.T) {
-	defer debug.SetGCPercent(debug.SetGCPercent(5))
+	const stops = "GODEBUG=gcstoptheworld=1"
+	if !slices.Contains(os.Environ(), stops) {
+		//nolint:gosec // G702: the test binary runs itself.
+		cmd := exec.CommandContext(t.Context(), os.Args[0],
+			"-test.v", "-test.timeout=2m", "-test.run=^"+t.Name()+"$")
+		cmd.Env = append(os.Environ(), stops)
+		out, err := cmd.CombinedOutput()
+		t.Logf("%s", out)
+		if err != nil {
+			t.Error(err)
+		}
+		return
+	}
+	// It collects whenever the memory in use has grown by a twentieth. With one processor, the
+	// loop below gets its turn after nearly every collection, however busy the computer is.
+	debug.SetGCPercent(5)
+	runtime.GOMAXPROCS(1)
 	many := func(count int, item func(i int) string) string {
 		items := make([]string, count)
 		for i := range items {
@@ -54,14 +73,14 @@ func TestAPlanTakesNoMoreThanItHolds(t *testing.T) {
 	}
 	role := func(permission string) planned {
 		return roleAnswers(with(t, aRole, map[string]string{
-			"permissions": "[" + many(100_000, func(i int) string {
+			"permissions": "[" + many(25_000, func(i int) string {
 				return fmt.Sprintf(permission, i)
 			}) + "]",
 		}))
 	}
 	resource := typeAnswers()
 	resource[typeAt] = with(t, aType, map[string]string{
-		"actions": "{" + many(60_000, func(i int) string {
+		"actions": "{" + many(15_000, func(i int) string {
 			return fmt.Sprintf(`"%x":{"key":"%x"}`, i, i)
 		}) + "}",
 	})
@@ -79,6 +98,7 @@ func TestAPlanTakesNoMoreThanItHolds(t *testing.T) {
 	} {
 		b, _ := planBench(t, false, tt.answers)
 		b.session()
+		runtime.GC()
 		before, took, held := live(), int64(0), int64(0)
 		done := make(chan string, 1)
 		go func() {
@@ -96,18 +116,18 @@ func TestAPlanTakesNoMoreThanItHolds(t *testing.T) {
 				}
 			default:
 				took, held = max(took, live()-before), max(held, b.registry.budget.Held())
+				runtime.Gosched()
 			}
 		}
-		t.Logf("%s: it took %d MiB and held %d MiB", name, took>>20, held>>20)
-		if took > held*5/4 {
+		t.Logf("%s: it took %d KiB and held %d KiB", name, took>>10, held>>10)
+		if took > held {
 			t.Errorf("%s: it took %d bytes and held %d", name, took, held)
 		}
 	}
 }
 
-// live returns how much memory was in use when the garbage was last collected, which is now.
+// live returns how much memory was in use when the garbage was last collected.
 func live() int64 {
-	runtime.GC()
 	sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
 	metrics.Read(sample)
 	return int64(sample[0].Value.Uint64()) //nolint:gosec // no test uses so much
