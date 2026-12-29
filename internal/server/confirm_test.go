@@ -36,17 +36,21 @@ const (
 	rolePath   = "/v2/schema/shop/prod/roles/editor"
 	// The project and the environment have the id of the organization too, by which an apply finds
 	// the role.
-	rolePathByID = "/v2/schema/" + confirmOrg + "/" + confirmOrg + "/roles/editor"
-	environment  = `{"id": "` + confirmOrg + `", "project_id": "` + confirmOrg + `",
+	rolePathByID        = "/v2/schema/" + confirmOrg + "/" + confirmOrg + "/roles/editor"
+	environmentPath     = "/v2/projects/shop/envs/prod"
+	environmentPathByID = "/v2/projects/" + confirmOrg + "/envs/" + confirmOrg
+	environment         = `{"id": "` + confirmOrg + `", "project_id": "` + confirmOrg + `",
 		"organization_id": "` + confirmOrg + `", "key": "prod", "name": "Production"}`
 )
 
-// oneRole has the Permit API know one role, which writes give a permission and delete. It returns
-// the methods of the writes so far.
+// oneRole has the Permit API know one role, which writes give a permission and delete, in an
+// environment, which a write renames. It returns the methods of the writes so far.
 func oneRole(services *standin.Services) func() []string {
 	var mu sync.Mutex
 	var writes []string
 	role := `{"id": "` + confirmOrg + `", "key": "editor", "name": "Editor", "permissions": []}`
+	around := environment
+	byKey := strings.NewReplacer(rolePathByID, rolePath, environmentPathByID, environmentPath)
 	services.Otherwise(func(
 		_ standin.Service, method, path string, _ url.Values, _ string,
 	) (standin.Answer, bool) {
@@ -55,10 +59,13 @@ func oneRole(services *standin.Services) func() []string {
 		if method != http.MethodGet {
 			writes = append(writes, method)
 		}
-		path = strings.Replace(path, rolePathByID, rolePath, 1)
+		path = byKey.Replace(path)
 		switch {
-		case path == "/v2/projects/shop/envs/prod":
-			return standin.Answer{Body: environment}, method == http.MethodGet
+		case path == environmentPath:
+			if method == http.MethodPatch {
+				around = strings.Replace(around, "Production", "Live", 1)
+			}
+			return standin.Answer{Body: around}, method != http.MethodDelete
 		case method == http.MethodPost && path == rolePath+"/permissions":
 			role = strings.Replace(role, "[]", `["doc:read"]`, 1)
 		case path != rolePath: // What hangs on the role.
@@ -237,9 +244,9 @@ func TestAStopDuringAChange(t *testing.T) {
 	}
 }
 
-// changeRole plans an operation on the role and applies the plan. It returns what plan_change says
-// about the person, and the text of what the apply ends with, or none when it changed the role.
-// Both calls have meta.
+// changeRole plans an operation on the role, or on its environment, and applies the plan. It
+// returns what plan_change says about the person, and the text of what the apply ends with, or none
+// when it made the change. Both calls have meta.
 func changeRole(
 	t *testing.T, session *mcp.ClientSession, meta mcp.Meta, operation, tool string,
 	body map[string]any,
@@ -257,14 +264,17 @@ func changeRole(
 	return confirmation, ""
 }
 
-// planForRole plans an operation on the role. It returns what applies the plan, and what
-// plan_change says about the person.
+// planForRole plans an operation on the role, or on its environment. It returns what applies the
+// plan, and what plan_change says about the person.
 func planForRole(
 	t *testing.T, session *mcp.ClientSession, meta mcp.Meta, operation string,
 	body map[string]any,
 ) (map[string]any, string) {
 	t.Helper()
-	arguments := map[string]any{"proj_id": "shop", "env_id": "prod", "role_id": "editor"}
+	arguments := map[string]any{"proj_id": "shop", "env_id": "prod"}
+	if operation != "update_environment" {
+		arguments["role_id"] = "editor"
+	}
 	if body != nil {
 		arguments["body"] = body
 	}
@@ -295,10 +305,10 @@ func textOf(t *testing.T, result *mcp.CallToolResult) string {
 	return string(text)
 }
 
-// TestChangesAreConfirmed has a client of the SDK give a role a permission and delete the role,
-// over HTTP and stdio and in both versions of the protocol. The person sees each question before
-// anything is written. Over HTTP the server cannot ask in the older version, so it gives the
-// permission and deletes nothing. In that version, what a call says of its client does not count.
+// TestChangesAreConfirmed has a client of the SDK give a role a permission, delete the role and
+// rename the environment, over HTTP and stdio and in both versions of the protocol. The person sees
+// each question before anything is written. Over HTTP the server cannot ask in the older version,
+// so it only gives the permission. In that version, what a call says of its client does not count.
 func TestChangesAreConfirmed(t *testing.T) {
 	const (
 		willAsk = "The apply tool asks the person"
@@ -318,30 +328,30 @@ func TestChangesAreConfirmed(t *testing.T) {
 	}{
 		"http " + latest: {
 			true, latest, nil,
-			[]string{"doc:read", "Delete"},
-			[]string{"POST", "DELETE"},
+			[]string{"doc:read", "Delete", "Live"},
+			[]string{"POST", "DELETE", "PATCH"},
 			willAsk, "",
-			[]string{"ok", "asked", "ok", "ok", "asked", "ok"},
+			[]string{"ok", "asked", "ok", "ok", "asked", "ok", "ok", "asked", "ok"},
 		},
 		"http " + legacy: {
 			true, legacy, says(map[string]any{"elicitation": map[string]any{}}), nil,
 			[]string{"POST"},
 			cannot, "Use a client that supports elicitation",
-			[]string{"ok", "ok", "ok", "refused"},
+			[]string{"ok", "ok", "ok", "refused", "ok", "refused"},
 		},
 		"stdio " + latest: {
 			false, latest, nil,
-			[]string{"doc:read", "Delete"},
-			[]string{"POST", "DELETE"},
+			[]string{"doc:read", "Delete", "Live"},
+			[]string{"POST", "DELETE", "PATCH"},
 			willAsk, "",
-			[]string{"ok", "asked", "ok", "ok", "asked", "ok"},
+			[]string{"ok", "asked", "ok", "ok", "asked", "ok", "ok", "asked", "ok"},
 		},
 		"stdio " + legacy: {
 			false, legacy, says(map[string]any{}),
-			[]string{"doc:read", "Delete"},
-			[]string{"POST", "DELETE"},
+			[]string{"doc:read", "Delete", "Live"},
+			[]string{"POST", "DELETE", "PATCH"},
 			willAsk, "",
-			[]string{"ok", "ok", "ok", "ok"},
+			[]string{"ok", "ok", "ok", "ok", "ok", "ok"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -358,7 +368,7 @@ func TestChangesAreConfirmed(t *testing.T) {
 			member := ""
 			if tt.http {
 				caller := services.SignIn(confirmOrg, oauth.ScopeRead, oauth.ScopePolicyWrite,
-					oauth.ScopeDelete)
+					oauth.ScopeDelete, oauth.ScopeAdmin)
 				member = caller.Subject
 				transport, end = serveHTTPFor(t, s, log, caller)
 			} else {
@@ -389,10 +399,21 @@ func TestChangesAreConfirmed(t *testing.T) {
 				t.Errorf("the plan to give a permission says %q, and the apply ends with %q",
 					said, refusal)
 			}
-			said, refusal = changeRole(t, session, tt.meta, "delete_role", "apply_delete", nil)
-			if !strings.Contains(said, tt.confirmation) || (refusal != "") != (tt.refusal != "") ||
-				!strings.Contains(refusal, tt.refusal) {
-				t.Errorf("the plan to delete says %q, and the apply ends with %q", said, refusal)
+			for _, change := range []struct {
+				operation, tool string
+				body            map[string]any
+			}{
+				{"delete_role", "apply_delete", nil},
+				{"update_environment", "apply_admin_change", map[string]any{"name": "Live"}},
+			} {
+				said, refusal = changeRole(
+					t, session, tt.meta, change.operation, change.tool, change.body)
+				if !strings.Contains(said, tt.confirmation) ||
+					(refusal != "") != (tt.refusal != "") ||
+					!strings.Contains(refusal, tt.refusal) {
+					t.Errorf("the plan of %s says %q, and the apply ends with %q",
+						change.operation, said, refusal)
+				}
 			}
 			if err = session.Close(); err != nil {
 				t.Error(err)
