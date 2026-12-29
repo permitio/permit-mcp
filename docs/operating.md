@@ -130,9 +130,10 @@ curl -s http://127.0.0.1:8080/.well-known/oauth-protected-resource/mcp
 
 Over HTTP, an access token grants scopes. The server accepts no token without `permit:read`, which
 is all that reading and [decisions](#decisions) need. To plan a change and to apply it, the token
-also needs the scope of the operation. Only the plan of a change that the server
-[refuses from this client](security-model.md#who-is-asked-to-confirm) whatever the token grants needs
-no more than `permit:read`.
+also needs the scope of the operation. `permit:read` is enough for what the server refuses with any
+token: the plan of a change that it
+[refuses from this client](security-model.md#who-is-asked-to-confirm), and planning and applying
+while a [switch](#switches) turns changes off.
 
 | Scope | Operations that | Applied with |
 | --- | --- | --- |
