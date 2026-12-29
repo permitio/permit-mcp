@@ -39,8 +39,9 @@ var allOn = turned{true, []string{orgA}}
 
 // switches stands in for the file with the switches.
 type switches struct {
-	mu  sync.Mutex
-	now turned
+	mu      sync.Mutex
+	now     turned
+	blocked string // the member who is blocked
 }
 
 // Changes implements Switches.
@@ -55,6 +56,20 @@ func (s *switches) Serves(organization uuid.UUID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Contains(s.now.organizations, organization.String())
+}
+
+// Blocks implements Switches.
+func (s *switches) Blocks(member string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.blocked != "" && member == s.blocked
+}
+
+// block blocks this member and nobody else. An empty text blocks nobody.
+func (s *switches) block(member string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.blocked = member
 }
 
 func (s *switches) turn(to turned) {
@@ -119,6 +134,13 @@ func newSwitched(t *testing.T) *switched {
 	add(b.registry, whoCanTool())
 	add(b.registry, whatCanTool())
 	return s
+}
+
+// addWhoami adds the one tool that also answers a member whose organization is not served.
+func (s *switched) addWhoami() {
+	s.permit.change("/v2/orgs", `[{"id": "`+orgA+`", "key": "a", "name": "A"}]`)
+	s.permit.change("/v2/projects", `[]`)
+	add(s.registry, whoami())
 }
 
 // tierWrites are an operation of each tier with its arguments, by the tool that applies it.
@@ -325,6 +347,149 @@ func TestSwitchedOffDuringAnApply(t *testing.T) {
 			}
 		})
 	}
+}
+
+// blockedText is what a member reads who is blocked, whatever they call.
+const blockedText = "This server is not open to you, and this call did nothing. Do not call it" +
+	" again. Tell the person to write to Permit's support at support@permit.io."
+
+// TestABlockedMember blocks a member before a call of each tool, for an apply between it and its
+// plan, and then lets them in again. Their colleague goes on meanwhile.
+func TestABlockedMember(t *testing.T) {
+	t.Parallel()
+	for _, tool := range slices.Concat(slices.Collect(maps.Keys(decisionTools())),
+		slices.Collect(maps.Keys(tierWrites)), []string{toolRead, toolPlan, "whoami"}) {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			s := newSwitched(t)
+			s.addWhoami()
+			in := map[string]any{"organization_id": orgA}
+			if tool != "whoami" {
+				in = s.input(tool)
+			}
+			dana, charged := s.caller, s.charged()
+			s.block("dana")
+			// They are told so before anything else that would refuse them.
+			for _, to := range []turned{allOn, {}} {
+				s.turn(to)
+				for _, scopes := range [][]string{allScopes, {oauth.ScopeRead}, {}} {
+					s.caller = member("dana", scopes...)
+					wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+						refusal{blockedText, audit.Refused}, false)
+				}
+			}
+			record := s.lastRecord()
+			if record["member"] != "dana" || record["organization"] != "" {
+				t.Errorf("the record is %v", record)
+			}
+			if s.asked.Load() > 0 || len(*s.questions) > 0 || s.charged() != charged {
+				t.Errorf("the PDP got %d questions and the person %d, and %d calls were charged",
+					s.asked.Load(), len(*s.questions), s.charged()-charged)
+			}
+
+			s.turn(allOn)
+			s.caller = member("Dana", allScopes...)
+			if text, _ := s.call(tool, in); strings.Contains(text, "not open to you") {
+				t.Errorf("the colleague reads %q", text)
+			}
+			s.caller = dana
+			s.block("")
+			if text, failed := s.call(tool, in); failed {
+				t.Errorf("once they are let in again it answers %q", text)
+			}
+		})
+	}
+}
+
+// TestBlockedDuringAnApply blocks a member in the last request to Permit before the claim. Nothing
+// is written, and the plan is not used up.
+func TestBlockedDuringAnApply(t *testing.T) {
+	t.Parallel()
+	s := newSwitched(t)
+	in := s.input("apply_data_change")
+	// The first of these requests opens the session, and the second is the one of Confirm.
+	confirms := 0
+	s.through(subjects{}, hooked{inProcess{s.permit}, func(r *http.Request) *http.Response {
+		if r.URL.Path == "/v2/orgs/active/org" {
+			if confirms++; confirms == 2 {
+				s.block("dana")
+			}
+		}
+		return nil
+	}})
+	wantRefusal(t, s.bench, s.permit, s.made, "apply_data_change", in,
+		refusal{blockedText, audit.Refused}, true)
+	s.block("")
+	text, failed := s.call("apply_data_change", in)
+	if _, written := s.permit.sent(); failed || len(written) != 1 || s.made.count() != 1 {
+		t.Errorf("once they are let in again it answers %q; it wrote %q and claimed %d plans",
+			text, written, s.made.count())
+	}
+}
+
+// TestBlockedInTheFile has a server that reads the file itself, whose edits block an organization
+// and a member and let them in again.
+func TestBlockedInTheFile(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "switches.json")
+		write := func(organizations, blocked string) {
+			t.Helper()
+			content := `{"changes": true, "organizations": [` + organizations + `], "blocked": ` +
+				blocked + `}`
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const a, b = `"` + orgA + `"`, `"` + orgB + `"`
+		write(`"*"`, `{}`)
+		s := newSwitched(t)
+		s.addWhoami()
+		file, err := files.Open(path, s.registry.deps.Logger)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		s.registry.deps.Switches = file
+		planned := s.input("apply_data_change")
+
+		answers := func(tool, organization string, in map[string]any, want string) {
+			t.Helper()
+			in["organization_id"] = organization
+			text, failed := s.call(tool, in)
+			if failed != (want != "") || !strings.Contains(text, want) {
+				t.Errorf("%s in %s answers %q, want %q", tool, organization, text, want)
+			}
+		}
+		role := planIn("get_role", `{"role_id": "editor"}`)
+		for _, tt := range []struct{ organizations, blocked, a, b string }{
+			{`"*"`, `{}`, "", ""},
+			{`"*"`, `{"organizations": [` + a + `]}`, textNotServed, ""},
+			{a + ", " + b, `{"organizations": [` + a + `]}`, textNotServed, ""},
+			{`"*"`, `{"organizations": [` + a + `, ` + b + `]}`, textNotServed, textNotServed},
+			{`"*"`, `{"members": ["dana"]}`, blockedText, blockedText},
+			{`"*"`, `{"members": ["eve"]}`, "", ""},
+		} {
+			write(tt.organizations, tt.blocked)
+			time.Sleep(10 * time.Second)
+			synctest.Wait()
+			answers(toolRead, orgA, role, tt.a)
+			answers(toolRead, orgB, role, tt.b)
+			if tt.a != "" {
+				s.permit.sent()
+				answers("apply_data_change", orgA, planned, tt.a)
+				if _, written := s.permit.sent(); len(written) > 0 || s.made.count() > 0 {
+					t.Errorf("it wrote %q and claimed %d plans", written, s.made.count())
+				}
+			}
+			// whoami still answers a member of an organization that is blocked.
+			text, failed := s.call("whoami", map[string]any{"organization_id": orgA})
+			if failed != (tt.a == blockedText) ||
+				strings.Contains(text, noteNotServed) != (tt.a == textNotServed) {
+				t.Errorf("with %s whoami answers %q", tt.blocked, text)
+			}
+		}
+		answers("apply_data_change", orgA, planned, "")
+	})
 }
 
 // TestAWriteIsFinished turns everything off once the plan is used up. The write is made, read back

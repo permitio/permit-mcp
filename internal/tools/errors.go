@@ -106,6 +106,8 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 			" them, and then give the organization_id of the one to use."
 	case closed:
 		return audit.Refused, textNotServed
+	case errors.Is(err, errBlocked):
+		return audit.Refused, textBlocked
 	case errors.Is(err, errChangesOff):
 		return audit.Refused, textChangesOff
 	case errors.Is(err, oauth.ErrInsufficientScope):

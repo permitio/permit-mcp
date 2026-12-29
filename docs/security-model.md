@@ -63,10 +63,11 @@ Each of these can only take something away from what the member or the API key c
 - **How the server is run.** Over HTTP it has no tool that changes anything until whoever runs it
   [turns changes on](operating.md#turning-on-changes). Over stdio changes are always on, and only a
   key with less access prevents them.
-- **Switches.** Over HTTP, whoever runs the server can [turn changes off and say which organizations
-  may use it](operating.md#switches) while it runs. That is a switch for operators and replaces neither
-  permissions nor scopes: `whoami`, `search_operations` and `describe_operation` still answer a member
-  of an organization that is not listed.
+- **Switches.** Over HTTP, whoever runs the server can [turn changes off, say which organizations may
+  use it, and block an organization or a member](operating.md#switches) while it runs. That is a switch
+  for operators and replaces neither permissions nor scopes: `whoami`, `search_operations` and
+  `describe_operation` still answer a member of an organization that is blocked or not listed. A member
+  who is blocked gets an answer from no tool here, and keeps what they can do at Permit.
 - **Limits.** The calls of each member and of each organization [are counted](operating.md#limits),
   and the memory for the answers of all calls [is limited](operating.md#memory).
 

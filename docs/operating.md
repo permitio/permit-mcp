@@ -90,7 +90,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_ALLOWED_CLIENTS` | `http` | Optional: the only apps whose access tokens the server accepts, such as [the one of a gateway](#only-through-the-gateway), as their client ids at the issuer, separated by commas. Without it the server accepts the tokens of every app. The server does not start when the list is set and empty, or has an empty entry or one that is no client id, such as `*` |
 | `PERMIT_MCP_CONNECT_URL` | `http` | Required with `PERMIT_MCP_ALLOWED_CLIENTS`, and refused without it: the address where people connect their apps instead, such as `https://example.agent.security/mcp/permit`. Whoever comes another way is told so |
 | `PERMIT_MCP_PLAN_KEYS` | `http` | Optional: [turns on changes](#turning-on-changes). One or two keys that plans are signed with, of at least 32 characters each, separated by a comma, the current one first. Every replica needs the same ones. They are secrets: make them at random, such as with `openssl rand -base64 32`. `stdio` needs no setting for changes: it can always make them, as far as its API key may |
-| `PERMIT_MCP_SWITCHES_FILE` | `http` | Optional: the path of a JSON file with [switches](#switches) that turn off changes, and say which organizations may use the server, without a restart. Without it changes are not turned off, and every organization may use the server |
+| `PERMIT_MCP_SWITCHES_FILE` | `http` | Optional: the path of a JSON file with [switches](#switches) that turn off changes, say which organizations may use the server, and block an organization or a member, without a restart. Without it changes are not turned off, and every organization and member may use the server |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. The URL must use https like the others when `OTEL_EXPORTER_OTLP_HEADERS` is set or a segment of its path has 16 characters or more, as either can hold a key. The log shows `[redacted]` in place of the value of a header with `key`, `token`, `secret` or `auth` in its name, if it has 8 characters or more, and in place of any other value, or segment of the path of the URL, of 16 characters or more. Without a collector no trace leaves the server |
 | `GOMEMLIMIT` | both | Optional: how much [memory](#memory) the process should keep to, such as `921MiB` |
@@ -135,7 +135,7 @@ is all that reading and [decisions](#decisions) need. To plan a change and to ap
 also needs the scope of the operation. `permit:read` is enough for what the server refuses with any
 token: the plan of a change that it
 [refuses from this client](security-model.md#who-is-asked-to-confirm), and planning and applying
-while a [switch](#switches) turns changes off.
+while a [switch](#switches) turns changes off or blocks the member.
 
 | Scope | Operations that | Applied with |
 | --- | --- | --- |
@@ -235,7 +235,8 @@ PERMIT_MCP_CONNECT_URL=https://example.agent.security/mcp/permit
 The log says `only the apps on the list are accepted` when the server starts, with their number in
 `apps`. A server whose log does not have that line accepts every app. When the gateway gets another
 client, add its id before you change the gateway, and take the old one out after that. Each change
-needs a restart.
+needs a restart. A version of the server that does not know the list accepts every app without a word,
+so look for the line also after you go back to an older one.
 
 ## Decisions
 
@@ -303,7 +304,7 @@ times, each time with the next of these values:
 
 ## Switches
 
-`PERMIT_MCP_SWITCHES_FILE` names a JSON file with two switches, which work without a restart. This one
+`PERMIT_MCP_SWITCHES_FILE` names a JSON file with switches, which work without a restart. This one
 turns changes off, and lets the members of one organization use the server:
 
 ```json
@@ -318,8 +319,28 @@ turns changes off, and lets the members of one organization use the server:
 - `organizations` has the ids of the organizations whose members may use the server. `["*"]` stands for
   every organization, and `[]` for none.
 
-Both fields are required and no other is allowed, so that a typing mistake cannot open the server. The
-file can have up to 64 KiB.
+Both fields are required. A third one, `blocked`, is optional. It shuts out an organization or a single
+member, while everybody else goes on:
+
+```json
+{
+  "changes": true,
+  "organizations": ["*"],
+  "blocked": {
+    "organizations": ["3f1c9a52-7d0e-4b86-9c2f-5a8e1d6b4f70"],
+    "members": ["auth0|0123456789abcdef"]
+  }
+}
+```
+
+- `blocked.organizations` has the ids of organizations that may not use the server, whatever
+  `organizations` says. `"*"` is not allowed here: `"organizations": []` shuts out all of them.
+- `blocked.members` has the ids of members who may not use the server, in any organization. The id of a
+  member is the `sub` of their access token, which is the `member` in the [record](#logs-and-traces) of
+  each of their calls. It has to match to the letter, and the server cannot tell when it names nobody.
+
+Each of the two lists can be left out. No field besides these is allowed, so that a typing mistake
+cannot open the server. The file can have up to 64 KiB.
 
 The server reads the file when it starts, and does not start when the file is missing or wrong. Then it
 reads it again every 10 seconds. When the file is missing or wrong then, the last good one holds.
@@ -334,14 +355,19 @@ reads it again every 10 seconds. When the file is missing or wrong then, the las
   the server is not open to this one. It does not say which ones are listed. `whoami` still shows the
   caller's organizations with their ids, so that they can ask you for access, but no projects.
   `search_operations` and `describe_operation` work in no organization, so they still answer.
+- **The organization is blocked.** This is the same as when it is not listed, down to the text.
+- **The member is blocked.** Every tool refuses, and `whoami` too, and nobody is asked to grant a scope.
+  The text names Permit's support, also when you run the server yourself, and gives no reason: `This
+  server is not open to you, and this call did nothing. Do not call it again. Tell the person to write to
+  Permit's support at support@permit.io.` They can still sign in and list the tools.
 - **One of several organizations is listed.** A member of several still has to say which one a call is
   for. The server does not take the listed one by itself, as an edit of the list would then move their
   calls to another organization without telling them. In the listed one, `read` can list all
   organizations of the member (`list_organizations`), with the plan and the limits of each.
 
-A call asks for the organization when it begins. An apply asks for both switches once more, right
-before it uses up its plan. After that no switch stops it: the write is sent, finished and read back.
-The [record](#logs-and-traces) of a call that a switch refused has the outcome `refused`.
+A call asks for the member and the organization when it begins. An apply asks for every switch once
+more, right before it uses up its plan. After that no switch stops it: the write is sent, finished and
+read back. The [record](#logs-and-traces) of a call that a switch refused has the outcome `refused`.
 
 ### Editing the file
 
@@ -358,11 +384,18 @@ To see that an edit has arrived, look for its line in the log of each replica:
 
 - `the switches are set`, at the level Info, when the server starts and when an edit has arrived. It
   has `changes`, in `organizations` how many ids are listed, and in `every_organization` whether the
-  list is `["*"]`.
+  list is `["*"]`. When the file has `blocked`, `blocked_organizations` and `blocked_members` say how
+  many of each are blocked. The line does not say which.
 - `the switches cannot be read, so the last ones hold`, at the level Warn, when the file is missing or
-  wrong. It has the `reason`, and comes once for each reason.
+  wrong. It has the `reason`, and comes once for each reason. When the name `blocked` is misspelt, or
+  any field comes twice, the reason names only the two fields that are required.
 
 A server whose log has neither line has no switches, such as when the name of the setting is misspelt.
+
+A version of the server that does not know `blocked` refuses the file as wrong: it does not start with
+it, and one that runs goes on with the switches from before the edit. So update every replica before you
+add the field. Before you go back to such a version, take the field out, and list in `organizations`
+only the ones that may use the server. That version cannot shut out a single member.
 
 ## Limits
 

@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -229,6 +230,7 @@ type changesOff struct{}
 
 func (changesOff) Changes() bool         { return false }
 func (changesOff) Serves(uuid.UUID) bool { return true }
+func (changesOff) Blocks(string) bool    { return false }
 
 // TestNoChallengeWhileChangesAreOff has a member who may only read call the tools that change
 // something. The client must not ask its user for a scope that no call can use.
@@ -257,6 +259,71 @@ func TestNoChallengeWhileChangesAreOff(t *testing.T) {
 					t.Errorf("the outcomes are %q", got)
 				}
 			})
+		}
+	}
+}
+
+// blocks are switches with which one member is blocked and nothing is turned off.
+type blocks string
+
+func (blocks) Changes() bool               { return true }
+func (blocks) Serves(uuid.UUID) bool       { return true }
+func (b blocks) Blocks(member string) bool { return member == string(b) }
+
+// TestABlockedMemberIsRefusedByEveryTool has a member who is blocked call each tool of the server
+// with an input that it takes, with every scope and with the one to read alone. Their client must
+// not ask them for a scope that no call can use.
+func TestABlockedMemberIsRefusedByEveryTool(t *testing.T) {
+	const text = "This server is not open to you, and this call did nothing. Do not call it" +
+		" again. Tell the person to write to Permit's support at support@permit.io."
+	const apply = `{"operation":"delete_role","arguments":{},"plan_id":"a-plan"}`
+	const question = `"user":"a","action":"b","resource_type":"c","tenant":"d"`
+	const place = `{"project":"shop","environment":"prod",`
+	inputs := map[string]string{
+		"whoami":              `{}`,
+		"search_operations":   `{"query":"list users"}`,
+		"describe_operation":  `{"operation":"get_role"}`,
+		"read":                `{"operation":"get_role"}`,
+		"plan_change":         `{"operation":"delete_role"}`,
+		"apply_data_change":   apply,
+		"apply_policy_change": apply,
+		"apply_delete":        apply,
+		"apply_admin_change":  apply,
+		"check":               place + question + `}`,
+		"check_bulk":          place + `"questions":[{` + question + `}]}`,
+		"who_can":             place + `"action":"b","resource_type":"c","tenant":"d"}`,
+		"what_can":            place + `"user":"a"}`,
+	}
+	everything := []string{
+		oauth.ScopeRead, oauth.ScopeDataWrite, oauth.ScopePolicyWrite, oauth.ScopeDelete,
+		oauth.ScopeAdmin,
+	}
+	for _, version := range []string{latest, legacy} {
+		for _, tool := range newWritingServer().Tools {
+			for _, granted := range [][]string{everything[:1], everything} {
+				t.Run(fmt.Sprint(version, " ", tool.Name, " ", len(granted)), func(t *testing.T) {
+					t.Parallel()
+					input, known := inputs[tool.Name]
+					if !known {
+						t.Fatal("this test has no input for the tool")
+					}
+					logs := new(lockedBuffer)
+					logger := slog.New(slog.NewJSONHandler(logs, nil))
+					deps := writing
+					deps.Audit, deps.Switches = audit.New(logger, nil), blocks("dana")
+					r := callOf(version, tool.Name)
+					r.body = strings.Replace(r.body, `{}`, input, 1)
+					res := sendTo(t, server.New("v9.9.9", deps, logger), deps.Audit,
+						signInWith(granted...), r)
+					if got := res.header.Values("WWW-Authenticate"); res.status != http.StatusOK ||
+						len(got) > 0 || !strings.Contains(res.body, text) {
+						t.Errorf("status %d, challenge %q: %s", res.status, got, res.body)
+					}
+					if got := outcomes(t, logs, "dana"); !slices.Equal(got, []string{"refused"}) {
+						t.Errorf("the outcomes are %q", got)
+					}
+				})
+			}
 		}
 	}
 }

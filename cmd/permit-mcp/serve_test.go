@@ -701,6 +701,47 @@ func TestHTTPWithSwitches(t *testing.T) {
 	}
 }
 
+// TestHTTPWithABlockedMember blocks a member by the sub of their token, which is what the record of
+// a call has. They can sign in and list the tools, and every call is refused.
+func TestHTTPWithABlockedMember(t *testing.T) {
+	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
+	provider := newIssuer(t)
+	settings := provider.settings()
+	settings[config.APIURL] = newPermitAPI(t)
+	settings[config.SwitchesFile] = newSwitches(t,
+		`{"changes": false, "organizations": ["*"], "blocked": {"members": ["member"]}}`)
+	address, stop := startHTTP(t, settings)
+	session, err := connect(t, &mcp.StreamableClientTransport{
+		Endpoint: testMCPURL, HTTPClient: proxy(address, provider.token(t, testMCPURL, "a-client")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := toolNames(t, session); !slices.Contains(names, "whoami") {
+		t.Errorf("the server has the tools %q", names)
+	}
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "whoami"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError || !strings.Contains(string(text), "This server is not open to you") {
+		t.Errorf("whoami answers %s", text)
+	}
+	if err = session.Close(); err != nil {
+		t.Error(err)
+	}
+	code, logs := stop()
+	if code != exitOK || !strings.Contains(logs, `"member":"member"`) ||
+		!strings.Contains(logs, `"outcome":"refused"`) ||
+		!strings.Contains(logs, `"blocked_organizations":0,"blocked_members":1`) {
+		t.Errorf("exit code %d, and the log is %s", code, logs)
+	}
+}
+
 // TestHTTPWithAllowedClients has a list of apps, and a member who comes through one that is on it
 // and through one that is not. The requests are the same but for the app of the token. Whether a
 // gateway sends its own token makes no difference.

@@ -170,8 +170,11 @@ func TestOpen(t *testing.T) {
 const (
 	notTheFields = `it is not a JSON object with exactly the fields "changes", which is true or` +
 		` false, and "organizations", which is a list of texts`
-	notTheIDs = `"organizations" is neither a list of ids nor "*" alone`
-	tooLarge  = "it is larger than 64 KiB"
+	notTheIDs  = `"organizations" is neither a list of ids nor "*" alone`
+	tooLarge   = "it is larger than 64 KiB"
+	notBlocked = `"blocked" is not a JSON object with no other fields than "organizations", which` +
+		` is a list of ids, and "members", which is a list of texts that are neither empty nor` +
+		` "*" and have no white space around them`
 )
 
 // wrong has the content of each file that is wrong, and why it is.
@@ -217,6 +220,47 @@ var wrong = map[string]struct{ content, reason string }{
 	"the nil UUID": {
 		`{"changes": true, "organizations": ["00000000-0000-0000-0000-000000000000"]}`, notTheIDs,
 	},
+	"blocked null":                       {blocking(`null`), notBlocked},
+	"blocked as a text":                  {blocking(`"planted"`), notBlocked},
+	"blocked as a list":                  {blocking(`["planted"]`), notBlocked},
+	"another field in blocked":           {blocking(`{"planted": []}`), notBlocked},
+	"a field of blocked in another case": {blocking(`{"Members": ["planted"]}`), notBlocked},
+	"blocked organizations null":         {blocking(`{"organizations": null}`), notBlocked},
+	"blocked organizations as a text": {
+		blocking(`{"organizations": "` + idA + `"}`),
+		notBlocked,
+	},
+	"every organization blocked": {blocking(`{"organizations": ["*"]}`), notBlocked},
+	"a blocked id that is none":  {blocking(`{"organizations": ["planted"]}`), notBlocked},
+	"a blocked id that is null":  {blocking(`{"organizations": [null]}`), notBlocked},
+	"the nil UUID blocked": {
+		blocking(`{"organizations": ["00000000-0000-0000-0000-000000000000"]}`), notBlocked,
+	},
+	"a wrong blocked id after a right one": {
+		blocking(`{"organizations": ["` + idA + `", "planted"]}`), notBlocked,
+	},
+	"blocked members null":           {blocking(`{"members": null}`), notBlocked},
+	"blocked members as a text":      {blocking(`{"members": "planted"}`), notBlocked},
+	"every member blocked":           {blocking(`{"members": ["*"]}`), notBlocked},
+	"a blocked member without an id": {blocking(`{"members": ["planted", ""]}`), notBlocked},
+	"a blocked member that is null":  {blocking(`{"members": [null]}`), notBlocked},
+	"a blocked member as a number":   {blocking(`{"members": [1]}`), notBlocked},
+	"white space before a member":    {blocking(`{"members": [" planted"]}`), notBlocked},
+	"white space after a member":     {blocking(`{"members": ["planted\n"]}`), notBlocked},
+	"blocked members twice": {
+		blocking(`{"members": ["planted"], "members": []}`), notTheFields,
+	},
+	"blocked twice": {
+		`{"blocked": {}, "changes": true, "organizations": ["*"], "blocked": {}}`, notTheFields,
+	},
+	"blocked in another case": {
+		`{"changes": true, "organizations": ["*"], "Blocked": {}}`, notTheFields,
+	},
+}
+
+// blocking returns a file that is right without its field blocked.
+func blocking(blocked string) string {
+	return `{"changes": true, "organizations": ["*"], "blocked": ` + blocked + `}`
 }
 
 // eachWrong runs test in a bubble for each way in which there is no right file at a path. The
@@ -377,6 +421,107 @@ func TestOnlyWhatChangesIsLogged(t *testing.T) {
 			logs.want(t, `level=INFO msg="the switches are set" `+tt.logged+"\n")
 		}
 	})
+}
+
+// TestBlocked has organizations and members that are blocked, whatever the list of organizations
+// says. Each edit counts without a restart, and the log has how many are blocked and not who.
+func TestBlocked(t *testing.T) {
+	const eve = "google-oauth2|105"
+	file := func(organizations, blocked string) string {
+		return `{"changes": true, "organizations": [` + organizations + `], "blocked": ` +
+			blocked + `}`
+	}
+	const a, b = `"` + idA + `"`, `"` + idB + `"`
+	synctest.Test(t, func(t *testing.T) {
+		path := place(t)
+		put(t, path, file(`"*"`, `{"organizations": [`+a+`], "members": ["`+eve+`"]}`))
+		opened, logs := open(t, path)
+		for i, tt := range []struct {
+			content   string // or empty for the file that was opened
+			a, b, eve bool   // whether A and B are served, and Eve is blocked
+			// logged has the numbers and the bool of the log line in their order.
+			logged []any
+		}{
+			{
+				"", false, true, true,
+				[]any{0, true, 1, 1},
+			},
+			{
+				file(a+", "+b, `{"organizations": [`+a+`]}`), false, true, false,
+				[]any{2, false, 1, 0},
+			},
+			{
+				file(a, `{"organizations": [`+a+`]}`), false, false, false,
+				[]any{1, false, 1, 0},
+			},
+			{
+				file(a, `{"organizations": [`+b+`]}`), true, false, false,
+				[]any{1, false, 1, 0},
+			},
+			{
+				file(a, `{"members": ["`+eve+`"]}`), true, false, true,
+				[]any{1, false, 0, 1},
+			},
+			{
+				file(a, `{"members": ["another"]}`), true, false, false,
+				[]any{1, false, 0, 1},
+			},
+			{
+				file(a, `{"organizations": [], "members": []}`), true, false, false,
+				[]any{1, false, 0, 0},
+			},
+		} {
+			if tt.content != "" {
+				put(t, path, tt.content)
+				readAgain()
+				readAgain()
+			}
+			want(t, opened, true, tt.a, tt.b)
+			if got := opened.Blocks(eve); got != tt.eve {
+				t.Errorf("file %d: Eve is blocked: %t, want %t", i, got, tt.eve)
+			}
+			logs.want(t, fmt.Sprintf(`level=INFO msg="the switches are set" changes=true`+
+				" organizations=%d every_organization=%t blocked_organizations=%d"+
+				" blocked_members=%d\n", tt.logged...))
+		}
+		// These say the same in other words.
+		for _, content := range []string{file(a, `{}`), onlyA} {
+			put(t, path, content)
+			readAgain()
+			want(t, opened, true, true, false)
+			logs.want(t, "")
+		}
+	})
+}
+
+// TestAMemberIsBlockedToTheLetter has the ids of other members, who are not blocked.
+func TestAMemberIsBlockedToTheLetter(t *testing.T) {
+	path := place(t)
+	put(t, path, blocking(`{"members": ["auth0|Eve", "auth0|eve2"]}`))
+	file, _ := open(t, path)
+	for member, want := range map[string]bool{
+		"auth0|Eve": true, "auth0|eve2": true, "auth0|eve": false, "auth0|EVE": false,
+		"auth0|Eve2": false, "auth0|": false, "Eve": false, "auth0|Eve ": false, "": false,
+	} {
+		if got := file.Blocks(member); got != want {
+			t.Errorf("%q is blocked: %t, want %t", member, got, want)
+		}
+	}
+}
+
+// TestNobodyIsUnblockedByClose has a member who is blocked while the server ends.
+func TestNobodyIsUnblockedByClose(t *testing.T) {
+	path := place(t)
+	put(t, path, blocking(`{"members": ["eve"]}`))
+	file, err := switches.Open(path, new(log).logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	if !file.Blocks("eve") || file.Blocks("dana") {
+		t.Errorf("Eve is blocked: %t, and Dana: %t", file.Blocks("eve"), file.Blocks("dana"))
+	}
+	want(t, file, false, false, false)
 }
 
 // TestAConfigMapOfKubernetes has the links that Kubernetes makes for a mounted ConfigMap. An update
