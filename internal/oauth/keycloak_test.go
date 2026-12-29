@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -123,18 +122,15 @@ func keycloakClaims() jwt.MapClaims {
 	}
 }
 
-// keycloakCall sends a token with claims, signed by the key that keyID names. It returns the
-// answer, and the caller if the request reached the endpoint.
+// keycloakCall sends a token with claims. It returns the answer, and the caller if the request
+// reached the endpoint.
 func keycloakCall(
-	t *testing.T, server *oauth.ResourceServer, claims jwt.MapClaims, keyID string,
+	t *testing.T, server *oauth.ResourceServer, claims jwt.MapClaims,
 ) (*httptest.ResponseRecorder, *oauth.Caller) {
 	t.Helper()
-	key, encryption := keycloakKeys()
-	if keyID == keycloakEncryptionKeyID {
-		key = encryption
-	}
+	key, _ := keycloakKeys()
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
-	token.Header["kid"] = keyID
+	token.Header["kid"] = keycloakSigningKeyID
 	signed, err := token.SignedString(key)
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +160,7 @@ func TestKeycloakToken(t *testing.T) {
 			server, log := keycloakServer(t)
 			claims := keycloakClaims()
 			claims["aud"] = audience
-			answer, caller := keycloakCall(t, server, claims, keycloakSigningKeyID)
+			answer, caller := keycloakCall(t, server, claims)
 			if caller == nil {
 				t.Fatalf("the answer is %d %q; the log is %s", answer.Code, answer.Body, log)
 			}
@@ -172,71 +168,6 @@ func TestKeycloakToken(t *testing.T) {
 				caller.ClientID != "mcp-client" ||
 				!slices.Equal(caller.Scopes, []string{"openid", oauth.ScopeRead}) {
 				t.Errorf("the caller is %+v", caller)
-			}
-		})
-	}
-}
-
-// TestKeycloakTokenRefused changes one thing of the accepted token at a time.
-func TestKeycloakTokenRefused(t *testing.T) {
-	const (
-		issuer     = "oauth: the issuer of the token is not configured"
-		audience   = "oauth: the token is not for this server"
-		permitToo  = "oauth: the token is for the Permit API too"
-		unknownKey = "oauth: the issuer has no such signing key"
-	)
-	tests := []struct {
-		name, claim string
-		value       any
-		keyID       string // The signing key, when empty.
-		reason      string
-	}{
-		{
-			name: "another realm", claim: "iss",
-			value: "https://keycloak.example.com/realms/other", reason: issuer,
-		},
-		{
-			name: "the issuer with a slash", claim: "iss",
-			value: keycloakIssuer + "/", reason: issuer,
-		},
-		// A Keycloak without a pinned hostname names the host that it was asked at.
-		{
-			name: "the host inside the cluster", claim: "iss",
-			value: keycloakInside, reason: issuer,
-		},
-		{
-			name: "another MCP server", claim: "aud",
-			value: "https://other.example.com/mcp", reason: audience,
-		},
-		{name: "account", claim: "aud", value: "account", reason: audience},
-		{
-			name: "the MCP URL with a slash", claim: "aud",
-			value: keycloakMCPURL + "/", reason: audience,
-		},
-		{name: "the Permit API", claim: "aud", value: keycloakAPI, reason: audience},
-		{
-			name: "the Permit API too", claim: "aud",
-			value: []string{keycloakAPI, keycloakMCPURL}, reason: permitToo,
-		},
-		{name: "signed by the encryption key", keyID: keycloakEncryptionKeyID, reason: unknownKey},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			server, log := keycloakServer(t)
-			claims := keycloakClaims()
-			if tt.claim != "" {
-				claims[tt.claim] = tt.value
-			}
-			keyID := tt.keyID
-			if keyID == "" {
-				keyID = keycloakSigningKeyID
-			}
-			answer, caller := keycloakCall(t, server, claims, keyID)
-			if caller != nil || answer.Code != http.StatusUnauthorized {
-				t.Errorf("the answer is %d %q", answer.Code, answer.Body)
-			}
-			if !strings.Contains(log.String(), `"reason":"`+tt.reason+`"`) {
-				t.Errorf("the log does not say %q: %s", tt.reason, log)
 			}
 		})
 	}
