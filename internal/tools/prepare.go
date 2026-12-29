@@ -116,9 +116,11 @@ type part struct {
 // they are a free map: a null, the order of a list and a dot in a name count, as in data.
 var settingsPaths = []string{"settings", "target_env.new.settings"}
 
-// alongList is a list of what changes along with an object.
+// alongList is a list of what changes along with an object, or of what explains the change.
 type alongList struct {
 	what string
+	// explains is that of catalog.Along.
+	explains bool
 	// items are those of the first page, with the fields that a plan shows.
 	items []any
 	// total is how many there are in all, when Permit says so, and more says that there are, or may

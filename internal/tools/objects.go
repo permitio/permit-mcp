@@ -122,14 +122,14 @@ func (r reader) shownPlaces(
 			// There is none, or Permit found one by its key, which can look like an id.
 			err = errNoPlace
 		}
-		// The id is written as the changes have it, so that a person finds it there.
+		// The id has dashes, as it has in the changes of what a member can access.
 		found[i] = map[string]any{"id": id, "key": object["key"], "name": object["name"]}
 		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	list := alongList{what: what, items: []any{}, whole: true}
+	list := alongList{what: what, explains: true, items: []any{}, whole: true}
 	for i, one := range wanted {
 		if one.environment != "" {
 			project := found[slices.Index(wanted, placeID{project: one.project})]

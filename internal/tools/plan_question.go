@@ -93,11 +93,11 @@ func (q planQuestion) text() string {
 		if list.whole {
 			asked, left = list.items, new(maxQuestion)
 		}
-		heading := "Goes along, "
-		if list.what == setsLeft {
-			heading = "Does not go along, "
+		heading := "Goes along, " + list.what
+		if list.explains {
+			heading = strings.ToUpper(list.what[:1]) + list.what[1:]
 		}
-		w.section(heading+list.what, fitInto(entries(&w, asked), left), total,
+		w.section(heading, fitInto(entries(&w, asked), left), total,
 			list.more && list.total == nil)
 	}
 	if q.planned.items != nil && q.operation.Change.Kind == catalog.KindDelete {

@@ -36,7 +36,7 @@ var membersGrantFields = []string{
 
 // membersWho shows who the member is, as a write that has their id does not say so.
 var membersWho = []Along{{
-	What: "the member", Read: "get_organization_member",
+	What: "the member", Explains: true, Read: "get_organization_member",
 	With: map[string]any{"member_id": From("before.id")}, Show: []string{"id", "name", "email"},
 }}
 

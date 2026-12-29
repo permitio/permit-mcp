@@ -389,17 +389,34 @@ func TestAdminQuestionHidesNothing(t *testing.T) {
 				"not those in resource_set, and the rule is about that set.",
 			},
 		},
+		// The project stays, and only the rules go.
+		"the projects of a guard": {
+			deleteGuard, `{"policy_guard_scope_id": "` + guardID + `"}`,
+			[]string{
+				"\nThe projects that the policy guard covers (1):",
+				"\nGoes along, rules of the scope (0)",
+			},
+		},
+		// The member and the project stay, and only the access goes.
+		"whose access and to what": {
+			takeAccess, toLee(aGrant("project", "admin", projectOne, "")),
+			[]string{
+				"\nThe projects and environments that the body names by id (1):",
+				"\nThe member (1):",
+			},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			const guard = "/v2/policy_guards/scopes/" + guardID
-			b, _ := applyBench(t, &permit{now: planned{
+			b, _ := applyBench(t, &permit{now: withPlaces(planned{
 				projectAt:        aProject,
 				environmentAt:    anEnvironment,
+				leeAt:            leeWith(aGrant("project", "admin", projectOne, "")),
 				guard + "/rules": `[]`,
 				guard: `{"id": "` + guardID + `", "key": "guard",
-					"policy_guard_scope_details": []}`,
-			}})
+					"policy_guard_scope_details": [{"project_id": "` + projectOne + `"}]}`,
+			})})
 			questions := b.asked(agrees)
 			in := inOrg(tt.operation, tt.arguments)
 			out := b.planInOrg(tt.operation, tt.arguments)

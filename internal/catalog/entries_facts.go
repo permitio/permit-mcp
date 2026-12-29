@@ -102,7 +102,7 @@ var factsPathAssignment = Lookup{
 var factsLastRole = Along{
 	What: "roles of the user in the tenant, with this one: when it is the only one, " +
 		"the membership ends too",
-	Read: "list_role_assignments_detailed",
+	Explains: true, Read: "list_role_assignments_detailed",
 	With: map[string]any{"user": From("before.user.id"), "tenant": From("before.tenant.id")},
 	Show: factsAssignmentKeys,
 }
@@ -742,7 +742,7 @@ var factsEntries = map[string]Entry{
 				{
 					What: "the user with all their tenants: when this is the only one, the user " +
 						"is deleted too",
-					Read: "get_user",
+					Explains: true, Read: "get_user",
 					With: map[string]any{"user_id": From("before.id")},
 				},
 			},
@@ -824,7 +824,8 @@ var factsEntries = map[string]Entry{
 			Kind: KindReplace, Access: true,
 			Before: Lookup{Read: "get_user", With: map[string]any{"user_id": From("body.key")}},
 			Along: []Along{{
-				What: "the user, who exists already with these tenants and roles", Read: "get_user",
+				What:     "the user, who exists already with these tenants and roles",
+				Explains: true, Read: "get_user",
 				With: map[string]any{"user_id": From("before.id")},
 				Show: []string{
 					"id", "key", "email", "first_name", "last_name", "associated_tenants.tenant",
