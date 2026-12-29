@@ -175,12 +175,13 @@ be reachable from there, on port 443. The README has
 
 The [Permit MCP Gateway](https://docs.permit.io/permit-mcp-gateway/overview) can stand between the
 clients and a server that runs `permit-mcp http`. It signs each person in at the issuer of the
-server and sends their access token along, so a call through it can do what that person can, and no
-more.
+server and sends their access token along, so a call through it can do no more than that person can.
 
 - Reading and [decisions](#decisions) work. Changes need their [scopes](#scopes), and the gateway has
   to ask for those when a person signs in. It asks for `permit:read`, unless its admin set others
   when [importing this server](https://docs.permit.io/permit-mcp-gateway/guide#3-import-mcp-servers).
+  What needs `permit:delete` or `permit:admin` is refused with the scope too, as the gateway
+  [does not pass the question on to a person](security-model.md#who-is-asked-to-confirm).
 - The gateway also sends a token of its own, in `X-Gateway-Auth`. With `PERMIT_MCP_GATEWAY_JWKS_URL`
   the server checks it and records what it says. It never lets a request in, and a call goes on
   without it, with one that is not valid, and while the keys of the gateway cannot be fetched.
@@ -220,11 +221,12 @@ one IP address in a minute. All callers of one server share those limits.
 
 Without `PERMIT_MCP_PLAN_KEYS`, a server over HTTP only reads: it does not have `plan_change` and the
 apply tools. With it, callers can plan changes and apply them, as far as their [scopes](#scopes) and
-their permissions at Permit go. The keys need a Valkey, for one replica too:
+their permissions at Permit go. `openssl rand -base64 32` makes a key. The keys need a Valkey, for one
+replica too:
 
 ```sh
 PERMIT_MCP_VALKEY_URL=valkeys://valkey.example.com:6379
-PERMIT_MCP_PLAN_KEYS=replace-me-with-the-output-of-openssl-rand
+PERMIT_MCP_PLAN_KEYS=replace-me
 ```
 
 Read [what a plan guarantees, and what not](security-model.md#what-a-plan-guarantees) first, and

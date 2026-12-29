@@ -131,7 +131,8 @@ changes and what goes along with it. Without a yes nothing is written, and the p
 so the agent can ask again after a no.
 
 A long change does not fit into the form. It then says that something is missing and how much, and a
-yes counts for all of it. The result of `plan_change` has every change of the object.
+yes counts for all of it. The result of `plan_change` has every change of the object, except for a
+delete that is too long to show whole: its `note` says how much is missing.
 
 What happens depends on the change and on the client:
 

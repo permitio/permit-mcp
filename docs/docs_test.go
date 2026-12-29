@@ -34,6 +34,7 @@ var (
 	// exampleKey is a value of PERMIT_API_KEY that an example may have.
 	exampleKey = regexp.MustCompile(`^(permit_key_FAKE\w*|\$\{(env:)?PERMIT_API_KEY\})$`)
 	setting    = regexp.MustCompile(`^([A-Z_]+)=(\S*)$`)
+	comment    = regexp.MustCompile(`(?m)(^|\s)#`)
 )
 
 // split returns the lines of a page, with those of its code blocks left empty, and the blocks. A
@@ -208,6 +209,14 @@ func checkSettings(text string) []string {
 	if !slices.ContainsFunc(names, isPermit) {
 		return nil
 	}
+	var found []string
+	if key := settings[config.PlanKeys]; key != "" {
+		// Whoever forgets to replace it must not run a server whose key everyone can read.
+		if len(key) >= 32 {
+			found = append(found, "the server accepts the plan key of this page")
+		}
+		settings[config.PlanKeys] = strings.Repeat("k", 32)
+	}
 	if settings[config.MCPURL] == "" && settings[config.ClientSecret] == "" {
 		all := maps.Clone(base)
 		maps.Copy(all, settings)
@@ -218,7 +227,6 @@ func checkSettings(text string) []string {
 		read[name] = true
 		return settings[name]
 	})
-	var found []string
 	if err != nil {
 		found = append(found, "the server refuses these settings: "+err.Error())
 	}
@@ -242,8 +250,11 @@ func check(repo fs.FS, name string) ([]string, error) {
 	_, blocks := split(string(page))
 	for _, b := range blocks {
 		wrong := checkSettings(b.text)
-		if b.language == "json" {
+		switch {
+		case b.language == "json":
 			wrong = checkJSON(b.text)
+		case b.language == "sh" && comment.MatchString(b.text):
+			wrong = append(wrong, "zsh, the shell of a Mac, takes no comment that is pasted")
 		}
 		for _, what := range wrong {
 			found = append(found, fmt.Sprintf("%s:%d: %s", name, b.line, what))
@@ -324,6 +335,16 @@ func TestCheck(t *testing.T) {
 		"without the URL":  {"```sh\nPERMIT_MCP_CLIENT_SECRET=a\n```", "PERMIT_MCP_URL is not set"},
 		"with a comment":   {"```sh\n# a\n\nPERMIT_MCP_HOST=\n```", "not read PERMIT_MCP_HOST"},
 		"a script":         {"```sh\nPERMIT_MCP_ISSUER=a\necho done\n```", ""},
+		"comment of shell": {"```sh\necho ${#a}\necho a  # b\n```", "docs/page.md:1: zsh"},
+		"a plan key": {
+			"```sh\nPERMIT_MCP_VALKEY_URL=valkeys://a.example:6379\n" +
+				"PERMIT_MCP_PLAN_KEYS=replace-me\n```", "",
+		},
+		"a plan key that works": {
+			"```sh\nPERMIT_MCP_VALKEY_URL=valkeys://a.example:6379\n" +
+				"PERMIT_MCP_PLAN_KEYS=replace-me-with-what-openssl-rand-prints\n```",
+			"accepts the plan key",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			found, err := check(fstest.MapFS{
