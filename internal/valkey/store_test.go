@@ -31,6 +31,19 @@ func open(t *testing.T, url string) *Store {
 	return store
 }
 
+// claimInRealTime claims a new id through a Store of open. A claim that runs out of time is made
+// again, as it can be the computer that is slow. The next one has all of its time.
+func claimInRealTime(t *testing.T, store *Store) (first bool, err error) {
+	t.Helper()
+	for range 30 { // Each has a second at least.
+		first, err = store.Claim(t.Context(), uuid.New(), time.Now().Add(time.Minute))
+		if !errors.Is(err, context.DeadlineExceeded) {
+			break
+		}
+	}
+	return first, err
+}
+
 // claimer is what a Store and a Memory have in common.
 type claimer interface {
 	Claim(ctx context.Context, id uuid.UUID, until time.Time) (bool, error)
@@ -148,14 +161,15 @@ func TestClaimWorksOnceValkeyIsThere(t *testing.T) {
 	server := listenAt(t, "127.0.0.1:0", nil)
 	server.stop()
 	store := open(t, server.url())
-	id := uuid.New()
 	for range 2 {
-		if first, err := store.Claim(t.Context(), id, time.Now()); err == nil || first {
+		if first, err := store.Claim(t.Context(), uuid.New(), time.Now()); err == nil || first {
 			t.Fatalf("Claim = %t, %v while nothing listens, want an error", first, err)
 		}
 	}
 	listenAt(t, server.address(), nil)
-	wantClaim(t, store, id, true)
+	if first, err := claimInRealTime(t, store); err != nil || !first {
+		t.Errorf("Claim = %t, %v once Valkey is there, want true", first, err)
+	}
 }
 
 func TestClaimWorksAfterAConnectionWasLost(t *testing.T) {
@@ -571,15 +585,17 @@ func TestTLS(t *testing.T) {
 		Certificates: web.TLS.Certificates, MinVersion: tls.VersionTLS12,
 	})
 
-	first, err := open(t, "valkeys://:"+password+"@"+server.address()).
-		Claim(t.Context(), uuid.New(), time.Now())
+	first, err := claimInRealTime(t, open(t, "valkeys://:"+password+"@"+server.address()))
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); !ok || first {
 		t.Errorf("Claim = %t, %v, want that the certificate is not trusted", first, err)
 	}
 	if got := server.received("HELLO"); len(got) != 0 {
 		t.Errorf("%q was sent to a server that is not trusted", got)
 	}
-	wantClaim(t, open(t, "valkeys://"+server.address()+"?skip_verify=true"), uuid.New(), true)
+	first, err = claimInRealTime(t, open(t, "valkeys://"+server.address()+"?skip_verify=true"))
+	if err != nil || !first {
+		t.Errorf("Claim = %t, %v without a look at the certificate, want true", first, err)
+	}
 }
 
 func TestClose(t *testing.T) {

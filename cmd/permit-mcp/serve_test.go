@@ -641,10 +641,6 @@ func TestHTTPWhileValkeyIsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	callRead(t, session)
-	// Before the plan is applied, which uses Valkey too.
-	if connections.Load() == 0 {
-		t.Error("the limits do not use Valkey")
-	}
 	apply := planRename(t, session)
 	if text, failed := apply(); !failed || !strings.Contains(text, "This call changed nothing") ||
 		len(writes()) > 0 {
@@ -655,8 +651,8 @@ func TestHTTPWhileValkeyIsDown(t *testing.T) {
 		t.Error(err)
 	}
 	code, logs := stop()
-	if code != exitOK || !strings.Contains(logs, "no answer from Valkey") ||
-		strings.Contains(logs, "planted") {
+	if code != exitOK || !strings.Contains(logs, "a shared limit cannot be counted") ||
+		!strings.Contains(logs, "no answer from Valkey") || strings.Contains(logs, "planted") {
 		t.Errorf("exit code %d, and the log is %s", code, logs)
 	}
 }
