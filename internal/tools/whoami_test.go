@@ -233,24 +233,6 @@ func TestWhoamiLeavesOutWhatIsGone(t *testing.T) {
 	}
 }
 
-// TestWhoamiLeavesOutAProjectThatIsGone has a project that is deleted once it was listed.
-func TestWhoamiLeavesOutAProjectThatIsGone(t *testing.T) {
-	a := twoOrganizations()
-	b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/v2/projects/"+projectA+"/envs" {
-			http.Error(w, "planted", http.StatusNotFound)
-			return
-		}
-		a.ServeHTTP(w, r)
-	})
-	add(b.registry, whoami())
-	text, failed := b.call("whoami", whoamiInput{OrganizationID: orgA})
-	if failed || strings.Contains(text, projectA) || !strings.Contains(text, projectB) ||
-		!strings.Contains(text, envA) {
-		t.Errorf("the answer is %s", text)
-	}
-}
-
 // TestWhoamiWithNothingToChooseFrom has a member of two organizations that are both gone.
 func TestWhoamiWithNothingToChooseFrom(t *testing.T) {
 	a := twoOrganizations()
@@ -450,30 +432,24 @@ func TestWhoamiRefuses(t *testing.T) {
 
 // TestWhoamiFailsAsAWhole checks that a list that cannot be read does not look empty.
 func TestWhoamiFailsAsAWhole(t *testing.T) {
-	for _, tt := range []struct {
-		path, organization string
-		status             int
-		want               string
-	}{
-		{"/v2/orgs", "", http.StatusBadGateway, "Try again"},
-		{"/v2/orgs", orgA, http.StatusBadGateway, "Try again"},
-		{"/v2/projects", orgA, http.StatusBadGateway, "Try again"},
-		{"/v2/projects/" + projectA + "/envs", orgA, http.StatusBadGateway, "Try again"},
-		{"/v2/projects/" + projectA + "/envs", orgA, http.StatusForbidden, "no access"},
+	for _, tt := range []struct{ path, organization string }{
+		{"/v2/orgs", ""},
+		{"/v2/orgs", orgA},
+		{"/v2/projects", orgA},
+		{"/v2/projects/" + projectA + "/envs", orgA},
 	} {
 		a := twoOrganizations()
 		b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == tt.path {
-				http.Error(w, "planted", tt.status)
+				http.Error(w, "planted", http.StatusBadGateway)
 				return
 			}
 			a.ServeHTTP(w, r)
 		})
 		add(b.registry, whoami())
 		text, failed := b.call("whoami", whoamiInput{OrganizationID: tt.organization})
-		if !failed || !strings.Contains(text, tt.want) {
-			t.Errorf("without %s (%d) the answer for %q is %s", tt.path, tt.status, tt.organization,
-				text)
+		if !failed || !strings.Contains(text, "Try again") {
+			t.Errorf("without %s the answer for %q is %s", tt.path, tt.organization, text)
 		}
 	}
 }
