@@ -182,6 +182,10 @@ environments, members and keys. `Fields` lists what a caller needs of the answer
 secret. Of the answer to a write, the tools show only the `task_id`, and else what a read has
 afterwards. A second person reviews each entry. The operation needs a wire case too, as below.
 
+A test fails for a new argument of an `admin` operation as well. One that carries a secret, that has
+Permit call an address, or that says who may sign users in or in whose name something happens goes
+into `Refused` of the entry, and any other into the list in the test.
+
 `spec-drift.yml` compares the published specifications with the pins every Tuesday, or when started
 by hand. It compares what the generator makes of them, so what that leaves out does not count, such
 as examples, titles and the descriptions of operations, and of the PDP the highest version and only
