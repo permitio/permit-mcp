@@ -630,7 +630,7 @@ plan. [Tools](#tools) says what each of them does.
   - Scope `permit:policy:write`. Runs with `plan_change`, then [`apply_policy_change`](#apply_policy_change).
 - `delete_user_attribute`: Deletes an attribute that users can have. A built-in attribute cannot be deleted.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
-  - Side effects: The user sets whose conditions use the attribute stay, and so do the condition set rules that name them. Such a condition is then about an attribute that is no longer declared. update_condition_set changes it.
+  - Side effects: The user sets whose conditions use the attribute stay, and so do the condition set rules that name them. These rules can go on giving access to users who have a value for the attribute. update_condition_set changes such a condition.
 - `get_user_attribute`: Gets one attribute that users can have, with its data type. get_user has the values of a user.
   - Scope `permit:read`. Runs with `read`.
 - `list_user_attributes`: Lists the attributes that users can have, with their types. The conditions of user sets use them. list_resource_attributes has those of a resource type.

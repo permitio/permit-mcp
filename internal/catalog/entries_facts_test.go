@@ -45,6 +45,8 @@ func TestEffectsSayWhatGivesAccess(t *testing.T) {
 		"assign_group_to_group": "Permit adds none, and the members do not get the roles by this.",
 		"delete_group": "the member role of the type, with its permissions and the derived role " +
 			"rules that use it.",
+		"delete_user_attribute": "These rules can go on giving access to users who have a value " +
+			"for the attribute.",
 	} {
 		if operation, _ := c.Operation(id); !strings.Contains(operation.Effects, want) {
 			t.Errorf("the effects of %s do not say %q: %s", id, want, operation.Effects)
