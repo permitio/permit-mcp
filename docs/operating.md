@@ -288,11 +288,12 @@ The server logs to stderr: `http` in JSON, and `stdio` as text. Each call of a t
 `tool call`, with the time, organization, member, client, tool, operation, target ids, tier, outcome,
 confirmation and trace id, and nothing of its input or result. The outcome is `ok`, `unknown_tool`,
 `invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled`, `failed` or
-`unknown`, for a write of which nobody knows whether Permit carried it out, or that Permit carried
-out in another organization of the member. The operation in the record of `read`,
-`describe_operation`, `plan_change` and the apply tools is the one that the call names, once it is
-known to exist. A call with `missing_scope` ends before that, and its record has the operation of
-the tool, such as `catalog.plan`.
+`unknown`, for a write of which nobody knows whether Permit carried out all of it, or that Permit
+carried out in another organization of the member. For a write, `ok` means that Permit took it: with
+some, such as a copy of an environment, Permit goes on after its answer. The operation in the record
+of `read`, `describe_operation`, `plan_change` and the apply tools is the one that the call names,
+once it is known to exist. A call with `missing_scope` ends before that, and its record has the
+operation of the tool, such as `catalog.plan`.
 
 Three more outcomes are about [the question to a person](security-model.md#who-is-asked-to-confirm):
 `asked` for a call that ended with the question, `declined` when they said no, and `dismissed` when

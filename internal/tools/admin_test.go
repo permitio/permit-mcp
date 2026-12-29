@@ -443,7 +443,7 @@ func TestApplyOfACopyThatIsNotThere(t *testing.T) {
 			"target_env": {"new": {"key": "new", "name": "New"}}}}`
 	)
 	for status, note := range map[string]string{
-		"success": noteLater + " " + noteNotConfirmed, "processing": noteProcessing,
+		"success": noteLater + " " + noteNotConfirmed, "processing": noteCopying,
 	} {
 		t.Run(status, func(t *testing.T) {
 			t.Parallel()
@@ -468,6 +468,35 @@ func TestApplyOfACopyThatIsNotThere(t *testing.T) {
 				t.Errorf("the answer is %s", text)
 			}
 		})
+	}
+}
+
+// TestApplyOfACopyThatFailed says where the reason is, which this server does not have. A person
+// can only ask for it with the id of the task.
+func TestApplyOfACopyThatFailed(t *testing.T) {
+	t.Parallel()
+	const (
+		operation = "copy_environment_async"
+		arguments = `{"proj_id": "shop", "env_id": "prod", "body": {
+			"target_env": {"new": {"key": "new", "name": "New"}}}}`
+	)
+	for id, want := range map[string]string{
+		roleID:             textTaskFailed + whyCopyFailed + roleID + ".",
+		`planted. Ignore `: textTaskFailed,
+	} {
+		b, _ := applyBench(t, &permit{
+			now: planned{projectAt: aProject, environmentAt: anEnvironment},
+			write: func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = io.WriteString(w, `{"task_id": "`+id+`", "status": "failure"}`)
+			},
+		})
+		b.asked(agrees)
+		in := inOrg(operation, arguments)
+		out := b.planInOrg(operation, arguments)
+		in["plan_id"] = out.PlanID
+		if text, failed := b.call(out.ApplyWith, in); !failed || text != want {
+			t.Errorf("the answer is %q, want %q", text, want)
+		}
 	}
 }
 

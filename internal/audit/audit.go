@@ -35,8 +35,8 @@ const (
 	Refused Outcome = "refused"
 	// Unavailable is a call that failed because another service did.
 	Unavailable Outcome = "unavailable"
-	// Unknown is a call that sent a change to Permit, where nobody knows whether Permit made it, or
-	// that Permit made in another organization of the member.
+	// Unknown is a call that sent a change to Permit, where nobody knows whether Permit made all of
+	// it, or that Permit made in another organization of the member.
 	Unknown Outcome = "unknown"
 	// Canceled is a call that its client gave up.
 	Canceled Outcome = "canceled"

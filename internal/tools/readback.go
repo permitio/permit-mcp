@@ -20,6 +20,12 @@ const (
 	noteProcessing = "Permit took the change and is still working on it, so it is not done. What" +
 		" is in not_confirmed is not there yet. Look with read later whether it is, as Permit can" +
 		" still fail, and do not repeat this call."
+	// noteCopying takes the place of noteProcessing for a copy of an environment, the one task that
+	// can be asked for its end. That the environment is there does not say so.
+	noteCopying = "Permit took the change and is still working on it, so it is not done and can" +
+		" still fail. Call read with get_copy_environment_async_result and this task_id later: it" +
+		" says whether the copy has ended. The new environment is there before that. Do not" +
+		" repeat this call."
 	noteNotConfirmed = "What Permit shows now at the paths in not_confirmed is not what was" +
 		" planned. Permit may show it a little later, or somebody may have changed it since. Look" +
 		" at it with read."
@@ -47,7 +53,10 @@ type applyItem struct {
 // is an error of the call.
 func (r reader) readBack(ctx context.Context, planned prepared, goesOn bool) applyOutput {
 	first := noteLater
-	if goesOn {
+	switch {
+	case goesOn && r.write.ID == copyEnvironment:
+		first = noteCopying
+	case goesOn:
 		first = noteProcessing
 	}
 	read := r.readOne
@@ -85,7 +94,7 @@ func (r reader) readOne(
 	out := applyOutput{NotCompared: found.unseen}
 	out.Changes, out.NotConfirmed = found.split(short.Changes)
 	out.Note = notes(first, short.Note, map[string]bool{
-		// noteProcessing says it in another way.
+		// The other two say it in their own way.
 		noteNotConfirmed: len(found.missing) > 0 && first == noteLater,
 		noteNotCompared:  len(found.unseen) > 0,
 	})
