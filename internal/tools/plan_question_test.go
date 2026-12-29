@@ -548,6 +548,36 @@ func TestQuestionHasRoomForWhatMatters(t *testing.T) {
 	}
 }
 
+// TestEachNamedPlaceIsShown has more go along with a change than there is room for. The places that
+// its arguments name by ids are all there, as nothing else says what a person gives access to.
+func TestEachNamedPlaceIsShown(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", maxText)
+	var others, places []any
+	for range maxAsked {
+		others = append(others, []any{long, long, long, long, long})
+	}
+	for i := range maxItems {
+		name := fmt.Sprintf("Place %d %s", i, strings.Repeat("y", 100))
+		places = append(places, map[string]any{"name": name})
+	}
+	got := asks(t, "create_organization_members", `{}`, prepared{
+		outcome: outcomeCreated,
+		along: []alongList{
+			{what: "others", items: others},
+			{what: whatGuarded, explains: true, items: places, whole: true},
+		},
+	})
+	if shown := strings.Count(got, `- ["xxx`); shown == 0 || shown == maxAsked {
+		t.Errorf("%d of the others are there, so they do not fill their room", shown)
+	}
+	for i := range maxItems {
+		if want := fmt.Sprintf(`- {"name":"Place %d y`, i); !strings.Contains(got, want) {
+			t.Errorf("the question does not have %s", want)
+		}
+	}
+}
+
 // TestLongValuesHideNothing has values that take as much room as they can. What comes after them is
 // there all the same.
 func TestLongValuesHideNothing(t *testing.T) {
