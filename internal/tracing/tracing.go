@@ -86,7 +86,11 @@ func Read(getenv func(string) string) (Settings, error) {
 		// Without either, nothing that is sent is a secret. The exporter uses the first URL only.
 		if !settings.Export && (headers != "" || len(settings.Secrets) > 0) {
 			if err := config.RequireHTTPS(u, getenv); err != nil {
-				return Settings{}, fmt.Errorf("%s %w", prefix+name, err)
+				reason := "its headers can hold a key"
+				if headers == "" {
+					reason = "a part of its path is long enough to be a key"
+				}
+				return Settings{}, fmt.Errorf("%s %w: %s", prefix+name, err, reason)
 			}
 		}
 		settings.Export = true

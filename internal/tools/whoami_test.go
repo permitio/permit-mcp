@@ -235,6 +235,24 @@ func TestWhoamiLeavesOutWhatIsGone(t *testing.T) {
 	}
 }
 
+// TestWhoamiLeavesOutAProjectThatIsGone has a project that is deleted once it was listed.
+func TestWhoamiLeavesOutAProjectThatIsGone(t *testing.T) {
+	a := twoOrganizations()
+	b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v2/projects/"+projectA+"/envs" {
+			http.Error(w, "planted", http.StatusNotFound)
+			return
+		}
+		a.ServeHTTP(w, r)
+	})
+	add(b.registry, whoami())
+	text, failed := b.call("whoami", whoamiInput{OrganizationID: orgA})
+	if failed || strings.Contains(text, projectA) || !strings.Contains(text, projectB) ||
+		!strings.Contains(text, envA) {
+		t.Errorf("the answer is %s", text)
+	}
+}
+
 // TestWhoamiWithNothingToChooseFrom has a member of two organizations that are both gone.
 func TestWhoamiWithNothingToChooseFrom(t *testing.T) {
 	a := twoOrganizations()
@@ -435,31 +453,40 @@ func TestWhoamiRefuses(t *testing.T) {
 // TestWhoamiFailsAsAWhole checks that a list that cannot be read does not look empty. One that can
 // be read a moment later is there.
 func TestWhoamiFailsAsAWhole(t *testing.T) {
-	for _, tt := range []struct{ path, organization string }{
-		{"/v2/orgs", ""},
-		{"/v2/orgs", orgA},
-		{"/v2/projects", orgA},
-		{"/v2/projects/" + projectA + "/envs", orgA},
+	for _, tt := range []struct {
+		path, organization string
+		status             int
+		want               string
+	}{
+		{"/v2/orgs", "", http.StatusBadGateway, "Try again"},
+		{"/v2/orgs", orgA, http.StatusBadGateway, "Try again"},
+		{"/v2/projects", orgA, http.StatusBadGateway, "Try again"},
+		{"/v2/projects/" + projectA + "/envs", orgA, http.StatusBadGateway, "Try again"},
+		{"/v2/projects/" + projectA + "/envs", orgA, http.StatusForbidden, "no access"},
 	} {
 		for name, failures := range map[string]int64{"once": 1, "always": math.MaxInt64} {
-			t.Run(tt.path+" of "+tt.organization+" fails "+name, func(t *testing.T) {
-				synctest.Test(t, func(t *testing.T) {
-					a := twoOrganizations()
-					var asked atomic.Int64
-					b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
-						if r.URL.Path == tt.path && asked.Add(1) <= failures {
-							http.Error(w, "planted", http.StatusBadGateway)
-							return
+			t.Run(fmt.Sprintf("%s of %s has %d %s", tt.path, tt.organization, tt.status, name),
+				func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						a := twoOrganizations()
+						var asked atomic.Int64
+						b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+							if r.URL.Path == tt.path && asked.Add(1) <= failures {
+								http.Error(w, "planted", tt.status)
+								return
+							}
+							a.ServeHTTP(w, r)
+						})
+						add(b.registry, whoami())
+						text, failed := b.call("whoami",
+							whoamiInput{OrganizationID: tt.organization})
+						// A refusal is final, so nothing asks again after it.
+						fails := failures > 1 || tt.status == http.StatusForbidden
+						if failed != fails || failed != strings.Contains(text, tt.want) {
+							t.Errorf("the answer is %s", text)
 						}
-						a.ServeHTTP(w, r)
 					})
-					add(b.registry, whoami())
-					text, failed := b.call("whoami", whoamiInput{OrganizationID: tt.organization})
-					if failed != (failures > 1) || failed != strings.Contains(text, "Try again") {
-						t.Errorf("the answer is %s", text)
-					}
 				})
-			})
 		}
 	}
 }
