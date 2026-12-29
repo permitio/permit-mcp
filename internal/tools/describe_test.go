@@ -88,7 +88,7 @@ func TestDescribeAWriteThatCannotRun(t *testing.T) {
 	got := describeText(t, described(t), "delete_user")
 	note, _ := got["note"].(string)
 	if _, runs := got["run_with"]; runs ||
-		!strings.Contains(note, "cannot run this operation yet") {
+		!strings.Contains(note, "This server only reads") {
 		t.Errorf("run_with is %v and the note %q", got["run_with"], note)
 	}
 	fields, ok := got["output_fields"].([]any)
