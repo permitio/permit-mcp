@@ -360,18 +360,21 @@ func TestWriteWithoutAnAnswer(t *testing.T) {
 		})
 	})
 	t.Run("the client gives up", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		api, session := recording(t, func(w http.ResponseWriter, r *http.Request) {
-			cancel()
-			silent(w, r)
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			api := &recorder{answer: func(w http.ResponseWriter, r *http.Request) {
+				cancel()
+				silent(w, r)
+			}}
+			server := httptest.NewTestServer(t, api)
+			err := write(ctx, sessionAt(t, server.URL, server.Client()))
+			checkEnd(t, err, unknown)
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("the error is %v", err)
+			}
+			api.checkArrived(t, 1)
 		})
-		err := write(ctx, session)
-		checkEnd(t, err, unknown)
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("the error is %v", err)
-		}
-		api.checkArrived(t, 1)
 	})
 }
 
