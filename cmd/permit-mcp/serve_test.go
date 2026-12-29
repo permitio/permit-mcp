@@ -749,21 +749,24 @@ func TestHTTPThroughAGateway(t *testing.T) {
 	settings[config.ValkeyURL] = newValkey(t)
 	settings[config.PlanKeys] = "planted-key-of-at-least-32-characters"
 	settings[config.GatewayJWKSURL] = keysURL
-	address, stop := startHTTP(t, settings)
+	var replicas [2]string
+	var stop [2]func() (int, string)
+	for i := range replicas {
+		replicas[i], stop[i] = startHTTP(t, settings)
+	}
 
 	// through returns a client that sends the token of the person, when there is one, and that of
-	// the gateway when asked to.
+	// the gateway when asked to. Its requests go to the replica with this number.
+	var replica atomic.Int32
 	through := func(person string, gateway bool) *http.Client {
-		client := proxy(address, person)
-		next := client.Transport
-		client.Transport = roundTripper(func(r *http.Request) (*http.Response, error) {
+		to := [2]*http.Client{proxy(replicas[0], person), proxy(replicas[1], person)}
+		return &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
 			r = r.Clone(r.Context())
 			if gateway {
 				r.Header.Set("X-Gateway-Auth", "Bearer "+ofGateway)
 			}
-			return next.RoundTrip(r)
-		})
-		return client
+			return to[replica.Load()].Transport.RoundTrip(r)
+		})}
 	}
 	for name, gateway := range map[string]bool{"no token": false, "that of the gateway": true} {
 		request, err := http.NewRequestWithContext(
@@ -802,6 +805,7 @@ func TestHTTPThroughAGateway(t *testing.T) {
 	}
 	callRead(t, session)
 	apply := planRename(t, session)
+	replica.Store(1) // Which did not make the plan.
 	if text, failed := apply(); failed || !strings.Contains(text, `"after":"Danielle"`) {
 		t.Errorf("the plan is not applied: %s", text)
 	}
@@ -812,31 +816,47 @@ func TestHTTPThroughAGateway(t *testing.T) {
 		t.Error(err)
 	}
 
-	code, logs := stop()
-	if code != exitOK {
-		t.Errorf("exit code %d after the signal, want %d; the log is %s", code, exitOK, logs)
+	var records [2]int
+	var ended sync.WaitGroup
+	for i := range replicas {
+		ended.Go(func() {
+			code, logs := stop[i]()
+			if code != exitOK {
+				t.Errorf("exit code %d after the signal; the log is %s", code, logs)
+			}
+			for _, secret := range []string{
+				person, ofGateway, testAPIKey, "eyJ", "planted", "dana@",
+			} {
+				if strings.Contains(logs, secret) {
+					t.Errorf("the log holds %q: %s", secret, logs)
+				}
+			}
+			records[i] = checkGatewayRecords(t, logs)
+		})
 	}
-	for _, secret := range []string{person, ofGateway, testAPIKey, "eyJ", "planted", "dana@"} {
-		if strings.Contains(logs, secret) {
-			t.Errorf("the log holds %q: %s", secret, logs)
-		}
+	ended.Wait()
+	if records != [2]int{2, 1} {
+		t.Errorf("the replicas have %d records, want 2 and 1", records)
 	}
+}
+
+// checkGatewayRecords returns how many records of calls the log has. Each has to say what the keys
+// and the token of gatewayToken make valid.
+func checkGatewayRecords(t *testing.T, logs string) int {
+	t.Helper()
 	records := 0
 	for line := range strings.Lines(logs) {
 		record := map[string]any{}
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
-			t.Fatalf("%v: %s", err, line)
+			t.Errorf("%v: %s", err, line)
 		}
 		if record["msg"] != "tool call" {
 			continue
 		}
 		records++
-		if record["member"] != "member" || record["outcome"] != "ok" {
-			t.Errorf("a record is %s", line)
-		}
-		// What the records say of the gateway, which the keys and the token above make valid.
 		for name, want := range map[string]string{
-			"gateway": "valid", "gateway_host": "gateway.example.test", "gateway_person": "pat",
+			"member": "member", "outcome": "ok", "gateway": "valid",
+			"gateway_host": "gateway.example.test", "gateway_person": "pat",
 			"gateway_token_id": "gateway-token-1",
 		} {
 			if record[name] != want {
@@ -844,9 +864,7 @@ func TestHTTPThroughAGateway(t *testing.T) {
 			}
 		}
 	}
-	if records != 3 {
-		t.Errorf("%d records, want 3: %s", records, logs)
-	}
+	return records
 }
 
 // TestStdio runs the tools with an API key, and has the spans sent to a collector.
