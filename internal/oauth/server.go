@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -21,6 +22,9 @@ import (
 // errUnavailable is what a client is told when the token cannot be checked.
 var errUnavailable = errors.New("the access token cannot be checked now, try again later")
 
+// errUnlisted is what a client is told whose app is not on the list.
+var errUnlisted = errors.New("the app of the access token is not on the list")
+
 // errTwoHeaders is why a request with more than one Authorization header is refused.
 var errTwoHeaders = errors.New("oauth: the request has more than one Authorization header")
 
@@ -37,6 +41,8 @@ type ResourceServer struct {
 	metadataPath string
 	metadata     *oauthex.ProtectedResourceMetadata
 	challenge    *auth.RequireBearerTokenOptions
+	// elsewhere tells a person where to connect instead. It is empty when every app is accepted.
+	elsewhere string
 }
 
 // New returns the resource server that config describes. It fetches the keys of the issuers with
@@ -67,8 +73,19 @@ func New(config Config, httpClient *http.Client, logger *slog.Logger) (*Resource
 			keys:           newKeySet(i.JWKSURL, httpClient, logger.With("issuer", i.URL)),
 			algorithms:     slices.Clone(i.Algorithms),
 			permitAudience: i.PermitAudience,
+			clients:        slices.Clone(i.Clients),
+		}
+		if i.Clients != nil {
+			logger.Info("only the apps on the list are accepted",
+				"issuer", i.URL, "apps", len(i.Clients))
 		}
 		s.metadata.AuthorizationServers = append(s.metadata.AuthorizationServers, i.URL)
+	}
+
+	if config.ConnectURL != "" {
+		s.metadata.ResourceDocumentation = config.ConnectURL
+		s.elsewhere = "This server is not used directly. Connect your app to " +
+			config.ConnectURL + " instead.\n"
 	}
 
 	resource, _ := url.Parse(config.Resource) // It parsed in validate.
@@ -100,7 +117,8 @@ func (s *ResourceServer) MetadataHandler() http.Handler {
 //
 //   - 400 when there is more than one Authorization header;
 //   - 401 without a valid token, which makes the client sign in;
-//   - 403 when the token does not grant the scope;
+//   - 403 when the token does not grant the scope, and without a challenge when its app is not on
+//     the list, as no other token of that app would do;
 //   - 503 when the token cannot be checked, because the keys of its issuer cannot be fetched.
 func (s *ResourceServer) Protect(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -111,7 +129,7 @@ func (s *ResourceServer) Protect(next http.Handler) http.Handler {
 			http.Error(w, "more than one Authorization header", http.StatusBadRequest)
 			return
 		}
-		answer := &refusal{ResponseWriter: w}
+		answer := &refusal{ResponseWriter: w, elsewhere: s.elsewhere}
 		verify := func(
 			ctx context.Context, token string, _ *http.Request,
 		) (*auth.TokenInfo, error) {
@@ -132,6 +150,9 @@ func (s *ResourceServer) Protect(next http.Handler) http.Handler {
 			}
 			if answer.unavailable {
 				return nil, errUnavailable
+			}
+			if _, answer.unlisted = errors.AsType[*unlistedError](err); answer.unlisted {
+				return nil, errUnlisted
 			}
 			return nil, auth.ErrInvalidToken
 		}
@@ -172,18 +193,30 @@ func (s *ResourceServer) challengeFor(caller *Caller, scope string) string {
 // logRefusal writes down why a token is refused. Anyone can send as many bad ones as they like, so
 // there is a limit for each reason. There are few of those, and their texts are fixed.
 func (s *ResourceServer) logRefusal(ctx context.Context, reason error) {
-	if s.refusals.Take(reason.Error()) == 0 {
-		s.logger.InfoContext(ctx, "refused an access token", "reason", reason.Error())
+	if s.refusals.Take(reason.Error()) != 0 {
+		return
 	}
+	said := []any{"reason", reason.Error()}
+	if unlisted, ok := errors.AsType[*unlistedError](reason); ok {
+		// An issuer may let an app choose its own id.
+		said = append(said, "client", unlisted.client[:min(len(unlisted.client), maxClientBytes)])
+	}
+	s.logger.InfoContext(ctx, "refused an access token", said...)
 }
 
+// maxClientBytes is how much of the id of an app is logged.
+const maxClientBytes = 256
+
 // refusal writes the answer to a request that is not let through. The SDK answers 500 when a token
-// could not be checked. That is a 503: the client is to try again, not to sign in again.
+// could not be checked, and to an app that is not on the list. The first is a 503: the client is
+// to try again, not to sign in again. The second is a 403, for which the SDK would ask for scopes.
 type refusal struct {
 	http.ResponseWriter
 
 	unavailable bool
+	unlisted    bool
 	challenge   string // of a token that does not grant ScopeRead
+	elsewhere   string // for whoever is not signed in through an app on the list
 }
 
 // WriteHeader implements http.ResponseWriter.
@@ -192,8 +225,15 @@ func (w *refusal) WriteHeader(status int) {
 		status = http.StatusServiceUnavailable
 		w.Header().Set("Retry-After", strconv.Itoa(int(refreshEvery.Seconds())))
 	}
+	if w.unlisted {
+		status = http.StatusForbidden
+	}
 	if w.challenge != "" && status == http.StatusForbidden {
 		w.Header().Set("WWW-Authenticate", w.challenge)
 	}
 	w.ResponseWriter.WriteHeader(status)
+	if w.unlisted || status == http.StatusUnauthorized {
+		// The SDK writes the reason after it. A client that is gone cannot be told.
+		_, _ = io.WriteString(w.ResponseWriter, w.elsewhere)
+	}
 }

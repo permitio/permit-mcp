@@ -87,6 +87,8 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_CLIENT_SECRET` | `http` | The secret of that client |
 | `PERMIT_MCP_VALKEY_URL` | `http` | Optional: the [Valkey](https://valkey.io) that the replicas share, such as `valkeys://valkey.example.com:6379`. It holds the counts of their [limits](#limits) and, with `PERMIT_MCP_PLAN_KEYS`, which needs it, the [ids of used plans](#valkey-and-plans). The URL can hold a user and a password, and the number of a database as its path. `valkey` is the scheme without TLS, and `rediss` and `redis` mean the same as the two. It has to be one server, not a cluster |
 | `PERMIT_MCP_GATEWAY_JWKS_URL` | `http` | Optional: where a [Permit MCP Gateway](#through-the-permit-mcp-gateway) publishes its signing keys, on a host that exists there, such as `https://example.agent.security/.well-known/gateway-jwks.json`. With it, the [record](#logs-and-traces) of a call says which gateway it came through. Without it, the token of a gateway is dropped and nothing is recorded of it |
+| `PERMIT_MCP_ALLOWED_CLIENTS` | `http` | Optional: the only apps whose access tokens the server accepts, such as [the one of a gateway](#only-through-the-gateway), as their client ids at the issuer, separated by commas. Without it the server accepts the tokens of every app. The server does not start when the list is set and empty, or has an empty entry or one that is no client id, such as `*` |
+| `PERMIT_MCP_CONNECT_URL` | `http` | Required with `PERMIT_MCP_ALLOWED_CLIENTS`, and refused without it: the address where people connect their apps instead, such as `https://example.agent.security/mcp/permit`. Whoever comes another way is told so |
 | `PERMIT_MCP_PLAN_KEYS` | `http` | Optional: [turns on changes](#turning-on-changes). One or two keys that plans are signed with, of at least 32 characters each, separated by a comma, the current one first. Every replica needs the same ones. They are secrets: make them at random, such as with `openssl rand -base64 32`. `stdio` needs no setting for changes: it can always make them, as far as its API key may |
 | `PERMIT_MCP_SWITCHES_FILE` | `http` | Optional: the path of a JSON file with [switches](#switches) that turn off changes, and say which organizations may use the server, without a restart. Without it changes are not turned off, and every organization may use the server |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
@@ -157,6 +159,7 @@ What a client is told depends on what is wrong with its token:
 | --- | --- | --- |
 | `400 Bad Request` | The request has more than one `Authorization` header, for example because a proxy adds its own | Reports an error |
 | `401 Unauthorized` | There is no token, or it is not valid | Has its user sign in |
+| `403 Forbidden` without a challenge | The token was issued to an app that is not in [`PERMIT_MCP_ALLOWED_CLIENTS`](#only-through-the-gateway) | Reports an error |
 | `403 Forbidden` with a challenge | The token lacks a scope that the request needs | Asks its user to allow the scopes, and sends the request again with the new token. If the client cannot, the user signs in again and allows them |
 | `503 Service Unavailable` | The keys of the issuer cannot be fetched, so nobody can check the token | Tries again later |
 
@@ -168,8 +171,8 @@ already. This is the one for a token that grants no scope:
 WWW-Authenticate: Bearer error="insufficient_scope", resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", scope="permit:read"
 ```
 
-A `403 Forbidden` without a challenge has nothing to do with the token: the `Host` header is not that
-of `PERMIT_MCP_URL` or one of `PERMIT_MCP_ALLOWED_HOSTS`, or the request came from a web page.
+Any other `403 Forbidden` without a challenge has nothing to do with the token: the `Host` header is
+not that of `PERMIT_MCP_URL` or one of `PERMIT_MCP_ALLOWED_HOSTS`, or the request came from a web page.
 
 ## MCP clients
 
@@ -206,6 +209,33 @@ server and sends their access token along, so a call through it can do no more t
   service inside a cluster, the gateway does not give out its keys. The log of this server then has
   `could not fetch the signing keys` with the issuer `agent-security-gateway`, and the record of
   each call through the gateway says `unchecked`.
+
+### Only through the gateway
+
+The server also accepts tokens that people got without the gateway, unless it has a list of apps. The
+gateway signs people in with a client that you made for it at the issuer, and each token names the
+client that it was issued to. So name that client, and the address at the gateway:
+
+```sh
+PERMIT_MCP_ALLOWED_CLIENTS=client-id-of-the-gateway
+PERMIT_MCP_CONNECT_URL=https://example.agent.security/mcp/permit
+```
+
+- The server compares the client in `azp`, or in `client_id` when there is no `azp`, to the letter,
+  once it has checked the token.
+- A token of another app gets `403 Forbidden`, on every request and with every version of the
+  protocol. The text says to connect to `PERMIT_MCP_CONNECT_URL` instead. No challenge asks the app to
+  sign in again or for more scopes, as neither would help. Not every MCP client shows the text to its
+  user.
+- A request without a valid token still gets `401 Unauthorized` and a challenge. Its text names the
+  address too, and so does `resource_documentation` in the metadata that tells clients where to sign in.
+- `X-Gateway-Auth` plays no part in this. A request without it is served when its token is of an app on
+  the list.
+
+The log says `only the apps on the list are accepted` when the server starts, with their number in
+`apps`. A server whose log does not have that line accepts every app. When the gateway gets another
+client, add its id before you change the gateway, and take the old one out after that. Each change
+needs a restart.
 
 ## Decisions
 
@@ -439,8 +469,10 @@ before the server has decoded its body, or that calls no tool, has none. For mos
 has one of these:
 
 - `refused an access token`, with the reason, when the token is not valid or does not grant
-  `permit:read`, when the signing keys of its issuer cannot be fetched, and when a request has more
-  than one `Authorization` header: 60 times for each reason and then once a second at most.
+  `permit:read`, when its app is not on [the list](#only-through-the-gateway), when the signing keys
+  of its issuer cannot be fetched, and when a request has more than one `Authorization` header: 60
+  times for each reason and then once a second at most. The line about an app that is not on the
+  list also has its id in `client`.
 - `refused a request`, with the reason and the `Host`, when that is not the one of `PERMIT_MCP_URL`
   or in `PERMIT_MCP_ALLOWED_HOSTS`, and with the reason alone when the request has an `Origin`: at
   most once a minute for each of the two.
@@ -465,6 +497,7 @@ An alert can search the log for these texts, as a test fails when one of them ch
 | --- | --- |
 | `could not fetch the signing keys` | The issuer, or the gateway, gives no keys. The ones that the server has can be used for an hour |
 | `a shared limit cannot be counted, so it is counted in memory` | The Valkey cannot be reached, so this replica [counts for itself](#limits) |
+| `the app of the token is not on the list` | Somebody comes another way than [through the gateway](#only-through-the-gateway). When there are many and `client` is the same in all, the gateway may have got another client, and then nobody gets in |
 | `the switches cannot be read, so the last ones hold` | An edit of the [switches](#switches) does not act |
 | `a tool call failed`, and in its reason: | |
 | `token exchange`, `the client id or secret of this server` or `at the provider` | The provider gave no token for Permit. The reason names its answer |

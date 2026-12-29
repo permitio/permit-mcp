@@ -445,3 +445,97 @@ func TestSecrets(t *testing.T) {
 		t.Errorf("the secrets are %q, want %q", got, want)
 	}
 }
+
+func TestAllowedClients(t *testing.T) {
+	const address = "https://gateway.example.test/mcp/permit"
+	for text, want := range map[string][]string{
+		"app-one":            {"app-one"},
+		"app-one, app-two\n": {"app-one", "app-two"},
+		// Ids of apps look like this at Auth0 and Keycloak, or are a URL that describes the app.
+		"aBcD0123efGh4567,my_app.v2,https://app.example.test/client.json?v=1": {
+			"aBcD0123efGh4567", "my_app.v2", "https://app.example.test/client.json?v=1",
+		},
+	} {
+		vars := valid()
+		vars[config.AllowedClients], vars[config.ConnectURL] = text, address
+		got, err := config.HTTP(getenv(vars))
+		if err != nil {
+			t.Errorf("%q: %v", text, err)
+			continue
+		}
+		if clients := got.OAuth.Issuers[0].Clients; !slices.Equal(clients, want) ||
+			got.OAuth.ConnectURL != address {
+			t.Errorf("%q gave %q and %q", text, clients, got.OAuth.ConnectURL)
+		}
+	}
+	got, err := config.HTTP(getenv(valid()))
+	if err != nil || got.OAuth.Issuers[0].Clients != nil || got.OAuth.ConnectURL != "" {
+		t.Errorf("without the settings: %q and %q, %v",
+			got.OAuth.Issuers[0].Clients, got.OAuth.ConnectURL, err)
+	}
+	// They are settings of the HTTP mode, so the other one does not mind wrong ones.
+	vars := map[string]string{
+		config.APIKey: "permit_key_FAKE", config.AllowedClients: "*", config.ConnectURL: "*",
+	}
+	if _, err := config.Stdio(getenv(vars)); err != nil {
+		t.Errorf("stdio reads them: %v", err)
+	}
+}
+
+// TestAllowedClientsAreRefused has mistakes that would let in every app, or keep out one that is
+// meant to get in.
+func TestAllowedClientsAreRefused(t *testing.T) {
+	const secret = "permit_key_FAKEsecret" //nolint:gosec // a fake key
+	const list = "must be ids of apps, separated by commas"
+	const address = "https://gateway.example.test/mcp/permit"
+	for name, tt := range map[string]struct{ clients, address, variable, want string }{
+		"white space":           {" ", address, config.AllowedClients, list},
+		"a comma alone":         {",", address, config.AllowedClients, list},
+		"an entry that is gone": {secret + ",", address, config.AllowedClients, list},
+		"every app":             {"*", address, config.AllowedClients, list},
+		"a pattern":             {secret + "-*", address, config.AllowedClients, list},
+		"spaces between":        {secret + " app-two", address, config.AllowedClients, list},
+		"semicolons between":    {secret + ";app-two", address, config.AllowedClients, list},
+		"a JSON list":           {`["` + secret + `"]`, address, config.AllowedClients, list},
+		"quotation marks":       {`"` + secret + `"`, address, config.AllowedClients, list},
+		"beyond ASCII":          {secret + "\u00fc", address, config.AllowedClients, list},
+		"no address":            {secret, "", config.ConnectURL, "is not set"},
+		"plain http":            {secret, "http://gw.test", config.ConnectURL, "must use https"},
+		"no URL":                {secret, secret, config.ConnectURL, "must be an http or https"},
+		// The name of the list is probably misspelt, and every app would get in.
+		"an address without a list": {
+			"", address, config.ConnectURL, "needs " + config.AllowedClients,
+		},
+	} {
+		vars := valid()
+		vars[config.AllowedClients], vars[config.ConnectURL] = tt.clients, tt.address
+		_, err := config.HTTP(getenv(vars))
+		if err == nil || !strings.HasPrefix(err.Error(), tt.variable+" "+tt.want) {
+			t.Errorf("%s: the error is %v, want one that %s %s", name, err, tt.variable, tt.want)
+			continue
+		}
+		if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%s: the error says a value, or more than one thing: %v", name, err)
+		}
+	}
+}
+
+// TestGetenv has a list that is set and empty, as a template leaves it whose value is missing. The
+// server must not take it for one that is not set, with which every app gets in.
+func TestGetenv(t *testing.T) {
+	vars := valid()
+	vars[config.AllowedClients], vars[config.ValkeyURL] = "", ""
+	read := config.Getenv(func(name string) (string, bool) {
+		value, set := vars[name]
+		return value, set
+	})
+	if _, err := config.HTTP(read); err == nil ||
+		!strings.HasPrefix(err.Error(), config.AllowedClients+" must be ids of apps") {
+		t.Errorf("the error is %v", err)
+	}
+	delete(vars, config.AllowedClients)
+	if got, err := config.HTTP(read); err != nil || got.OAuth.Issuers[0].Clients != nil ||
+		got.MCPURL != vars[config.MCPURL] {
+		t.Errorf("without the list: %+v, %v", got.OAuth, err)
+	}
+}

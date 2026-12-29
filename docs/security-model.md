@@ -21,7 +21,8 @@ No tool takes who to act as. The model cannot choose it, and neither can text th
 
 1. The MCP client sends an access token that the provider made for this server. The server checks its
    signature, issuer, audience, type and end, and takes the member from it. It refuses a token that
-   is good for the Permit API too.
+   is good for the Permit API too, and one of an app that is not on [the list of
+   apps](operating.md#only-through-the-gateway), if there is one.
 2. The server has the provider exchange that token for one for the Permit API, with the same member
    in it. The Permit API never gets the first token, and the client never sees the second.
 3. The Permit API says who the member is and which organizations they have access to. Every call
@@ -47,6 +48,9 @@ Each of these can only take something away from what the member or the API key c
 
 - **Permissions at Permit.** The Permit API decides what a member or an API key may do. This server
   grants nothing. What a superuser may do is decided here, as above.
+- **Apps.** Over HTTP, whoever runs the server can [name the only apps whose tokens it
+  accepts](operating.md#only-through-the-gateway), such as the one of a gateway. Without that list it
+  accepts the tokens of every app that your identity provider issues them to.
 - **Scopes.** Over HTTP, a token has to grant the scope of what a call does. A token with
   `permit:read` alone cannot change anything. But the client can ask your identity provider for more
   scopes, and the provider may give those that the member allowed before without asking again, as
@@ -225,7 +229,10 @@ of environments](operating.md#decisions) that the decision tools need. No tool s
   and the operation. Permit's log has no requests that only read.
 - **A gateway in front adds no check here.** What the
   [Permit MCP Gateway](operating.md#through-the-permit-mcp-gateway) says of itself is recorded and
-  decides nothing. The server also serves callers who come without the gateway, unless your network
-  keeps them out.
+  decides nothing. The server also serves callers who come without the gateway, unless you [accept
+  only the tokens of its app](operating.md#only-through-the-gateway) or your network keeps them out.
+- **The list of apps is about tokens, not about who sends them.** A token says which app it was issued
+  to. Somebody who gets hold of one that was issued to the gateway can use it without the gateway until
+  it ends, and your identity provider has to give the id of the gateway to no other app.
 
 [SECURITY.md](../SECURITY.md) says how to report a vulnerability.

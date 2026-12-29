@@ -38,6 +38,8 @@ const (
 	PlanKeys       = "PERMIT_MCP_PLAN_KEYS"
 	GatewayJWKSURL = "PERMIT_MCP_GATEWAY_JWKS_URL"
 	SwitchesFile   = "PERMIT_MCP_SWITCHES_FILE"
+	AllowedClients = "PERMIT_MCP_ALLOWED_CLIENTS"
+	ConnectURL     = "PERMIT_MCP_CONNECT_URL"
 )
 
 const (
@@ -101,6 +103,19 @@ func (s HTTPSettings) Secrets() []logging.Secret {
 	return append(secrets, s.PlanKeys...)
 }
 
+// Getenv returns a function like os.Getenv that reads with lookup, which is like os.LookupEnv. For
+// AllowedClients that is set and empty it returns a list without an app, which HTTP refuses. With
+// os.Getenv that would look as if it were not set, and the server would accept every app.
+func Getenv(lookup func(string) (string, bool)) func(string) string {
+	return func(name string) string {
+		value, set := lookup(name)
+		if set && value == "" && name == AllowedClients {
+			return ","
+		}
+		return value
+	}
+}
+
 // Stdio reads the settings of the stdio mode with getenv.
 func Stdio(getenv func(string) string) (StdioSettings, error) {
 	e := newEnv(getenv)
@@ -148,6 +163,7 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 	if err := oauth.CheckAlgorithms(algorithms); err != nil {
 		e.problem(Algorithms, err.Error())
 	}
+	clients, connectURL := e.allowedClients()
 	settings := HTTPSettings{
 		APIURL:       e.url(APIURL, defaultAPIURL),
 		PDPURL:       e.pdpURL(),
@@ -161,7 +177,9 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 				JWKSURL:        e.url(JWKSURL, ""),
 				Algorithms:     algorithms,
 				PermitAudience: audience,
+				Clients:        clients,
 			}},
+			ConnectURL: connectURL,
 		},
 		Exchange: credentials.ExchangeConfig{
 			MCPURL: mcpURL,
@@ -308,6 +326,31 @@ func (e *env) planKeys() []logging.Secret {
 	}
 	return secrets
 }
+
+// allowedClients reads the ids of the apps whose tokens are accepted, and where everybody else is
+// sent. Without the list every app is accepted, so a mistake in it is not passed over: not even an
+// empty entry, as the app that is missing there could not get in.
+func (e *env) allowedClients() (clients []string, connectURL string) {
+	text := e.get(AllowedClients)
+	if text == "" {
+		if e.get(ConnectURL) != "" {
+			e.problem(ConnectURL, "needs "+AllowedClients)
+		}
+		return nil, ""
+	}
+	for client := range strings.SplitSeq(text, ",") {
+		client = strings.TrimSpace(client)
+		if !clientIDs.MatchString(client) {
+			e.problem(AllowedClients, "must be ids of apps, separated by commas, each of letters,"+
+				" digits and . _ ~ : / ? = & % + @ - only, without a pattern or an empty entry")
+		}
+		clients = append(clients, client)
+	}
+	return clients, e.url(ConnectURL, "")
+}
+
+// clientIDs matches the id of an app, which can be a URL.
+var clientIDs = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~:/?=&%+@-]*$`)
 
 const badPort = "must have a port from 1 to 65535, or none"
 

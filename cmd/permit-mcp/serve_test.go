@@ -701,6 +701,120 @@ func TestHTTPWithSwitches(t *testing.T) {
 	}
 }
 
+// TestHTTPWithAllowedClients has a list of apps, and a member who comes through one that is on it
+// and through one that is not. The requests are the same but for the app of the token. Whether a
+// gateway sends its own token makes no difference.
+func TestHTTPWithAllowedClients(t *testing.T) {
+	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
+	const connectURL = "https://gateway.example.test/mcp/permit"
+	provider := newIssuer(t)
+	ofGateway, keysURL := gatewayToken(t)
+	settings := provider.settings()
+	settings[config.APIURL] = newPermitAPI(t)
+	settings[config.GatewayJWKSURL] = keysURL
+	settings[config.AllowedClients] = "gateway-app, second-app"
+	settings[config.ConnectURL] = connectURL
+	address, stop := startHTTP(t, settings)
+	listed := provider.token(t, testMCPURL, "gateway-app")
+	other := provider.token(t, testMCPURL, "other-app")
+
+	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{` +
+		`"protocolVersion":"2025-11-25","capabilities":{},` +
+		`"clientInfo":{"name":"test","version":"1"}}}`
+	const discover = `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{` +
+		`"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
+		`"io.modelcontextprotocol/clientCapabilities":{}}}}`
+	call := func(version string) string {
+		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami"`
+		if version == "2026-07-28" {
+			body += `,"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
+				`"io.modelcontextprotocol/clientCapabilities":{}}`
+		}
+		return body + `}}`
+	}
+	refused := 0
+	for _, tt := range []struct {
+		method, version, mcpMethod, mcpName, body string
+		listed                                    int
+	}{
+		{http.MethodPost, "2025-11-25", "", "", initialize, http.StatusOK},
+		{http.MethodPost, "2025-11-25", "", "", call("2025-11-25"), http.StatusOK},
+		{http.MethodPost, "2026-07-28", "server/discover", "", discover, http.StatusOK},
+		{
+			http.MethodPost, "2026-07-28", "tools/call", "whoami", call("2026-07-28"),
+			http.StatusOK,
+		},
+		// With these a client opens a stream and ends a session, of which there are none.
+		{http.MethodGet, "2025-11-25", "", "", "", http.StatusMethodNotAllowed},
+		{http.MethodDelete, "2025-11-25", "", "", "", http.StatusMethodNotAllowed},
+	} {
+		for token, want := range map[string]int{listed: tt.listed, other: http.StatusForbidden} {
+			for _, gateway := range []bool{false, true} {
+				request, err := http.NewRequestWithContext(
+					t.Context(), tt.method, testMCPURL, strings.NewReader(tt.body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				request.Header.Set("Accept", "application/json, text/event-stream")
+				request.Header.Set("Content-Type", "application/json")
+				request.Header.Set("Mcp-Protocol-Version", tt.version)
+				if tt.mcpMethod != "" {
+					request.Header.Set("Mcp-Method", tt.mcpMethod)
+				}
+				if tt.mcpName != "" {
+					request.Header.Set("Mcp-Name", tt.mcpName)
+				}
+				if gateway {
+					request.Header.Set("X-Gateway-Auth", "Bearer "+ofGateway)
+				}
+				response, err := proxy(address, token).Do(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				answer, err := io.ReadAll(response.Body)
+				if err = errors.Join(err, response.Body.Close()); err != nil {
+					t.Fatal(err)
+				}
+				name := fmt.Sprintf("%s %s %q (%t)", tt.method, tt.version, tt.body, gateway)
+				if response.StatusCode != want {
+					t.Errorf("%s: %s, want %d: %s", name, response.Status, want, answer)
+				}
+				if want != http.StatusForbidden {
+					continue
+				}
+				refused++
+				if !strings.Contains(string(answer), "Connect your app to "+connectURL) ||
+					response.Header.Get("WWW-Authenticate") != "" ||
+					strings.Contains(string(answer), "eyJ") {
+					t.Errorf("%s: %q with the header %v", name, answer, response.Header)
+				}
+			}
+		}
+	}
+
+	code, logs := stop()
+	if code != exitOK {
+		t.Errorf("exit code %d after the signal; the log is %s", code, logs)
+	}
+	for text, want := range map[string]int{
+		`"msg":"only the apps on the list are accepted","issuer":"` + provider.URL +
+			`","apps":2}`: 1,
+		`"reason":"oauth: the app of the token is not on the list","client":"other-app"}`: refused,
+		// The listed app called whoami with both versions, with and without the gateway.
+		`"msg":"tool call"`:      4,
+		`"client":"gateway-app"`: 4,
+	} {
+		if got := strings.Count(logs, text); got != want {
+			t.Errorf("the log has %s %d times, want %d: %s", text, got, want, logs)
+		}
+	}
+	for _, secret := range []string{listed, other, ofGateway, testAPIKey, "eyJ", "planted"} {
+		if strings.Contains(logs, secret) {
+			t.Errorf("the log holds %q: %s", secret, logs)
+		}
+	}
+}
+
 // TestHTTPWhileValkeyIsDown has a Valkey that ends every connection. The server starts and reads
 // all the same, and its log says why the limits are not shared. It has plan keys, so it can plan
 // changes, but it makes none, as nobody can tell which plans were used.
