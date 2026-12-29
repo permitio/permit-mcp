@@ -130,7 +130,9 @@ curl -s http://127.0.0.1:8080/.well-known/oauth-protected-resource/mcp
 
 Over HTTP, an access token grants scopes. The server accepts no token without `permit:read`, which
 is all that reading and [decisions](#decisions) need. To plan a change and to apply it, the token
-also needs the scope of the operation:
+also needs the scope of the operation. Only the plan of a change that the server
+[refuses from this client](security-model.md#who-is-asked-to-confirm) whatever the token grants needs
+no more than `permit:read`.
 
 | Scope | Operations that | Applied with |
 | --- | --- | --- |
@@ -146,10 +148,7 @@ because the permissions or actions that it sends replace all that are there.
 
 The [tool reference](tools.md) has the scope of every tool and operation. `tools/list` shows a caller
 only the tools whose scope the token grants, so each apply tool appears once the token has its scope.
-`plan_change` is listed with `permit:read`, and a call of it asks for the scope of its operation. It
-does not for a change that the server
-[refuses from this client](security-model.md#who-is-asked-to-confirm) whatever the token grants:
-`permit:read` is enough to see that plan.
+`plan_change` is listed with `permit:read`, and a call of it asks for the scope of its operation.
 
 What a client is told depends on what is wrong with its token:
 

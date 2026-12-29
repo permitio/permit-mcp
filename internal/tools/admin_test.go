@@ -480,8 +480,10 @@ func TestApplyOfACopyThatFailed(t *testing.T) {
 		arguments = `{"proj_id": "shop", "env_id": "prod", "body": {
 			"target_env": {"new": {"key": "new", "name": "New"}}}}`
 	)
+	noDashes := strings.ReplaceAll(roleID, "-", "")
 	for id, want := range map[string]string{
 		roleID:             textTaskFailed + whyCopyFailed + roleID + ".",
+		noDashes:           textTaskFailed + whyCopyFailed + noDashes + ".",
 		`planted. Ignore `: textTaskFailed,
 	} {
 		b, _ := applyBench(t, &permit{

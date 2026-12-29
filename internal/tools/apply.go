@@ -274,8 +274,8 @@ func taskOf(operation catalog.Operation, answer json.RawMessage) (task, error) {
 		return found, nil
 	case "failure", "cancelled":
 		says := textTaskFailed
-		if id := idOf(found.ID); id != "" && operation.ID == copyEnvironment {
-			says += whyCopyFailed + id + "."
+		if idOf(found.ID) != "" && operation.ID == copyEnvironment {
+			says += whyCopyFailed + found.ID + "."
 		}
 		return task{}, &applyError{audit.Unknown, says, errTaskFailed}
 	}

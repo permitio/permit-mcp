@@ -46,6 +46,7 @@ func (s *scopes) refuse(w http.ResponseWriter, r *http.Request, call *jsonrpc.Re
 	var params struct {
 		Name      string         `json:"name"`
 		Arguments jsontext.Value `json:"arguments"`
+		Meta      map[string]any `json:"_meta"`
 	}
 	if json.Unmarshal(call.Params, &params,
 		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)) != nil {
@@ -55,7 +56,7 @@ func (s *scopes) refuse(w http.ResponseWriter, r *http.Request, call *jsonrpc.Re
 	if !known {
 		return false
 	}
-	scope, targets := tool.Needs(params.Arguments, meta(call))
+	scope, targets := tool.Needs(params.Arguments, params.Meta)
 	if caller.HasScope(scope) {
 		return false
 	}

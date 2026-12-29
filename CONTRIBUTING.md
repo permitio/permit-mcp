@@ -317,10 +317,11 @@ from it before anyone approves. So push a tag only once `CI` passed on `main` fo
 
 An admin of the repository does this before the first tag:
 
-1. Make the environment `release` (Settings, Environments) with required reviewers. Turn on
-   **Prevent self-review**, turn off **Allow administrators to bypass configured protection rules**,
-   and let only tags `v2.*` deploy to it. GitHub makes a missing environment by itself, without any
-   reviewer; the first job of a release fails before that can happen.
+1. Make the environment `release` (Settings, Environments) with at least two required reviewers, as
+   nobody can approve the release of a tag that they pushed. Turn on **Prevent self-review**, turn
+   off **Allow administrators to bypass configured protection rules**, and let only tags `v2.*`
+   deploy to it. GitHub makes a missing environment by itself, without any reviewer; the first job of
+   a release fails before that can happen.
 2. Turn on **Enable release immutability** (Settings, General, Releases), so that nobody can change
    the files or the tag of a published release.
 3. Keep the ruleset `Release tags`, and let only the reviewers of `release` bypass it. GitHub runs the
@@ -389,7 +390,7 @@ A tag stays with its commit, and the image of a version is never replaced. So a 
 needs the next version, also when a reviewer rejected the run. A tag that the first job refuses can be
 deleted, and the next version takes another number.
 
-If the last job finds something wrong (exit code 1), the version is public and cannot change. Say so
+If the last job finds something wrong (exit code 1), the version is public and stays as it is. Say so
 in its notes, set the version before it as the latest release, and release the next patch version. With
 exit code 2 the check did not run, so run it again.
 

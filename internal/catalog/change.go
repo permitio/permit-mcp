@@ -29,7 +29,7 @@ const (
 )
 
 // Change says what a write does to the state that reads show. A plan comes from it, without a
-// request that writes. An exposed write without one can be described and not planned.
+// request that writes.
 type Change struct {
 	Kind Kind
 	// Before gets the object that the write is about.

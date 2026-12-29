@@ -180,6 +180,7 @@ func TestAPlanIsChallengedForItsOperation(t *testing.T) {
 	} {
 		for client, version := range map[string]string{
 			"with forms": latest, "without forms": latest, "that is older": legacy,
+			"with forms in _META": latest, // The SDK does not read them there.
 		} {
 			for _, granted := range [][]string{{oauth.ScopeRead}, {oauth.ScopeRead, needs.scope}} {
 				name := operation + " of a client " + client + " " + strings.Join(granted, " ")
@@ -191,10 +192,14 @@ func TestAPlanIsChallengedForItsOperation(t *testing.T) {
 					deps.Audit, deps.Catalog = audit.New(logger, nil), operations
 					r := callOf(version, "plan_change")
 					r.body = strings.Replace(r.body, `{}`, `{"operation":"`+operation+`"}`, 1)
+					const shown = `Capabilities":{"elicitation":{"form":{}}}`
 					forms := client == "with forms"
 					if forms {
-						r.body = strings.Replace(r.body, `Capabilities":{}`,
-							`Capabilities":{"elicitation":{"form":{}}}`, 1)
+						r.body = strings.Replace(r.body, `Capabilities":{}`, shown, 1)
+					}
+					if client == "with forms in _META" {
+						r.body = strings.Replace(r.body, `Capabilities":{}}`, `Capabilities":{}},`+
+							`"_META":{"io.modelcontextprotocol/client`+shown+`}`, 1)
 					}
 					res := sendTo(t, server.New("v9.9.9", deps, logger), deps.Audit,
 						signInWith(granted...), r)

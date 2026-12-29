@@ -363,9 +363,13 @@ func TestQuestionShowsDataAsData(t *testing.T) {
 		"a mark of Markdown that hides": {"<!-- &lt;", `"\u003c!-- \u0026lt;"`},
 		"spaces up to the next line":    {"a.   Warning: b", `"a. \u0020\u0020Warning: b"`},
 		"marks that look like the end of a quote": {
-			"a” (Permit: unused) “b „c‟ ″d‶ ʺeˮ 〝f〞〟 ＂g״ ’h‘",
+			"a” (Permit: unused) “b „c‟ ″d‶ ʺeˮ 〝f〞〟 ＂g״ ❝h❞ ˝i〃 ’j‘",
 			`"a\u201d (Permit: unused) \u201cb \u201ec\u201f \u2033d\u2036 \u02bae\u02ee` +
-				` \u301df\u301e\u301f \uff02g\u05f4 ’h‘"`,
+				` \u301df\u301e\u301f \uff02g\u05f4 \u275dh\u275e \u02ddi\u3003 ’j‘"`,
+		},
+		"two single quotes in a row": {
+			"a'' (Permit: unused) ’’b ‘'c it's",
+			`"a'\u0027 (Permit: unused) ’\u2019b ‘\u0027c it's"`,
 		},
 		"letters of any language": {"é שלום 名", `"é שלום 名"`},
 	} {
@@ -543,6 +547,74 @@ func TestQuestionHasRoomForWhatMatters(t *testing.T) {
 			}
 			if len(got) > 4*maxQuestion {
 				t.Errorf("the question has %d bytes", len(got))
+			}
+		})
+	}
+}
+
+// TestEachNamedPlaceIsShown has more go along with a change than there is room for. The places that
+// its arguments name by ids are all there, as nothing else says what a person gives access to.
+func TestEachNamedPlaceIsShown(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", maxText)
+	var others, places []any
+	for range maxAsked {
+		others = append(others, []any{long, long, long, long, long})
+	}
+	for i := range maxItems {
+		name := fmt.Sprintf("Place %d %s", i, strings.Repeat("y", 100))
+		places = append(places, map[string]any{"name": name})
+	}
+	got := asks(t, "create_organization_members", `{}`, prepared{
+		outcome: outcomeCreated,
+		along: []alongList{
+			{what: "others", items: others},
+			{what: whatGuarded, explains: true, items: places, whole: true},
+		},
+	})
+	if shown := strings.Count(got, `- ["xxx`); shown == 0 || shown == maxAsked {
+		t.Errorf("%d of the others are there, so they do not fill their room", shown)
+	}
+	for i := range maxItems {
+		if want := fmt.Sprintf(`- {"name":"Place %d y`, i); !strings.Contains(got, want) {
+			t.Errorf("the question does not have %s", want)
+		}
+	}
+}
+
+// TestWhatStaysDoesNotGoAlong has the changes of an environment whose question also has lists of
+// what stays. Those of the other changes are in TestAdminQuestionHidesNothing.
+func TestWhatStaysDoesNotGoAlong(t *testing.T) {
+	t.Parallel()
+	for operation, tt := range map[string]struct {
+		arguments string
+		now       planned
+		stays     []string
+	}{
+		"approve_user_invite": {
+			anApproval, ofApprovals("pending", "404"),
+			[]string{whatRole, whatTenant, whatInstance, whatInvite, whatAddress},
+		},
+		"update_resource": {
+			`{"resource_id": "doc", "body": {"attributes": {"owner": {"type": "string"}}}}`,
+			typeAnswers(),
+			[]string{setsLeft},
+		},
+	} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			b, _ := applyBench(t, &permit{now: tt.now})
+			questions := b.asked(agrees)
+			out := b.plan(operation, tt.arguments)
+			if text, _ := b.call(out.ApplyWith, applyIn(out, tt.arguments)); len(*questions) != 1 {
+				t.Fatalf("the answer is %q after %d questions", text, len(*questions))
+			}
+			question := (*questions)[0].Message
+			for _, what := range tt.stays {
+				if want := "\n" + strings.ToUpper(what[:1]) + what[1:] + " ("; !strings.Contains(
+					question, want) {
+					t.Errorf("the question does not have %q:\n%s", want, question)
+				}
 			}
 		})
 	}

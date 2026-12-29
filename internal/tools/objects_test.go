@@ -229,7 +229,9 @@ func TestNoPlanSwitchesTheRepository(t *testing.T) {
 // others are in the plan by their ids, so one of them that changes is noticed too.
 func TestPlanOfAGuardOverManyProjects(t *testing.T) {
 	t.Parallel()
-	const arguments = `{"policy_guard_scope_id": "guard"}`
+	// Its state is only that list: what it reads about the rule stays the same.
+	const arguments = `{"policy_guard_scope_id": "guard", "body": {"is_allowed": false, ` +
+		ofViewers + `}}`
 	id := func(i int) string { return fmt.Sprintf("10200000-0000-4000-8000-%012d", i) }
 	guard := func(last int) string {
 		var details []string
@@ -248,12 +250,12 @@ func TestPlanOfAGuardOverManyProjects(t *testing.T) {
 	}
 	p := &permit{now: now}
 	b, made := applyBench(t, p)
-	out := b.planInOrg(deleteGuard, arguments)
+	out := b.planInOrg(createRule, arguments)
 	if out.PlanID == "" || out.GoesAlong[0].What != whatGuarded {
 		t.Fatalf("the plan is %+v", out)
 	}
 	p.change(guardAt, guard(maxNamed+1))
-	in := inOrg(deleteGuard, arguments)
+	in := inOrg(createRule, arguments)
 	in["plan_id"] = out.PlanID
 	wantRefusal(t, b, p, made, out.ApplyWith, in,
 		refusal{string(errPlanOutdated), audit.InvalidInput}, true)
