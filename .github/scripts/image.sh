@@ -29,8 +29,9 @@ buildkit_image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce
 sbom_image=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
 registry_image=registry:3.1.4@sha256:5899cc96578f6bebce9d7cf8a910ced5f15b42ca5914544d2552ba8e89cfb92a
 
+# fail writes to stderr, as what runs in $(...) can fail too.
 fail() {
-  echo "::error title=Image::The image step could not run: $*"
+  echo "::error title=Image::The image step could not run: $*" >&2
   exit 2
 }
 

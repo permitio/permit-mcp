@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -197,16 +198,17 @@ func TestCIAggregateOnTags(t *testing.T) {
 	tests := []struct {
 		name, commit, ref string
 		code              int
+		want              string
 	}{
-		{"a release of main", onMain, "refs/tags/v2.0.0", 0},
-		{"a release that main does not have", offMain, "refs/tags/v2.0.0", 1},
-		{"a tag of 1.x", onMain, "refs/tags/v1.2.3", 1},
+		{"a release of main", onMain, "refs/tags/v2.0.0", 0, "dependency-review skipped"},
+		{"a release that main does not have", offMain, "refs/tags/v2.0.0", 1, "commits of main"},
+		{"a tag of 1.x", onMain, "refs/tags/v1.2.3", 1, "commits of main"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r.git("checkout", "--quiet", "--detach", tt.commit)
 			r.script([]string{needs, "REF=" + tt.ref, "EXPECTED_JOBS=2"}, "ci-aggregate.sh").
-				want(t, tt.code, "dependency-review")
+				want(t, tt.code, tt.want)
 		})
 	}
 }
@@ -820,28 +822,32 @@ esac`)
 			"a/a_test.go": testFile("a", passingTarget("FuzzOne"), passingTarget("FuzzTwo")),
 			"b/b_test.go": testFile("b", passingTarget("FuzzThree")),
 		})
-		// Each fuzz run notes how many runs there are as it starts. With RECORD_ONLY, it ends
-		// there.
+		// No run fuzzes. Each notes how many runs there are, and the first two wait for each other
+		// before that.
 		stub, calls := standInGo(t, `case $* in
 *-fuzz=*)
-  [[ -z $RECORD_ONLY ]] || exit 1
-  : >"$RUNNING/$$"
-  ls "$RUNNING" | wc -l >>"$SEEN"
-  status=0
-  "$REAL_GO" "$@" || status=$?
-  rm "$RUNNING/$$"
-  exit "$status" ;;
+  : >"$RUNS/running.$$"
+  if mkdir "$RUNS/first" 2>/dev/null; then : <"$RUNS/meet"
+  elif mkdir "$RUNS/second" 2>/dev/null; then : >"$RUNS/meet"; fi
+  ls "$RUNS" | grep -c running >>"$RUNS/seen"
+  rm "$RUNS/running.$$"
+  exit 1 ;;
 esac`)
 		write(t, filepath.Join(filepath.Dir(calls), "getconf"),
 			"#!/usr/bin/env bash\necho \"$CPUS\"\n", 0o700)
-		seen := filepath.Join(t.TempDir(), "seen")
-		env := append(append(goEnv(t), stub...), "RUNNING="+t.TempDir(), "SEEN="+seen)
+		runs := t.TempDir()
+		if err := syscall.Mkfifo(filepath.Join(runs, "meet"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env := append(append(goEnv(t), stub...), "RUNS="+runs)
 
-		got := r.script(append(env, "CPUS=2", "FUZZ_TIME=1s"), "fuzz.sh")
-		got.want(t, 0, "Fuzzing 3 targets for 1s each, 2 at a time with -parallel=1")
-		got.want(t, 0, "now fuzzing with 1 workers")
+		got := r.script(append(env, "CPUS=2"), "fuzz.sh")
+		got.want(t, 2, "Fuzzing 3 targets for 10s each, 2 at a time with -parallel=1")
+		if n := strings.Count(read(t, calls), "-fuzztime=10s -parallel=1 "); n != 3 {
+			t.Errorf("%d runs with 1 worker for 10s, want 3:\n%s", n, read(t, calls))
+		}
 		most := 0
-		for field := range strings.FieldsSeq(read(t, seen)) {
+		for field := range strings.FieldsSeq(read(t, filepath.Join(runs, "seen"))) {
 			n, err := strconv.Atoi(field)
 			if err != nil {
 				t.Fatal(err)
@@ -852,10 +858,10 @@ esac`)
 			t.Errorf("%d runs at once on 2 CPUs, want 2", most)
 		}
 
-		got = r.script(append(env, "CPUS=9", "RECORD_ONLY=1"), "fuzz.sh")
+		got = r.script(append(env, "CPUS=9"), "fuzz.sh")
 		got.want(t, 2, "Fuzzing 3 targets for 10s each, 3 at a time with -parallel=3")
-		if runs := strings.Count(read(t, calls), "-fuzztime=10s -parallel=3 "); runs != 3 {
-			t.Errorf("%d runs with 3 workers for 10s, want 3:\n%s", runs, read(t, calls))
+		if n := strings.Count(read(t, calls), "-fuzztime=10s -parallel=3 "); n != 3 {
+			t.Errorf("%d runs with 3 workers for 10s, want 3:\n%s", n, read(t, calls))
 		}
 	})
 }

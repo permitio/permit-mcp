@@ -12,6 +12,7 @@ import (
 	"uuid"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
@@ -91,9 +92,11 @@ func TestRecordOfACall(t *testing.T) {
 	if span.Name != "tools/call a_tool" || span.Status.Code == codes.Error {
 		t.Errorf("the span is %q with the status %v", span.Name, span.Status)
 	}
-	if text := asJSON(t, span.Attributes); strings.Contains(text, "dana") ||
-		strings.Contains(text, org.String()) {
-		t.Errorf("the span has the attributes %s", text)
+	if want := []attribute.KeyValue{
+		attribute.String("mcp.method.name", "tools/call"),
+		attribute.String("gen_ai.tool.name", "a_tool"),
+	}; !slices.Equal(span.Attributes, want) {
+		t.Errorf("the span has the attributes %v, want %v", span.Attributes, want)
 	}
 }
 
@@ -126,8 +129,14 @@ func TestARecordStartsAsAFailure(t *testing.T) {
 	if got["outcome"] != "failed" {
 		t.Errorf("the outcome is %v", got["outcome"])
 	}
-	if span := spans()[0]; span.Name != "tools/call" || span.Status.Code != codes.Error {
+	span := spans()[0]
+	if span.Name != "tools/call" || span.Status.Code != codes.Error {
 		t.Errorf("the span is %q with the status %v", span.Name, span.Status)
+	}
+	if want := []attribute.KeyValue{
+		attribute.String("mcp.method.name", "tools/call"), attribute.String("error.type", "failed"),
+	}; !slices.Equal(span.Attributes, want) {
+		t.Errorf("the span has the attributes %v, want %v", span.Attributes, want)
 	}
 }
 
@@ -145,17 +154,31 @@ func TestAQuestionIsNoError(t *testing.T) {
 	}
 }
 
-// TestLongNamesAreCut has a client whose id is a URL that it chose.
+// TestWithoutTraces has a server that sends its traces nowhere.
+func TestWithoutTraces(t *testing.T) {
+	var written bytes.Buffer
+	log := audit.New(slog.New(slog.NewJSONHandler(&written, nil)), nil)
+	ctx, call := log.Begin(t.Context(), id(t, "1"), caller, tool)
+	call.End(ctx)
+	if !strings.Contains(written.String(), `"trace_id":""`) {
+		t.Errorf("the record is %s", written.String())
+	}
+}
+
+// TestLongNamesAreCut has a client whose id is a URL that it chose. It has a letter of two bytes
+// where it is cut.
 func TestLongNamesAreCut(t *testing.T) {
 	log, records, _ := newLog(t)
 	long := &oauth.Caller{
-		Subject: strings.Repeat("s", 10_000), ClientID: strings.Repeat("é", 10_000),
+		Subject: strings.Repeat("s", 10_000), ClientID: "x" + strings.Repeat("é", 10_000),
 	}
 	ctx, call := log.Begin(t.Context(), id(t, "1"), long, tool)
 	call.End(ctx)
-	for _, name := range []string{"member", "client"} {
-		if text, ok := records()[0][name].(string); !ok || len(text) == 0 || len(text) > 300 {
-			t.Errorf("%s has %d bytes", name, len(text))
+	log.RequestRefused(ctx, long, "a reason")
+	for _, record := range records() {
+		if record["member"] != strings.Repeat("s", 256) ||
+			record["client"] != "x"+strings.Repeat("é", 127) {
+			t.Errorf("the record is %v", record)
 		}
 	}
 }
@@ -305,6 +328,22 @@ func TestPending(t *testing.T) {
 			[]step{call(one), cancel, answer(one), call(one), answer(one)},
 			0,
 			[]string{"canceled", "invalid_input"},
+		},
+		"an id that a cancelled one still waits with": {
+			[]step{call(one), cancel, call(one), answer(one)},
+			1,
+			[]string{"canceled", "canceled"},
+		},
+		// The SDK has no answer for a call of 2026-07-28 that was cancelled as it ran.
+		"refused with the id of one that was cancelled as it ran": {
+			[]step{call(one), run(one), cancel, call(one), answer(one)},
+			0,
+			[]string{"ok", "invalid_input"},
+		},
+		"refused with the id of a served one": {
+			[]step{call(one), run(one), answer(one), call(one), answer(one)},
+			0,
+			[]string{"ok", "invalid_input"},
 		},
 		"cancelled, with a large id": {
 			[]step{

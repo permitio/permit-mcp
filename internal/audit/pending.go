@@ -61,10 +61,14 @@ func (p *Pending) Read(ctx context.Context, message *jsonrpc.Request) {
 	defer p.mu.Unlock()
 	switch {
 	case message.Method == "tools/call":
-		if p.calls[message.ID] == nil {
-			p.calls[message.ID] = new(requests)
+		with := p.calls[message.ID]
+		if with == nil || (with.canceled && with.waiting == 0) {
+			// The SDK may send no answer for a canceled call that ran, so the next answer with this
+			// id is for the new call.
+			with = new(requests)
+			p.calls[message.ID] = with
 		}
-		p.calls[message.ID].waiting++
+		with.waiting++
 	case ok && p.calls[canceled] != nil:
 		p.calls[canceled].canceled = true
 	}

@@ -677,12 +677,12 @@ func TestScanImage(t *testing.T) {
 	r.script(nil, "scan-vulnerabilities.sh", "--image", "missing.tar").want(t, 2, "no image")
 }
 
-// publishStubs stand in for Docker, Go and the tools of a whole publish. Each records its calls.
+// publishStubs stand in for Docker, Go and the tools of a whole run. Each records its calls.
 var publishStubs = map[string]string{
 	"docker": `#!/usr/bin/env bash
 printf 'docker %s\n' "$*" >>"$STUB/calls"
 case $1 in
-version) echo linux/amd64 ;;
+version) [[ -z ${NO_DOCKER:-} ]] && echo linux/amd64 ;;
 port) echo 127.0.0.1:4711 ;;
 save) : >"$3" ;;
 esac
@@ -712,13 +712,24 @@ esac
 `,
 }
 
-// publish runs image.sh publish as a push of ref would, and returns the calls of the stand-ins.
-func publish(t *testing.T, ref string, env ...string) (result, string, string) {
-	t.Helper()
-	return publishTo(t, "registry.example.test/permit-mcp", ref, env...)
-}
+// The repository that the tests publish to, the one in the registry of a run, and the digests of
+// the image and of its platforms.
+const (
+	publicImage = "registry.example.test/permit-mcp"
+	ofTheRun    = "127.0.0.1:4711/permit-mcp"
+)
 
-func publishTo(t *testing.T, repository, ref string, env ...string) (result, string, string) {
+var (
+	index = "@sha256:" + strings.Repeat("a", 64)
+	amd64 = ofTheRun + "@sha256:" + strings.Repeat("1", 64)
+	arm64 = ofTheRun + "@sha256:" + strings.Repeat("2", 64)
+)
+
+// image runs image.sh with args as a push of ref would, and returns the calls of the stand-ins and
+// the commit. The image is signed when signed is signed.
+func image(
+	t *testing.T, ref, signed string, args []string, env ...string,
+) (result, string, string) {
 	t.Helper()
 	digest := func(c string) string { return "sha256:" + strings.Repeat(c, 64) }
 	manifest := func(arch, c, of string) string {
@@ -761,9 +772,9 @@ printf 'check-image.sh %s\n' "$*" >>"$STUB/calls"
 		"GITHUB_WORKFLOW_REF=o/r/.github/workflows/ci.yml@" + ref,
 		"ACTIONS_ID_TOKEN_REQUEST_URL=https://token.example.test",
 		"ACTIONS_ID_TOKEN_REQUEST_TOKEN=FAKE",
-		"SIGNED=registry.example.test/permit-mcp@" + digest("a"),
+		"SIGNED=" + signed,
 	}, env...)...)
-	got := r.script(env, "image.sh", "publish", repository)
+	got := r.script(env, "image.sh", args...)
 	return got, s.calls(), commit
 }
 
@@ -784,15 +795,12 @@ func inOrder(t *testing.T, calls string, wants ...string) {
 // are scanned and the one of Docker is started, and that its provenance leaves out the event of the
 // run, which holds the name and the email address of whoever pushed.
 func TestPublish(t *testing.T) {
-	const repository = "registry.example.test/permit-mcp"
-	index := "@sha256:" + strings.Repeat("a", 64)
-	amd64 := "127.0.0.1:4711/permit-mcp@sha256:" + strings.Repeat("1", 64)
-	arm64 := "127.0.0.1:4711/permit-mcp@sha256:" + strings.Repeat("2", 64)
+	args := []string{"publish", publicImage}
 	for ref, tag := range map[string]string{
 		"refs/heads/main": "sha-", "refs/tags/v2.0.0": "v2.0.0",
 	} {
 		t.Run(ref, func(t *testing.T) {
-			got, calls, commit := publish(t, ref)
+			got, calls, commit := image(t, ref, publicImage+index, args)
 			got.want(t, 0, "verified")
 			if tag == "sha-" {
 				tag += commit
@@ -807,24 +815,24 @@ func TestPublish(t *testing.T) {
 				"docker pull --quiet "+amd64,
 				checked, "docker save", amd64, "trivy image",
 				"docker pull --quiet "+arm64, "docker save", arm64, "trivy image",
-				"buildx imagetools create --tag "+repository+":sha-"+commit+"-7-2 127.0.0.1:4711",
-				"cosign sign --yes --oidc-provider github-actions "+repository+index,
-				"buildx imagetools create --tag "+repository+":"+tag+" "+repository+index+"\n",
+				"buildx imagetools create --tag "+publicImage+":sha-"+commit+"-7-2 "+ofTheRun+index,
+				"cosign sign --yes --oidc-provider github-actions "+publicImage+index,
+				"buildx imagetools create --tag "+publicImage+":"+tag+" "+publicImage+index+"\n",
 			)
 		})
 	}
 	// Only main may have no repository yet. A release without its image would be incomplete.
 	t.Run("a tag without a repository", func(t *testing.T) {
-		got, calls, _ := publishTo(t, "", "refs/tags/v2.0.0")
+		got, calls, _ := image(t, "refs/tags/v2.0.0", publicImage+index, []string{"publish", ""})
 		got.want(t, 2, "needs a repository")
 		if calls != "" {
 			t.Errorf("something was built or signed:\n%s", calls)
 		}
 	})
 	t.Run("signing fails", func(t *testing.T) {
-		got, calls, commit := publish(t, "refs/heads/main", "SIGN_FAILS=1")
+		got, calls, commit := image(t, "refs/heads/main", publicImage+index, args, "SIGN_FAILS=1")
 		got.want(t, 2, "signing")
-		if strings.Contains(calls, repository+":sha-"+commit+" ") {
+		if strings.Contains(calls, publicImage+":sha-"+commit+" ") {
 			t.Errorf("an unsigned image got its tag:\n%s", calls)
 		}
 	})
@@ -833,7 +841,6 @@ func TestPublish(t *testing.T) {
 // TestPublishNeverMovesAVersion: another run would build an image with other provenance, and so
 // with another digest.
 func TestPublishNeverMovesAVersion(t *testing.T) {
-	const repository = "registry.example.test/permit-mcp"
 	digest := "sha256:" + strings.Repeat("a", 64)
 	tests := []struct {
 		name string
@@ -880,7 +887,8 @@ func TestPublishNeverMovesAVersion(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, calls, commit := publish(t, "refs/tags/v2.0.0", tt.env...)
+			got, calls, commit := image(t, "refs/tags/v2.0.0", publicImage+index,
+				[]string{"publish", publicImage}, tt.env...)
 			got.want(t, tt.code, tt.want)
 			if strings.Contains(calls, "imagetools create") ||
 				strings.Contains(calls, "cosign sign ") {
@@ -891,7 +899,31 @@ func TestPublishNeverMovesAVersion(t *testing.T) {
 			}
 			inOrder(t, calls, "cosign verify --certificate-identity "+
 				"https://github.com/o/r/.github/workflows/ci.yml@refs/tags/v2.0.0 ",
-				"--certificate-github-workflow-sha "+commit+" "+repository+"@"+digest)
+				"--certificate-github-workflow-sha "+commit+" "+publicImage+"@"+digest)
+		})
+	}
+}
+
+// TestWithoutARepository keeps that the image of a pull request, and the one of a push that has no
+// repository to go to, is checked and signed as one that is published, and stays in its run.
+func TestWithoutARepository(t *testing.T) {
+	for command, sign := range map[string]string{
+		"check": "--key ", "publish": "--oidc-provider github-actions " + ofTheRun + index,
+	} {
+		t.Run(command, func(t *testing.T) {
+			args := []string{command}
+			got, calls, commit := image(t, "refs/heads/main", ofTheRun+index, args)
+			got.want(t, 0, "verified")
+			inOrder(t, calls,
+				"check-image.sh "+amd64+" "+commit+"\n", "docker save", amd64, "trivy image",
+				"docker save", arm64, "trivy image",
+				"cosign sign --yes "+sign,
+			)
+			if strings.Contains(calls, "imagetools create") {
+				t.Errorf("the image is copied:\n%s", calls)
+			}
+			got, _, _ = image(t, "refs/heads/main", ofTheRun+index, args, "NO_DOCKER=1")
+			got.want(t, 2, "Docker does not answer")
 		})
 	}
 }
