@@ -69,15 +69,33 @@ description = "Permit API key"
 regex = '''permit_key_[A-Za-z0-9]{20,}'''
 keywords = ["permit_key_"]
 
-# internal/docs/content/ on the branches of 2.0 is for a copy of the public docs (PER-22282). Their
-# samples hold these values where a reader puts their own, and the .gitleaks.toml of permitio/docs
-# accepts them too. Any other value is reported. The scans read the history of every branch, so
-# main has the same list, and a value stays when the docs drop it.
+# internal/docs/content/ on the branches of 2.0 is for a copy of the public docs (PER-22282), with
+# sample headers, logins and keys. One match of the default rules for these can reach over several
+# of them, so accepting a sample would hide a real secret next to it. The folder has rules of its
+# own instead, which match each header, login and key by itself.
+#
+# They accept only the sample values, as the .gitleaks.toml of permitio/docs does, and any other
+# value is reported. The scans read the history of every branch, so main has the same rules, and a
+# value stays when the docs drop it.
 [[allowlists]]
-description = "Sample values in the text of the public docs"
-targetRules = ["curl-auth-header", "curl-auth-user", "generic-api-key"]
+description = "Text of the public docs, where the docs- rules find these"
+targetRules = ["curl-auth-header", "curl-auth-user", "private-key"]
+paths = ['''^internal/docs/content/''']
+
+[[allowlists]]
+description = "An Erlang function in the text of the public docs"
+targetRules = ["generic-api-key"]
 condition = "AND"
 paths = ['''^internal/docs/content/''']
+regexes = ['''^evaluations/2$''']
+
+[[rules]]
+id = "docs-curl-auth-header"
+description = "Token in a header in the text of the public docs"
+path = '''^internal/docs/content/'''
+regex = '''\B(?:-H|--header)(?:=|[ \t]{0,5})["'](?i:Authorization:[ \t]{0,5}(?:(?:Basic|Bearer|(?:Api-)?Token)[ \t])?|(?:X-(?:[a-z]+-)?)?(?:Api-?)?(?:Key|Token):[ \t]{0,5})([\w=~@.+/-]{8,})["']'''
+entropy = 2.75
+[[rules.allowlists]]
 regexes = [
   '''^API_SECRET_KEY$''',
   '''^YOUR_[A-Z_]+$''',
@@ -87,19 +105,22 @@ regexes = [
   '''^session-of-(john|jane)$''',
   '''^demo-(john|jane)$''',
   '''^john-token$''',
-  '''^'(john|jane)@permit\.io:only-for-this-test'$''',
-  # An Erlang function.
-  '''^evaluations/2$''',
 ]
 
-# The default rule private-key needs 64 characters, so it reads on from a short sample to the next
-# key, and accepting the sample would hide that key. The folder has a rule of its own instead, which
-# takes each key for itself, however short, and one without its END line too.
-[[allowlists]]
-description = "Private keys in the text of the public docs, which docs-private-key finds"
-targetRules = ["private-key"]
-paths = ['''^internal/docs/content/''']
+[[rules]]
+id = "docs-curl-auth-user"
+description = "Login in the text of the public docs"
+path = '''^internal/docs/content/'''
+regex = '''\B(?:-u|--user)(?:=|[ \t]{0,5})("[^":]*:[^"]*"|'[^':]*:[^']*'|(?:"[^"]+"|'[^']+'|[\w$@.-]+):(?:"[^"]+"|'[^']+'|[^\s'"\x60/][^\s'"\x60]*))'''
+entropy = 2
+[[rules.allowlists]]
+regexes = [
+  '''^'(john|jane)@permit\.io:only-for-this-test'$''',
+  '''^"(john|jane)@permit\.io:\$DEMO_PASSWORD"$''',
+  '''^username:password$''',
+]
 
+# This finds a key however short, and one without its END line too.
 [[rules]]
 id = "docs-private-key"
 description = "Private key in the text of the public docs"

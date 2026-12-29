@@ -13,6 +13,7 @@ uv run --only-dev pytest -c .github/scripts/pytest.ini .github/scripts/test_ci_c
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 import re
@@ -1125,48 +1126,82 @@ MADE_UP = "q7Rz" + "W4nB" + "x8Lk" + "P2vT"
 OPENSSH_START = "b3BlbnNzaC1rZXktdjE" + "AAAAABG5vbmUAAAAEbm9uZQAAAAA"
 
 
-def header(token: str) -> tuple[str, str]:
-    return "curl-auth-header", f"{'cu' + 'rl'} -H 'Authorization: Bearer {token}' localhost:8080"
+def curl(*options: str) -> str:
+    return " ".join(["cu" + "rl", "localhost:8080", *options])
 
 
-def login(user: str) -> tuple[str, str]:
-    return "curl-auth-user", f"{'cu' + 'rl'} -u '{user}' localhost:8080"
+def bearer(token: str) -> str:
+    return f"-H 'Authorization: Bearer {token}'"
+
+
+def login(user: str) -> str:
+    return f"-u '{user}'"
 
 
 def pem(kind: str, body: str) -> str:
     return f"-----BEGIN {kind} KEY-----\n{body}\n-----END {kind} KEY-----\n"
 
 
+TOKENS = [
+    *("API_SECRET_KEY", "YOUR_API_KEY", "YOUR_PERMIT_KEY", "permit_env_api_key", "john-token"),
+    *("johns-session", "janes-session", "session-of-john", "session-of-jane"),
+    *("demo-john", "demo-jane"),
+]
+JOHN, JANE = (login(f"{name}@permit.io:only-for-this-test") for name in ("john", "jane"))
+ADMIN = f"admin:{MADE_UP}"
+BASIC = base64.b64encode(ADMIN.encode()).decode()
 PLACEHOLDER = pem("PRIVATE", "[Your private key content]")
 WHOLE = pem("RSA PRIVATE", MADE_UP * 4)
 SAMPLES = [
-    *map(header, ["API_SECRET_KEY", "YOUR_API_KEY", "permit_env_api_key", "john-token"]),
-    *map(header, ["johns-session", "janes-session", "session-of-john", "session-of-jane"]),
-    *map(header, ["demo-john", "demo-jane"]),
-    *(login(f"{user}@permit.io:only-for-this-test") for user in ("john", "jane")),
+    *(("curl-auth-header", curl(bearer(token))) for token in TOKENS),
+    ("curl-auth-user", curl(JOHN)),
+    ("curl-auth-user", curl(JANE)),
     ("generic-api-key", "permitio_authzen:" + "evaluations/2 sends several evaluations"),
     # Too short for the rule private-key, which reads on to the end of the next key.
     ("private-key", PLACEHOLDER + pem("PUBLIC", "a")),
     ("private-key", pem("OPENSSH PRIVATE", "[Your SSH private key]") + pem("PUBLIC", "a")),
     ("private-key", pem("OPENSSH PRIVATE", f"{OPENSSH_START}...")),
 ]
+# The default rules skip these logins, but the rules of the folder have to accept them.
+SAMPLES_OF_THE_FOLDER = [
+    ("docs-curl-auth-user", curl("-u username:password")),
+    ("docs-curl-auth-user", curl('-u "john@permit.io:$DEMO_PASSWORD"')),
+    ("docs-curl-auth-user", curl('-u "jane@permit.io:$DEMO_PASSWORD"')),
+]
+# Outside the folder only the default rules find these, not the docs- rules too.
+VALUES_ELSEWHERE = [
+    ("curl-auth-header", curl(bearer(MADE_UP))),
+    ("curl-auth-user", curl(login(ADMIN))),
+    ("private-key", WHOLE),
+]
 OTHER_VALUES = [
-    header(MADE_UP),
-    login(f"john@permit.io:{MADE_UP}"),
+    ("docs-curl-auth-header", curl(bearer(MADE_UP))),
+    *(("docs-curl-auth-header", curl(bearer(f"my-{token}"))) for token in TOKENS),
+    *(("docs-curl-auth-header", curl(bearer(f"{token}-1"))) for token in TOKENS),
+    ("docs-curl-auth-user", curl(login(f"john@permit.io:{MADE_UP}"))),
+    ("docs-curl-auth-user", curl(f"-u username:password!{MADE_UP}")),
+    ("docs-curl-auth-user", curl('-u "admin:$DEMO_PASSWORD"')),
     ("generic-api-key", f"api_key = {MADE_UP}"),
+    ("generic-api-key", "permitio_authzen:" + f"evaluations/2{MADE_UP}"),
     ("docs-private-key", pem("PRIVATE", MADE_UP)),
     ("docs-private-key", pem("PRIVATE", f"[Your private key content]\n{MADE_UP}")),
     ("docs-private-key", pem("OPENSSH PRIVATE", OPENSSH_START + MADE_UP)),
-    # A sample does not hide the key behind it, whole or not.
+    ("permit-api-key", "permit_key_" + "FAKE" + MADE_UP),
+    # A sample does not hide the login or the header next to it. With the default rules it does.
+    ("docs-curl-auth-user", curl("\\\n ", login(ADMIN)) + "\n" + curl(JOHN)),
+    ("docs-curl-auth-user", curl(login(ADMIN), JOHN)),
+    ("docs-curl-auth-user", curl(JOHN, f"--user={ADMIN}")),
+    ("docs-curl-auth-header", curl(bearer("YOUR_API_KEY"), f"-H 'Authorization: Basic {BASIC}'")),
+    ("docs-curl-auth-header", curl(bearer("YOUR_API_KEY"), '--header "X-Api-Key: not-a-sample"')),
+    # Nor does it hide the key behind it, whole or not.
     ("docs-private-key", PLACEHOLDER + WHOLE),
     ("docs-private-key", PLACEHOLDER + WHOLE.replace("KEY--", "KEY BLOCK--")),
     ("docs-private-key", PLACEHOLDER + WHOLE.replace("END RSA PRIVATE KEY", "END CERTIFICATE")),
     ("docs-private-key", PLACEHOLDER + WHOLE.split("-----END")[0]),
-    ("permit-api-key", "permit_key_" + "FAKE" + MADE_UP),
 ]
 
 
-def plant(repo: Path, folder: str, texts: list[tuple[str, str]]) -> set[tuple[str, str]]:
+def plant(repo: Path, folder: str, texts: list[tuple[str, str]]) -> list[tuple[str, str]]:
     """Commit each text in a file of its own in `folder`; return each one's rule and file."""
     (repo / folder).mkdir(parents=True, exist_ok=True)
     names = [f"{folder}/{number}.md" for number in range(len(texts))]
@@ -1174,24 +1209,23 @@ def plant(repo: Path, folder: str, texts: list[tuple[str, str]]) -> set[tuple[st
         (repo / name).write_text(f"{text}\n")
     git(repo, "add", ".")
     git(repo, "commit", "--quiet", "-m", f"plant {folder}")
-    return {(rule, name) for name, (rule, _) in zip(names, texts, strict=True)}
+    return sorted((rule, name) for name, (rule, _) in zip(names, texts, strict=True))
 
 
-def findings(completed: subprocess.CompletedProcess[str]) -> set[tuple[str, str]]:
+def findings(completed: subprocess.CompletedProcess[str]) -> list[tuple[str, str]]:
     """Return the rule and the file of each finding that the scan printed."""
-    pattern = r"^RuleID: +(\S+)\nEntropy: .*\nFile: +(\S+)$"
-    return set(re.findall(pattern, completed.stdout, re.MULTILINE))
+    pattern = r"^RuleID: +(\S+)\n(?:.+\n)+?File: +(\S+)$"
+    return sorted(re.findall(pattern, completed.stdout, re.MULTILINE))
 
 
 def test_the_samples_of_the_docs_text_are_accepted_only_in_its_folder(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     repo.mkdir()
     git(repo, "init", "--quiet")
-    plant(repo, DOCS_TEXT, SAMPLES)
+    plant(repo, DOCS_TEXT, [*SAMPLES, *SAMPLES_OF_THE_FOLDER])
     accepted = real_scan(tmp_path, repo)
     assert accepted.returncode == 0, accepted.stdout + accepted.stderr
-    # The whole key shows that docs-private-key is a rule for the folder only.
-    outside = plant(repo, "internal/docs", [*SAMPLES, ("private-key", WHOLE)])
+    outside = plant(repo, "internal/docs", [*SAMPLES, *VALUES_ELSEWHERE])
     completed = real_scan(tmp_path, repo)
     assert completed.returncode == 1, completed.stdout + completed.stderr
     assert findings(completed) == outside
