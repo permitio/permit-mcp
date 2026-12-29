@@ -5,7 +5,8 @@
 #   - that commit is on main;
 #   - IMAGE_REPOSITORY, a variable of the repository, says where the image goes;
 #   - the environment release asks a reviewer, and no admin can go past them. GitHub makes an
-#     environment that is missing when a job names it, and that one asks nobody.
+#     environment that is missing when a job names it, and that one asks nobody. Whoever pushed the
+#     tag cannot be that reviewer.
 # It reads GITHUB_REF, GITHUB_REPOSITORY, IMAGE_REPOSITORY and origin/main in the checkout, and needs
 # gh with GH_TOKEN.
 #
@@ -67,6 +68,9 @@ jq -e '.name == "release" and (.protection_rules | type) == "array"' "$work/envi
 jq -e 'any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length) > 0)' \
   "$work/environment" >/dev/null ||
   finding "The environment release asks no reviewer, so nobody would approve this release."
+jq -e 'any(.protection_rules[]; .prevent_self_review == true)' "$work/environment" >/dev/null ||
+  finding "Whoever pushed the tag can approve the release themselves. Turn on Prevent" \
+    "self-review in the environment release."
 jq -e '.can_admins_bypass | type == "boolean"' "$work/environment" >/dev/null ||
   fail "GitHub did not say whether admins can bypass the reviewers of the environment release"
 jq -e '.can_admins_bypass == false' "$work/environment" >/dev/null ||

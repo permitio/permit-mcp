@@ -159,8 +159,8 @@ signed. [Verifying a release](https://github.com/$GITHUB_REPOSITORY/blob/$tag/RE
   digests "$work/answer" >"$work/theirs" || fail "the draft could not be read"
   if ! diff "$work/ours" "$work/theirs" >"$work/differs"; then
     "$scripts/guard.sh" cat "$work/differs"
-    finding "The draft of $tag does not hold the files of this run alone. Nothing is public. Delete" \
-      "the draft and run the failed jobs again."
+    finding "The draft of $tag does not hold the files of this run alone. The release is not" \
+      "public yet, but its image is. Delete the draft and run the failed jobs again."
   fi
   if [[ $prerelease == false ]]; then
     # Another version may have become public since this one was tagged, or a moment ago.

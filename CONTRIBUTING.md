@@ -304,11 +304,11 @@ these jobs, each only when the one before it succeeded:
 
 | Job | What it does |
 | --- | --- |
-| Check the tag | Fails when the tag is not such a version or its commit is not on `main`, when `IMAGE_REPOSITORY` is not set, and when the environment `release` is missing, asks no reviewer or lets admins go past them |
+| Check the tag | Fails when the tag is not such a version or its commit is not on `main`, when `IMAGE_REPOSITORY` is not set, and when the environment `release` is missing, asks no reviewer, or lets admins or whoever pushed the tag go past them |
 | Build the binaries | Builds the archives for Linux, macOS and Windows on amd64 and arm64, an SBOM and the checksums. The run keeps them as the artifact `release`. Fails when a program does not carry the version of the tag, and runs none of them |
 | Publish the image of the release | **Waits for a reviewer** of the environment `release`. Then builds, checks, publishes and signs the image, with the tag as its tag |
 | Publish the release | Fails when the artifact is not what the build made. Signs the checksums, attests where the files were built, puts everything into a draft release, reads it back and publishes it last, as the latest one when no higher version is public |
-| Check the published release | Downloads the files and pulls the image as a user would, with a token that can only read, and checks all of it |
+| Check the published release | Downloads the files and pulls the image as a user would, with a token that can only read, and checks all of it, and that nobody can change the release any more |
 
 The first two publish nothing, but a pushed tag is public by itself: `go install` takes the version
 from it before anyone approves. So push a tag only once `CI` passed on `main` for its commit.
@@ -345,8 +345,9 @@ An admin of the repository does this before the first tag:
 
    Release a pre-release first, and the version itself from a later commit: the programs carry the
    highest version of their commit, so a pre-release cannot be built again once its commit has another.
-   For 2.0.0, that later commit changes what this file, the README and [SECURITY.md](SECURITY.md) say
-   of 2.0: each archive holds the README of its commit, and a published release cannot change.
+   For 2.0.0, that later commit changes what this file, the README, [SECURITY.md](SECURITY.md) and
+   [docs/operating.md](docs/operating.md#container-image) say of 2.0: each archive holds the README
+   of its commit, and a published release cannot change.
 2. When the binaries are built, a reviewer looks at the run and approves it, or rejects it. GitHub
    fails a run that nobody approved within 30 days.
 3. When the last job passed, edit the notes of the release: GitHub allows that at any time.
@@ -354,12 +355,15 @@ An admin of the repository does this before the first tag:
 If a job fails, choose **Re-run failed jobs**. That goes on with the draft that is there. Nothing that
 is public is replaced. An image of the version that is there passes when this workflow signed it for
 the same tag and commit, and a release when its archives are those of the run; the last job checks
-the rest of it. Anything else fails. A tag that the first job refuses can be deleted, and the next
-version takes another number.
+the rest of it. Anything else fails.
+
+A tag stays with its commit, and the image of a version is never replaced. So a fix on another commit
+needs the next version, also when a reviewer rejected the run. A tag that the first job refuses can be
+deleted, and the next version takes another number.
 
 If the last job finds something wrong (exit code 1), the version is public and cannot change. Say so
-in its notes, and release the next patch version. With exit code 2 the check did not run, so run it
-again.
+in its notes, set the version before it as the latest release, and release the next patch version. With
+exit code 2 the check did not run, so run it again.
 
 ### 1.x and 2.x
 

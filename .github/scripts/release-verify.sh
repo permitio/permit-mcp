@@ -22,7 +22,8 @@ fail() {
 
 finding() {
   echo "::error title=Release::$* A published version cannot change: do not use it, say so in" \
-    "its notes, and release the next patch version." >&2
+    "its notes, set the version before it as the latest release, and release the next patch" \
+    "version." >&2
   exit 1
 }
 
@@ -76,16 +77,22 @@ get() {
 }
 
 # must runs a verifier. It finds <finding> when the verifier says what <pattern> matches, and
-# else could not run.
+# else could not run. It tries for a short while, as cosign says that there is no signature also
+# when the registry did not answer it.
 must() {
-  local pattern=$1 found=$2
+  local pattern=$1 found=$2 try
   shift 2
-  if "$@" >"$work/output" 2>&1; then
-    return
-  fi
-  show "$work/output"
-  ! grep -Eq -- "$pattern" "$work/output" || finding "$found"
-  fail "$1 gave no answer about it."
+  for ((try = 1; ; try++)); do
+    if "$@" >"$work/output" 2>&1; then
+      return
+    fi
+    if [[ $try -ge 5 ]]; then
+      show "$work/output"
+      ! grep -Eq -- "$pattern" "$work/output" || finding "$found"
+      fail "$1 gave no answer about it."
+    fi
+    sleep 5
+  done
 }
 
 # The release. By its tag, GitHub shows a published one only.
@@ -111,6 +118,12 @@ pre=false
 [[ $tag != *-* ]] || pre=true
 jq -e --argjson pre "$pre" '.prerelease == $pre' "$work/release.json" >/dev/null ||
   finding "The release of $tag must be marked as a pre-release: $pre, and is not."
+if ! jq -e '.immutable == true' "$work/release.json" >/dev/null; then
+  echo "::error title=Release::The files and the tag of this release can still be changed, as" \
+    "release immutability was off when it was published. Turn it on (Settings, General, Releases)," \
+    "which changes nothing for this release, and release the next version." >&2
+  exit 1
+fi
 
 # Its files: these nine and no other. The first seven are those that checksums.txt lists.
 listed=()

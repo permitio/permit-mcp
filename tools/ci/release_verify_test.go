@@ -64,7 +64,8 @@ verify-blob)
     { echo "Error: failed to verify signature"; exit 1; }
   ;;
 verify)
-  [[ ! -f $STUB/unsigned && ${!#} == *@sha256:* ]] ||
+  [[ ! -f $STUB/unsigned && ${!#} == *@sha256:* &&
+    $(grep -c '^cosign verify ' "$STUB/calls") -gt ${UNANSWERED:-0} ]] ||
     { echo "Error: no signatures found"; exit 10; }
   signed_by image --certificate-identity --certificate-github-workflow-sha "$@" ||
     { echo "Error: no matching attestations: failed to verify"; exit 1; }
@@ -157,11 +158,12 @@ func gzipped(t *testing.T, file tarFile) string {
 
 // published is a release as the stand-ins show it. Every part of it is good until changed.
 type published struct {
-	assets map[string]string // the files that can be downloaded
-	names  []string          // the files that the release lists
-	draft  bool
-	pre    bool
-	files  map[string]string // files of the stand-ins; "-" leaves one out
+	assets     map[string]string // the files that can be downloaded
+	names      []string          // the files that the release lists
+	draft      bool
+	pre        bool
+	changeable bool
+	files      map[string]string // files of the stand-ins; "-" leaves one out
 }
 
 func checksums(assets map[string]string, names []string) string {
@@ -227,6 +229,7 @@ func (p *published) release(t *testing.T, tag string) string {
 	}
 	data, err := json.Marshal(map[string]any{
 		"tag_name": tag, "draft": p.draft, "prerelease": p.pre, "assets": assets,
+		"immutable": !p.changeable,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -453,6 +456,14 @@ func TestReleaseVerify(t *testing.T) {
 			change: file("unsigned", ""),
 		},
 		{
+			name: "a registry that gives the signature late", want: "v2.0.0 is verified",
+			env: []string{"UNANSWERED=4"},
+		},
+		{
+			name: "a release that is not immutable", code: 1, want: "can still be changed",
+			change: func(p *published) { p.changeable = true },
+		},
+		{
 			name: "an image of another workflow", code: 1, want: "signature of the image",
 			change: file("image.identity", other),
 		},
@@ -520,7 +531,8 @@ func TestReleaseVerify(t *testing.T) {
 			env := verifyEnv(programs, append([]string{"STUB=" + release.dir}, tt.env...)...)
 			got := r.script(env, "release-verify.sh", verifyTag, verifyImage)
 			got.want(t, tt.code, tt.want)
-			if said := strings.Contains(got.output, cannotChange); said != (tt.code == 1) {
+			final := tt.code == 1 && !p.changeable
+			if said := strings.Contains(got.output, cannotChange); said != final {
 				t.Errorf("says that the version cannot change: %v:\n%s", said, got.output)
 			}
 		})
