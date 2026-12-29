@@ -186,16 +186,72 @@ func TestAPanicIsNoRun(t *testing.T) {
 }
 
 // TestAServerThatEndsIsNoRun has a server that ends by itself during the run, and the command ends
-// once it has. A program that it started still holds its output then.
+// once it has. A program that it started holds its output for as long as the command runs.
 func TestAServerThatEndsIsNoRun(t *testing.T) {
-	alive := filepath.Join(t.TempDir(), "alive") // open for as long as the server runs
-	if err := syscall.Mkfifo(alive, 0o600); err != nil {
+	for end, want := range map[string]string{
+		"exit 3":        "exit status 3",
+		"kill -TERM $$": "signal: ",
+	} {
+		t.Run(end, func(t *testing.T) {
+			dir := t.TempDir()
+			// Each is open for as long as the server or the command runs.
+			serving, running := filepath.Join(dir, "serving"), filepath.Join(dir, "running")
+			for _, path := range []string{serving, running} {
+				if err := syscall.Mkfifo(path, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			server := script(t, listens+"cat '"+running+"' &\nexec 3>'"+serving+"'\n"+end+"\n")
+			command := "exec 3>'" + running + "'; cat '" + serving + "'"
+			var stdout, stderr strings.Builder
+			code := run(t.Context(), []string{"-server", server, "--", "sh", "-c", command},
+				&stdout, &stderr)
+			if code != exitNotRun || !strings.Contains(stderr.String(), "during the run ("+want) {
+				t.Errorf("exit %d: %s", code, stderr.String())
+			}
+		})
+	}
+}
+
+// TestEndedEarly has what the runs above cannot decide: whether the server was waited for before
+// the kill. Without that, the kill still finds one that has ended.
+func TestEndedEarly(t *testing.T) {
+	for _, tt := range []struct {
+		end    string
+		killed error
+		want   bool
+	}{
+		{"exit 3", nil, true},
+		{"kill -TERM $$", nil, true},
+		{"kill -KILL $$", os.ErrProcessDone, true},
+		{"kill -KILL $$", nil, false},
+	} {
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", tt.end)
+		if err := cmd.Run(); err == nil {
+			t.Fatalf("%s: the process ended well", tt.end)
+		}
+		if got := endedEarly(tt.killed, cmd.ProcessState); got != tt.want {
+			t.Errorf("%s, then %v: %t, want %t", tt.end, tt.killed, got, tt.want)
+		}
+	}
+}
+
+// TestAStoppedRunIsNoRun stops the run once the command runs, which ends the server too.
+func TestAStoppedRunIsNoRun(t *testing.T) {
+	running := filepath.Join(t.TempDir(), "running")
+	if err := syscall.Mkfifo(running, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	server := script(t, listens+"exec 3>'"+alive+"'\nsleep 1 3>&- &\nexit 3\n")
+	ctx, stop := context.WithCancelCause(t.Context())
+	go func() {
+		f, err := os.Open(running) // It waits for the command.
+		stop(errors.Join(errors.New("planted"), err, f.Close()))
+	}()
+	server := script(t, listens+"exec sleep 60\n")
 	var stdout, stderr strings.Builder
-	code := run(t.Context(), []string{"-server", server, "--", "cat", alive}, &stdout, &stderr)
-	if code != exitNotRun || !strings.Contains(stderr.String(), "exit status 3") {
+	command := "exec 3>'" + running + "'; exec sleep 60"
+	code := run(ctx, []string{"-server", server, "--", "sh", "-c", command}, &stdout, &stderr)
+	if code != exitNotRun || !strings.Contains(stderr.String(), "the run was stopped: planted") {
 		t.Errorf("exit %d: %s", code, stderr.String())
 	}
 }

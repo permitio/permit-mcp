@@ -204,6 +204,31 @@ func TestShapeSaysWhetherThereIsMore(t *testing.T) {
 			[3]int{1, 10, 10},
 			25000, true, next,
 		},
+		// Permit gives only the pages that end within its limit of 10,000 results.
+		"the last page that Permit gives, which ends before the limit": {
+			catalog.ListPaged,
+			url.Values{"page": {"333"}, "per_page": {"30"}},
+			paged(30, `, "total_count": 9995, "pagination_count": 9995, "page_count": 333`),
+			[3]int{1, 30, 30},
+			9995, false,
+			"Permit lists only the first 9990 of these 9995 results. Narrow the request by the" +
+				" filters of the operation to get to the others.",
+		},
+		"the last page that Permit gives, of more results than its limit": {
+			catalog.ListPaged,
+			url.Values{"page": {"333"}, "per_page": {"30"}},
+			paged(30, `, "total_count": 25000, "pagination_count": 10000, "page_count": 333`),
+			[3]int{1, 30, 30},
+			25000, false,
+			"Permit lists only the first 9990 of these 25000 results. Narrow the request by the" +
+				" filters of the operation to get to the others.",
+		},
+		"the last page, with fewer items than are counted": {
+			catalog.ListPaged, page("3"),
+			paged(4, `, "total_count": 25, "pagination_count": 25, "page_count": 3`),
+			[3]int{1, 4, 4},
+			25, false, "",
+		},
 		"counts that are none": {
 			catalog.ListPaged, page("2"), paged(10, `, "total_count": "planted", "page_count": -1`),
 			[3]int{1, 10, 10},

@@ -48,6 +48,9 @@ About the commands:
 
 - zizmor runs its online audits only with `GH_TOKEN` set, as CI does.
 - The tests must cover 90% of the statements of the root module. No test may skip.
+- No test may depend on the speed of the machine. On the real clock it waits for events, never for a
+  fixed time. One that holds up an answer runs in a `synctest` bubble, or a limit of the code could
+  run out before the next step of the test.
 - `fuzz.sh` runs each fuzz target of the root module for 10 seconds, or for `FUZZ_TIME`. An input
   that fails stays under `testdata/fuzz/`; commit it with the fix.
 - The scripts exit 0 when they pass, 1 on a finding and 2 when they did not complete.

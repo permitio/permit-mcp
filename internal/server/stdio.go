@@ -245,7 +245,7 @@ func (a *answers) Write(p []byte) (int, error) {
 			a.calls.writing++
 		})
 		defer a.calls.update(func() { a.calls.writing-- })
-		a.calls.pending.Answered(context.Background(), response.ID)
+		a.calls.pending.Answered(context.Background(), response)
 	}
 	n, err := a.out.Write(p)
 	if err != nil {

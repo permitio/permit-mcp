@@ -186,41 +186,70 @@ func TestEachCallOverStdioHasOneRecord(t *testing.T) {
 		"no call": {[]string{initialize(legacy), initialized}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s, log, logs := audited()
-			in := strings.NewReader(strings.Join(tt.lines, "\n") + "\n")
-			if err := server.ServeStdio(t.Context(), s, log, in, io.Discard); err != nil {
-				t.Fatal(err)
-			}
-			if got := outcomes(t, logs, ""); !slices.Equal(got, tt.want) {
-				t.Errorf("the outcomes are %q, want %q: %s", got, tt.want, logs)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				s, log, logs := audited()
+				in := strings.NewReader(strings.Join(tt.lines, "\n") + "\n")
+				if err := server.ServeStdio(t.Context(), s, log, in, io.Discard); err != nil {
+					t.Fatal(err)
+				}
+				if got := outcomes(t, logs, ""); !slices.Equal(got, tt.want) {
+					t.Errorf("the outcomes are %q, want %q: %s", got, tt.want, logs)
+				}
+			})
 		})
 	}
 }
 
 // TestARefusedCallHasItsRecordAtOnce checks that the record of a call that the SDK refuses does not
-// wait for the end of the connection, which can be days away.
+// wait for the end of the connection, which can be days away. The call has the id of one that was
+// canceled, and the SDK answers that one too, but only before 2026-07-28.
 func TestARefusedCallHasItsRecordAtOnce(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		s, log, logs := audited()
-		in, client := io.Pipe()
-		defer in.Close()
-		done := make(chan error, 1)
-		go func() { done <- server.ServeStdio(t.Context(), s, log, in, io.Discard) }()
-		if _, err := io.WriteString(client, toolCall("")+"\n"); err != nil {
-			t.Fatal(err)
-		}
-		synctest.Wait()
-		if got := outcomes(t, logs, ""); !slices.Equal(got, []string{"invalid_input"}) {
-			t.Errorf("the outcomes are %q while the connection is open", got)
-		}
-		if err := client.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if err := <-done; err != nil {
-			t.Errorf("ServeStdio returned %v", err)
-		}
-	})
+	for version, answers := range map[string]int{latest: 1, legacy: 2} {
+		t.Run(version, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				logs, out := new(lockedBuffer), new(lockedBuffer)
+				logger := slog.New(slog.NewJSONHandler(logs, nil))
+				log := audit.New(logger, nil)
+				deps, asked := slowAPI(t, log)
+				in, client := io.Pipe()
+				defer in.Close()
+				done := make(chan error, 1)
+				go func() {
+					s := server.New("v1", deps, logger)
+					done <- server.ServeStdio(t.Context(), s, log, in, out)
+				}()
+				send := func(line string) {
+					if _, err := io.WriteString(client, line+"\n"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if version == legacy {
+					send(strings.Replace(initialize(legacy), `"id":1`, `"id":0`, 1))
+					send(initialized)
+				}
+				send(strings.Replace(call(version), "planted", "whoami", 1))
+				<-asked
+				send(`{"jsonrpc":"2.0","method":"notifications/cancelled",` +
+					`"params":{"requestId":1}}`)
+				time.Sleep(time.Second) // The call takes a moment to end.
+				send(strings.Replace(call(version), `"planted"`, `7`, 1))
+				synctest.Wait()
+				want := []string{"canceled", "invalid_input"}
+				if got := outcomes(t, logs, ""); !slices.Equal(got, want) {
+					t.Errorf("the outcomes are %q while the connection is open, want %q", got, want)
+				}
+				if got := strings.Count(out.String(), `"id":1,`); got != answers {
+					t.Errorf("%d of the two calls have an answer, want %d: %s", got, answers, out)
+				}
+				if err := client.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if err := <-done; err != nil {
+					t.Errorf("ServeStdio returned %v", err)
+				}
+			})
+		})
+	}
 }
 
 // TestAPanicHasARecord has the Permit API client panic, as it is nil, in the middle of a call.
@@ -481,18 +510,20 @@ func TestACallWithAnIDInUseHasARecord(t *testing.T) {
 // TestALongIDDoesNotFloodTheLog has a client whose request id is as long as a request may be, and
 // who does not take the answer. The SDK logs the id then.
 func TestALongIDDoesNotFloodTheLog(t *testing.T) {
-	s, log, logs := audited()
-	lines := []string{initialize(legacy), initialized, strings.Replace(
-		toolCall(`,"params":{"name":"planted"}`), "7", `"`+strings.Repeat("x", 100_000)+`"`, 1)}
-	err := server.ServeStdio(t.Context(), s, log,
-		strings.NewReader(strings.Join(lines, "\n")), new(failing))
-	if err == nil {
-		t.Error("ServeStdio returned no error for an output that fails")
-	}
-	got := logs.String()
-	if !strings.Contains(got, "failed to write response") || len(got) > 4096 {
-		t.Errorf("the log has %d bytes and starts with %.300s", len(got), got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		s, log, logs := audited()
+		lines := []string{initialize(legacy), initialized, strings.Replace(
+			toolCall(`,"params":{"name":"planted"}`), "7", `"`+strings.Repeat("x", 100_000)+`"`, 1)}
+		err := server.ServeStdio(t.Context(), s, log,
+			strings.NewReader(strings.Join(lines, "\n")), new(failing))
+		if err == nil {
+			t.Error("ServeStdio returned no error for an output that fails")
+		}
+		got := logs.String()
+		if !strings.Contains(got, "failed to write response") || len(got) > 4096 {
+			t.Errorf("the log has %d bytes and starts with %.300s", len(got), got)
+		}
+	})
 }
 
 // panicking is a log handler with a bug.

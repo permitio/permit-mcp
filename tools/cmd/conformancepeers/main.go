@@ -154,10 +154,12 @@ func runAgainst(
 	}
 
 	code, err := runCommand(ctx, command, peers.endpoint, stdout, stderr)
-	_ = mcp.Process.Kill()
+	killed := mcp.Process.Kill()
 	<-ended // The log is complete now.
 	switch {
-	case mcp.ProcessState.Exited(): // By itself: the kill is a signal.
+	case ctx.Err() != nil: // That ends the server too.
+		return 0, fmt.Errorf("the run was stopped: %w", context.Cause(ctx))
+	case endedEarly(killed, mcp.ProcessState):
 		return 0, fmt.Errorf("the server ended during the run (%s):\n%s", mcp.ProcessState, log)
 	case err != nil:
 		return 0, err
@@ -170,6 +172,13 @@ func runAgainst(
 			log)
 	}
 	return code, nil
+}
+
+// endedEarly reports whether the server ended before it was killed. killed is what Kill returned,
+// which is an error once the server has been waited for.
+func endedEarly(killed error, state *os.ProcessState) bool {
+	status, _ := state.Sys().(syscall.WaitStatus)
+	return killed != nil || status.Signal() != syscall.SIGKILL
 }
 
 func runCommand(

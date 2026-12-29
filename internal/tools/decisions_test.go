@@ -24,6 +24,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/credentials/httpcall"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
@@ -46,7 +47,8 @@ type decisions struct {
 	pdp   *httptest.Server
 
 	mu sync.Mutex
-	// keyStatus is what the Permit API answers to a request for a key.
+	// keyStatus is what the Permit API answers to a request for a key. It gives no answer when it
+	// is 0.
 	keyStatus int
 	// keyOf is the key that the Permit API gives to a member for an environment.
 	keyOf func(member, environment string) string
@@ -126,6 +128,12 @@ func (d *decisions) servePermit(w http.ResponseWriter, r *http.Request) {
 			envA, projectA, orgA)
 	case path[0] == "api-key" && len(path) == 3:
 		d.fetched = append(d.fetched, token+" "+r.URL.Path)
+		if d.keyStatus == 0 { // It does not answer at all, until the client gives up.
+			d.mu.Unlock()
+			<-r.Context().Done()
+			d.mu.Lock()
+			return
+		}
 		if d.keyStatus != http.StatusOK {
 			http.Error(w, "planted", d.keyStatus)
 			return
@@ -637,7 +645,7 @@ func TestNoDecision(t *testing.T) {
 						t.Errorf("the PDP refused no connection: the call took %s", took)
 					}
 					if result != nil || !strings.Contains(text, tt.text) ||
-						!strings.Contains(text, "this is not a denial") {
+						strings.Count(text, "this is not a denial") != 1 {
 						t.Errorf("got %q, %v", text, result)
 					}
 					if d.outcome() != tt.outcome {
@@ -656,30 +664,90 @@ func TestNoDecision(t *testing.T) {
 		d.answer(answer)
 		result, text := d.use("check_bulk",
 			in(map[string]any{"questions": []any{aQuestion(), aQuestion()}}))
-		if result != nil || !strings.Contains(text, "this is not a denial") {
+		if result != nil || strings.Count(text, "this is not a denial") != 1 {
 			t.Errorf("%s answers gave %q, %v", name, text, result)
 		}
 	}
 }
 
-// TestNoKey has a Permit API that does not give the key, so the PDP is never asked.
+// TestNoKey has a Permit API that does not give the key, so the PDP is never asked. It runs on the
+// clock of synctest, as some requests are made again after a while, and one is never answered.
 func TestNoKey(t *testing.T) {
 	for status, tt := range map[int]struct{ outcome, text string }{
-		http.StatusForbidden: {"refused", "write access"},
-		http.StatusNotFound:  {"refused", "Call whoami"},
+		0:                              {"unavailable", "Permit took too long to answer"},
+		http.StatusUnauthorized:        {"refused", "Sign in again"},
+		http.StatusForbidden:           {"refused", "write access"},
+		http.StatusNotFound:            {"refused", "Call whoami"},
+		http.StatusTooManyRequests:     {"limited", "The Permit API allows no more requests now"},
+		http.StatusInternalServerError: {"unavailable", "Permit cannot be reached"},
 	} {
 		for tool, arguments := range decisionTools() {
-			d := newDecisions(t, false)
-			d.keyStatus = status
-			result, text := d.use(tool, arguments)
-			if result != nil || !strings.Contains(text, tt.text) ||
-				!strings.Contains(text, "this is not a denial") {
-				t.Errorf("%s with %d gave %q", tool, status, text)
-			}
-			if d.outcome() != tt.outcome || len(d.sent()) != 0 {
-				t.Errorf("%s with %d: the outcome is %v", tool, status, d.outcome())
-			}
+			t.Run(fmt.Sprintf("%s/%d", tool, status), func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					d := newDecisions(t, false)
+					d.keyStatus = status
+					result, text := d.use(tool, arguments)
+					// Only read has a per_page.
+					if result != nil || !strings.Contains(text, tt.text) ||
+						strings.Count(text, "this is not a denial") != 1 ||
+						strings.Contains(text, "per_page") {
+						t.Errorf("got %q, %v", text, result)
+					}
+					if d.outcome() != tt.outcome || len(d.sent()) != 0 {
+						t.Errorf("the outcome is %v, and the PDP got %q", d.outcome(), d.sent())
+					}
+				})
+			})
 		}
+	}
+}
+
+// TestAFailureIsNoDenial has a decision tool fail for reasons that every tool can have. What those
+// say would read like the answer to its question.
+func TestAFailureIsNoDenial(t *testing.T) {
+	const noDecision = "There is no decision, and this is not a denial. "
+	for name, tt := range map[string]struct {
+		fail func(context.Context) error
+		want string
+	}{
+		"no access to the organization": {
+			func(context.Context) error { return permitapi.ErrOrganizationNotGranted },
+			noDecision + "You have no access to this organization.",
+		},
+		"a limit of the server": {
+			func(context.Context) error { return &limitError{"You make", time.Second} },
+			noDecision + "You make too many calls.",
+		},
+		"the deadline of the call": {
+			func(ctx context.Context) error {
+				<-ctx.Done()
+				return fmt.Errorf("%w: %w", permitapi.ErrUnavailable, ctx.Err())
+			},
+			noDecision + "The call took too long and was given up.",
+		},
+		"the input": {
+			func(context.Context) error { return inputError("Say what to look for.") },
+			"Say what to look for.",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				tool := planted(func(ctx context.Context, _ *call, _ input) (output, error) {
+					return output{}, tt.fail(ctx)
+				})
+				b := newBench(t, false, nil)
+				add(b.registry, tool)
+				tool.name, tool.tier = "planted_decision", catalog.TierDecide
+				add(b.registry, tool)
+				if text, failed := b.call("planted_decision", input{}); !failed ||
+					!strings.HasPrefix(text, tt.want) {
+					t.Errorf("a decision tool says %q, want %q", text, tt.want)
+				}
+				if text, _ := b.call("planted", input{}); strings.Contains(text, "decision") {
+					t.Errorf("another tool says %q", text)
+				}
+			})
+		})
 	}
 }
 
@@ -953,27 +1021,34 @@ func TestExplainDecision(t *testing.T) {
 	// TestNoDecision has the errors of the PDP. These come before it is asked.
 	for name, tt := range map[string]struct {
 		err     error
+		apiKey  bool
 		outcome audit.Outcome
 		text    string
 	}{
-		"no key":         {permitapi.ErrNoKeyAccess, audit.Refused, "write access"},
-		"no environment": {permitapi.ErrEnvironmentNotFound, audit.Refused, "whoami"},
+		"no key": {
+			permitapi.ErrNoKeyAccess, false, audit.Refused, "Ask an administrator",
+		},
+		// Nobody can give the API key of the server more access.
+		"no key for an API key": {
+			permitapi.ErrNoKeyAccess, true, audit.Refused, "set PERMIT_API_KEY to an API key of it",
+		},
+		"no environment": {permitapi.ErrEnvironmentNotFound, false, audit.Refused, "whoami"},
 		// The PDP is not the only one that can give an answer that is too long.
 		"a long answer of the Permit API": {
-			fmt.Errorf("%w: %w", permitapi.ErrTooLong, httpcall.ErrTooLong),
+			fmt.Errorf("%w: %w", permitapi.ErrTooLong, httpcall.ErrTooLong), false,
 			audit.InvalidInput, "fewer items with per_page",
 		},
 		"a long answer to the token exchange": {
-			fmt.Errorf("%w: %w", permitapi.ErrUnavailable, httpcall.ErrTooLong),
+			fmt.Errorf("%w: %w", permitapi.ErrUnavailable, httpcall.ErrTooLong), false,
 			audit.Unavailable, "Permit cannot be reached",
 		},
 	} {
-		outcome, text := explain(fmt.Errorf("wrapped: %w", tt.err), false)
+		outcome, text := explain(fmt.Errorf("wrapped: %w", tt.err), tt.apiKey)
 		if outcome != tt.outcome || !strings.Contains(text, tt.text) {
 			t.Errorf("%s: got %s, %q", name, outcome, text)
 		}
 	}
-	if _, _, ok := explainDecision(errors.New("another")); ok {
+	if _, _, ok := explainDecision(errors.New("another"), false); ok {
 		t.Error("another error is taken for one of the decisions")
 	}
 }

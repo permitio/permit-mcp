@@ -957,24 +957,31 @@ func TestServeRefusesItsSettings(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
+		refuses := func(t *testing.T) {
+			// A server that accepts the settings logs that it serves, and does until ctx ends.
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var stdout strings.Builder
+			stderr := firstWrite{then: cancel}
+			code := run(ctx, []string{tt.command}, getenv(tt.vars),
+				strings.NewReader(""), &stdout, &stderr)
+			if code != exitFailed || !strings.Contains(stderr.String(), tt.want) {
+				t.Errorf("exit code %d with stderr %q, want %d and %q",
+					code, stderr.String(), exitFailed, tt.want)
+			}
+			if stdout.Len() > 0 || strings.Contains(stderr.String(), testAPIKey) ||
+				strings.Contains(stderr.String(), "planted") {
+				t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
+			}
+		}
 		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				// A server that accepts the settings logs that it serves, and does until ctx ends.
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				var stdout strings.Builder
-				stderr := firstWrite{then: cancel}
-				code := run(ctx, []string{tt.command}, getenv(tt.vars),
-					strings.NewReader(""), &stdout, &stderr)
-				if code != exitFailed || !strings.Contains(stderr.String(), tt.want) {
-					t.Errorf("exit code %d with stderr %q, want %d and %q",
-						code, stderr.String(), exitFailed, tt.want)
-				}
-				if stdout.Len() > 0 || strings.Contains(stderr.String(), testAPIKey) ||
-					strings.Contains(stderr.String(), "planted") {
-					t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
-				}
-			})
+			if tt.command == "http" {
+				// The clock of a bubble would stand still for a server that accepts the settings,
+				// as it listens on the network, and its shutdown would never end.
+				refuses(t)
+				return
+			}
+			synctest.Test(t, refuses) // The end of stdio waits a second at most for its log.
 		})
 	}
 }
