@@ -472,46 +472,35 @@ func TestQuestionNamesEveryPart(t *testing.T) {
 	}
 }
 
-// TestQuestionHasRoomForWhatMatters has as much data in one place as anybody can send. It takes the
-// place of nothing else.
+// TestQuestionHasRoomForWhatMatters has more of everything than fits. Nothing takes the place of
+// something else, so ten of each are there: what is left of a full room would hold one at most.
 func TestQuestionHasRoomForWhatMatters(t *testing.T) {
 	t.Parallel()
-	var data, permissions []change.Difference
-	var many []any
-	for i := range 200 {
+	planned := prepared{outcome: outcomeChanged, along: []alongList{{what: "role assignments"}}}
+	for i := range 100 {
 		text := fmt.Sprintf("%d%s", i, strings.Repeat("x", 250))
-		many = append(many, text)
-		data = append(data, change.Difference{
-			Path: fmt.Sprintf("attributes.a%d", i), Before: text, Free: true,
-		}, change.Difference{Path: fmt.Sprintf("attributes.b%d", i), After: text, Free: true})
+		for path, free := range map[string]bool{"roles": false, "attributes": true} {
+			planned.changes = append(planned.changes,
+				change.Difference{Path: path, Before: text, Free: free},
+				change.Difference{Path: path, After: text, Free: free},
+				change.Difference{Path: path, Before: text, After: "x", Free: free})
+		}
+		planned.unseen = append(planned.unseen, text)
+		planned.along[0].items = append(planned.along[0].items, map[string]any{"role": text})
 	}
-	permissions = append(permissions, change.Difference{Path: "permissions", Removed: many})
-	access := []change.Difference{{Path: "role_assignments", After: []any{"owner of acme"}}}
-	along := []alongList{
-		{what: "the role", items: []any{map[string]any{"name": "Owner of all"}}},
-	}
-	for name, changes := range map[string][]change.Difference{
-		"free data":          slices.Concat(data, access),
-		"what is taken away": slices.Concat(permissions, access),
-		"both":               slices.Concat(data, permissions, access),
+	got := asks(t, "update_user", `{}`, planned)
+	for _, want := range []string{
+		"\n" + textNotAll + "\n", " of them are not shown here",
+		`- "roles" had "9x`, `- "roles" gets "9x`, `- "roles" was "9x`,
+		`- "attributes" had "9x`, `- "attributes" gets "9x`, `- "attributes" was "9x`,
+		`- "9x`, `- {"role":"9x`,
 	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			got := asks(t, "create_user", `{}`, prepared{
-				outcome: outcomeChanged, changes: changes, along: along,
-			})
-			for _, want := range []string{
-				`- "role_assignments" gets ["owner of acme"]`, `- {"name":"Owner of all"}`,
-				"\n" + textNotAll + "\n", " of them are not shown here",
-			} {
-				if !strings.Contains(got, want) {
-					t.Errorf("the question does not have %q:\n%s", want, got)
-				}
-			}
-			if len(got) > 4*maxQuestion {
-				t.Errorf("the question has %d bytes", len(got))
-			}
-		})
+		if !strings.Contains(got, want) {
+			t.Errorf("the question does not have %q:\n%s", want, got)
+		}
+	}
+	if len(got) > 4*maxQuestion {
+		t.Errorf("the question has %d bytes", len(got))
 	}
 }
 
