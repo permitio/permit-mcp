@@ -13,12 +13,13 @@ import (
 const fakeKey = "permit_key_FAKEsecret"
 
 func TestAPIKeyGivesTheKey(t *testing.T) {
-	source, err := NewAPIKey(logging.NewSecret(fakeKey))
+	const key = fakeKey + "!~" // The first and the last character that a key can have.
+	source, err := NewAPIKey(logging.NewSecret(key))
 	if err != nil {
 		t.Fatal(err)
 	}
 	got, err := source.Token(t.Context(), nil)
-	if err != nil || got.Reveal() != fakeKey {
+	if err != nil || got.Reveal() != key {
 		t.Errorf("the credential is %q, %v", got.Reveal(), err)
 	}
 	if source.Refused(nil, got) {

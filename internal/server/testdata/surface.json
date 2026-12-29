@@ -1692,7 +1692,7 @@
             "type": "string"
           },
           "organizations": {
-            "description": "Every organization that the member has a grant in, or the one of the API key",
+            "description": "The organizations that the member has a grant in, as far as Permit lists them, or the one of the API key",
             "items": {
               "properties": {
                 "grants": {

@@ -176,7 +176,8 @@ func TestPanicOfATool(t *testing.T) {
 	base := listen(t, s, server.HTTPConfig{Logger: logger})
 	for range 2 {
 		res := send(t, base, request{header: versioned(legacy), body: call(legacy)})
-		if res.status != http.StatusOK || !strings.Contains(res.body, "-32603") {
+		if res.status != http.StatusOK ||
+			!strings.Contains(res.body, `"error":{"code":-32603,"message":"internal error"}`) {
 			t.Errorf("status %d: %s", res.status, res.body)
 		}
 	}

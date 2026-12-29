@@ -121,10 +121,11 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 		switch {
 		case u.EscapedPath() != u.Path:
 			e.problem(MCPURL, "must have a path without characters that a URL escapes")
-		case u.Path == "" || mcpURL != written.String():
+		case mcpURL != written.String():
 			e.problem(MCPURL, "must have a path, and be written as clients do: the scheme and the"+
-				" host in lower case, an IP address like 192.0.2.1 or [2001:db8::1], no default"+
-				" port, no zero before a port, and no empty part, . or .. in the path")
+				" host in lower case, a host beyond ASCII like xn--tda.example.com, an IP address"+
+				" like 192.0.2.1 or [2001:db8::1], no default port, no zero before a port, and no"+
+				" empty part, . or .. in the path")
 		}
 	}
 	issuer := e.url(Issuer, "")
@@ -238,18 +239,12 @@ func (e *env) url(name, fallback string) string {
 		e.problem(name, "is not set")
 		return ""
 	}
-	u, err := url.Parse(text)
-	switch {
-	case err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
-		u.User != nil || strings.ContainsAny(text, "?#"):
-		e.problem(name, "must be an http or https URL with a host, and without a user, a query"+
-			" or a fragment")
-	case !ValidPort(u):
-		e.problem(name, badPort)
-	default:
-		if err := RequireHTTPS(u, e.get); err != nil {
-			e.problem(name, err.Error())
-		}
+	u, err := ParseURL(text)
+	if err == nil {
+		err = RequireHTTPS(u, e.get)
+	}
+	if err != nil {
+		e.problem(name, err.Error())
 	}
 	return text
 }
@@ -305,17 +300,33 @@ func (e *env) planKeys() []logging.Secret {
 
 const badPort = "must have a port from 1 to 65535, or none"
 
+// ParseURL parses the URL of a service. An error says what is wrong with it, and not its text.
+func ParseURL(text string) (*url.URL, error) {
+	u, err := url.Parse(text)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" ||
+		u.User != nil || strings.ContainsAny(text, "?#") {
+		return nil, errors.New("must be an http or https URL with a host, and without a user, a" +
+			" query or a fragment")
+	}
+	if !ValidPort(u) {
+		return nil, errors.New(badPort)
+	}
+	return u, nil
+}
+
+// numeric matches a host that ends in a number, which clients read as an IPv4 address.
+var numeric = regexp.MustCompile(`(^|\.)([0-9]+|0x[0-9a-f]*)\.?$`)
+
 // hostOfClients returns the host and the port of u as clients send them. It returns nothing for a
-// host that ends in a number without being an IPv4 address: clients read 127.1 as one, and write
-// ::ffff:127.0.0.1 in another way.
+// host that they write in another way or refuse: one with characters that a URL escapes, or one
+// that ends in a number without being an IPv4 address, such as 127.1 or ::ffff:127.0.0.1.
 func hostOfClients(u *url.URL) string {
 	host, port := strings.ToLower(u.Hostname()), strings.TrimLeft(u.Port(), "0")
 	address, err := netip.ParseAddr(host)
 	if err == nil {
-		host = address.WithZone("").String()
+		host = address.String()
 	}
-	last := host[strings.LastIndexByte(host, '.')+1:]
-	if _, err = strconv.ParseUint(last, 0, 64); err == nil && !address.Is4() {
+	if url.PathEscape(host) != host || (numeric.MatchString(host) && !address.Is4()) {
 		return ""
 	}
 	if strings.Contains(host, ":") {

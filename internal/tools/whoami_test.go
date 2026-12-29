@@ -221,13 +221,36 @@ func TestWhoamiLeavesOutWhatIsGone(t *testing.T) {
 			"grants": [{"level": "organization", "access": "admin"}]}]`,
 	})
 
-	a.me = meWith(grantOf("org", "admin", orgA, "", ""), grantOf("org", "no_access", orgB, "", ""))
-	result, _ = ask(t, a, false, struct{}{})
-	expect(t, result, map[string]string{
-		"organizations": `[
+	inA, none := grantOf("org", "admin", orgA, "", ""), grantOf("org", "no_access", orgB, "", "")
+	project := grantOf("project", "write", orgB, projectB, "")
+	for _, grants := range [][]string{{inA, none}, {inA, none, project}, {inA, project, none}} {
+		a.me = meWith(grants...)
+		result, _ = ask(t, a, false, struct{}{})
+		expect(t, result, map[string]string{
+			"organizations": `[
 			{"id": "` + orgA + `", "key": "key-a", "name": "Org a",
 				"grants": [{"level": "organization", "access": "admin"}]},
 			{"id": "` + orgB + `", "grants": [{"level": "organization", "access": "no_access"}]}]`,
+		})
+	}
+}
+
+// TestWhoamiWithNothingToChooseFrom has a member of two organizations that are both gone.
+func TestWhoamiWithNothingToChooseFrom(t *testing.T) {
+	a := twoOrganizations()
+	a.organizations = ""
+	result, _ := ask(t, a, false, struct{}{})
+	expect(t, result, map[string]string{"organizations": `[]`, "note": `null`})
+}
+
+// TestWhoamiWithTheKeyOfAnOrganizationThatIsGone has an API key whose organization the Permit API
+// does not list, which it is still the key of.
+func TestWhoamiWithTheKeyOfAnOrganizationThatIsGone(t *testing.T) {
+	a := &account{scope: `{"organization_id": "` + inHex(orgA) + `", "project_id": null,
+		"environment_id": null}`}
+	result, _ := ask(t, a, true, struct{}{})
+	expect(t, result, map[string]string{
+		"organizations": `[{"id": "` + orgA + `", "grants": [{"level": "organization"}]}]`,
 	})
 }
 
@@ -355,6 +378,7 @@ func TestWhoamiSaysThatAPageIsNotAll(t *testing.T) {
 		"a page of environments":            {1, 100, true, true},
 		"less than a page of environments":  {1, 99, true, false},
 		"as many environments for a member": {1, 100, false, false},
+		"as many projects as it looks into": {maxProjects, 1, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a := &account{
@@ -371,7 +395,7 @@ func TestWhoamiSaysThatAPageIsNotAll(t *testing.T) {
 				t.Fatalf("whoami failed: %s", text)
 			}
 			note, _ := result["note"].(string)
-			if strings.Contains(note, "first 100") != tt.cut {
+			if strings.Contains(note, "first 100") != tt.cut || (note != "") != tt.cut {
 				t.Errorf("the note is %q", note)
 			}
 		})
@@ -411,22 +435,26 @@ func TestWhoamiRefuses(t *testing.T) {
 // TestWhoamiFailsAsAWhole checks that a list that cannot be read does not look empty. One that can
 // be read a moment later is there.
 func TestWhoamiFailsAsAWhole(t *testing.T) {
-	const projects = "/v2/projects"
-	for _, path := range []string{"/v2/orgs", projects, projects + "/" + projectA + "/envs"} {
+	for _, tt := range []struct{ path, organization string }{
+		{"/v2/orgs", ""},
+		{"/v2/orgs", orgA},
+		{"/v2/projects", orgA},
+		{"/v2/projects/" + projectA + "/envs", orgA},
+	} {
 		for name, failures := range map[string]int64{"once": 1, "always": math.MaxInt64} {
-			t.Run(path+" fails "+name, func(t *testing.T) {
+			t.Run(tt.path+" of "+tt.organization+" fails "+name, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					a := twoOrganizations()
 					var asked atomic.Int64
 					b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
-						if r.URL.Path == path && asked.Add(1) <= failures {
+						if r.URL.Path == tt.path && asked.Add(1) <= failures {
 							http.Error(w, "planted", http.StatusBadGateway)
 							return
 						}
 						a.ServeHTTP(w, r)
 					})
 					add(b.registry, whoami())
-					text, failed := b.call("whoami", map[string]any{"organization_id": orgA})
+					text, failed := b.call("whoami", whoamiInput{OrganizationID: tt.organization})
 					if failed != (failures > 1) || failed != strings.Contains(text, "Try again") {
 						t.Errorf("the answer is %s", text)
 					}
