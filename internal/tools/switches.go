@@ -15,9 +15,9 @@ type Switches interface {
 	Changes() bool
 	// Serves reports whether the members of the organization may use the server.
 	Serves(organization uuid.UUID) bool
-	// Blocks reports whether the member may not use the server at all. A member is named by the
-	// sub of their token.
-	Blocks(member string) bool
+	// Blocks reports whether a member may not use the server at all. login is the sub of their
+	// token, and id is theirs at Permit, or the nil UUID as long as Permit has not said it.
+	Blocks(login string, id uuid.UUID) bool
 }
 
 // What a caller is told when a switch is off.
@@ -56,21 +56,30 @@ type notServedError struct {
 // Error implements error.
 func (*notServedError) Error() string { return "the server is not open to the organization" }
 
-// blocks reports whether the caller is a member who is blocked now.
-func (r *registry) blocks(caller *oauth.Caller) bool {
-	return r.deps.Switches != nil && caller != nil && r.deps.Switches.Blocks(caller.Subject)
+// blocks reports whether the caller is a member who is blocked now, by the sub of their token or by
+// id, which is theirs at Permit, or the nil UUID as long as Permit has not said it.
+func (r *registry) blocks(caller *oauth.Caller, id uuid.UUID) bool {
+	return r.deps.Switches != nil && caller != nil && r.deps.Switches.Blocks(caller.Subject, id)
 }
 
-// serves returns an error unless the server is open to the organization of session, which the
-// Permit API has confirmed, and to the caller. authorize has asked about the caller before. This
-// asks again after the organization, as one edit can open that and block the caller meanwhile.
+// blocked reports whether the caller is blocked now, by what is known of them at this point.
+func (c *call) blocked() bool {
+	return c.registry.blocks(c.caller, c.record.MemberID)
+}
+
+// serves returns an error unless the server is open to the caller, and to the organization of
+// session, which the Permit API has confirmed. open has asked about the caller right before. This
+// asks again after the organization, as one edit can open that and block the caller meanwhile. But
+// they are told that they are blocked before all else, as whoami still answers a member of an
+// organization that is not served.
 func (c *call) serves(session *permitapi.Session) error {
 	switches := c.registry.deps.Switches
-	if switches != nil && !switches.Serves(session.Organization().ID) {
-		return &notServedError{&session.Account}
-	}
-	if c.registry.blocks(c.caller) {
+	served := switches == nil || switches.Serves(session.Organization().ID)
+	switch {
+	case c.blocked():
 		return errBlocked
+	case !served:
+		return &notServedError{&session.Account}
 	}
 	return nil
 }

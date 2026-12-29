@@ -135,7 +135,7 @@ is all that reading and [decisions](#decisions) need. To plan a change and to ap
 also needs the scope of the operation. `permit:read` is enough for what the server refuses with any
 token: the plan of a change that it
 [refuses from this client](security-model.md#who-is-asked-to-confirm), and planning and applying
-while a [switch](#switches) turns changes off or blocks the member.
+while a [switch](#switches) turns changes off or blocks the login of the member.
 
 | Scope | Operations that | Applied with |
 | --- | --- | --- |
@@ -338,16 +338,23 @@ member, while everybody else goes on:
   "organizations": ["*"],
   "blocked": {
     "organizations": ["3f1c9a52-7d0e-4b86-9c2f-5a8e1d6b4f70"],
-    "members": ["auth0|0123456789abcdef"]
+    "members": ["auth0|0123456789abcdef", "8b7d2f04-1c3e-4a59-b6d8-0e9f7a21c5d3"]
   }
 }
 ```
 
 - `blocked.organizations` has the ids of organizations that may not use the server, whatever
   `organizations` says. `"*"` is not allowed here: `"organizations": []` shuts out all of them.
-- `blocked.members` has the ids of members who may not use the server, in any organization. The id of a
-  member is the `sub` of their access token, which is the `member` in the [record](#logs-and-traces) of
-  each of their calls. It has to match to the letter, and the server cannot tell when it names nobody.
+- `blocked.members` has the ids of members who may not use the server, in any organization. Each entry is
+  one of two ids, and the [record](#logs-and-traces) of a call that acted in an organization has both.
+  Put in both:
+  - `member_id` is the id of the member at Permit, a UUID, in lower or upper case. It stops them with
+    every login that Permit knows as this member. Somebody with a second account at Permit is another
+    member there, with an id of its own.
+  - `member` is the `sub` of their access token, and has to match to the letter. It stops this one login,
+    before anything is asked of Permit.
+
+  The server cannot tell when an entry names nobody.
 
 Each of the two lists can be left out. No field besides these is allowed, so that a typing mistake
 cannot open the server. The file can have up to 64 KiB.
@@ -372,8 +379,11 @@ reads it again every 10 seconds. When the file is missing or wrong then, the las
   ```
 
 - **The member is blocked.** Every tool refuses, and `whoami` too, and nobody is asked to grant a scope.
-  They can still sign in and list the tools. The text gives no reason, and names Permit's support, also
-  when you run the server yourself:
+  They can still sign in and list the tools. With a login whose `member` is not in the list, only a call
+  that asks Permit is refused like this: `search_operations` and `describe_operation` still answer, and a
+  call can first be told that its input is wrong or that it needs a scope. None of this shows anything of
+  an organization. The text gives no reason, and names Permit's support, also when you run the server
+  yourself:
 
   ```text
   This server is not open to you, and this call did nothing. Do not call it again. Tell the person to write to Permit's support at support@permit.io.
@@ -404,7 +414,7 @@ To see that an edit has arrived, look for its line in the log of each replica:
 - `the switches are set`, at the level Info, when the server starts and when an edit has arrived. It
   has `changes`, in `organizations` how many ids are listed, and in `every_organization` whether the
   list is `["*"]`. When the file has `blocked`, `blocked_organizations` and `blocked_members` say how
-  many of each are blocked. The line does not say which.
+  many ids each list has, so a member with both ids counts twice. The line does not say which.
 - `the switches cannot be read, so the last ones hold`, at the level Warn, when the file is missing or
   wrong. It has the `reason`, and comes once for each reason. When the name `blocked` is misspelt, or
   any field comes twice, the reason names only the two fields that are required.
@@ -479,8 +489,8 @@ take all of that, and then most changes of the others in that organization can b
 ## Logs and traces
 
 The server logs to stderr: `http` in JSON, and `stdio` as text. Each call of a tool has one record,
-`tool call`, with the time, organization, member, client, tool, operation, target ids, tier, outcome,
-confirmation, duration and trace id, and nothing of its input or result. The outcome is `ok`,
+`tool call`, with the time, organization, member, member id, client, tool, operation, target ids, tier,
+outcome, confirmation, duration and trace id, and nothing of its input or result. The outcome is `ok`,
 `unknown_tool`, `invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled`,
 `failed` or `unknown`, for a write of which nobody knows whether Permit carried out all of it, or
 that Permit carried out in another organization of the member. For a write, `ok` means that Permit
@@ -498,6 +508,10 @@ one call. The confirmation is `person` when the client answered that they confir
 confirmed it and the client cannot ask them, and empty for all other calls.
 
 - The member is the `sub` of the access token. Over stdio there is no member and no client.
+- The member id, `member_id`, is the id of the member at Permit, as `whoami` shows it. It is the same
+  with every login that Permit knows them by. It is there once Permit has said who the member is, also
+  when the call is refused after that or they still have to choose an organization. It is empty when
+  Permit was not asked, as by `search_operations`, and over stdio.
 - The target ids are the organization, and what the call named in the path of the operation, such as
   a project or an environment, by its id (a UUID). An apply tool adds the ids of the project, the
   environment and the objects that the change finds there, also when the call has their keys.

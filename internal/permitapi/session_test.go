@@ -231,6 +231,15 @@ func checkRefused(t *testing.T, session *Session, err, want error) {
 	checkText(t, err)
 }
 
+// checkKnown checks whether the error says who the member is. It has to once the Permit API has.
+func checkKnown(t *testing.T, err error, want bool) {
+	t.Helper()
+	known, ok := errors.AsType[*MemberError](err)
+	if ok != want || ok && known.ID != uuid.MustParse("11111111-0000-4000-8000-000000000001") {
+		t.Errorf("the error %v says who the member is: %t, want %t", err, ok, want)
+	}
+}
+
 func checkText(t *testing.T, err error) {
 	t.Helper()
 	text := fmt.Sprintf("%v %+v %#v", err, err, err)
@@ -316,6 +325,18 @@ func TestOpenRefusesAMember(t *testing.T) {
 		name, answer, asked string
 		want                error
 	}{
+		{
+			"no id",
+			strings.Replace(me("dana", notSuperuser, inA), `"id"`, `"_id"`, 1),
+			"",
+			ErrUnavailable,
+		},
+		{
+			"an id that is null",
+			`{"id": null, "is_superuser": false, "grants": [` + inA + `]}`,
+			"",
+			ErrUnavailable,
+		},
 		{"no superuser field", me("dana", "", inA), "", ErrUnavailable},
 		{"a null superuser field", me("dana", `"is_superuser": null,`, inA), "", ErrUnavailable},
 		{"a superuser field as text", me("dana", `"is_superuser": "no",`, inA), "", ErrUnavailable},
@@ -345,6 +366,10 @@ func TestOpenRefusesAMember(t *testing.T) {
 			client := serve(t, member(tt.answer, orgA), bySubject{})
 			session, err := client.Open(t.Context(), callerNamed("dana"), tt.asked)
 			checkRefused(t, session, err, tt.want)
+			_, wrong := uuid.Parse(tt.asked)
+			checkKnown(t, err, errors.Is(tt.want, ErrNoOrganization) ||
+				errors.Is(tt.want, ErrOrganizationNotGranted) && wrong == nil &&
+					tt.asked != uuid.Nil().String())
 		})
 	}
 }
@@ -595,6 +620,7 @@ func TestOpenAsksToChooseAnOrganization(t *testing.T) {
 		!strings.Contains(err.Error(), orgB.String()) {
 		t.Errorf("the error does not say what to choose from: %v", err)
 	}
+	checkKnown(t, err, true)
 	// What the member can choose from is known without a session.
 	account := choose.Account
 	if account.Member() == nil || account.Member().Name != "dana" || len(account.Grants()) != 4 {
@@ -723,6 +749,7 @@ func TestOpenByStatus(t *testing.T) {
 				}
 				session, err := serve(t, api, source).Open(t.Context(), tt.caller, "")
 				checkRefused(t, session, err, tt.want)
+				checkKnown(t, err, tt.path == orgPath)
 				first := tt.path == memberPath && tt.status == http.StatusUnauthorized
 				if errors.Is(err, ErrSignInFirst) != first {
 					t.Errorf("the error tells to sign in first, or does not: %v", err)

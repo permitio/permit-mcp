@@ -701,15 +701,30 @@ func TestHTTPWithSwitches(t *testing.T) {
 	}
 }
 
-// TestHTTPWithABlockedMember blocks a member by the sub of their token, which is what the record of
-// a call has. They can sign in and list the tools, and every call is refused.
+// TestHTTPWithABlockedMember blocks a member by each of the two ids that the record of a call has:
+// the sub of their token, and their id at Permit. They can sign in and list the tools, and every
+// call is refused.
 func TestHTTPWithABlockedMember(t *testing.T) {
 	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
+	t.Run("member", func(t *testing.T) {
+		t.Parallel()
+		blockedMember(t, "member", `"member":"member","member_id":""`)
+	})
+	t.Run("member_id", func(t *testing.T) {
+		t.Parallel()
+		blockedMember(t, strings.ToUpper(projectA), `"member":"member","member_id":"`+projectA+`"`)
+	})
+}
+
+// blockedMember has a member who is blocked by entry call a tool, and looks for who they are in the
+// record.
+func blockedMember(t *testing.T, entry, recorded string) {
+	t.Helper()
 	provider := newIssuer(t)
 	settings := provider.settings()
 	settings[config.APIURL] = newPermitAPI(t)
 	settings[config.SwitchesFile] = newSwitches(t,
-		`{"changes": false, "organizations": ["*"], "blocked": {"members": ["member"]}}`)
+		`{"changes": false, "organizations": ["*"], "blocked": {"members": ["`+entry+`"]}}`)
 	address, stop := startHTTP(t, settings)
 	session, err := connect(t, &mcp.StreamableClientTransport{
 		Endpoint: testMCPURL, HTTPClient: proxy(address, provider.token(t, testMCPURL, "a-client")),
@@ -735,7 +750,7 @@ func TestHTTPWithABlockedMember(t *testing.T) {
 		t.Error(err)
 	}
 	code, logs := stop()
-	if code != exitOK || !strings.Contains(logs, `"member":"member"`) ||
+	if code != exitOK || !strings.Contains(logs, recorded) ||
 		!strings.Contains(logs, `"outcome":"refused"`) ||
 		!strings.Contains(logs, `"blocked_organizations":0,"blocked_members":1`) {
 		t.Errorf("exit code %d, and the log is %s", code, logs)

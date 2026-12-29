@@ -58,6 +58,8 @@ type state struct {
 	// These two are nil when the file does not have the field blocked.
 	blockedOrganizations map[uuid.UUID]bool
 	blockedMembers       map[string]bool
+	// blockedIDs are those of blockedMembers that are UUIDs, as the ids of members at Permit are.
+	blockedIDs map[uuid.UUID]bool
 }
 
 // Open reads the file at path, and then again and again until Close. It fails when there is no
@@ -80,7 +82,8 @@ func Open(path string, logger *slog.Logger) (*File, error) {
 func (f *File) Close() {
 	close(f.stop)
 	<-f.ended
-	f.now.Store(&state{blockedMembers: f.now.Load().blockedMembers})
+	last := f.now.Load()
+	f.now.Store(&state{blockedMembers: last.blockedMembers, blockedIDs: last.blockedIDs})
 }
 
 // Changes reports whether changes may be planned and applied.
@@ -96,10 +99,12 @@ func (f *File) Serves(organization uuid.UUID) bool {
 		!now.blockedOrganizations[organization]
 }
 
-// Blocks reports whether the member may not use the server at all. It is given the sub of their
-// token, which has to match to the letter.
-func (f *File) Blocks(member string) bool {
-	return f.now.Load().blockedMembers[member]
+// Blocks reports whether a member may not use the server at all. login is the sub of their token,
+// which has to match to the letter. id is theirs at Permit, which is the same with every login, or
+// the nil UUID when it is not known.
+func (f *File) Blocks(login string, id uuid.UUID) bool {
+	now := f.now.Load()
+	return now.blockedMembers[login] || id != uuid.Nil() && now.blockedIDs[id]
 }
 
 // keepReading reads the file until Close. It compares what the file says and not its time or size,
@@ -207,6 +212,7 @@ func (s *state) block(field jsontext.Value) bool {
 		return false
 	}
 	s.blockedOrganizations, s.blockedMembers = map[uuid.UUID]bool{}, map[string]bool{}
+	s.blockedIDs = map[uuid.UUID]bool{}
 	for name, entries := range lists {
 		switch {
 		case entries == nil:
@@ -221,6 +227,11 @@ func (s *state) block(field jsontext.Value) bool {
 					return false
 				}
 				s.blockedMembers[member] = true
+				// Nobody can tell a UUID that is the sub of a token from one of Permit, so it is
+				// both.
+				if id, err := uuid.Parse(member); err == nil {
+					s.blockedIDs[id] = true
+				}
 			}
 		default:
 			return false

@@ -41,7 +41,7 @@ var allOn = turned{true, []string{orgA}}
 type switches struct {
 	mu      sync.Mutex
 	now     turned
-	blocked string // the member who is blocked
+	blocked string // the login or the id at Permit of the member who is blocked
 }
 
 // Changes implements Switches.
@@ -59,13 +59,13 @@ func (s *switches) Serves(organization uuid.UUID) bool {
 }
 
 // Blocks implements Switches.
-func (s *switches) Blocks(member string) bool {
+func (s *switches) Blocks(login string, id uuid.UUID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.blocked != "" && member == s.blocked
+	return s.blocked != "" && (login == s.blocked || id.String() == s.blocked)
 }
 
-// block blocks this member and nobody else. An empty text blocks nobody.
+// block blocks this login or person and nobody else. An empty text blocks nobody.
 func (s *switches) block(member string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -199,8 +199,9 @@ func TestSwitchedOff(t *testing.T) {
 				charged := s.charged()
 				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
 					refusal{tt.want, audit.Refused}, false)
-				if got := s.lastRecord()["organization"]; got != orgA {
-					t.Errorf("the record has the organization %v", got)
+				record := s.lastRecord()
+				if record["organization"] != orgA || record["member_id"] != memberID {
+					t.Errorf("the record is %v", record)
 				}
 				if s.asked.Load() > 0 || len(*s.questions) > 0 {
 					t.Errorf("the PDP got %d questions and the person %d",
@@ -378,8 +379,10 @@ func TestABlockedMember(t *testing.T) {
 						refusal{blockedText, audit.Refused}, false)
 				}
 			}
+			// Permit is not asked who they are.
 			record := s.lastRecord()
-			if record["member"] != "dana" || record["organization"] != "" {
+			if record["member"] != "dana" || record["member_id"] != "" ||
+				record["organization"] != "" {
 				t.Errorf("the record is %v", record)
 			}
 			if s.asked.Load() > 0 || len(*s.questions) > 0 || s.charged() != charged {
@@ -401,41 +404,153 @@ func TestABlockedMember(t *testing.T) {
 	}
 }
 
-// TestBlockedDuringAnApply blocks a member in the last request to Permit before the claim. Nothing
-// is written, and the plan is not used up.
-func TestBlockedDuringAnApply(t *testing.T) {
-	t.Parallel()
-	s := newSwitched(t)
-	in := s.input("apply_data_change")
-	// The first of these requests opens the session, and the second is the one of Confirm.
-	confirms := 0
+// noamID is the id at Permit of Noam, a colleague of Dana.
+const noamID = "22222222-0000-4000-8000-000000000002"
+
+// knowNoam has Permit answer Noam with an id of their own. With any other login, Permit knows the
+// caller as Dana.
+func (s *switched) knowNoam() {
+	noam := strings.Replace(meWith(grantOf("org", "admin", orgA, "", ""),
+		grantOf("org", "read", orgB, "", "")), memberID, noamID, 1)
 	s.through(subjects{}, hooked{inProcess{s.permit}, func(r *http.Request) *http.Response {
-		if r.URL.Path == "/v2/orgs/active/org" {
-			if confirms++; confirms == 2 {
-				s.block("dana")
-			}
+		if r.URL.Path == "/v2/members/me" && r.Header.Get("Authorization") == "Bearer noam" {
+			return answered(http.StatusOK, "", noam)
 		}
 		return nil
 	}})
-	wantRefusal(t, s.bench, s.permit, s.made, "apply_data_change", in,
-		refusal{blockedText, audit.Refused}, true)
-	s.block("")
-	text, failed := s.call("apply_data_change", in)
-	if _, written := s.permit.sent(); failed || len(written) != 1 || s.made.count() != 1 {
-		t.Errorf("once they are let in again it answers %q; it wrote %q and claimed %d plans",
-			text, written, s.made.count())
+}
+
+// TestAPersonIsBlockedWithEveryLogin blocks Dana by their id at Permit, who comes with two logins,
+// for an apply between it and its plan. Their colleague goes on meanwhile.
+func TestAPersonIsBlockedWithEveryLogin(t *testing.T) {
+	t.Parallel()
+	logins := []string{"dana", "google-oauth2|105"}
+	for _, tool := range slices.Concat(slices.Collect(maps.Keys(decisionTools())),
+		slices.Collect(maps.Keys(tierWrites)), []string{toolRead, toolPlan, "whoami"}) {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			s := newSwitched(t)
+			s.addWhoami()
+			s.knowNoam()
+			inputs := map[string]map[string]any{}
+			for _, login := range append(slices.Clone(logins), "noam") {
+				s.caller = member(login, allScopes...)
+				if inputs[login] = map[string]any{"organization_id": orgA}; tool != "whoami" {
+					inputs[login] = s.input(tool)
+				}
+			}
+			charged := s.charged()
+			s.block(memberID)
+			// They are told so before anything else that would refuse them.
+			for _, to := range []turned{allOn, {}} {
+				s.turn(to)
+				for _, login := range logins {
+					s.caller = member(login, allScopes...)
+					// They are a member of A and B, and so of several when they name none.
+					for _, organization := range []string{
+						orgA, "", "cccccccc-0000-4000-8000-00000000000c",
+					} {
+						in := maps.Clone(inputs[login])
+						if in["organization_id"] = organization; organization == "" {
+							delete(in, "organization_id")
+						}
+						wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+							refusal{blockedText, audit.Refused}, false)
+						record := s.lastRecord()
+						if record["member"] != login || record["member_id"] != memberID {
+							t.Errorf("the record is %v", record)
+						}
+					}
+				}
+			}
+			if s.asked.Load() > 0 || len(*s.questions) > 0 || s.charged() != charged {
+				t.Errorf("the PDP got %d questions and the person %d, and %d calls were charged",
+					s.asked.Load(), len(*s.questions), s.charged()-charged)
+			}
+
+			s.turn(allOn)
+			s.caller = member("noam", allScopes...)
+			if text, failed := s.call(tool, inputs["noam"]); failed ||
+				s.lastRecord()["member_id"] != noamID {
+				t.Errorf("the colleague reads %q, and the record is %v", text, s.lastRecord())
+			}
+			s.block("")
+			for _, login := range logins {
+				s.caller = member(login, allScopes...)
+				if text, failed := s.call(tool, inputs[login]); failed {
+					t.Errorf("once they are let in again it answers %q", text)
+				}
+			}
+		})
 	}
 }
 
-// opening are switches with an edit that opens the organization A and blocks Dana, who is in it. It
-// arrives when a call asks about the organization, so after the call has asked about them.
-type opening struct{ *switches }
+// TestBlockedDuringAnApply blocks a member in the last request to Permit before the claim, alone or
+// together with all else, which they are not told of. Nothing is written, and the plan is not used
+// up.
+func TestBlockedDuringAnApply(t *testing.T) {
+	t.Parallel()
+	for _, entry := range []string{"dana", memberID} {
+		for name, to := range map[string]turned{"alone": allOn, "with all else": {}} {
+			t.Run(entry+" "+name, func(t *testing.T) {
+				t.Parallel()
+				s := newSwitched(t)
+				in := s.input("apply_data_change")
+				// The first of these requests opens the session, and the second is that of Confirm.
+				confirms := 0
+				s.through(subjects{}, hooked{
+					inProcess{s.permit},
+					func(r *http.Request) *http.Response {
+						if r.URL.Path == "/v2/orgs/active/org" {
+							if confirms++; confirms == 2 {
+								s.block(entry)
+								s.turn(to)
+							}
+						}
+						return nil
+					},
+				})
+				wantRefusal(t, s.bench, s.permit, s.made, "apply_data_change", in,
+					refusal{blockedText, audit.Refused}, true)
+				s.block("")
+				s.turn(allOn)
+				text, failed := s.call("apply_data_change", in)
+				if _, written := s.permit.sent(); failed || len(written) != 1 ||
+					s.made.count() != 1 {
+					t.Errorf("once they are let in again it answers %q; it wrote %q and claimed"+
+						" %d plans", text, written, s.made.count())
+				}
+			})
+		}
+	}
+}
+
+// opening are switches with an edit that opens the organization A and blocks Dana, who is in it, by
+// this entry. It arrives when a call asks about the organization, so after the call has asked about
+// them.
+type opening struct {
+	*switches
+
+	entry string
+}
 
 // Serves implements Switches.
 func (o opening) Serves(organization uuid.UUID) bool {
-	o.block("dana")
+	o.block(o.entry)
 	o.turn(allOn)
 	return o.switches.Serves(organization)
+}
+
+// closing are switches with an edit that closes the organization A and lets the one in who was
+// blocked. It arrives right after a call has asked about the organization.
+type closing struct{ *switches }
+
+// Serves implements Switches.
+func (c closing) Serves(organization uuid.UUID) bool {
+	served := c.switches.Serves(organization)
+	c.block("")
+	c.turn(turned{true, []string{orgB}})
+	return served
 }
 
 // TestBlockedWhileACallBegins has a call that neither the switches before the edit nor those after
@@ -444,24 +559,31 @@ func TestBlockedWhileACallBegins(t *testing.T) {
 	t.Parallel()
 	for _, tool := range append(
 		slices.Collect(maps.Keys(decisionTools())), toolRead, toolPlan, "whoami") {
-		t.Run(tool, func(t *testing.T) {
-			t.Parallel()
-			s := newSwitched(t)
-			s.addWhoami()
-			in := map[string]any{"organization_id": orgA}
-			if tool != "whoami" {
-				in = s.input(tool)
-			}
-			s.turn(turned{true, []string{orgB}})
-			s.registry.deps.Switches = opening{s.switches}
-			charged := s.charged()
-			wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-				refusal{blockedText, audit.Refused}, false)
-			if s.asked.Load() > 0 || s.charged() != charged {
-				t.Errorf("the PDP got %d questions, and %d calls were charged",
-					s.asked.Load(), s.charged()-charged)
-			}
-		})
+		for _, entry := range []string{"dana", memberID} {
+			t.Run(tool+" "+entry, func(t *testing.T) {
+				t.Parallel()
+				s := newSwitched(t)
+				s.addWhoami()
+				in := map[string]any{"organization_id": orgA}
+				if tool != "whoami" {
+					in = s.input(tool)
+				}
+				charged := s.charged()
+				s.turn(turned{true, []string{orgB}})
+				s.registry.deps.Switches = opening{s.switches, entry}
+				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+					refusal{blockedText, audit.Refused}, false)
+				s.turn(allOn)
+				s.block(entry)
+				s.registry.deps.Switches = closing{s.switches}
+				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+					refusal{blockedText, audit.Refused}, false)
+				if s.asked.Load() > 0 || s.charged() != charged {
+					t.Errorf("the PDP got %d questions, and %d calls were charged",
+						s.asked.Load(), s.charged()-charged)
+				}
+			})
+		}
 	}
 }
 
@@ -506,6 +628,11 @@ func TestBlockedInTheFile(t *testing.T) {
 			{`"*"`, `{"organizations": [` + a + `, ` + b + `]}`, textNotServed, textNotServed},
 			{`"*"`, `{"members": ["dana"]}`, blockedText, blockedText},
 			{`"*"`, `{"members": ["eve"]}`, "", ""},
+			{`"*"`, `{"members": ["` + memberID + `"]}`, blockedText, blockedText},
+			{`"*"`, `{"members": ["` + noamID + `"]}`, "", ""},
+			// Blocked goes before an organization that is not served.
+			{b, `{"members": ["{` + memberID + `}"]}`, blockedText, blockedText},
+			{a + ", " + b, `{}`, "", ""},
 		} {
 			write(tt.organizations, tt.blocked)
 			time.Sleep(10 * time.Second)

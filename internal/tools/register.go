@@ -100,7 +100,8 @@ type Info struct {
 }
 
 // Blocks reports whether the tool refuses the caller now whatever they granted, as they are a
-// member who is blocked. Nobody is to ask them for a scope.
+// member whose login is blocked. Nobody is to ask them for a scope. It does not find one who is
+// blocked by their id at Permit, as Permit was not asked yet who they are.
 func (i Info) Blocks(caller *oauth.Caller) bool { return i.blocks(caller) }
 
 // Needs returns the scope that a call over HTTP needs now, and the ids of what it is about. While
@@ -233,7 +234,7 @@ func add[In, Out any](r *registry, d definition[In, Out]) {
 			}
 			return scope, targets
 		},
-		blocks: r.blocks,
+		blocks: func(caller *oauth.Caller) bool { return r.blocks(caller, uuid.Nil()) },
 	}
 	if _, taken := r.byName[d.name]; taken {
 		panic(fmt.Sprintf("tools: there are two tools named %q", d.name))

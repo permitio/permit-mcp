@@ -482,7 +482,7 @@ func TestBlocked(t *testing.T) {
 				readAgain()
 			}
 			want(t, opened, true, tt.a, tt.b)
-			if got := opened.Blocks(eve); got != tt.eve {
+			if got := opened.Blocks(eve, uuid.Nil()); got != tt.eve {
 				t.Errorf("file %d: Eve is blocked: %t, want %t", i, got, tt.eve)
 			}
 			logs.want(t, fmt.Sprintf(`level=INFO msg="the switches are set" changes=true`+
@@ -508,23 +508,77 @@ func TestAMemberIsBlockedToTheLetter(t *testing.T) {
 		"auth0|Eve": true, "auth0|eve2": true, "auth0|eve": false, "auth0|EVE": false,
 		"auth0|Eve2": false, "auth0|": false, "Eve": false, "auth0|Eve ": false, "": false,
 	} {
-		if got := file.Blocks(member); got != want {
+		if got := file.Blocks(member, uuid.Nil()); got != want {
 			t.Errorf("%q is blocked: %t, want %t", member, got, want)
 		}
 	}
 }
 
+// TestAMemberIsBlockedByTheirID has edits that name members by their ids at Permit. These are
+// compared as UUIDs, and a login to the letter, also when it is a UUID.
+func TestAMemberIsBlockedByTheirID(t *testing.T) {
+	a, b := uuid.MustParse(idA), uuid.MustParse(idB)
+	upper, short := strings.ToUpper(idA), strings.ReplaceAll(idA, "-", "")
+	synctest.Test(t, func(t *testing.T) {
+		path := place(t)
+		put(t, path, blocking(`{}`))
+		file, _ := open(t, path)
+		for _, tt := range []struct {
+			entries string
+			login   string
+			id      uuid.UUID
+			want    bool
+		}{
+			{idA, "eve", a, true},
+			{idA, "eve", b, false},
+			{idA, "eve", uuid.Nil(), false},
+			{upper, "eve", a, true},
+			{short, "eve", a, true},
+			{idB + `", "` + upper, "eve", a, true},
+			{"eve", "eve", b, true},
+			{"eve", "dana", a, false},
+			{"eve", "", uuid.Nil(), false},
+			// One entry can be both, as the sub of some providers is a UUID.
+			{idA, idA, b, true},
+			{idA, idA, uuid.Nil(), true},
+			{upper, idA, b, false},
+			{short, idA, b, false},
+			{upper, upper, b, true},
+			// The nil UUID stands for an id that is not known.
+			{uuid.Nil().String(), "eve", uuid.Nil(), false},
+			{idA, "eve", a, true},
+		} {
+			put(t, path, blocking(`{"members": ["`+tt.entries+`"]}`))
+			readAgain()
+			if got := file.Blocks(tt.login, tt.id); got != tt.want {
+				t.Errorf("with %q, %q with the id %v is blocked: %t, want %t",
+					tt.entries, tt.login, tt.id, got, tt.want)
+			}
+		}
+	})
+}
+
 // TestNobodyIsUnblockedByClose has a member who is blocked while the server ends.
 func TestNobodyIsUnblockedByClose(t *testing.T) {
 	path := place(t)
-	put(t, path, blocking(`{"members": ["eve"]}`))
+	put(t, path, blocking(`{"members": ["eve", "`+idA+`"]}`))
 	file, err := switches.Open(path, new(log).logger())
 	if err != nil {
 		t.Fatal(err)
 	}
 	file.Close()
-	if !file.Blocks("eve") || file.Blocks("dana") {
-		t.Errorf("Eve is blocked: %t, and Dana: %t", file.Blocks("eve"), file.Blocks("dana"))
+	for _, who := range []struct {
+		login string
+		id    uuid.UUID
+		want  bool
+	}{
+		{"eve", uuid.Nil(), true},
+		{"another login", uuid.MustParse(idA), true},
+		{"dana", uuid.MustParse(idB), false},
+	} {
+		if got := file.Blocks(who.login, who.id); got != who.want {
+			t.Errorf("%q with the id %v is blocked: %t", who.login, who.id, got)
+		}
 	}
 	want(t, file, false, false, false)
 }

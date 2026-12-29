@@ -38,7 +38,9 @@ func (c *call) authorize(req *mcp.CallToolRequest, scope string) error {
 		return err
 	}
 	c.caller = caller
-	if c.registry.blocks(caller) {
+	// Permit has not said yet who they are, so this finds only who is blocked by their login. open
+	// finds the others.
+	if c.blocked() {
 		return errBlocked
 	}
 	err = caller.RequireScope(scope)
@@ -54,11 +56,24 @@ func (c *call) authorize(req *mcp.CallToolRequest, scope string) error {
 func (c *call) open(ctx context.Context, organization string) (*permitapi.Session, error) {
 	//nolint:forbidigo // This is the one place that opens sessions.
 	session, err := c.registry.deps.API.Open(ctx, c.caller, organization)
+	// Permit can say who the caller is and open no session all the same.
+	if known, ok := errors.AsType[*permitapi.MemberError](err); ok {
+		c.record.MemberID = known.ID
+	}
+	if err == nil {
+		// The Permit API has confirmed that the caller has access, so the call counts for it.
+		c.record.Organization = session.Organization().ID
+		if member := session.Member(); member != nil {
+			c.record.MemberID = member.ID
+		}
+	}
+	// This comes before err, as whoami answers a member who has to choose an organization.
+	if c.blocked() {
+		return nil, errBlocked
+	}
 	if err != nil {
 		return nil, err
 	}
-	// The Permit API has confirmed that the caller has access, so the call counts for it.
-	c.record.Organization = session.Organization().ID
 	if err = c.serves(session); err != nil {
 		return nil, err
 	}

@@ -571,10 +571,11 @@ func TestOneRecordPerCall(t *testing.T) {
 		org       string
 		targets   []any
 		text      string
+		known     bool // whether Permit has said who the member is
 	}{
 		"served": {
 			run: opens, arguments: input{orgB}, outcome: "ok", org: orgB, targets: []any{orgB},
-			text: `{"text":"n"}`,
+			text: `{"text":"n"}`, known: true,
 		},
 		"a result": {
 			run: func(context.Context, *call, input) (output, error) {
@@ -589,10 +590,14 @@ func TestOneRecordPerCall(t *testing.T) {
 		"another organization": {
 			run: opens, arguments: input{"cccccccc-0000-4000-8000-00000000000c"},
 			outcome: "refused", targets: []any{"cccccccc-0000-4000-8000-00000000000c"},
-			text: "no access to this organization",
+			text: "no access to this organization", known: true,
 		},
 		"no organization": {
-			run: opens, outcome: "invalid_input", text: "several organizations",
+			run: opens, outcome: "invalid_input", text: "several organizations", known: true,
+		},
+		"an organization without its id": {
+			run: opens, arguments: input{"key-a"}, outcome: "refused",
+			text: "no access to this organization",
 		},
 		"invalid input": {
 			arguments: map[string]any{secret: secret}, outcome: "invalid_input", text: "additional",
@@ -635,6 +640,9 @@ func TestOneRecordPerCall(t *testing.T) {
 			}
 			if tt.tool != "" {
 				want["tool"], want["operation"], want["tier"] = "", "", ""
+			}
+			if want["member_id"] = ""; tt.known {
+				want["member_id"] = memberID
 			}
 			for field, value := range want {
 				if records[0][field] != value {
@@ -781,7 +789,7 @@ func TestTheModeIsNotGuessed(t *testing.T) {
 			want = "ok"
 		}
 		if got := b.records(); len(got) != 1 || got[0]["outcome"] != want ||
-			got[0]["member"] != "" {
+			got[0]["member"] != "" || got[0]["member_id"] != "" {
 			t.Errorf("with APIKey %v the records are %v", apiKey, got)
 		}
 	}

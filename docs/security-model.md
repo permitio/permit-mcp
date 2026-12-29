@@ -67,7 +67,7 @@ Each of these can only take something away from what the member or the API key c
   use it, and block an organization or a member](operating.md#switches) while it runs. That is a switch
   for operators and replaces neither permissions nor scopes: `whoami`, `search_operations` and
   `describe_operation` still answer a member of an organization that is blocked or not listed. A member
-  who is blocked gets an answer from no tool here, and keeps what they can do at Permit.
+  who is blocked gets nothing of any organization from a tool here, and keeps what they can do at Permit.
 - **Limits.** The calls of each member and of each organization [are counted](operating.md#limits),
   and the memory for the answers of all calls [is limited](operating.md#memory).
 
@@ -218,6 +218,11 @@ of environments](operating.md#decisions) that the decision tools need. No tool s
   it works until it ends. When the provider withdraws a signing key, the server can trust it for up
   to 10 minutes more, and for up to an hour while it cannot fetch the keys. Who loses write access to
   an environment can [ask for decisions a little longer](operating.md#decisions).
+- **Blocking a member stops an account, and not a human being.** Their id at Permit stops every login that
+  Permit knows as this member, and the `sub` of a token stops one login. Somebody who makes another
+  account at Permit is another member there. `search_operations` and `describe_operation` do not ask
+  Permit who calls, so they still answer a login whose `sub` [is not blocked](operating.md#switches). They
+  show only what operations there are. A call that is past the check goes on to its end.
 - **The log does not say all that a change was about.** It names who, when, in which organization
   and which operation, and has the ids of the objects that the change finds there. It does not have
   what the arguments name by a key, such as the user, the role and the tenant of a new assignment.

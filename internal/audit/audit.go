@@ -103,6 +103,9 @@ type Call struct {
 	// Organization is the one that the call acts in. Set it only once the Permit API has confirmed
 	// it, as until then it is what the client says.
 	Organization uuid.UUID
+	// MemberID is the id at Permit of the member who makes the call, which is the same with each of
+	// their logins. Set it only once the Permit API has said it.
+	MemberID uuid.UUID
 	// Operation is the one that the record names, which Begin takes from the tool. A tool that
 	// runs one of several sets it to the id of that one, once it has found it. Never set it to what
 	// the client wrote.
@@ -169,10 +172,6 @@ func (c *Call) End(ctx context.Context) {
 	if c.Outcome == "" {
 		c.Outcome = Failed
 	}
-	var organization string
-	if c.Organization != uuid.Nil() {
-		organization = c.Organization.String()
-	}
 	targets := make([]string, len(c.Targets))
 	for i, target := range c.Targets {
 		targets[i] = target.String()
@@ -182,8 +181,9 @@ func (c *Call) End(ctx context.Context) {
 		traceID = c.span.SpanContext().TraceID().String()
 	}
 	record := []slog.Attr{
-		slog.String("organization", organization),
+		slog.String("organization", known(c.Organization)),
 		slog.String("member", c.member),
+		slog.String("member_id", known(c.MemberID)),
 		slog.String("client", c.client),
 		slog.String("tool", c.tool.Name),
 		slog.String("operation", c.Operation),
@@ -204,6 +204,15 @@ func (c *Call) End(ctx context.Context) {
 		c.span.SetStatus(codes.Error, "")
 	}
 	c.span.End()
+}
+
+// known returns the text of id, or nothing for the nil UUID, which stands for one that nobody has
+// confirmed.
+func known(id uuid.UUID) string {
+	if id == uuid.Nil() {
+		return ""
+	}
+	return id.String()
 }
 
 // gatewayAttrs returns what a record says of the gateway of a call: nothing when there was none,

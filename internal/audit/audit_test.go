@@ -26,6 +26,7 @@ import (
 
 var (
 	org    = uuid.MustParse("aaaaaaaa-0000-4000-8000-00000000000a")
+	person = uuid.MustParse("11111111-0000-4000-8000-000000000001")
 	caller = &oauth.Caller{
 		Issuer: "https://issuer.test", Subject: "dana", ClientID: "client",
 		Token: logging.NewSecret("planted-secret"),
@@ -71,7 +72,7 @@ func TestRecordOfACall(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		log, records, spans := newLog(t)
 		ctx, call := log.Begin(t.Context(), id(t, "1"), caller, tool)
-		call.Organization = org
+		call.Organization, call.MemberID = org, person
 		call.Targets = []uuid.UUID{org}
 		call.Outcome, call.Confirmation = audit.OK, audit.Confirmed
 		call.Protocol = "2026-07-28"
@@ -86,6 +87,7 @@ func TestRecordOfACall(t *testing.T) {
 		want := map[string]any{
 			"level": "INFO", "msg": "tool call", "time": got[0]["time"],
 			"organization": org.String(), "member": "dana", "client": "client", "tool": "a_tool",
+			"member_id": person.String(),
 			"operation": "thing.read", "target_ids": []any{org.String()}, "tier": "read",
 			"outcome": "ok", "confirmation": "person", "duration": 1_500_000_000,
 			"trace_id": span.SpanContext.TraceID().String(),
@@ -125,7 +127,8 @@ func TestARecordStartsAsAFailure(t *testing.T) {
 	call.End(ctx)
 	got := records()[0]
 	for _, name := range []string{
-		"organization", "member", "client", "tool", "operation", "tier", "confirmation",
+		"organization", "member", "member_id", "client", "tool", "operation", "tier",
+		"confirmation",
 	} {
 		if got[name] != "" {
 			t.Errorf("%s is %v", name, got[name])
@@ -403,7 +406,7 @@ func TestPending(t *testing.T) {
 				if record["member"] != "dana" || record["trace_id"] == "" {
 					t.Errorf("the record is %v", record)
 				}
-				if keys := slices.Sorted(maps.Keys(record)); len(keys) != 14 {
+				if keys := slices.Sorted(maps.Keys(record)); len(keys) != 15 {
 					t.Errorf("the record has the fields %q", keys)
 				}
 				if strings.Contains(asJSON(t, record), "planted") {
