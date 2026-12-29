@@ -50,6 +50,10 @@ const (
 	whatGuarded = "the projects that the policy guard covers"
 )
 
+// maxNamed is how many projects of a policy guard a plan reads for their names, which is about as
+// many as a question has room for. A guard can be for more than a plan has the time to read.
+const maxNamed = 100
+
 // placeID is the id of a project, or that of an environment and of its project.
 type placeID struct{ project, environment string }
 
@@ -87,7 +91,8 @@ func (r reader) places(ctx context.Context, sent []any) ([]alongList, error) {
 }
 
 // guarded returns what a plan shows of the projects that a policy guard is for. Its scope has only
-// their ids, and Permit applies a new rule in all of them.
+// their ids, and Permit applies a new rule in all of them. Beyond maxNamed, the ids are all that a
+// plan has of them.
 func (r reader) guarded(ctx context.Context) ([]alongList, error) {
 	scope, err := r.called(ctx, "get_policy_guard_scope", nil)
 	if err != nil {
@@ -98,7 +103,17 @@ func (r reader) guarded(ctx context.Context) ([]alongList, error) {
 		detail, _ := item.(map[string]any)
 		wanted = append(wanted, placeID{project: idOf(detail["project_id"])})
 	}
-	return r.shownPlaces(ctx, whatGuarded, wanted)
+	// Whatever order Permit lists them in, the same ones get a name: the list is part of the state.
+	slices.SortFunc(wanted, func(a, b placeID) int { return strings.Compare(a.project, b.project) })
+	named := min(len(wanted), maxNamed)
+	lists, err := r.shownPlaces(ctx, whatGuarded, wanted[:named])
+	if err != nil {
+		return nil, err
+	}
+	for _, other := range wanted[named:] {
+		lists[0].items = append(lists[0].items, map[string]any{"id": other.project})
+	}
+	return lists, nil
 }
 
 // shownPlaces returns what a plan shows of these places, and refuses one that Permit does not have.
