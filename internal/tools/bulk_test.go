@@ -664,11 +664,15 @@ func TestPlanOfItemsEndsWithTheFirstError(t *testing.T) {
 			}
 			<-r.Context().Done()
 		})
+		begun := time.Now()
 		text, failed := b.call(toolPlan, planIn("bulk_delete_users", idents(maxItems, "")))
 		if !failed || !strings.HasPrefix(text, "You have no access to this at Permit.") {
 			t.Errorf("the answer is %q", text)
 		}
 		waiting.Wait()
+		if took := time.Since(begun); took != 0 {
+			t.Errorf("the reads that wait were given up after %s, want at once", took)
+		}
 		if sent.Load() != maxReads {
 			t.Errorf("%d reads were sent, want %d", sent.Load(), maxReads)
 		}
