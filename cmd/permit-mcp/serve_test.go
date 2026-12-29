@@ -290,10 +290,10 @@ func TestHTTP(t *testing.T) {
 	settings[config.APIURL] = newPermitAPI(t)
 	address, stop := startHTTP(t, settings)
 
-	ask := func(method, path, token, body string) int {
+	ask := func(method, url, token, body string) int {
 		t.Helper()
-		request, err := http.NewRequestWithContext(t.Context(), method,
-			"https://mcp.example.test"+path, strings.NewReader(body))
+		request, err := http.NewRequestWithContext(t.Context(), method, url,
+			strings.NewReader(body))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -306,13 +306,14 @@ func TestHTTP(t *testing.T) {
 		}
 		return response.StatusCode
 	}
-	for path, want := range map[string]int{
-		"/readyz": http.StatusOK,
-		"/mcp":    http.StatusUnauthorized,
-		"/.well-known/oauth-protected-resource/mcp": http.StatusOK,
+	for url, want := range map[string]int{
+		testMCPURL:                        http.StatusUnauthorized,
+		"https://mcp.example.test/readyz": http.StatusOK,
+		"https://mcp.example.test/.well-known/oauth-protected-resource/mcp": http.StatusOK,
+		"https://other.example.test/mcp":                                    http.StatusForbidden,
 	} {
-		if got := ask(http.MethodGet, path, "", ""); got != want {
-			t.Errorf("%s answers %d, want %d", path, got, want)
+		if got := ask(http.MethodGet, url, "", ""); got != want {
+			t.Errorf("%s answers %d, want %d", url, got, want)
 		}
 	}
 
@@ -338,7 +339,7 @@ func TestHTTP(t *testing.T) {
 		t.Error(err)
 	}
 	// This call names no version of the protocol, so it is refused before a tool is looked for.
-	if got := ask(http.MethodPost, "/mcp", token,
+	if got := ask(http.MethodPost, testMCPURL, token,
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami"}}`,
 	); got != http.StatusBadRequest {
 		t.Errorf("a call without a version is answered %d", got)
@@ -358,6 +359,9 @@ func TestHTTP(t *testing.T) {
 	}
 	if code != exitOK {
 		t.Errorf("exit code %d after the signal, want %d; the log is %s", code, exitOK, logs)
+	}
+	if !strings.Contains(logs, "the Host header is neither") {
+		t.Errorf("the log does not say why a host was refused: %s", logs)
 	}
 	for _, secret := range []string{token, other, testAPIKey, "eyJ", "planted", "dana@"} {
 		if strings.Contains(logs, secret) {
@@ -602,6 +606,11 @@ func TestServeRefusesItsSettings(t *testing.T) {
 		{
 			"a collector without a scheme", "http",
 			with("OTEL_EXPORTER_OTLP_ENDPOINT", "permit_key_FAKE.test"),
+			"OTEL_EXPORTER_OTLP_ENDPOINT must be",
+		},
+		{
+			"a collector without a scheme for stdio", "stdio",
+			with(config.APIKey, testAPIKey, "OTEL_EXPORTER_OTLP_ENDPOINT", "permit_key_FAKE.test"),
 			"OTEL_EXPORTER_OTLP_ENDPOINT must be",
 		},
 		{"a key as the address", "http", with(config.Listen, testAPIKey), "[redacted]"},

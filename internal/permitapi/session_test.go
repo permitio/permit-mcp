@@ -969,8 +969,11 @@ func TestGetErrors(t *testing.T) {
 	if source.refused != 1 {
 		t.Errorf("%d answers said that the token was refused, not only the 401", source.refused)
 	}
-	if err := session.Get(t.Context(), &struct{}{}, nil, "v2", ".."); err == nil {
-		t.Error("a path that leaves its level was sent")
+	before := len(api.received())
+	left := session.Get(t.Context(), &struct{}{}, nil, "v2", "..")
+	if _, answered := errors.AsType[*StatusError](left); left == nil || answered ||
+		len(api.received()) != before {
+		t.Errorf("a path that leaves its level gave %v", left)
 	}
 }
 

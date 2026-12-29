@@ -18,6 +18,9 @@ func TestDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got.Logger == nil || got.Audit == nil {
+		t.Error("there is no logger or no audit log")
+	}
 	got.Logger, got.Audit = nil, nil
 	want := HTTPConfig{
 		PublicURL:            publicURL,

@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -440,7 +441,9 @@ func (c *crowded) Accept() (conn net.Conn, err error) {
 func TestTheLogHasWhatTheListenerSays(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, _ := planted()
-		logger, logs := capture(t)
+		// Without capture, as the listener writes to the default logger when it has no other.
+		logs := new(lockedBuffer)
+		logger := slog.New(slog.NewTextHandler(logs, nil))
 		h := newHTTPServer(t, s, server.HTTPConfig{Logger: logger})
 		listener := &crowded{pipes: newPipes()}
 		ctx, stop := context.WithCancel(t.Context())
