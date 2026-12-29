@@ -6,7 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -328,6 +330,109 @@ func TestScanSecrets(t *testing.T) {
 		scan := filepath.Join(r.dir, ".github", "scripts", "scan-secrets.sh")
 		run(t, filepath.Join(r.dir, "shallow"), nil, scan, "HEAD").want(t, 2, "clone is shallow")
 	})
+}
+
+// curl and privateKey put a secret together here, so that no scan of this repository finds it.
+func curl(option string) string {
+	return "curl " + option + " https://example.com/\n"
+}
+
+func privateKey(kind, content string) string {
+	return "-----BEGIN " + kind + " KEY-----\n" + content + "\n-----END " + kind + " KEY-----\n"
+}
+
+// TestDocsSamples checks that the samples of the public docs pass in the folder of their text only,
+// and that any other value is reported there too.
+func TestDocsSamples(t *testing.T) {
+	type secret struct{ rule, text string }
+	const (
+		header  = "curl-auth-header"
+		user    = "curl-auth-user"
+		generic = "generic-api-key"
+		private = "private-key"
+		docsKey = "docs-private-key"
+		cut     = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAA"
+		folder  = "internal/docs/content/sdk/"
+	)
+	bearer := func(token string) secret {
+		return secret{header, curl("-H 'Authorization: Bearer " + token + "'")}
+	}
+	body := strings.Repeat("aB3", 30)
+	placeholder := privateKey("PRIVATE", "[Your private key content]")
+	samples := []secret{
+		bearer("API_SECRET_KEY"),
+		bearer("YOUR_API_KEY"),
+		bearer("YOUR_PERMIT_KEY"),
+		bearer("permit_env_api_key"),
+		bearer("johns-session"),
+		bearer("janes-session"),
+		bearer("session-of-john"),
+		bearer("session-of-jane"),
+		bearer("demo-john"),
+		bearer("demo-jane"),
+		bearer("john-token"),
+		{user, curl("-u 'john@permit.io:only-for-this-test'")},
+		{user, curl("-u 'jane@permit.io:only-for-this-test'")},
+		{generic, "permitio_authzen:" + "evaluations/2 sends several evaluations\n"},
+		// Too short to be a finding of private-key alone, which reads on to the next key.
+		{private, placeholder + privateKey("PUBLIC", "a")},
+		{
+			private,
+			privateKey("OPENSSH PRIVATE", "[Your SSH private key]") + privateKey("PUBLIC", "a"),
+		},
+		{private, privateKey("OPENSSH PRIVATE", cut+"...")},
+	}
+	others := []secret{
+		bearer("not-a-sample"),
+		bearer("my-API_SECRET_KEY"),
+		{user, curl("-u 'john@permit.io:not-a-sample'")},
+		{generic, "api_" + "key = " + "q7Zx9LmB2vTn8KrW\n"},
+		{docsKey, privateKey("PRIVATE", "aB3")},
+		{docsKey, privateKey("OPENSSH PRIVATE", cut+strings.Repeat("A", 40)+"...")},
+		{docsKey, privateKey("PRIVATE", "[Your private key content]\n"+body)},
+		{"permit-api-key", plantedKey() + "\n"},
+	}
+	// A sample must not hide the key behind it.
+	for _, hidden := range []string{
+		privateKey("RSA PRIVATE", body),
+		strings.ReplaceAll(privateKey("PGP PRIVATE", body), "KEY--", "KEY BLOCK--"),
+		strings.Replace(privateKey("PRIVATE", body), "END PRIVATE KEY", "END CERTIFICATE", 1),
+		strings.Split(privateKey("PRIVATE", body), "-----END")[0],
+	} {
+		others = append(others, secret{docsKey, placeholder + hidden})
+	}
+	// Only private-key finds a whole key there, as docs-private-key is for the folder of the docs.
+	elsewhere := append(samples, secret{private, privateKey("RSA PRIVATE", body)})
+	tests := []struct {
+		name, folder string
+		secrets      []secret
+		found        bool
+	}{
+		{"samples in the folder", folder, samples, false},
+		{"samples in another folder", "other/" + folder, elsewhere, true},
+		{"other values in the folder", folder, others, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r, base := newScannedRepository(t)
+			// One file for each, as the rules for curl match over several lines.
+			for i, s := range tt.secrets {
+				r.write(tt.folder+strconv.Itoa(i)+".md", s.text, 0o600)
+			}
+			got := r.script(nil, "scan-secrets.sh", base+".."+r.commit())
+			if !tt.found {
+				got.want(t, 0, "found 0 secrets")
+				return
+			}
+			got.want(t, 1, "found "+strconv.Itoa(len(tt.secrets))+" secrets")
+			for i, s := range tt.secrets {
+				finding := " " + tt.folder + strconv.Itoa(i) + `\.md:\d+ ` + s.rule + "\n"
+				if !regexp.MustCompile(finding).MatchString(got.output) {
+					t.Errorf("the output has no line %q:\n%s", finding, got.output)
+				}
+			}
+		})
+	}
 }
 
 // TestReviewedFalsePositives checks that each entry of the accept list is one that
