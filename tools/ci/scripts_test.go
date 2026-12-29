@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -346,32 +347,25 @@ func privateKey(kind, content string) string {
 func TestDocsSamples(t *testing.T) {
 	type secret struct{ rule, text string }
 	const (
-		header  = "curl-auth-header"
-		user    = "curl-auth-user"
-		generic = "generic-api-key"
-		private = "private-key"
-		docsKey = "docs-private-key"
-		cut     = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAA"
-		folder  = "internal/docs/content/sdk/"
+		header     = "curl-auth-header"
+		user       = "curl-auth-user"
+		generic    = "generic-api-key"
+		private    = "private-key"
+		docsHeader = "docs-curl-auth-header"
+		docsUser   = "docs-curl-auth-user"
+		docsKey    = "docs-private-key"
+		cut        = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAA"
+		john       = "-u 'john@permit.io:only-for-this-test'"
+		admin      = "-u 'admin:not-a-sample'"
+		yourKey    = "-H 'Authorization: Bearer YOUR_API_KEY'"
+		basic      = "-H 'Authorization: Basic YWRtaW46bm90LWEtc2FtcGxl'"
+		folder     = "internal/docs/content/sdk/"
 	)
-	bearer := func(token string) secret {
-		return secret{header, curl("-H 'Authorization: Bearer " + token + "'")}
-	}
+	bearer := func(token string) string { return curl("-H 'Authorization: Bearer " + token + "'") }
 	body := strings.Repeat("aB3", 30)
 	placeholder := privateKey("PRIVATE", "[Your private key content]")
 	samples := []secret{
-		bearer("API_SECRET_KEY"),
-		bearer("YOUR_API_KEY"),
-		bearer("YOUR_PERMIT_KEY"),
-		bearer("permit_env_api_key"),
-		bearer("johns-session"),
-		bearer("janes-session"),
-		bearer("session-of-john"),
-		bearer("session-of-jane"),
-		bearer("demo-john"),
-		bearer("demo-jane"),
-		bearer("john-token"),
-		{user, curl("-u 'john@permit.io:only-for-this-test'")},
+		{user, curl(john)},
 		{user, curl("-u 'jane@permit.io:only-for-this-test'")},
 		{generic, "permitio_authzen:" + "evaluations/2 sends several evaluations\n"},
 		// Too short to be a finding of private-key alone, which reads on to the next key.
@@ -383,16 +377,33 @@ func TestDocsSamples(t *testing.T) {
 		{private, privateKey("OPENSSH PRIVATE", cut+"...")},
 	}
 	others := []secret{
-		bearer("not-a-sample"),
-		bearer("my-API_SECRET_KEY"),
-		{user, curl("-u 'john@permit.io:not-a-sample'")},
+		{docsHeader, bearer("not-a-sample")},
+		{docsUser, curl("-u 'john@permit.io:not-a-sample'")},
+		{docsUser, curl("-u username:password!not-a-sample")},
+		{docsUser, curl(`-u "not-a-sample:$DEMO_PASSWORD"`)},
+		// A sample must not hide the login or the header next to it. The default rules let it.
+		{docsUser, "curl https://example.com/ \\\n  " + admin + "\n" + curl(john)},
+		{docsUser, curl(admin + " " + john)},
+		{docsUser, curl(john + " --user=admin:not-a-sample")},
+		{docsHeader, curl(yourKey + " " + basic)},
+		{docsHeader, curl(yourKey + " " + `--header "X-Api-Key: not-a-sample"`)},
 		{generic, "api_" + "key = " + "q7Zx9LmB2vTn8KrW\n"},
+		{generic, "permitio_authzen:" + "evaluations/2q7Zx9LmB\n"},
 		{docsKey, privateKey("PRIVATE", "aB3")},
 		{docsKey, privateKey("OPENSSH PRIVATE", cut+strings.Repeat("A", 40)+"...")},
 		{docsKey, privateKey("PRIVATE", "[Your private key content]\n"+body)},
 		{"permit-api-key", plantedKey() + "\n"},
 	}
-	// A sample must not hide the key behind it.
+	for _, token := range []string{
+		"API_SECRET_KEY", "YOUR_API_KEY", "YOUR_PERMIT_KEY", "permit_env_api_key", "john-token",
+		"johns-session", "janes-session", "session-of-john", "session-of-jane", "demo-john",
+		"demo-jane",
+	} {
+		samples = append(samples, secret{header, bearer(token)})
+		others = append(others, secret{docsHeader, bearer("my-" + token)})
+		others = append(others, secret{docsHeader, bearer(token + "-1")})
+	}
+	// Nor may it hide the key behind it.
 	for _, hidden := range []string{
 		privateKey("RSA PRIVATE", body),
 		strings.ReplaceAll(privateKey("PGP PRIVATE", body), "KEY--", "KEY BLOCK--"),
@@ -401,14 +412,24 @@ func TestDocsSamples(t *testing.T) {
 	} {
 		others = append(others, secret{docsKey, placeholder + hidden})
 	}
-	// Only private-key finds a whole key there, as docs-private-key is for the folder of the docs.
-	elsewhere := append(samples, secret{private, privateKey("RSA PRIVATE", body)})
+	// In another folder only the default rules find these, not the docs- rules too.
+	elsewhere := slices.Concat(samples, []secret{
+		{header, bearer("not-a-sample")},
+		{user, curl(admin)},
+		{private, privateKey("RSA PRIVATE", body)},
+	})
+	// The default rules skip these logins, but the rules of the folder have to accept them.
+	inFolder := slices.Concat(samples, []secret{
+		{docsUser, curl("-u username:password")},
+		{docsUser, curl(`-u "john@permit.io:$DEMO_PASSWORD"`)},
+		{docsUser, curl(`-u "jane@permit.io:$DEMO_PASSWORD"`)},
+	})
 	tests := []struct {
 		name, folder string
 		secrets      []secret
 		found        bool
 	}{
-		{"samples in the folder", folder, samples, false},
+		{"samples in the folder", folder, inFolder, false},
 		{"samples in another folder", "other/" + folder, elsewhere, true},
 		{"other values in the folder", folder, others, true},
 	}
