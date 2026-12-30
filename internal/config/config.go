@@ -107,12 +107,13 @@ func (s HTTPSettings) Secrets() []logging.Secret {
 }
 
 // Getenv returns a function like os.Getenv that reads with lookup, which is like os.LookupEnv. For
-// AllowedClients that is set and empty it returns a list without an app, which HTTP refuses. With
-// os.Getenv that would look as if it were not set, and the server would accept every app.
+// AllowedClients or RequireEnabled that is set and empty it returns a comma, which HTTP refuses: it
+// is a list without an app, and neither true nor false. With os.Getenv that would look as if it
+// were not set, and the server would accept every app, or serve every organization.
 func Getenv(lookup func(string) (string, bool)) func(string) string {
 	return func(name string) string {
 		value, set := lookup(name)
-		if set && value == "" && name == AllowedClients {
+		if set && value == "" && (name == AllowedClients || name == RequireEnabled) {
 			return ","
 		}
 		return value
