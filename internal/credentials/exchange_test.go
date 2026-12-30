@@ -272,7 +272,8 @@ func exchangeConfig(providers ...*provider) ExchangeConfig {
 
 func newExchange(t *testing.T, providers ...*provider) *Exchange {
 	t.Helper()
-	exchange, err := NewExchange(exchangeConfig(providers...), &http.Client{})
+	// The client of one server reaches the others too. It is closed with its server.
+	exchange, err := NewExchange(exchangeConfig(providers...), providers[0].server.Client())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -893,76 +894,82 @@ func TestARefusedTokenIsExchangedAgain(t *testing.T) {
 // TestARefusalLeavesAnExchangeUnderWay has two calls that sent the same token. The second one hears
 // that it was refused when the first one already waits for the next token.
 func TestARefusalLeavesAnExchangeUnderWay(t *testing.T) {
-	p := newProvider(t, "a")
-	e := newExchange(t, p)
-	move := clock(e)
-	caller, start := p.caller("user-1", time.Hour), time.Now()
-	old := exchanged(t, e, caller)
-	move(start.Add(refusalKept + time.Minute))
-	p.hold = make(chan struct{})
-	release := sync.OnceFunc(func() { close(p.hold) })
-	t.Cleanup(release)
+	synctest.Test(t, func(t *testing.T) {
+		p := newProvider(t, "a")
+		e := newExchange(t, p)
+		move := clock(e)
+		caller, start := p.caller("user-1", time.Hour), time.Now()
+		old := exchanged(t, e, caller)
+		move(start.Add(refusalKept + time.Minute))
+		p.hold = make(chan struct{})
+		release := sync.OnceFunc(func() { close(p.hold) })
+		t.Cleanup(release)
 
-	if !e.Refused(caller, logging.NewSecret(old)) {
-		t.Error("the first call is not to try again")
-	}
-	first := askMany(t, e, caller, 1)[0]
-	if !e.Refused(caller, logging.NewSecret(old)) {
-		t.Error("the second call is not to try again")
-	}
-	release()
-	if got := <-first; got.err != nil || got.token == old {
-		t.Errorf("the first call got the old token %t, the error %v", got.token == old, got.err)
-	}
-	if requested(t, e, p, caller) {
-		t.Error("the refusal of the old token removed the exchange that was under way")
-	}
+		if !e.Refused(caller, logging.NewSecret(old)) {
+			t.Error("the first call is not to try again")
+		}
+		first := askMany(t, e, caller, 1)[0]
+		if !e.Refused(caller, logging.NewSecret(old)) {
+			t.Error("the second call is not to try again")
+		}
+		release()
+		if got := <-first; got.err != nil || got.token == old {
+			t.Errorf("the first call got the old token %t, the error %v", got.token == old, got.err)
+		}
+		if requested(t, e, p, caller) {
+			t.Error("the refusal of the old token removed the exchange that was under way")
+		}
+	})
 }
 
 // TestExchangeFailureLeavesANewerEntry has an exchange fail after its entry made room for others
 // and the same caller was given a token.
 func TestExchangeFailureLeavesANewerEntry(t *testing.T) {
-	p := newProvider(t, "a")
-	arrived, hold := make(chan struct{}), make(chan struct{})
-	release := sync.OnceFunc(func() { close(hold) })
-	t.Cleanup(release)
-	p.respond = func(w http.ResponseWriter, _ *http.Request) {
-		close(arrived)
-		<-hold
-		w.WriteHeader(http.StatusBadGateway)
-	}
-	e := newExchange(t, p)
-	e.maxEntries = 1
-	caller := p.caller("user-1", time.Hour)
-	first := ask(t.Context(), e, caller, func() {})
-	<-arrived
-	p.mu.Lock()
-	p.respond = nil
-	p.mu.Unlock()
-	exchanged(t, e, p.caller("user-2", time.Hour))
-	exchanged(t, e, caller)
+	synctest.Test(t, func(t *testing.T) {
+		p := newProvider(t, "a")
+		arrived, hold := make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(hold) })
+		t.Cleanup(release)
+		p.respond = func(w http.ResponseWriter, _ *http.Request) {
+			close(arrived)
+			<-hold
+			w.WriteHeader(http.StatusBadGateway)
+		}
+		e := newExchange(t, p)
+		e.maxEntries = 1
+		caller := p.caller("user-1", time.Hour)
+		first := ask(t.Context(), e, caller, func() {})
+		<-arrived
+		p.mu.Lock()
+		p.respond = nil
+		p.mu.Unlock()
+		exchanged(t, e, p.caller("user-2", time.Hour))
+		exchanged(t, e, caller)
 
-	release()
-	if got := <-first; !errors.Is(got.err, ErrUnavailable) {
-		t.Errorf("the first call got %v", got.err)
-	}
-	if requested(t, e, p, caller) {
-		t.Error("the failure removed the token of a later exchange")
-	}
+		release()
+		if got := <-first; !errors.Is(got.err, ErrUnavailable) {
+			t.Errorf("the first call got %v", got.err)
+		}
+		if requested(t, e, p, caller) {
+			t.Error("the failure removed the token of a later exchange")
+		}
+	})
 }
 
 // TestExchangeRefusesASignInThatEndsMeanwhile has a sign-in that expires during the exchange.
 func TestExchangeRefusesASignInThatEndsMeanwhile(t *testing.T) {
-	p, release := held(t)
-	e := newExchange(t, p)
-	move := clock(e)
-	caller := p.caller("user-1", 10*time.Minute)
-	done := askMany(t, e, caller, 1)[0]
-	move(caller.ExpiresAt)
-	release()
-	if got := <-done; !errors.Is(got.err, ErrRefused) || got.token != "" {
-		t.Errorf("got a credential %t, the error %v", got.token != "", got.err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p, release := held(t)
+		e := newExchange(t, p)
+		move := clock(e)
+		caller := p.caller("user-1", 10*time.Minute)
+		done := askMany(t, e, caller, 1)[0]
+		move(caller.ExpiresAt)
+		release()
+		if got := <-done; !errors.Is(got.err, ErrRefused) || got.token != "" {
+			t.Errorf("got a credential %t, the error %v", got.token != "", got.err)
+		}
+	})
 }
 
 func TestExchangeBoundsTheCache(t *testing.T) {
@@ -1046,7 +1053,9 @@ func askMany(t *testing.T, e *Exchange, caller *oauth.Caller, n int) []<-chan re
 	return results
 }
 
-// held returns a provider whose answers wait for release.
+// held returns a provider whose answers wait for release. A test that holds an answer runs in a
+// synctest bubble, or the 10 seconds of the exchange could end before the next step of the test.
+// The clock of the bubble stands still meanwhile, because the provider listens on the network.
 func held(t *testing.T) (p *provider, release func()) {
 	t.Helper()
 	p = newProvider(t, "a")
@@ -1058,83 +1067,91 @@ func held(t *testing.T) (p *provider, release func()) {
 }
 
 func TestExchangeOnceForConcurrentCalls(t *testing.T) {
-	p, release := held(t)
-	e := newExchange(t, p)
-	results := askMany(t, e, p.caller("user-1", time.Hour), 50)
-	release()
-	for _, done := range results {
-		if got := <-done; got.err != nil || got.token != p.last() {
-			t.Errorf("got %t, %v", got.token == p.last(), got.err)
+	synctest.Test(t, func(t *testing.T) {
+		p, release := held(t)
+		e := newExchange(t, p)
+		results := askMany(t, e, p.caller("user-1", time.Hour), 50)
+		release()
+		for _, done := range results {
+			if got := <-done; got.err != nil || got.token != p.last() {
+				t.Errorf("got %t, %v", got.token == p.last(), got.err)
+			}
 		}
-	}
-	if p.requests() != 1 {
-		t.Errorf("there were %d exchanges", p.requests())
-	}
+		if p.requests() != 1 {
+			t.Errorf("there were %d exchanges", p.requests())
+		}
+	})
 }
 
 func TestExchangeGoesOnWhenACallerGivesUp(t *testing.T) {
-	p, release := held(t)
-	e := newExchange(t, p)
-	caller := p.caller("user-1", time.Hour)
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	waiting := make(chan struct{})
-	first := ask(ctx, e, caller, func() { close(waiting) })
-	<-waiting
-	others := askMany(t, e, caller, 5)
+	synctest.Test(t, func(t *testing.T) {
+		p, release := held(t)
+		e := newExchange(t, p)
+		caller := p.caller("user-1", time.Hour)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		waiting := make(chan struct{})
+		first := ask(ctx, e, caller, func() { close(waiting) })
+		<-waiting
+		others := askMany(t, e, caller, 5)
 
-	cancel()
-	got := <-first
-	if !errors.Is(got.err, context.Canceled) || !errors.Is(got.err, ErrUnavailable) ||
-		got.token != "" ||
-		!strings.Contains(got.err.Error(), ": waiting for the token exchange: ") {
-		t.Errorf("the caller who gave up got %v", got.err)
-	}
-	noLeak(t, e, got.err, caller, p)
-	release()
-	for _, done := range others {
-		if got := <-done; got.err != nil || got.token != p.last() {
-			t.Errorf("another caller got %v", got.err)
+		cancel()
+		got := <-first
+		if !errors.Is(got.err, context.Canceled) || !errors.Is(got.err, ErrUnavailable) ||
+			got.token != "" ||
+			!strings.Contains(got.err.Error(), ": waiting for the token exchange: ") {
+			t.Errorf("the caller who gave up got %v", got.err)
 		}
-	}
-	if p.requests() != 1 {
-		t.Errorf("there were %d exchanges", p.requests())
-	}
+		noLeak(t, e, got.err, caller, p)
+		release()
+		for _, done := range others {
+			if got := <-done; got.err != nil || got.token != p.last() {
+				t.Errorf("another caller got %v", got.err)
+			}
+		}
+		if p.requests() != 1 {
+			t.Errorf("there were %d exchanges", p.requests())
+		}
+	})
 }
 
 // TestExchangeGivesEveryWaiterTheError shares a failure with the calls that waited for it.
 func TestExchangeGivesEveryWaiterTheError(t *testing.T) {
-	p, release := held(t)
-	p.claims = setClaim("iss", "another")
-	e := newExchange(t, p)
-	caller := p.caller("user-1", time.Hour)
-	results := askMany(t, e, caller, 5)
-	release()
-	for _, done := range results {
-		got := <-done
-		if !errors.Is(got.err, ErrRefused) || got.token != "" {
-			t.Fatalf("got %v", got.err)
+	synctest.Test(t, func(t *testing.T) {
+		p, release := held(t)
+		p.claims = setClaim("iss", "another")
+		e := newExchange(t, p)
+		caller := p.caller("user-1", time.Hour)
+		results := askMany(t, e, caller, 5)
+		release()
+		for _, done := range results {
+			got := <-done
+			if !errors.Is(got.err, ErrRefused) || got.token != "" {
+				t.Fatalf("got %v", got.err)
+			}
+			noLeak(t, e, got.err, caller, p)
 		}
-		noLeak(t, e, got.err, caller, p)
-	}
-	if p.requests() != 1 {
-		t.Errorf("there were %d exchanges", p.requests())
-	}
+		if p.requests() != 1 {
+			t.Errorf("there were %d exchanges", p.requests())
+		}
+	})
 }
 
 // TestExchangeServesAWaiterWhoseEntryIsRemoved fills a cache of one entry twice.
 func TestExchangeServesAWaiterWhoseEntryIsRemoved(t *testing.T) {
-	p, release := held(t)
-	e := newExchange(t, p)
-	e.maxEntries = 1
-	first := askMany(t, e, p.caller("user-1", time.Hour), 1)[0]
-	second := askMany(t, e, p.caller("user-2", time.Hour), 1)[0]
-	release()
-	for _, done := range []<-chan result{first, second} {
-		if got := <-done; got.err != nil || got.token == "" {
-			t.Errorf("got %v", got.err)
+	synctest.Test(t, func(t *testing.T) {
+		p, release := held(t)
+		e := newExchange(t, p)
+		e.maxEntries = 1
+		first := askMany(t, e, p.caller("user-1", time.Hour), 1)[0]
+		second := askMany(t, e, p.caller("user-2", time.Hour), 1)[0]
+		release()
+		for _, done := range []<-chan result{first, second} {
+			if got := <-done; got.err != nil || got.token == "" {
+				t.Errorf("got %v", got.err)
+			}
 		}
-	}
+	})
 }
 
 func TestExchangeKeepsMembersApart(t *testing.T) {
@@ -1194,21 +1211,23 @@ func TestExchangeStopsAskingAProviderThatNeverAnswers(t *testing.T) {
 // TestExchangeStopsAskingAProviderThatIsDown has one provider that keeps failing, and another that
 // is well.
 func TestExchangeStopsAskingAProviderThatIsDown(t *testing.T) {
-	down, well := newProvider(t, "a"), newProvider(t, "b")
-	down.respond = func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusBadGateway)
-	}
-	e := newExchange(t, down, well)
-	caller := down.caller("user-1", time.Hour)
-	for range 10 {
+	synctest.Test(t, func(t *testing.T) {
+		down, well := newProvider(t, "a"), newProvider(t, "b")
+		down.respond = func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+		}
+		e := newExchange(t, down, well)
+		caller := down.caller("user-1", time.Hour)
+		for range 10 {
+			fails(t, e, caller, ErrUnavailable, down, well)
+		}
 		fails(t, e, caller, ErrUnavailable, down, well)
-	}
-	fails(t, e, caller, ErrUnavailable, down, well)
-	if _, err := e.Token(t.Context(), caller); !errors.Is(err, httpcall.ErrOpen) {
-		t.Errorf("the error is %v", err)
-	}
-	if down.requests() != 10 {
-		t.Errorf("the provider that is down got %d requests, want 10", down.requests())
-	}
-	exchanged(t, e, well.caller("user-1", time.Hour))
+		if _, err := e.Token(t.Context(), caller); !errors.Is(err, httpcall.ErrOpen) {
+			t.Errorf("the error is %v", err)
+		}
+		if down.requests() != 10 {
+			t.Errorf("the provider that is down got %d requests, want 10", down.requests())
+		}
+		exchanged(t, e, well.caller("user-1", time.Hour))
+	})
 }

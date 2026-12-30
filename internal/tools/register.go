@@ -361,7 +361,7 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 		defer record.End(ctx)
 		record.Protocol = protocolOf(request)
 
-		c := &call{registry: r, record: record}
+		c := &call{registry: r, record: record, tier: info.Tier}
 		if wait := r.caller.Take(ctx, caller.Key()); wait > 0 {
 			return c.refuse(ctx, &limitError{"You make", wait}), nil
 		}

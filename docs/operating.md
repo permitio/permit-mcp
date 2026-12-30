@@ -232,7 +232,8 @@ Permit shows the decisions in its audit log, and counts the users that they are 
 limit.
 
 The cloud PDP [limits the requests](https://docs.permit.io/concepts/pdp/cloud-pdp-capabilities/) from
-one IP address in a minute. All callers of one server share those limits.
+one IP address in a minute. All callers of one server share those limits. A question that meets one
+gets no decision, and the [log](#logs-and-traces) says so.
 
 ## Turning on changes
 
@@ -469,7 +470,7 @@ An alert can search the log for these texts, as a test fails when one of them ch
 | `a tool call failed`, and in its reason: | |
 | `token exchange`, `the client id or secret of this server` or `at the provider` | The provider gave no token for Permit. The reason names its answer |
 | `the Permit API answered with the status`, `the connection to the Permit API failed` or `the request to the Permit API failed` | The Permit API is slow or down, or it refused the request |
-| `the PDP gave no decision` | The PDP is slow or down, or its answer cannot be read |
+| `the PDP gave no decision` | The PDP is slow or down, it limits this server, or its answer cannot be read |
 | `the claim of a plan` | The Valkey cannot be reached, so the plan was not applied |
 | `there is no room in the memory for answers` | Too many long answers at once: see [Memory](#memory) |
 

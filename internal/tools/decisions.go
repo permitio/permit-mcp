@@ -451,9 +451,18 @@ func fitting[T any](list []T) ([]T, bool) {
 	return list, false
 }
 
+// undecided makes text, which says why a decision tool failed, say that this is no denial. A text
+// for every tool, such as that there is no access to an organization, reads like an answer.
+func undecided(text string) string {
+	if strings.Contains(text, "this is not a denial") {
+		return text // It is one of explainDecision.
+	}
+	return "There is no decision, and this is not a denial. " + strings.TrimSuffix(text, readLess)
+}
+
 // explainDecision is explain for the errors that only the decision tools have. None of them is a
 // denial, and each text says so.
-func explainDecision(err error) (outcome audit.Outcome, text string, ok bool) {
+func explainDecision(err error, apiKey bool) (outcome audit.Outcome, text string, ok bool) {
 	failed, decided := errors.AsType[*permitapi.PDPError](err)
 	switch {
 	case decided && failed.Status == http.StatusTooManyRequests:
@@ -476,6 +485,11 @@ func explainDecision(err error) (outcome audit.Outcome, text string, ok bool) {
 	case decided:
 		return audit.Unavailable, "The PDP gave no decision, so nothing is known: this is not a" +
 			" denial, and it is not an allow either. Try again in a minute.", true
+	case errors.Is(err, permitapi.ErrNoKeyAccess) && apiKey:
+		return audit.Refused, "There is no decision, and this is not a denial. Decisions are" +
+			" made with the API key of the environment, and Permit does not give it to the API" +
+			" key of this server. To ask about this environment, set PERMIT_API_KEY to an API key" +
+			" of it and start the server again.", true
 	case errors.Is(err, permitapi.ErrNoKeyAccess):
 		return audit.Refused, "There is no decision, and this is not a denial. Decisions are" +
 				" made with the API key of the environment, and Permit gives it only with write" +

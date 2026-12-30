@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/permitio/permit-mcp/v2/internal/change"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
@@ -649,33 +650,35 @@ func TestPlanLooksUpPartsAtOnce(t *testing.T) {
 	answers := typeAnswers()
 	answers[typeAt] = `{"id": "` + docID + `", "key": "doc", "roles": {` +
 		strings.Join(roles, ",") + `}}`
-	var came atomic.Int32
-	all := make(chan struct{})
-	b := writeBench(t, false, func(w http.ResponseWriter, r *http.Request) {
-		answer, found := answers[r.URL.EscapedPath()]
-		switch {
-		case r.URL.Path == factsAt+"/role_assignments/detailed":
-			if came.Add(1) == maxReads {
-				close(all)
+	synctest.Test(t, func(t *testing.T) {
+		var came atomic.Int32
+		all := make(chan struct{})
+		b := writeBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+			answer, found := answers[r.URL.EscapedPath()]
+			switch {
+			case r.URL.Path == factsAt+"/role_assignments/detailed":
+				if came.Add(1) == maxReads {
+					close(all)
+				}
+				select {
+				case <-all:
+				case <-r.Context().Done():
+					return
+				}
+				_, _ = io.WriteString(w, assigned[r.URL.Query().Get("role")])
+			case found:
+				_, _ = io.WriteString(w, answer)
+			default:
+				api(w, r)
 			}
-			select {
-			case <-all:
-			case <-r.Context().Done():
-				return
-			}
-			_, _ = io.WriteString(w, assigned[r.URL.Query().Get("role")])
-		case found:
-			_, _ = io.WriteString(w, answer)
-		default:
-			api(w, r)
+		})
+		list := b.plan("update_resource",
+			`{"resource_id": "doc", "body": {"roles": {}}}`).GoesAlong[0]
+		sameJSON(t, encoded(t, list.Items), `[`+strings.Join(want, ",")+`]`)
+		if list.TotalCount == nil || *list.TotalCount != maxReads || list.More {
+			t.Errorf("the list is %+v", list)
 		}
 	})
-	list := b.plan("update_resource",
-		`{"resource_id": "doc", "body": {"roles": {}}}`).GoesAlong[0]
-	sameJSON(t, encoded(t, list.Items), `[`+strings.Join(want, ",")+`]`)
-	if list.TotalCount == nil || *list.TotalCount != maxReads || list.More {
-		t.Errorf("the list is %+v", list)
-	}
 }
 
 // TestPlanCountsTheSetsThatGo deletes one attribute that many condition sets use.

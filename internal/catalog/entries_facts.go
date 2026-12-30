@@ -8,12 +8,12 @@ var factsEmailTemplateFields = []string{
 	"messages.message_type", "messages.message_content",
 }
 
-// factsProxyConfigFields are shown of a proxy config. Its secret and the headers of its rules are
-// not.
+// factsProxyConfigFields are shown of a proxy config. Its secret is not, and neither are the
+// headers and the URLs of its rules. Permit takes any text for a URL, so it can hold a password or
+// a key. As it can be a regular expression too, there is no safe way to cut them out.
 var factsProxyConfigFields = []string{
-	"id", "key", "name", "auth_mechanism", "mapping_rules.url", "mapping_rules.url_type",
-	"mapping_rules.http_method", "mapping_rules.resource", "mapping_rules.action",
-	"mapping_rules.priority", "created_at", "updated_at",
+	"id", "key", "name", "auth_mechanism", "mapping_rules.http_method", "mapping_rules.resource",
+	"mapping_rules.action", "mapping_rules.priority", "created_at", "updated_at",
 }
 
 // factsTupleFields are shown of a relationship between two resource instances.
@@ -311,8 +311,8 @@ var factsEntries = map[string]Entry{
 		Exposed: true,
 		Tier:    TierRead,
 		Description: "Lists the proxy configs of an environment, which map the URLs and HTTP " +
-			"methods of a backend to resources and actions. The secret and the headers for the " +
-			"backend are not shown.",
+			"methods of a backend to resources and actions. The secret, the URLs and the headers " +
+			"for the backend are not shown.",
 		Fields: factsProxyConfigFields,
 	},
 	"create_proxy_config": {
@@ -322,8 +322,8 @@ var factsEntries = map[string]Entry{
 	"get_proxy_config": {
 		Exposed: true,
 		Tier:    TierRead,
-		Description: "Returns one proxy config with its mapping rules. The secret and the " +
-			"headers for the backend are not shown. list_proxy_configs returns all.",
+		Description: "Returns one proxy config with its mapping rules. The secret, the URLs and " +
+			"the headers for the backend are not shown. list_proxy_configs returns all.",
 		Fields: factsProxyConfigFields,
 	},
 	"update_proxy_config": {
