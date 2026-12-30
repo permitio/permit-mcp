@@ -3,7 +3,10 @@
 package tools
 
 import (
+	"cmp"
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -20,6 +23,7 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
+	"github.com/permitio/permit-mcp/v2/internal/plan"
 )
 
 // maxNameLength is the longest name of a tool that every client takes.
@@ -29,6 +33,11 @@ const maxNameLength = 64
 // keys for the token can take 5 seconds of that. A call that runs into this is still answered and
 // recorded, so the person hears what went wrong.
 const callTimeout = 50 * time.Second
+
+// askTimeout is how long a call may take in which the SDK asks a person and runs the tool again. It
+// does so for a client of the older version of the protocol, and only over stdio. The answer comes
+// too late when the plan has expired.
+const askTimeout = plan.Lifetime + callTimeout
 
 // The limits of the calls. They are far above what one person or agent needs, and keep one that
 // runs wild from using up what the Permit API allows for all.
@@ -45,6 +54,9 @@ type Deps struct {
 	Catalog *catalog.Catalog
 	// PDP answers the questions of the decision tools.
 	PDP *permitapi.PDP
+	// Changes is what the tools need that change something. When it is nil the server only reads
+	// and has none of them.
+	Changes *Changes
 	// APIKey says that the server acts with an API key for one local client, so that nobody signs
 	// in. Without it, a call that has no signed-in caller is refused.
 	APIKey bool
@@ -52,16 +64,28 @@ type Deps struct {
 	Audit *audit.Log
 	// Logger receives why a call failed. When it is nil that goes to stderr.
 	Logger *slog.Logger
+	// Counter counts the calls for the limits, for all replicas together. When it is nil each
+	// replica counts for itself.
+	Counter limits.Counter
 }
 
 // Info is what the server knows of a tool besides what its clients see.
 type Info struct {
 	Name string
-	// Scope is the one that the token of a caller must grant.
+	// Scope is the one that the token of a caller must grant. A call can need another one, which
+	// Needs returns.
 	Scope string
 	// Operation is what the audit record calls the tool, whatever its name becomes.
 	Operation string
 	Tier      catalog.Tier
+
+	needs func(arguments []byte) (scope string, targets []uuid.UUID)
+}
+
+// Needs returns the scope that a call with these arguments needs, and the ids of what it is about.
+// The arguments are the JSON that the client sent, or empty when it sent none.
+func (i Info) Needs(arguments []byte) (scope string, targets []uuid.UUID) {
+	return i.needs(arguments)
 }
 
 // Register registers the tools on s and returns what there is to know of them. Add the middleware
@@ -72,6 +96,12 @@ func Register(s *mcp.Server, deps Deps) []Info {
 	add(r, searchOperations())
 	add(r, describeOperation())
 	add(r, read())
+	if deps.Changes != nil {
+		add(r, planChange(r.deps.Catalog))
+		add(r, apply(catalog.TierDataWrite))
+		add(r, apply(catalog.TierPolicyWrite))
+		add(r, apply(catalog.TierDelete))
+	}
 	add(r, checkTool())
 	add(r, checkBulkTool())
 	add(r, whoCanTool())
@@ -88,11 +118,43 @@ type definition[In, Out any] struct {
 	// destructive says that the tool can change or remove what is there, and idempotent that a
 	// second call with the same input changes nothing more.
 	destructive, idempotent bool
+	// scopeOf returns the scope that a call with this input needs, or an empty string for the usual
+	// one, which is scope. It is nil for a tool whose calls all need that one. It is also asked
+	// about an input that the SDK then refuses, so it must take any In. The client is told what it
+	// returns, so that is a scope of the package oauth and never a text of the input.
+	scopeOf func(In) string
 	// targets returns the ids in the input that say what the call is about, for the audit record.
 	// What is not a UUID is left out of it, as it is any text that a client likes.
 	targets func(In) []string
 	// run does the work. The user sees none of the text of its error, but what explain says of it.
 	run func(context.Context, *call, In) (Out, error)
+}
+
+// scopeFor returns the scope that a call with this input needs.
+func (d definition[In, Out]) scopeFor(in In) string {
+	if d.scopeOf == nil {
+		return d.scope
+	}
+	return cmp.Or(d.scopeOf(in), d.scope)
+}
+
+// needs says what a call needs before the SDK has read its input. It reads the input as the SDK
+// does: a name matches in its own case only, the last of two values counts, and text may be cut
+// off. What cannot be read needs the usual scope. The SDK refuses nearly all of it, and the handler
+// checks the scope of what it takes, such as 1e1 for a whole number.
+func (d definition[In, Out]) needs(arguments []byte) (scope string, targets []uuid.UUID) {
+	defer func() {
+		// The handler runs into the same bug, where the guard of the server covers it.
+		if recover() != nil {
+			scope, targets = d.scope, nil
+		}
+	}()
+	var in In
+	if len(arguments) > 0 && json.Unmarshal(arguments, &in, json.RejectUnknownMembers(true),
+		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)) != nil {
+		return d.scope, nil
+	}
+	return d.scopeFor(in), ids(d.targets(in))
 }
 
 // registry is what the calls of the tools share.
@@ -101,15 +163,15 @@ type registry struct {
 	deps   Deps
 	infos  []Info
 	byName map[string]Info
-	// callers bounds the calls of one caller. It is charged first, and so it is what protects the
+	// caller bounds the calls of one caller. It is charged first, and so it is what protects the
 	// requests that open a session: until the Permit API has confirmed the organization, its id is
 	// only what a client says, and charging that would let anyone use up the calls of others.
-	callers *limits.Limiter
-	// organizations bounds the calls in one organization, by all its members together.
-	organizations *limits.Limiter
+	caller *limits.Shared
+	// organization bounds the calls in one organization, by all its members together.
+	organization *limits.Shared
 }
 
-// newRegistry returns a registry, and has s run every call through it.
+// newRegistry returns a registry, and has s run every call and every list of tools through it.
 func newRegistry(s *mcp.Server, deps Deps) *registry {
 	deps.Logger = logging.OrStderr(deps.Logger)
 	if deps.Catalog == nil {
@@ -120,16 +182,21 @@ func newRegistry(s *mcp.Server, deps Deps) *registry {
 	}
 	r := &registry{
 		server: s, deps: deps, byName: map[string]Info{},
-		callers: limits.New(callerLimit), organizations: limits.New(organizationLimit),
+		caller: limits.NewShared("caller", callerLimit, deps.Counter, deps.Logger),
+		organization: limits.NewShared(
+			"organization", organizationLimit, deps.Counter, deps.Logger),
 	}
-	s.AddReceivingMiddleware(r.record)
+	s.AddReceivingMiddleware(r.record, r.list)
 	return r
 }
 
 // add registers a tool. It is the only way to do so. It panics when the definition is not
 // complete, as mcp.AddTool does, because that is a mistake in the code.
 func add[In, Out any](r *registry, d definition[In, Out]) {
-	info := Info{Name: d.name, Scope: d.scope, Operation: d.operation, Tier: d.tier}
+	info := Info{
+		Name: d.name, Scope: d.scope, Operation: d.operation, Tier: d.tier,
+		needs: d.needs,
+	}
 	if _, taken := r.byName[d.name]; taken {
 		panic(fmt.Sprintf("tools: there are two tools named %q", d.name))
 	}
@@ -162,13 +229,22 @@ func add[In, Out any](r *registry, d definition[In, Out]) {
 		if !ok {
 			return nil, none, errInternal
 		}
+		ctx, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
 		// This is what is recorded when run panics.
 		c.record.Outcome = audit.Failed
 		c.record.Targets = ids(d.targets(in))
-		err := c.authorize(req, d.scope)
+		c.reply = replyOf(req)
+		err := c.authorize(req, d.scopeFor(in))
 		var out Out
 		if err == nil {
 			out, err = d.run(ctx, c, in)
+		}
+		if ask, ok := errors.AsType[*askError](err); ok {
+			c.record.Outcome = audit.Asked
+			return &mcp.CallToolResult{
+				InputRequests: mcp.InputRequestMap{confirmKey: ask.form}, RequestState: ask.state,
+			}, none, nil
 		}
 		if err != nil {
 			return c.refuse(ctx, err), none, nil
@@ -250,7 +326,7 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 		defer record.End(ctx)
 
 		c := &call{registry: r, record: record, tier: info.Tier}
-		if wait := r.callers.Take(caller.Key()); wait > 0 {
+		if wait := r.caller.Take(ctx, caller.Key()); wait > 0 {
 			return c.refuse(ctx, &limitError{"You make", wait}), nil
 		}
 		// This holds until the tool runs.
@@ -258,7 +334,7 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 		if !known {
 			record.Outcome = audit.UnknownTool
 		}
-		running, cancel := context.WithTimeout(ctx, callTimeout)
+		running, cancel := context.WithTimeout(ctx, askTimeout)
 		defer cancel()
 		res, err := next(context.WithValue(running, callKey{}, c), method, req)
 		if err != nil && record.Outcome == audit.OK {
@@ -268,14 +344,23 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 				"tool", info.Name)
 			return nil, errInternal
 		}
+		if err != nil && record.Outcome == audit.Asked {
+			// The SDK asked within the call, and got no answer or one that does not fit the form.
+			if errors.Is(err, mcp.ErrConnectionClosed) {
+				// Nobody could answer any more. The error can come before ctx ends.
+				return c.refuse(ctx, &applyError{audit.Canceled, textCanceled, err}), nil
+			}
+			return c.refuse(ctx, &applyError{audit.Dismissed, textDismissed, err}), nil
+		}
 		return res, err
 	}
 }
 
 // callerOf returns the signed-in caller of a request.
-func callerOf(req *mcp.CallToolRequest) (*oauth.Caller, error) {
-	if req.Extra == nil {
+func callerOf(req mcp.Request) (*oauth.Caller, error) {
+	extra := req.GetExtra()
+	if extra == nil {
 		return nil, oauth.ErrNoCaller
 	}
-	return oauth.CallerFrom(req.Extra.TokenInfo)
+	return oauth.CallerFrom(extra.TokenInfo)
 }

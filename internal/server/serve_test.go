@@ -228,7 +228,7 @@ func TestHeaderIsBounded(t *testing.T) {
 
 // addHeldTool adds a tool named planted whose calls run until release is closed. It returns what
 // gets a value as a call starts.
-func addHeldTool(s *mcp.Server, release <-chan struct{}) <-chan struct{} {
+func addHeldTool(s *server.Server, release <-chan struct{}) <-chan struct{} {
 	started := make(chan struct{}, 1)
 	addTool(s, "planted", func() string {
 		started <- struct{}{}
@@ -391,7 +391,7 @@ func TestShutdownGivesUp(t *testing.T) {
 		t.Run(version, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := newServer()
-				started, ended := addEndlessTool(s)
+				started, ended := addEndlessTool(s.Server)
 				// A call has 50 seconds, so none that ends with its context outlives the default.
 				running := serve(t, newHTTPServer(t, s,
 					server.HTTPConfig{DrainTimeout: 30 * time.Second}))
@@ -481,7 +481,7 @@ func TestCallAndItsRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newServer()
 		started, ended := make(chan struct{}), make(chan error, 1)
-		mcp.AddTool(s, &mcp.Tool{Name: "planted"}, func(
+		mcp.AddTool(s.Server, &mcp.Tool{Name: "planted"}, func(
 			ctx context.Context, _ *mcp.CallToolRequest, _ struct{},
 		) (*mcp.CallToolResult, any, error) {
 			close(started)
@@ -523,7 +523,7 @@ func TestWriteTimeoutBoundsAResponse(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := newServer()
-				mcp.AddTool(s, &mcp.Tool{Name: "planted"}, func(
+				mcp.AddTool(s.Server, &mcp.Tool{Name: "planted"}, func(
 					ctx context.Context, req *mcp.CallToolRequest, _ struct{},
 				) (*mcp.CallToolResult, any, error) {
 					if progress := req.Params.GetProgressToken(); progress != nil {

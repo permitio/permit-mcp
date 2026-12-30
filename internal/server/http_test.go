@@ -51,9 +51,13 @@ func config(cfg server.HTTPConfig) server.HTTPConfig {
 	return cfg
 }
 
-func newHTTPServer(t *testing.T, s *mcp.Server, cfg server.HTTPConfig) *server.HTTPServer {
+func newHTTPServer(t *testing.T, s *server.Server, cfg server.HTTPConfig) *server.HTTPServer {
 	t.Helper()
-	h, err := server.NewHTTPServer(s, config(cfg), server.Auth{Protect: protect})
+	h, err := server.NewHTTPServer(
+		s,
+		config(cfg),
+		server.Auth{Protect: protect, Challenge: challenge},
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +65,7 @@ func newHTTPServer(t *testing.T, s *mcp.Server, cfg server.HTTPConfig) *server.H
 }
 
 // listen serves s on a loopback address and returns the URL of that address.
-func listen(t *testing.T, s *mcp.Server, cfg server.HTTPConfig) string {
+func listen(t *testing.T, s *server.Server, cfg server.HTTPConfig) string {
 	t.Helper()
 	listening := httptest.NewServer(newHTTPServer(t, s, cfg).Handler())
 	t.Cleanup(listening.Close)
@@ -161,7 +165,7 @@ func versioned(version string, more ...string) http.Header {
 }
 
 // planted is a server with one tool, which counts its calls.
-func planted() (*mcp.Server, *atomic.Int64) {
+func planted() (*server.Server, *atomic.Int64) {
 	s := newServer()
 	ran := new(atomic.Int64)
 	addTool(s, "planted", func() string {
@@ -281,7 +285,7 @@ func TestMetadata(t *testing.T) {
 	const path = "/.well-known/oauth-protected-resource/mcp"
 	s, _ := planted()
 	h, err := server.NewHTTPServer(s, config(server.HTTPConfig{}), server.Auth{
-		Protect: protect,
+		Protect: protect, Challenge: challenge,
 		Metadata: map[string]http.Handler{
 			path: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				_, _ = io.WriteString(w, "metadata")
@@ -309,7 +313,8 @@ func TestNewHTTPServerRefuses(t *testing.T) {
 		auth server.Auth
 		want string
 	}{
-		{name: "no Protect", auth: server.Auth{}, want: "Protect"},
+		{name: "no Protect", auth: server.Auth{Challenge: challenge}, want: "Protect"},
+		{name: "no Challenge", auth: server.Auth{Protect: protect}, want: "Challenge"},
 		{
 			name: "a relative URL",
 			cfg:  server.HTTPConfig{PublicURL: "/mcp"},
@@ -473,6 +478,9 @@ func TestNewHTTPServerRefuses(t *testing.T) {
 			if tt.auth.Protect == nil && tt.name != "no Protect" {
 				tt.auth.Protect = protect
 			}
+			if tt.auth.Challenge == nil && tt.name != "no Challenge" {
+				tt.auth.Challenge = challenge
+			}
 			_, err := server.NewHTTPServer(newServer(), config(tt.cfg), tt.auth)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("got %v, want an error about %s", err, tt.want)
@@ -482,9 +490,12 @@ func TestNewHTTPServerRefuses(t *testing.T) {
 			}
 		})
 	}
-	if _, err := server.NewHTTPServer(nil, config(server.HTTPConfig{}),
-		server.Auth{Protect: protect}); err == nil {
-		t.Error("a server without an MCP server was built")
+	// The scopes of the tools are only known of a server that New made.
+	for _, s := range []*server.Server{nil, {}, {Server: newServer().Server}} {
+		if _, err := server.NewHTTPServer(s, config(server.HTTPConfig{}),
+			server.Auth{Protect: protect, Challenge: challenge}); err == nil {
+			t.Errorf("an HTTP server of %+v was built", s)
+		}
 	}
 }
 
@@ -501,12 +512,12 @@ func (bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 // client reach both.
 func TestReplicas(t *testing.T) {
 	ofServer := len(tools.Register(
-		mcp.NewServer(&mcp.Implementation{Name: "test"}, nil), tools.Deps{}))
+		mcp.NewServer(&mcp.Implementation{Name: "test"}, nil), writing))
 	front := httptest.NewUnstartedServer(nil)
 	public := "http://" + front.Listener.Addr().String() + "/mcp"
 	var targets []*url.URL
 	for _, name := range []string{"first", "second"} {
-		s := newServer()
+		s := newKeyServer()
 		addTool(s, "replica", func() string { return name })
 		target, err := url.Parse(listen(t, s, server.HTTPConfig{PublicURL: public}))
 		if err != nil {

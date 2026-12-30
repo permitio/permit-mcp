@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"log/slog"
@@ -19,9 +20,11 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
+	"github.com/permitio/permit-mcp/v2/internal/plan"
 	"github.com/permitio/permit-mcp/v2/internal/server"
 	"github.com/permitio/permit-mcp/v2/internal/tools"
 	"github.com/permitio/permit-mcp/v2/internal/tracing"
+	"github.com/permitio/permit-mcp/v2/internal/valkey"
 )
 
 // serveHTTP serves MCP to callers who sign in, until ctx ends. Every call acts as its caller.
@@ -30,8 +33,8 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 	if err != nil {
 		return err
 	}
-	for _, issuer := range settings.Exchange.Issuers {
-		out.Hide(issuer.ClientSecret)
+	for _, secret := range settings.Secrets() {
+		out.Hide(secret)
 	}
 	logger := out.JSON() // The logs of a deployed server are read by programs.
 	traces, err := observe(ctx, getenv, out, logger)
@@ -63,6 +66,23 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 		return err
 	}
 	deps := tools.Deps{API: api, PDP: pdp, Catalog: operations, Audit: log}
+	if settings.ValkeyURL.Reveal() != "" {
+		store, failed := valkey.Open(settings.ValkeyURL)
+		if failed != nil {
+			return fmt.Errorf("%s: %w", config.ValkeyURL, failed)
+		}
+		defer store.Close()
+		deps.Counter = store
+		// With plan keys the server can change something. Each replica has to see which plans were
+		// used, so config takes the keys only with a Valkey.
+		if keys := settings.PlanKeys; len(keys) > 0 {
+			signer, refused := plan.NewSigner(keys[0], keys[1:]...)
+			if refused != nil {
+				return fmt.Errorf("%s: %w", config.PlanKeys, refused)
+			}
+			deps.Changes = &tools.Changes{Plans: signer, Claims: store}
+		}
+	}
 	httpServer, err := server.NewHTTPServer(
 		server.New(version(debug.ReadBuildInfo()), deps, logger),
 		server.HTTPConfig{
@@ -72,7 +92,8 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 			Audit:        log,
 		},
 		server.Auth{
-			Protect: resource.Protect,
+			Protect:   resource.Protect,
+			Challenge: resource.Challenge,
 			Metadata: map[string]http.Handler{
 				resource.MetadataPath(): resource.MetadataHandler(),
 			},
@@ -133,9 +154,25 @@ func serveStdio(
 	if err != nil {
 		return err
 	}
-	mcpServer := server.New(version(debug.ReadBuildInfo()),
-		tools.Deps{API: api, PDP: pdp, APIKey: true, Catalog: operations, Audit: log}, logger)
+	changes, err := localChanges()
+	if err != nil {
+		return err
+	}
+	mcpServer := server.New(version(debug.ReadBuildInfo()), tools.Deps{
+		API: api, PDP: pdp, APIKey: true, Catalog: operations, Audit: log, Changes: changes,
+	}, logger)
 	return server.ServeStdio(ctx, mcpServer, log, stdin, stdout)
+}
+
+// localChanges returns what a server that runs alone changes things with: a key of this process
+// only, and the claims in memory. A plan is so applied by the process that made it, or not at all.
+func localChanges() (*tools.Changes, error) {
+	// rand.Text has 26 characters now, and a key needs 32.
+	signer, err := plan.NewSigner(logging.NewSecret(rand.Text() + rand.Text()))
+	if err != nil {
+		return nil, fmt.Errorf("the key of the plans: %w", err)
+	}
+	return &tools.Changes{Plans: signer, Claims: valkey.NewMemory()}, nil
 }
 
 // observe makes logger the one of the whole process, and starts the traces as the variables of
@@ -174,13 +211,15 @@ func newHTTPClient(
 			defer cancel()
 			return dial(ctx, network, address)
 		},
-		ForceAttemptHTTP2:   true,
+		ForceAttemptHTTP2: true,
+		// All requests share one connection over HTTP/2. When it goes silent, without an end, they
+		// would go on using it for many minutes, and so would the one that a breaker lets through.
+		HTTP2: &http.HTTP2Config{
+			SendPingTimeout: 5 * time.Second, PingTimeout: 5 * time.Second,
+		},
 		TLSHandshakeTimeout: 10 * time.Second,
 		IdleConnTimeout:     90 * time.Second,
 		// All requests go to three hosts at most, so the default of 2 would close most connections.
 		MaxIdleConnsPerHost: 32,
-		// HTTP/2 sends all requests to a host over one connection. When a load balancer or a NAT
-		// gateway forgets that one, each of them would fail until TCP gives up after minutes.
-		HTTP2: &http.HTTP2Config{SendPingTimeout: 10 * time.Second, PingTimeout: 5 * time.Second},
 	}}
 }

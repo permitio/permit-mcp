@@ -34,6 +34,23 @@ type inputError string
 // Error implements error.
 func (e inputError) Error() string { return string(e) }
 
+// applyError says how a plan or an apply ended for which the error of what it called does not say
+// enough. The user sees text, which is written in this server, as that of an inputError is.
+type applyError struct {
+	outcome audit.Outcome
+	text    string
+	cause   error
+}
+
+// Error implements error. Its text is for the log.
+func (e *applyError) Error() string { return e.cause.Error() }
+
+// Unwrap returns the cause.
+func (e *applyError) Unwrap() error { return e.cause }
+
+// errLate is the cause of an applyError that comes from no other error.
+var errLate = errors.New("there is not enough time left to apply a plan")
+
 // tryAgain says when to try again. A wait of zero is one that is not known.
 func tryAgain(wait time.Duration) string {
 	if wait <= 0 {
@@ -47,8 +64,13 @@ func tryAgain(wait time.Duration) string {
 	return fmt.Sprintf("Try again in %d seconds.", seconds)
 }
 
-// policyGuard is the error code of the Permit API for what a policy guard does not allow.
-const policyGuard = "POLICY_GUARD_PROTECTED"
+// The error codes of the Permit API for what it does not allow.
+const (
+	// policyGuard is for an environment that a policy guard protects.
+	policyGuard = "POLICY_GUARD_PROTECTED"
+	// forbidden is for most other reasons, and nothing but the text of the answer tells them apart.
+	forbidden = "FORBIDDEN_ACCESS"
+)
 
 // readLess is what to do when read takes too long again.
 const readLess = " If read still takes too long then, ask for fewer items with per_page, or" +
@@ -59,6 +81,9 @@ const readLess = " If read still takes too long then, ask for fewer items with p
 func explain(err error, apiKey bool) (audit.Outcome, string) {
 	if outcome, text, ok := explainDecision(err, apiKey); ok {
 		return outcome, text
+	}
+	if apply, ok := errors.AsType[*applyError](err); ok {
+		return apply.outcome, apply.text
 	}
 	limit, limited := errors.AsType[*limitError](err)
 	input, invalid := errors.AsType[inputError](err)
@@ -76,7 +101,7 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 		return audit.InvalidInput, "You have access to several organizations. Call whoami to see" +
 			" them, and then give the organization_id of the one to use."
 	case errors.Is(err, oauth.ErrInsufficientScope):
-		// It comes from authorize alone, and names the scope and nothing else.
+		// It names the scope and nothing else.
 		return audit.MissingScope, err.Error()
 	case errors.Is(err, oauth.ErrNoCaller):
 		return audit.Refused, "Sign in to use this server."
@@ -130,6 +155,11 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 	case answered && status.Code == http.StatusForbidden && status.ErrorCode == policyGuard:
 		return audit.Refused, "A policy guard protects this environment at Permit. Ask an" +
 			" administrator of the organization for help."
+	case answered && status.Code == http.StatusForbidden && status.ErrorCode == forbidden:
+		return audit.Refused, "Permit does not allow this. Some possible reasons are that you" +
+			" have no access to it, that a policy guard protects the object, or that the object" +
+			" is built into Permit. Check that it is the right one, and then ask an" +
+			" administrator of the organization for help."
 	case answered && status.Code == http.StatusForbidden:
 		return audit.Refused, "You have no access to this at Permit. Ask an administrator of the" +
 			" organization for it."
@@ -152,8 +182,8 @@ func (c *call) log(ctx context.Context, outcome audit.Outcome, err error) {
 	case outcome == audit.Failed:
 		// Nothing is known of such an error, and its text could hold what the call was about.
 		reason = fmt.Sprintf("%T", root(err))
-	case outcome == audit.Unavailable, errors.Is(err, permitapi.ErrCredentialRefused),
-		errors.Is(err, permitapi.ErrSignInFirst):
+	case outcome == audit.Unavailable, outcome == audit.Unknown,
+		errors.Is(err, permitapi.ErrCredentialRefused), errors.Is(err, permitapi.ErrSignInFirst):
 		// These errors promise to hold no secret and nothing of the account.
 	default:
 		return

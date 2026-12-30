@@ -1,5 +1,5 @@
-// Package limits bounds how often something is done. It keeps its counts in memory, so each
-// replica of the server has limits of its own.
+// Package limits bounds how often something is done. A Limiter keeps its counts in memory, so each
+// replica of the server has limits of its own. A Shared counts where all replicas see it.
 package limits
 
 import (

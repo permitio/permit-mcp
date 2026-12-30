@@ -96,14 +96,18 @@ func TestSearchRanks(t *testing.T) {
 }
 
 // TestSearchFindsWhatAQuestionIsAbout has queries of the words that people use, on the catalog of
-// the Permit API.
+// the Permit API, of a server that only reads and of one that can write.
 func TestSearchFindsWhatAQuestionIsAbout(t *testing.T) {
-	b := newBench(t, false, nil)
-	var err error
-	if b.registry.deps.Catalog, err = catalog.Default(); err != nil {
+	reads, writes := newBench(t, false, nil), newBench(t, false, nil)
+	c, err := catalog.Default()
+	if err != nil {
 		t.Fatal(err)
 	}
-	add(b.registry, searchOperations())
+	for _, b := range []*bench{reads, writes} {
+		b.registry.deps.Catalog = c
+		add(b.registry, searchOperations())
+	}
+	writes.registry.deps.Changes = &Changes{}
 	for query, tt := range map[string]struct {
 		want   string
 		within int
@@ -111,15 +115,21 @@ func TestSearchFindsWhatAQuestionIsAbout(t *testing.T) {
 		"get all users":               {"list_users", 5},
 		"show me the projects":        {"list_projects", 5},
 		"what roles does a user have": {"get_user", 5},
-		// Others match as well as this one, but read does not run them.
+		// Others match as well as this one, but they change something.
 		"show a tenant": {"get_tenant", 1},
 		// The best match comes first, although read does not run it.
 		"how do I delete a user": {"delete_user", 1},
 	} {
-		ids, _ := search(t, b, query)
-		if !slices.Contains(ids[:min(len(ids), tt.within)], tt.want) {
-			t.Errorf("%q finds %q, want %s in the first %d", query, ids, tt.want, tt.within)
+		for _, b := range []*bench{reads, writes} {
+			ids, _ := search(t, b, query)
+			if !slices.Contains(ids[:min(len(ids), tt.within)], tt.want) {
+				t.Errorf("%q finds %q, want %s in the first %d", query, ids, tt.want, tt.within)
+			}
 		}
+	}
+	// Those that make a project or an environment match as well, but no tool runs them.
+	if ids, _ := search(t, writes, "create"); ids[0] != "create_group" {
+		t.Errorf("a server that can write finds %q", ids)
 	}
 }
 

@@ -44,12 +44,28 @@ const (
 type lockedBuffer struct {
 	mu   sync.Mutex
 	text bytes.Buffer
+	// grown is closed by the next write, for those who wait for it.
+	grown chan struct{}
 }
 
 func (b *lockedBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.grown != nil {
+		close(b.grown)
+		b.grown = nil
+	}
 	return b.text.Write(p)
+}
+
+// next returns a channel that the next write closes.
+func (b *lockedBuffer) next() <-chan struct{} {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.grown == nil {
+		b.grown = make(chan struct{})
+	}
+	return b.grown
 }
 
 func (b *lockedBuffer) String() string {
@@ -66,11 +82,33 @@ type bench struct {
 	logs     *lockedBuffer
 	// caller is who the next calls come from; nil is nobody.
 	caller *oauth.Caller
+	// person answers the questions of the server. A client without one cannot ask anybody. The
+	// other fields change the client too, so set them before the first call: protocol is the
+	// version that it speaks, the latest when it is empty, and capabilities what it says that it
+	// can do.
+	person       func(*mcp.ElicitParams) (*mcp.ElicitResult, error)
+	protocol     string
+	capabilities *mcp.ClientCapabilities
+	// alter changes the next calls on their way, as a client that does what it likes could.
+	alter func(*mcp.CallToolParamsRaw)
 
 	connected *mcp.ClientSession
 }
 
-// newBench returns a bench whose tools reach the Permit API that api stands in for.
+// answersWith returns a person who always gives the same answer.
+func answersWith(
+	action string, content map[string]any,
+) func(*mcp.ElicitParams) (*mcp.ElicitResult, error) {
+	return func(*mcp.ElicitParams) (*mcp.ElicitResult, error) {
+		return &mcp.ElicitResult{Action: action, Content: content}, nil
+	}
+}
+
+// agrees is a person who confirms every change.
+var agrees = answersWith("accept", map[string]any{"confirm": true})
+
+// newBench returns a bench whose tools reach the Permit API that api stands in for. A person at its
+// client confirms every change.
 func newBench(t *testing.T, apiKey bool, api http.HandlerFunc) *bench {
 	t.Helper()
 	if api == nil {
@@ -81,7 +119,7 @@ func newBench(t *testing.T, apiKey bool, api http.HandlerFunc) *bench {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &bench{t: t, logs: new(lockedBuffer), caller: member("dana")}
+	b := &bench{t: t, logs: new(lockedBuffer), caller: member("dana"), person: agrees}
 	logger := slog.New(slog.NewJSONHandler(b.logs, nil))
 	b.server = mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
 	b.registry = newRegistry(b.server, Deps{
@@ -139,6 +177,9 @@ func (b *bench) session() *mcp.ClientSession {
 				if call.Extra == nil {
 					call.Extra = &mcp.RequestExtra{}
 				}
+				if b.alter != nil {
+					b.alter(call.Params)
+				}
 				call.Extra.TokenInfo = tokenInfo(b.t, b.caller)
 			}
 			return next(ctx, method, req)
@@ -149,16 +190,26 @@ func (b *bench) session() *mcp.ClientSession {
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	client := mcp.NewClient(&mcp.Implementation{Name: "planted-client"}, nil)
-	b.connected, err = client.Connect(b.t.Context(), forClient, nil)
+	options := &mcp.ClientOptions{Capabilities: b.capabilities}
+	if b.person != nil {
+		options.ElicitationHandler = func(
+			_ context.Context, req *mcp.ElicitRequest,
+		) (*mcp.ElicitResult, error) {
+			return b.person(req.Params)
+		}
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "planted-client"}, options)
+	connected, err := client.Connect(b.t.Context(), forClient,
+		&mcp.ClientSessionOptions{ProtocolVersion: b.protocol})
 	if err != nil {
 		b.t.Fatal(err)
 	}
 	b.t.Cleanup(func() {
-		_ = b.connected.Close()
+		_ = connected.Close()
 		_ = served.Wait()
 	})
-	return b.connected
+	b.connected = connected
+	return connected
 }
 
 // call calls a tool and returns its text, and whether it is that of an error.
@@ -192,6 +243,18 @@ func (b *bench) records() []map[string]any {
 		}
 	}
 	return records
+}
+
+// wantRecords waits until there are n records. A client that gives up does not wait for the call.
+func (b *bench) wantRecords(n int) {
+	b.t.Helper()
+	for {
+		written := b.logs.next()
+		if len(b.records()) >= n {
+			return
+		}
+		<-written
+	}
 }
 
 type input struct {
@@ -242,9 +305,10 @@ func api(w http.ResponseWriter, r *http.Request) {
 }
 
 // TestEveryToolGoesThroughAdd compares the tools that clients see with those that add registered.
+// With an API key a client sees every tool, one that did not go through add too.
 func TestEveryToolGoesThroughAdd(t *testing.T) {
 	s := mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
-	registered := Register(s, Deps{})
+	registered := Register(s, Deps{APIKey: true, Changes: &Changes{}})
 	b := &bench{t: t, server: s}
 	listed, err := b.session().ListTools(t.Context(), nil)
 	if err != nil {
@@ -273,11 +337,12 @@ func TestEveryToolGoesThroughAdd(t *testing.T) {
 	}
 }
 
-// TestClientsHearThatAToolDeletes has a tool that does more than read, which no tool does so far.
+// TestClientsHearThatAToolDeletes has a tool that does more than read, and an API key, with which
+// every tool is listed.
 func TestClientsHearThatAToolDeletes(t *testing.T) {
 	deletes := planted(answers)
 	deletes.scope, deletes.tier, deletes.destructive = oauth.ScopeDelete, catalog.TierDelete, true
-	b := newBench(t, false, nil)
+	b := newBench(t, true, nil)
 	add(b.registry, deletes)
 	listed, err := b.session().ListTools(t.Context(), nil)
 	if err != nil {
@@ -292,10 +357,13 @@ func TestClientsHearThatAToolDeletes(t *testing.T) {
 // A client keeps the schemas that it listed, and may check each result with them.
 func TestAResultCanGrow(t *testing.T) {
 	s := mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
-	Register(s, Deps{})
+	registered := Register(s, Deps{APIKey: true, Changes: &Changes{}})
 	listed, err := (&bench{t: t, server: s}).session().ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(registered) == 0 || len(listed.Tools) != len(registered) {
+		t.Errorf("%d of %d tools are listed", len(listed.Tools), len(registered))
 	}
 	for _, tool := range listed.Tools {
 		schema, err := json.Marshal(tool.OutputSchema)
@@ -371,6 +439,121 @@ func TestAddRefuses(t *testing.T) {
 		}()
 		add(b.registry, d)
 	})
+}
+
+// deletesInB is a tool that reads, but deletes what is in the organization B.
+func deletesInB(
+	run func(context.Context, *call, input) (output, error),
+) definition[input, output] {
+	d := planted(run)
+	d.scopeOf = func(in input) string {
+		if in.Organization == orgB {
+			return oauth.ScopeDelete
+		}
+		return ""
+	}
+	return d
+}
+
+// TestNeeds checks what a call needs and is about by its arguments, which nobody has checked yet.
+func TestNeeds(t *testing.T) {
+	b := newBench(t, false, nil)
+	add(b.registry, deletesInB(answers))
+	usual := planted(answers)
+	usual.name = "usual"
+	add(b.registry, usual)
+	for name, tt := range map[string]struct{ arguments, scope, target string }{
+		"input that needs more":  {`{"organization":"` + orgB + `"}`, oauth.ScopeDelete, orgB},
+		"input that does not":    {`{"organization":"` + orgA + `"}`, oauth.ScopeRead, orgA},
+		"no arguments":           {"", oauth.ScopeRead, ""},
+		"null":                   {"null", oauth.ScopeRead, ""},
+		"another type":           {`{"organization":5}`, oauth.ScopeRead, ""},
+		"a list":                 {`["` + orgB + `"]`, oauth.ScopeRead, ""},
+		"a name in another case": {`{"Organization":"` + orgB + `"}`, oauth.ScopeRead, ""},
+		"a name that is not listed": {
+			`{"organization":"` + orgB + `","x":1}`, oauth.ScopeRead, "",
+		},
+		"broken JSON": {`{"organization":"` + orgB, oauth.ScopeRead, ""},
+		// The SDK takes both of these, and the last of two values.
+		"a name twice, and text that is cut off": {
+			`{"organization":"\ud83d","organization":"` + orgB + `"}`, oauth.ScopeDelete, orgB,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var want []uuid.UUID
+			if tt.target != "" {
+				want = []uuid.UUID{uuid.MustParse(tt.target)}
+			}
+			scope, targets := b.registry.byName["planted"].Needs([]byte(tt.arguments))
+			if scope != tt.scope || !slices.Equal(targets, want) {
+				t.Errorf("got %q and %v, want %q and %v", scope, targets, tt.scope, want)
+			}
+			scope, targets = b.registry.byName["usual"].Needs([]byte(tt.arguments))
+			if scope != oauth.ScopeRead || !slices.Equal(targets, want) {
+				t.Errorf("without scopeOf got %q and %v", scope, targets)
+			}
+		})
+	}
+}
+
+// TestAPanicOfScopeOfIsLeftToTheHandler checks that a bug in scopeOf does not end the request
+// before the guard of the server covers it. The handler then runs into the same bug.
+func TestAPanicOfScopeOfIsLeftToTheHandler(t *testing.T) {
+	b := newBench(t, false, nil)
+	d := planted(answers)
+	d.scopeOf = func(input) string { panic(secret) }
+	add(b.registry, d)
+	if scope, _ := b.registry.byName["planted"].Needs(nil); scope != oauth.ScopeRead {
+		t.Errorf("the scope is %q", scope)
+	}
+	if text, failed := b.call("planted", input{}); !failed || strings.Contains(text, secret) {
+		t.Errorf("the answer is %q", text)
+	}
+	if got := b.records(); len(got) != 1 || got[0]["outcome"] != "failed" {
+		t.Errorf("the records are %v", got)
+	}
+}
+
+// TestTheHandlerChecksTheScopeOfTheInput has no check over HTTP before the call, so the handler is
+// the one that refuses it.
+func TestTheHandlerChecksTheScopeOfTheInput(t *testing.T) {
+	for name, tt := range map[string]struct {
+		scopes       []string
+		organization string
+		missing      string
+	}{
+		"input that needs more":           {[]string{oauth.ScopeRead}, orgB, oauth.ScopeDelete},
+		"input that needs more, granted":  {[]string{oauth.ScopeDelete}, orgB, ""},
+		"input that does not":             {[]string{oauth.ScopeRead}, orgA, ""},
+		"input that does not, no reading": {[]string{oauth.ScopeDelete}, orgA, oauth.ScopeRead},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, false, nil)
+			var ran []string
+			add(b.registry, deletesInB(func(_ context.Context, _ *call, in input) (output, error) {
+				ran = append(ran, in.Organization)
+				return output{}, nil
+			}))
+			b.caller = member("dana", tt.scopes...)
+			text, failed := b.call("planted", input{tt.organization})
+			outcome, runs := "ok", []string{tt.organization}
+			if tt.missing != "" {
+				outcome, runs = "missing_scope", nil
+			}
+			if failed != (tt.missing != "") || !strings.Contains(text, tt.missing) ||
+				!slices.Equal(ran, runs) {
+				t.Errorf(
+					"the answer is %q (failed: %v), and the tool ran for %q",
+					text,
+					failed,
+					ran,
+				)
+			}
+			if got := b.records(); len(got) != 1 || got[0]["outcome"] != outcome {
+				t.Errorf("the records are %v, want one that is %s", got, outcome)
+			}
+		})
+	}
 }
 
 // TestOneRecordPerCall makes calls that end in every way, and checks the one record of each.
@@ -601,7 +784,8 @@ func TestTheModeIsNotGuessed(t *testing.T) {
 func TestACallerHasALimit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := newBench(t, false, api)
-		b.registry.callers = limits.New(limits.Limit{PerMinute: 1, Burst: 2})
+		b.registry.caller = limits.NewShared(
+			"caller", limits.Limit{PerMinute: 1, Burst: 2}, nil, b.registry.deps.Logger)
 		ran := 0
 		add(b.registry, planted(func(context.Context, *call, input) (output, error) {
 			ran++
@@ -651,7 +835,8 @@ func TestAnOrganizationHasALimit(t *testing.T) {
 			}
 			api(w, r)
 		})
-		b.registry.organizations = limits.New(limits.Limit{PerMinute: 1, Burst: 2})
+		b.registry.organization = limits.NewShared(
+			"organization", limits.Limit{PerMinute: 1, Burst: 2}, nil, b.registry.deps.Logger)
 		add(b.registry, planted(opens))
 
 		b.caller = member("stranger")
@@ -739,6 +924,11 @@ func TestExplain(t *testing.T) {
 		"403 of a policy guard": {
 			&permitapi.StatusError{Code: 403, ErrorCode: "POLICY_GUARD_PROTECTED"}, false,
 			audit.Refused, "policy guard",
+		},
+		"403 for one of several reasons": {
+			&permitapi.StatusError{Code: 403, ErrorCode: "FORBIDDEN_ACCESS"}, false,
+			audit.Refused, "Some possible reasons are that you have no access to it, that a" +
+				" policy guard protects the object, or that the object is built into Permit.",
 		},
 		"404": {&permitapi.StatusError{Code: 404}, false, audit.InvalidInput, "ids and keys"},
 		"409": {&permitapi.StatusError{Code: 409}, false, audit.Failed, "went wrong"},

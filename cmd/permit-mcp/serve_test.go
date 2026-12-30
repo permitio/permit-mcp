@@ -16,6 +16,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"reflect"
 	"runtime/debug"
 	"slices"
@@ -25,11 +27,13 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"uuid"
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/permitio/permit-mcp/v2/internal/config"
+	"github.com/permitio/permit-mcp/v2/internal/plan"
 )
 
 const (
@@ -96,7 +100,7 @@ func (i *issuer) token(t *testing.T, audience, client string) string {
 	t.Helper()
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
 		"iss": i.URL, "aud": audience, "sub": "member", "azp": client, "typ": "Bearer",
-		"scope": "permit:read", "exp": time.Now().Add(5 * time.Minute).Unix(),
+		"scope": "permit:read permit:data:write", "exp": time.Now().Add(5 * time.Minute).Unix(),
 	})
 	token.Header["kid"] = "1"
 	signed, err := token.SignedString(i.key)
@@ -149,6 +153,118 @@ func newPermitAPI(t *testing.T) string {
 	return api.URL
 }
 
+// createsDana is the write that creates the user of newUserAPI, as planUser plans it.
+const createsDana = `POST {"first_name":"Danielle","key":"dana"}`
+
+// newUserAPI returns the URL of a stand-in like that of newPermitAPI, whose development environment
+// has no user, and a function that returns the writes that it got. The first one creates the user
+// dana.
+func newUserAPI(t *testing.T) (string, func() []string) {
+	t.Helper()
+	rest, err := url.Parse(newPermitAPI(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	others := httputil.NewSingleHostReverseProxy(rest)
+	var mu sync.Mutex
+	var writes []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v2/projects/shop/envs/dev":
+			_, _ = fmt.Fprintf(w, `{"id": %q, "project_id": %q, "key": "dev"}`, orgA, projectA)
+			return
+		case "/v2/facts/shop/dev/users/dana",
+			// An apply goes by the ids.
+			"/v2/facts/" + projectA + "/" + orgA + "/users/dana",
+			"/v2/facts/" + projectA + "/" + orgA + "/users":
+		default:
+			others.ServeHTTP(w, r)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method != http.MethodGet {
+			writes = append(writes, r.Method+" "+string(body))
+		}
+		if len(writes) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"id": %q, "key": "dana", "first_name": "Danielle"}`, projectA)
+	}))
+	t.Cleanup(api.Close)
+	return api.URL, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(writes)
+	}
+}
+
+// planUser plans to create the user of newUserAPI. It returns a function that applies the plan, and
+// returns the answer and whether it is an error.
+func planUser(t *testing.T, session *mcp.ClientSession) func() (string, bool) {
+	t.Helper()
+	input := map[string]any{
+		"operation": "create_user", "organization_id": orgA,
+		"arguments": map[string]any{
+			"proj_id": "shop", "env_id": "dev",
+			"body": map[string]any{"key": "dana", "first_name": "Danielle"},
+		},
+	}
+	call := func(tool string) (*mcp.CallToolResult, string) {
+		result, err := session.CallTool(t.Context(),
+			&mcp.CallToolParams{Name: tool, Arguments: input})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result, string(text)
+	}
+	planned, text := call("plan_change")
+	structured, _ := planned.StructuredContent.(map[string]any)
+	if planned.IsError || structured["plan_id"] == nil {
+		t.Fatalf("plan_change answers %s", text)
+	}
+	input["plan_id"] = structured["plan_id"]
+	return func() (string, bool) {
+		result, answer := call("apply_data_change")
+		return answer, result.IsError
+	}
+}
+
+// planDelete plans a delete, whose scope the tokens of the tests do not grant. The client is told
+// which scopes to ask for, and where.
+func planDelete(t *testing.T, client *http.Client) {
+	t.Helper()
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodPost, testMCPURL,
+		strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{`+
+			`"name":"plan_change","arguments":{"operation":"delete_role"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Accept", "application/json, text/event-stream")
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Mcp-Protocol-Version", "2025-11-25")
+	response, err := client.Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = response.Body.Close(); err != nil {
+		t.Error(err)
+	}
+	const want = `Bearer error="insufficient_scope", ` +
+		`resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource/mcp", ` +
+		`scope="permit:read permit:data:write permit:delete"`
+	got := response.Header.Get("WWW-Authenticate")
+	if response.StatusCode != http.StatusForbidden || got != want {
+		t.Errorf("the plan of a delete is answered with %s and %q", response.Status, got)
+	}
+}
+
 // newPDP returns the URL of a stand-in for the PDP, which allows what is asked with the key of the
 // environment.
 func newPDP(t *testing.T) string {
@@ -187,6 +303,20 @@ func callCheck(t *testing.T, session *mcp.ClientSession) {
 		strings.Contains(string(text), "planted") || strings.Contains(string(text), testAPIKey) {
 		t.Errorf("check answers %s", text)
 	}
+}
+
+// toolNames returns the names of the tools that the server lists to session.
+func toolNames(t *testing.T, session *mcp.ClientSession) []string {
+	t.Helper()
+	listed, err := session.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := make([]string, len(listed.Tools))
+	for i, tool := range listed.Tools {
+		names[i] = tool.Name
+	}
+	return names
 }
 
 // whoami is what the tests read of the result of the tool.
@@ -404,6 +534,9 @@ func TestHTTP(t *testing.T) {
 	}
 	callRead(t, session)
 	callCheck(t, session)
+	if names := toolNames(t, session); slices.Contains(names, "plan_change") {
+		t.Errorf("without plan keys the server has the tools %q", names)
+	}
 	if err := session.Close(); err != nil {
 		t.Error(err)
 	}
@@ -470,9 +603,65 @@ func TestHTTP(t *testing.T) {
 	}
 }
 
-// TestStdio runs three tools with an API key, and has the spans sent to a collector. The servers
-// are on the network, so the clock of the bubble stands still, and the command never gives up on
-// its log, as it does after a second.
+// TestHTTPWhileValkeyIsDown has a Valkey that ends every connection. The server starts and reads
+// all the same, and its log says why the limits are not shared. It has plan keys, so it can plan
+// changes, but it makes none, as nobody can tell which plans were used.
+func TestHTTPWhileValkeyIsDown(t *testing.T) {
+	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
+	down, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer down.Close()
+	var connections atomic.Int64
+	go func() {
+		for {
+			conn, ended := down.Accept()
+			if ended != nil {
+				return
+			}
+			connections.Add(1)
+			_ = conn.Close()
+		}
+	}()
+	provider := newIssuer(t)
+	settings := provider.settings()
+	apiURL, writes := newUserAPI(t)
+	settings[config.APIURL] = apiURL
+	settings[config.ValkeyURL] = "valkey://user:planted-password@" + down.Addr().String()
+	settings[config.PlanKeys] = "planted-key-of-at-least-32-characters"
+	address, stop := startHTTP(t, settings)
+	if connections.Load() != 0 {
+		t.Error("the server connects to Valkey before it has something to ask")
+	}
+
+	member := proxy(address, provider.token(t, testMCPURL, "a-client"))
+	session, err := connect(t, &mcp.StreamableClientTransport{
+		Endpoint: testMCPURL, HTTPClient: member,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	callRead(t, session)
+	apply := planUser(t, session)
+	if text, failed := apply(); !failed || !strings.Contains(text, "This call changed nothing") ||
+		len(writes()) > 0 {
+		t.Errorf("the plan is applied: %s, with the writes %q", text, writes())
+	}
+	planDelete(t, member)
+	if err := session.Close(); err != nil {
+		t.Error(err)
+	}
+	code, logs := stop()
+	if code != exitOK || !strings.Contains(logs, "a shared limit cannot be counted") ||
+		!strings.Contains(logs, "no answer from Valkey") || strings.Contains(logs, "planted") {
+		t.Errorf("exit code %d, and the log is %s", code, logs)
+	}
+}
+
+// TestStdio runs the tools with an API key, and has the spans sent to a collector. The servers are
+// on the network, so the clock of the bubble stands still, and the command never gives up on its
+// log, as it does after a second.
 func TestStdio(t *testing.T) { synctest.Test(t, testStdio) }
 
 func testStdio(t *testing.T) {
@@ -486,8 +675,9 @@ func testStdio(t *testing.T) {
 			_, _ = io.Copy(&spans, r.Body)
 		}))
 	defer collector.Close()
+	apiURL, writes := newUserAPI(t)
 	vars := map[string]string{
-		config.APIKey: testAPIKey, config.APIURL: newPermitAPI(t), config.PDPURL: newPDP(t),
+		config.APIKey: testAPIKey, config.APIURL: apiURL, config.PDPURL: newPDP(t),
 		"OTEL_EXPORTER_OTLP_ENDPOINT": collector.URL,
 		"OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
 		"OTEL_EXPORTER_OTLP_HEADERS":  "x-key=planted-key",
@@ -514,6 +704,16 @@ func testStdio(t *testing.T) {
 	}
 	callRead(t, session)
 	callCheck(t, session)
+	apply := planUser(t, session)
+	if text, failed := apply(); failed || !strings.Contains(text, `"after":"Danielle"`) {
+		t.Errorf("the plan is not applied: %s", text)
+	}
+	if text, failed := apply(); !failed {
+		t.Errorf("the plan is applied twice: %s", text)
+	}
+	if got := writes(); !slices.Equal(got, []string{createsDana}) {
+		t.Errorf("the Permit API got the writes %q", got)
+	}
 	// The client ends the server by closing its stdin.
 	if err := session.Close(); err != nil {
 		t.Error(err)
@@ -525,7 +725,7 @@ func testStdio(t *testing.T) {
 
 	_, trace, _ := strings.Cut(stderr.String(), "trace_id=")
 	trace, _, _ = strings.Cut(trace, "\n")
-	if strings.Count(stderr.String(), "tool call") != 3 || len(trace) != 32 {
+	if strings.Count(stderr.String(), "tool call") != 6 || len(trace) != 32 {
 		t.Errorf("stderr does not have one audit record for each call: %q", stderr.String())
 	}
 	// JSON has the ids in upper case.
@@ -537,10 +737,37 @@ func testStdio(t *testing.T) {
 			t.Errorf("the spans have no %q: %s", want, spans.String())
 		}
 	}
-	for _, secret := range []string{testAPIKey, "planted", "First", "/projects", "asked-user"} {
+	for _, secret := range []string{
+		testAPIKey, "planted", "First", "/projects", "asked-user", "Danielle",
+	} {
 		if strings.Contains(stderr.String()+spans.String(), secret) {
 			t.Errorf("stderr or a span holds %q: %s\n%s", secret, stderr.String(), spans.String())
 		}
+	}
+}
+
+// TestLocalChanges checks that a server that runs alone takes no plan of another process. Its
+// claims are in its memory, so another one could apply the same plan again.
+func TestLocalChanges(t *testing.T) {
+	one, err := localChanges()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := localChanges()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticket := plan.Ticket{ID: uuid.New(), Expires: time.Now().Add(plan.Lifetime)}
+	token := one.Plans.Sign(plan.PurposePlan, plan.Binding{}, ticket)
+	if _, err = one.Plans.Verify(plan.PurposePlan, plan.Binding{}, token, time.Now()); err != nil {
+		t.Errorf("a process does not take its own plan: %v", err)
+	}
+	_, err = other.Plans.Verify(plan.PurposePlan, plan.Binding{}, token, time.Now())
+	if !errors.Is(err, plan.ErrInvalid) {
+		t.Errorf("another process answers %v", err)
+	}
+	if claimed, failed := one.Claims.Claim(t.Context(), ticket.ID, ticket.Expires); !claimed {
+		t.Errorf("a plan cannot be claimed: %v", failed)
 	}
 }
 
@@ -711,6 +938,24 @@ func TestServeRefusesItsSettings(t *testing.T) {
 			"[redacted]",
 		},
 		{
+			"the password of Valkey as the address", "http",
+			with(config.Listen, "planted/password",
+				config.ValkeyURL, "valkeys://:planted%2Fpassword@valkey.example.test"),
+			"[redacted]",
+		},
+		{
+			"a plan key as the address", "http",
+			with(config.Listen, strings.Repeat("planted-", 4),
+				config.PlanKeys, strings.Repeat("planted-", 4),
+				config.ValkeyURL, "valkeys://valkey.example.test"),
+			"[redacted]",
+		},
+		{
+			"a database that no Valkey has", "http",
+			with(config.ValkeyURL, "valkeys://valkey.example.test/99999999999999999999"),
+			config.ValkeyURL + ": the URL of Valkey must",
+		},
+		{
 			"the key of the collector as the address", "http",
 			with(config.Listen, "planted-key", "OTEL_EXPORTER_OTLP_HEADERS", "x-key=planted-key",
 				"OTEL_EXPORTER_OTLP_ENDPOINT", provider.URL), "[redacted]",
@@ -819,8 +1064,8 @@ func TestHTTPClientLeavesALostConnection(t *testing.T) {
 				break
 			}
 		}
-		// The client asks after 10 seconds without an answer, and waits 5 for a reply.
-		if waited := time.Since(lost); waited != 15*time.Second {
+		// The client asks after 5 seconds without an answer, and waits 5 for a reply.
+		if waited := time.Since(lost); waited != 10*time.Second {
 			t.Errorf("requests fail for %s after the connection was lost", waited)
 		}
 	})

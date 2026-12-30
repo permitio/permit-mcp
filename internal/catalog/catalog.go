@@ -114,11 +114,12 @@ type Entry struct {
 	Tier    Tier
 	// Description says in a sentence or two what the operation does, for the model that chooses it.
 	Description string
-	// Fields are the fields of the answer that a caller gets to see, and no others. Each is a path
-	// from the answer, or from one item of a list, with dots between the names, such as "key" or
-	// "roles.key"; an array on the way stands for each of its items. A "*" stands for every key of
-	// a map, as in "actions.*.name". A path ends at a value that is no object. One that ends in
-	// ".*" takes everything below it, which is for data of the customer that has no schema.
+	// Fields are the fields of the answer that a caller gets to see, and no others. No tool shows
+	// the answer to a write yet, only what a read has afterwards. Each is a path from the answer,
+	// or from one item of a list, with dots between the names, such as "key" or "roles.key"; an
+	// array on the way stands for each of its items. A "*" stands for every key of a map, as in
+	// "actions.*.name". A path ends at a value that is no object. One that ends in ".*" takes
+	// everything below it, which is for data of the customer that has no schema.
 	Fields []string
 	// Whole says that the Permit API ignores page and per_page here, and always sends the whole
 	// list. Should it begin to follow them, the server would take a page for the whole list, and no
@@ -128,6 +129,8 @@ type Entry struct {
 	// Effects says what else changes, such as what is deleted along with it. It is empty when
 	// nothing does.
 	Effects string
+	// Change says how a write is planned. It is nil for a read, and for a write that cannot be yet.
+	Change *Change
 }
 
 // Operation is an operation with the decisions about it.
@@ -163,10 +166,15 @@ func New(file File, entries map[string]Entry) (*Catalog, error) {
 	for _, id := range slices.Sorted(maps.Keys(left)) {
 		problems = append(problems, fmt.Errorf("catalog: there is no operation %q", id))
 	}
+	slices.SortFunc(c.operations, compareID)
+	for _, operation := range c.operations {
+		if operation.Change != nil {
+			problems = append(problems, c.checkChange(operation)...)
+		}
+	}
 	if err := errors.Join(problems...); err != nil {
 		return nil, err
 	}
-	slices.SortFunc(c.operations, compareID)
 	return c, nil
 }
 

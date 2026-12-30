@@ -66,9 +66,10 @@ signature, with the repository, the ref and the commit. The image is published n
 
 ### What clients see
 
-`internal/server/testdata/surface.json` holds the server's instructions and, for each tool, what
-`tools/list` says of it and the scope that a call needs. A test fails when it is out of date. Update
-it, check the diff and commit it with the change:
+`internal/server/testdata/surface.json` holds the server's instructions and, for each tool, its scope
+and what `tools/list` says of it to a caller who granted every scope. One who granted fewer sees only
+the tools of those scopes. A test fails when the file is out of date. Update it, check the diff and
+commit it with the change:
 
 ```sh
 go test ./internal/server -run '^TestSurfaceSnapshot$' -update
@@ -162,7 +163,8 @@ the operation can do, not by the HTTP method: `read` changes nothing, `data_writ
 tenants, role assignments and other data, `policy_write` changes what the policy allows, `delete`
 removes something, also as a side effect, and `admin` is for the organization, its projects,
 environments, members and keys. `Fields` lists what a caller needs of the answer, and never a
-secret. A second person reviews each entry. The operation needs a wire case too, as below.
+secret. No tool shows the answer to a write yet, only what a read has afterwards. A second person
+reviews each entry. The operation needs a wire case too, as below.
 
 `spec-drift.yml` compares the published specifications with the pins every Tuesday, or when started
 by hand. It compares what the generator makes of them, so what that leaves out does not count, such
@@ -177,13 +179,18 @@ does, and the run then posts to Slack.
 Every operation of the two catalogs has a case in `internal/tools/testdata/wire/`, and a test fails
 for one that has none. `reads_*.json` and `decisions.json` hold, per case, the arguments, the
 requests that the server has to send, the answer of the stand-in and the result of the tool.
-`refused.json` lists the operations that `read` refuses.
+`plans_*.json` has the same for each write that can be planned, with an answer for each request, and
+without the plan id, its expiry, the effects and the note on the confirmation in the result, which
+the test checks itself. Every request of a plan is a read. `applies_*.json` has, for the same
+writes, what the apply of that plan sends after it read the state again: the write and what is read
+back, each with its answer, and the result. Its arguments and first answers are those of the plan
+with the same operation and name. `refused.json` lists the operations that no tool runs.
 
 A case leaves out what the tests expect of each one: the three requests that open the session and,
-in the result of a read, `operation` and `organization_id`. A list that is read without `per_page`
-is asked for with 30, so that goes into the `query` of its request. An `organization_id` in an answer
-is `aaaaaaaa-0000-4000-8000-00000000000a`, the organization of the session, as the server refuses
-the answer of another one.
+in the result of a read, a plan or an apply, `operation` and `organization_id`. A list that `read`
+gets without `per_page` is asked for with 30, so that goes into the `query` of its request. An
+`organization_id` in an answer is `aaaaaaaa-0000-4000-8000-00000000000a`, the organization of the
+session, as the server refuses the answer of another one.
 
 Write a case from the pinned specification, not from what the server sends or returns. The tests
 check that:

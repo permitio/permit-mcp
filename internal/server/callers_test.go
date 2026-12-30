@@ -153,7 +153,7 @@ func TestRefusalsAreLogged(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s, log, logs := audited()
 				h, err := server.NewHTTPServer(s, config(server.HTTPConfig{Audit: log}),
-					server.Auth{Protect: signInByToken})
+					server.Auth{Protect: signInByToken, Challenge: challenge})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -201,7 +201,7 @@ func TestACallerHasALimitOfRequests(t *testing.T) {
 		h, err := server.NewHTTPServer(s, config(server.HTTPConfig{
 			CallerRequests: limits.Limit{PerMinute: 1, Burst: 3},
 			Audit:          audit.New(slog.New(slog.NewJSONHandler(logs, nil)), nil),
-		}), server.Auth{Protect: signInByToken})
+		}), server.Auth{Protect: signInByToken, Challenge: challenge})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,7 +250,7 @@ func (brokenBody) Read([]byte) (int, error) { panic("planted") }
 func TestAPanicEndsItsRequest(t *testing.T) {
 	s, _ := planted()
 	h, err := server.NewHTTPServer(s, config(server.HTTPConfig{CallerRequestsAtOnce: 1}),
-		server.Auth{Protect: signInByToken})
+		server.Auth{Protect: signInByToken, Challenge: challenge})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestACallerHasALimitOfRequestsAtOnce(t *testing.T) {
 		// refused is not to use any of it.
 		h, err := server.NewHTTPServer(s, config(server.HTTPConfig{
 			CallerRequests: limits.Limit{PerMinute: 1, Burst: atOnce + 1},
-		}), server.Auth{Protect: signInByToken})
+		}), server.Auth{Protect: signInByToken, Challenge: challenge})
 		if err != nil {
 			t.Fatal(err)
 		}

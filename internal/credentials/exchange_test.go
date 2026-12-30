@@ -23,6 +23,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/permitio/permit-mcp/v2/internal/credentials/httpcall"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
@@ -1170,4 +1171,56 @@ func TestExchangeKeepsMembersApart(t *testing.T) {
 		})
 	}
 	calls.Wait()
+}
+
+// roundTrip is a transport without a network.
+type roundTrip func(*http.Request) (*http.Response, error)
+
+// RoundTrip implements http.RoundTripper.
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestExchangeStopsAskingAProviderThatNeverAnswers has a provider that takes every request.
+func TestExchangeStopsAskingAProviderThatNeverAnswers(t *testing.T) {
+	silent := newProvider(t, "a")
+	synctest.Test(t, func(t *testing.T) {
+		e := newExchange(t, silent)
+		asked := 0
+		e.http = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			asked++
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		})}
+		caller := silent.caller("user-1", time.Hour)
+		for range 10 {
+			fails(t, e, caller, ErrUnavailable, silent)
+		}
+		_, err := e.Token(t.Context(), caller)
+		if !errors.Is(err, httpcall.ErrOpen) || asked != 10 {
+			t.Errorf("after %d requests the error is %v", asked, err)
+		}
+	})
+}
+
+// TestExchangeStopsAskingAProviderThatIsDown has one provider that keeps failing, and another that
+// is well.
+func TestExchangeStopsAskingAProviderThatIsDown(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		down, well := newProvider(t, "a"), newProvider(t, "b")
+		down.respond = func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+		}
+		e := newExchange(t, down, well)
+		caller := down.caller("user-1", time.Hour)
+		for range 10 {
+			fails(t, e, caller, ErrUnavailable, down, well)
+		}
+		fails(t, e, caller, ErrUnavailable, down, well)
+		if _, err := e.Token(t.Context(), caller); !errors.Is(err, httpcall.ErrOpen) {
+			t.Errorf("the error is %v", err)
+		}
+		if down.requests() != 10 {
+			t.Errorf("the provider that is down got %d requests, want 10", down.requests())
+		}
+		exchanged(t, e, well.caller("user-1", time.Hour))
+	})
 }

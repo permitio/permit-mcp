@@ -14,14 +14,11 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/server"
-	"github.com/permitio/permit-mcp/v2/internal/tools"
 )
 
 // surfaceFile holds what clients see of the server. CI compares it with the one of the base branch
@@ -30,18 +27,17 @@ const surfaceFile = "testdata/surface.json"
 
 var update = flag.Bool("update", false, "write the snapshot of what clients see")
 
-// surface is what a client sees of the server: the instructions, and each tool as tools/list sends
-// it, with the scope that a call of it needs.
+// surface is what a client sees of the server when its token grants every scope: the instructions,
+// and each tool as tools/list sends it, with the scope of the tool.
 type surface struct {
 	Instructions string                    `json:"instructions"`
 	Tools        map[string]map[string]any `json:"tools"`
 }
 
-// scopesOfTools is the scope that a call of each tool needs.
+// scopesOfTools is the scope of each tool.
 func scopesOfTools() map[string]string {
-	s := mcp.NewServer(&mcp.Implementation{Name: "scopes", Version: "1"}, nil)
 	scopes := map[string]string{}
-	for _, info := range tools.Register(s, noDeps) {
+	for _, info := range newWritingServer().Tools {
 		scopes[info.Name] = info.Scope
 	}
 	return scopes
@@ -111,9 +107,51 @@ func firstDifference(got, want []byte) string {
 		strconv.Itoa(len(w))
 }
 
-// TestSurfaceSnapshot checks that the committed snapshot is what a client sees now.
+// signedIn sends the public host of the tests and a token with every request of a client.
+type signedIn struct{ http.RoundTripper }
+
+func (c signedIn) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(context.WithoutCancel(r.Context()))
+	r.Host = publicHost
+	r.Header.Set("Authorization", token)
+	return c.RoundTripper.RoundTrip(r)
+}
+
+// connectWithEveryScope connects a client to a server, with a token that grants every scope.
+func connectWithEveryScope(t *testing.T) *mcp.ClientSession {
+	t.Helper()
+	h, err := server.NewHTTPServer(newWritingServer(), config(server.HTTPConfig{}), server.Auth{
+		Protect: signInWith(oauth.ScopeRead, oauth.ScopeDataWrite, oauth.ScopePolicyWrite,
+			oauth.ScopeDelete, oauth.ScopeAdmin),
+		Challenge: challenge,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listening := httptest.NewServer(h.Handler())
+	t.Cleanup(listening.Close)
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
+		Endpoint:             listening.URL + "/mcp",
+		HTTPClient:           &http.Client{Transport: signedIn{listening.Client().Transport}},
+		DisableStandaloneSSE: true,
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closed := session.Close(); closed != nil {
+			t.Error(closed)
+		}
+	})
+	return session
+}
+
+// TestSurfaceSnapshot checks that the committed snapshot is what a client sees now. Its token
+// grants every scope, so it sees every tool. One that grants less sees the tools of the snapshot
+// whose scope it grants, as the tests of internal/tools check.
 func TestSurfaceSnapshot(t *testing.T) {
-	session := connect(t, newServer(), "")
+	session := connectWithEveryScope(t)
 	got := encode(t, surface{
 		Instructions: session.InitializeResult().Instructions,
 		Tools:        toolsSeen(t, session),
@@ -134,96 +172,5 @@ func TestSurfaceSnapshot(t *testing.T) {
 		t.Errorf("%s is out of date (%s).\nUpdate it, check the change in the diff and commit it:"+
 			"\n\n\tgo test ./internal/server -run '^TestSurfaceSnapshot$' -update\n",
 			surfaceFile, firstDifference(got, want))
-	}
-}
-
-// signInWithScopes is Protect for tokens of the form scopes-N, where the bits of N say which of
-// scopes the token grants. Each token is a member of its own.
-func signInWithScopes(scopes []string) func(http.Handler) http.Handler {
-	verify := func(_ context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-		mask, err := strconv.Atoi(strings.TrimPrefix(token, "scopes-"))
-		if err != nil {
-			return nil, auth.ErrInvalidToken
-		}
-		var granted []string
-		for i, scope := range scopes {
-			if mask&(1<<i) != 0 {
-				granted = append(granted, scope)
-			}
-		}
-		return &auth.TokenInfo{
-			Scopes:     granted,
-			Expiration: time.Now().Add(time.Hour),
-			Extra: map[string]any{"permit.caller": &oauth.Caller{
-				Issuer: "https://issuer.test", Subject: token, Scopes: granted,
-			}},
-		}, nil
-	}
-	return auth.RequireBearerToken(verify, nil)
-}
-
-// signedIn sends the public host of the tests and a token with every request of a client.
-type signedIn string
-
-func (token signedIn) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(context.WithoutCancel(r.Context()))
-	r.Host = publicHost
-	r.Header.Set("Authorization", "Bearer "+string(token))
-	return http.DefaultTransport.RoundTrip(r)
-}
-
-// TestToolsListIsTheSameForEveryScope checks that one snapshot describes what every caller sees:
-// tools/list does not vary from one connection to another, nor with what a token grants.
-func TestToolsListIsTheSameForEveryScope(t *testing.T) {
-	scopes := []string{
-		oauth.ScopeRead, oauth.ScopeDataWrite, oauth.ScopePolicyWrite, oauth.ScopeDelete,
-		oauth.ScopeAdmin,
-	}
-	h, err := server.NewHTTPServer(newServer(), config(server.HTTPConfig{}),
-		server.Auth{Protect: signInWithScopes(scopes)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	listening := httptest.NewServer(h.Handler())
-	t.Cleanup(listening.Close)
-
-	committed, err := os.ReadFile(surfaceFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want surface
-	decoder := json.NewDecoder(bytes.NewReader(committed))
-	decoder.UseNumber()
-	if err := decoder.Decode(&want); err != nil {
-		t.Fatal(err)
-	}
-
-	for mask := range 1 << len(scopes) {
-		for _, version := range []string{latest, legacy} {
-			client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-			session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
-				Endpoint: listening.URL + "/mcp",
-				HTTPClient: &http.Client{
-					Transport: signedIn("scopes-" + strconv.Itoa(mask)),
-				},
-				DisableStandaloneSSE: true,
-			}, &mcp.ClientSessionOptions{ProtocolVersion: version})
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := encode(t, surface{Tools: toolsSeen(t, session)})
-			if err := session.Close(); err != nil {
-				t.Error(err)
-			}
-			if !bytes.Equal(got, encode(t, surface{Tools: want.Tools})) {
-				t.Errorf(
-					"a token with the scopes of mask %d sees other tools with %s. One snapshot"+
-						" no longer says what clients see: keep one for each set of scopes that"+
-						" sees another list, and have CI compare each of them.",
-					mask,
-					version,
-				)
-			}
-		}
 	}
 }

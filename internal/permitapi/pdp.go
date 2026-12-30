@@ -211,7 +211,7 @@ func (d *Decider) ask(ctx context.Context, query, result any, segments ...string
 		return &PDPError{reason: errors.New("the question cannot be written as JSON")}
 	}
 	client := d.pdp.client
-	ctx, cancel := context.WithTimeout(ctx, client.timeout)
+	ctx, cancel := httpcall.WithTimeout(ctx, client.timeout)
 	defer cancel()
 	req, err := client.newRequest(ctx, http.MethodPost, segments, nil, body)
 	if err != nil {
@@ -219,7 +219,7 @@ func (d *Decider) ask(ctx context.Context, query, result any, segments ...string
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+d.key.Reveal())
-	answer, err := httpcall.Do(client.http, req, "PDP POST", maxAnswerBytes)
+	answer, err := client.breaker.Do(client.http, req, "PDP POST", maxAnswerBytes)
 	if err != nil {
 		return &PDPError{reason: err}
 	}

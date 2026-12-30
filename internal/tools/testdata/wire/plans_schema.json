@@ -1,0 +1,647 @@
+[
+  {
+    "operation": "create_role",
+    "arguments": {
+      "proj_id": "shop",
+      "env_id": "prod",
+      "body": {
+        "key": "auditor",
+        "name": "Auditor",
+        "permissions": ["document:read"],
+        "extends": ["viewer"],
+        "attributes": {"department": "sales"}
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/roles/auditor",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "outcome": "created",
+      "changes": [
+        {"path": "attributes.department", "after": "sales"},
+        {"path": "extends", "added": ["viewer"]},
+        {"path": "key", "after": "auditor"},
+        {"path": "name", "after": "Auditor"},
+        {"path": "permissions", "added": ["document:read"]}
+      ],
+      "goes_along": [],
+      "apply_with": "apply_policy_change",
+      "scope": "permit:policy:write"
+    }
+  },
+  {
+    "operation": "update_role",
+    "arguments": {
+      "proj_id": "shop",
+      "env_id": "prod",
+      "role_id": "viewer",
+      "body": {
+        "name": "Reader",
+        "permissions": ["document:share", "document:read"],
+        "extends": null,
+        "granted_to": {"when": {"no_direct_roles_on_object": false}}
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/roles/viewer",
+        "answer": {
+          "name": "Viewer",
+          "description": "Reports of the shop",
+          "permissions": ["document:read", "document:edit"],
+          "attributes": {"department": "sales"},
+          "extends": ["reader"],
+          "granted_to": {
+            "when": {"no_direct_roles_on_object": true},
+            "id": "99999999-0000-4000-8000-000000000001",
+            "users_with_role": [
+              {
+                "role_id": "99999999-0000-4000-8000-000000000002",
+                "resource_id": "99999999-0000-4000-8000-000000000003",
+                "relation_id": "99999999-0000-4000-8000-000000000004",
+                "role": "viewer",
+                "on_resource": "folder",
+                "linked_by_relation": "parent",
+                "when": {"no_direct_roles_on_object": true}
+              }
+            ]
+          },
+          "v1compat_settings": {"theme": "planted-theme"},
+          "key": "viewer",
+          "id": "10600000-0000-4000-8000-000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999-0000-4000-8000-000000000006",
+          "environment_id": "99999999-0000-4000-8000-000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z"
+        }
+      }
+    ],
+    "result": {
+      "outcome": "changed",
+      "changes": [
+        {"path": "granted_to.when.no_direct_roles_on_object", "before": true, "after": false},
+        {"path": "name", "before": "Viewer", "after": "Reader"},
+        {
+          "path": "permissions",
+          "added": ["document:share"],
+          "removed": ["document:edit"]
+        }
+      ],
+      "goes_along": [],
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
+    }
+  },
+  {
+    "operation": "delete_role",
+    "arguments": {"proj_id": "shop", "env_id": "prod", "role_id": "viewer"},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/roles/viewer",
+        "answer": {
+          "name": "Viewer",
+          "permissions": ["document:read", "document:edit"],
+          "extends": [],
+          "granted_to": {
+            "when": {"no_direct_roles_on_object": false},
+            "id": "99999999-0000-4000-8000-000000000001",
+            "users_with_role": [
+              {
+                "role_id": "99999999-0000-4000-8000-000000000002",
+                "resource_id": "99999999-0000-4000-8000-000000000003",
+                "relation_id": "99999999-0000-4000-8000-000000000004",
+                "role": "owner",
+                "on_resource": "folder",
+                "linked_by_relation": "parent",
+                "when": {"no_direct_roles_on_object": true}
+              }
+            ]
+          },
+          "v1compat_settings": {"theme": "planted-theme"},
+          "key": "viewer",
+          "id": "10600000-0000-4000-8000-000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999-0000-4000-8000-000000000006",
+          "environment_id": "99999999-0000-4000-8000-000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/role_assignments/detailed",
+        "query": {"role": ["10600000-0000-4000-8000-000000000001"], "per_page": ["100"]},
+        "answer": {
+          "data": [
+            {
+              "id": "10000000-0000-4000-8000-000000000001",
+              "role": {
+                "id": "10600000-0000-4000-8000-000000000001",
+                "key": "viewer",
+                "name": "planted-name",
+                "permissions": ["planted-permission"]
+              },
+              "user": {
+                "id": "10a00000-0000-4000-8000-000000000001",
+                "key": "dana",
+                "email": "planted@example.com",
+                "attributes": {"theme": "planted-theme"}
+              },
+              "tenant": {
+                "id": "10700000-0000-4000-8000-000000000001",
+                "key": "acme",
+                "name": "planted-name",
+                "attributes": {"theme": "planted-theme"}
+              },
+              "resource_instance": null,
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "99999999-0000-4000-8000-000000000006",
+              "environment_id": "99999999-0000-4000-8000-000000000007",
+              "created_at": "2026-01-02T03:04:05Z"
+            }
+          ],
+          "total_count": 120,
+          "page_count": 2
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/user_invites",
+        "query": {"role": ["10600000-0000-4000-8000-000000000001"], "per_page": ["100"]},
+        "answer": {
+          "data": [
+            {
+              "id": "10000000-0000-4000-8000-000000000002",
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "99999999-0000-4000-8000-000000000006",
+              "environment_id": "99999999-0000-4000-8000-000000000007",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z",
+              "key": "lee",
+              "status": "pending",
+              "email": "lee@example.com",
+              "first_name": "Lee",
+              "last_name": null,
+              "resource_instance_id": null,
+              "role_id": "10600000-0000-4000-8000-000000000001",
+              "tenant_id": "10700000-0000-4000-8000-000000000001",
+              "planted": "planted"
+            }
+          ],
+          "total_count": 1,
+          "page_count": 1
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/condition_sets/__autogen_viewer",
+        "answer": {
+          "id": "10d00000-0000-4000-8000-000000000001",
+          "key": "__autogen_viewer",
+          "name": "planted-name",
+          "type": "userset",
+          "autogenerated": true,
+          "conditions": {"user.roles": {"contains": "viewer"}},
+          "parent_id": null,
+          "resource_id": null,
+          "resource": null,
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999-0000-4000-8000-000000000006",
+          "environment_id": "99999999-0000-4000-8000-000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/condition_sets/10d00000-0000-4000-8000-000000000001/descendants",
+        "query": {"per_page": ["100"]},
+        "answer": [
+          {
+            "id": "10d00000-0000-4000-8000-000000000002",
+            "key": "sales_viewers",
+            "name": "Viewers in sales",
+            "type": "userset",
+            "autogenerated": false,
+            "conditions": {"user.department": {"equals": "planted-department"}},
+            "parent_id": "10d00000-0000-4000-8000-000000000001",
+            "resource_id": null,
+            "resource": null,
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999-0000-4000-8000-000000000006",
+            "environment_id": "99999999-0000-4000-8000-000000000007",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "2026-02-03T04:05:06Z"
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/set_rules",
+        "query": {"user_set": ["10d00000-0000-4000-8000-000000000001"], "per_page": ["100"]},
+        "answer": [
+          {
+            "id": "10000000-0000-4000-8000-000000000003",
+            "key": "planted-key",
+            "user_set": "__autogen_viewer",
+            "permission": "deal:read",
+            "resource_set": "big_deals",
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999-0000-4000-8000-000000000006",
+            "environment_id": "99999999-0000-4000-8000-000000000007",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "2026-02-03T04:05:06Z"
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/set_rules",
+        "query": {"user_set": ["10d00000-0000-4000-8000-000000000002"], "per_page": ["100"]},
+        "answer": [
+          {
+            "id": "10000000-0000-4000-8000-000000000004",
+            "key": "planted-key",
+            "user_set": "sales_viewers",
+            "permission": "deal:edit",
+            "resource_set": "big_deals",
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999-0000-4000-8000-000000000006",
+            "environment_id": "99999999-0000-4000-8000-000000000007",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "2026-02-03T04:05:06Z"
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/resources",
+        "query": {"include_built_in": ["true"], "page": ["1"], "per_page": ["100"]},
+        "answer": [
+          {
+            "key": "folder",
+            "id": "10500000-0000-4000-8000-000000000002",
+            "name": "Folder",
+            "actions": {},
+            "attributes": {},
+            "roles": {
+              "reader": {
+                "key": "reader",
+                "id": "10600000-0000-4000-8000-000000000002",
+                "name": "planted-name",
+                "resource_id": "10500000-0000-4000-8000-000000000002",
+                "resource": "folder",
+                "permissions": ["planted-permission"],
+                "extends": ["viewer"],
+                "granted_to": {
+                  "when": {"no_direct_roles_on_object": false},
+                  "id": "99999999-0000-4000-8000-000000000001",
+                  "users_with_role": [
+                    {
+                      "role_id": "10600000-0000-4000-8000-000000000001",
+                      "resource_id": "10500000-0000-4000-8000-000000000001",
+                      "relation_id": "99999999-0000-4000-8000-000000000004",
+                      "role": "viewer",
+                      "on_resource": "__tenant",
+                      "linked_by_relation": "shop",
+                      "when": {"no_direct_roles_on_object": false}
+                    },
+                    {
+                      "role_id": "10600000-0000-4000-8000-000000000001",
+                      "resource_id": "10500000-0000-4000-8000-000000000001",
+                      "relation_id": "99999999-0000-4000-8000-000000000004",
+                      "role": "viewer",
+                      "on_resource": "report",
+                      "linked_by_relation": "parent",
+                      "when": {"no_direct_roles_on_object": false}
+                    }
+                  ]
+                },
+                "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+                "project_id": "99999999-0000-4000-8000-000000000006",
+                "environment_id": "99999999-0000-4000-8000-000000000007",
+                "created_at": "2026-01-02T03:04:05Z",
+                "updated_at": "2026-02-03T04:05:06Z"
+              }
+            },
+            "relations": {},
+            "action_groups": {},
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999-0000-4000-8000-000000000006",
+            "environment_id": "99999999-0000-4000-8000-000000000007",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "2026-02-03T04:05:06Z"
+          },
+          {
+            "key": "report",
+            "id": "10500000-0000-4000-8000-000000000003",
+            "name": "planted-name",
+            "actions": {},
+            "attributes": {},
+            "roles": {
+              "viewer": {
+                "key": "viewer",
+                "id": "10600000-0000-4000-8000-000000000003",
+                "name": "planted-name",
+                "resource_id": "10500000-0000-4000-8000-000000000003",
+                "resource": "report",
+                "permissions": ["planted-permission"],
+                "extends": [],
+                "granted_to": {
+                  "when": {"no_direct_roles_on_object": false},
+                  "id": "99999999-0000-4000-8000-000000000001",
+                  "users_with_role": [
+                    {
+                      "role_id": "10600000-0000-4000-8000-000000000001",
+                      "resource_id": "10500000-0000-4000-8000-000000000001",
+                      "relation_id": "99999999-0000-4000-8000-000000000004",
+                      "role": "owner",
+                      "on_resource": "__tenant",
+                      "linked_by_relation": "shop",
+                      "when": {"no_direct_roles_on_object": false}
+                    }
+                  ]
+                },
+                "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+                "project_id": "99999999-0000-4000-8000-000000000006",
+                "environment_id": "99999999-0000-4000-8000-000000000007",
+                "created_at": "2026-01-02T03:04:05Z",
+                "updated_at": "2026-02-03T04:05:06Z"
+              }
+            },
+            "relations": {},
+            "action_groups": {},
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999-0000-4000-8000-000000000006",
+            "environment_id": "99999999-0000-4000-8000-000000000007",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "2026-02-03T04:05:06Z"
+          },
+          {
+            "key": "__tenant",
+            "id": "10500000-0000-4000-8000-000000000001",
+            "name": "Tenant",
+            "actions": {},
+            "attributes": {},
+            "roles": {
+              "admin": {
+                "key": "admin",
+                "id": "10600000-0000-4000-8000-000000000004",
+                "name": "planted-name",
+                "resource_id": "10500000-0000-4000-8000-000000000001",
+                "resource": "__tenant",
+                "permissions": ["planted-permission"],
+                "extends": ["viewer", "guest"],
+                "granted_to": null,
+                "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+                "project_id": "99999999-0000-4000-8000-000000000006",
+                "environment_id": "99999999-0000-4000-8000-000000000007",
+                "created_at": "2026-01-02T03:04:05Z",
+                "updated_at": "2026-02-03T04:05:06Z"
+              },
+              "viewer": {
+                "key": "viewer",
+                "id": "10600000-0000-4000-8000-000000000001",
+                "name": "planted-name",
+                "resource_id": "10500000-0000-4000-8000-000000000001",
+                "resource": "__tenant",
+                "permissions": ["planted-permission"],
+                "extends": [],
+                "granted_to": {
+                  "when": {"no_direct_roles_on_object": false},
+                  "id": "99999999-0000-4000-8000-000000000001",
+                  "users_with_role": [
+                    {
+                      "role_id": "10600000-0000-4000-8000-000000000001",
+                      "resource_id": "10500000-0000-4000-8000-000000000001",
+                      "relation_id": "99999999-0000-4000-8000-000000000004",
+                      "role": "viewer",
+                      "on_resource": "__tenant",
+                      "linked_by_relation": "parent",
+                      "when": {"no_direct_roles_on_object": false}
+                    }
+                  ]
+                },
+                "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+                "project_id": "99999999-0000-4000-8000-000000000006",
+                "environment_id": "99999999-0000-4000-8000-000000000007",
+                "created_at": "2026-01-02T03:04:05Z",
+                "updated_at": "2026-02-03T04:05:06Z"
+              }
+            },
+            "relations": {},
+            "action_groups": {},
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999-0000-4000-8000-000000000006",
+            "environment_id": "99999999-0000-4000-8000-000000000007",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "2026-02-03T04:05:06Z"
+          }
+        ]
+      }
+    ],
+    "result": {
+      "outcome": "removed",
+      "changes": [
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {
+          "path": "granted_to.users_with_role",
+          "before": [
+            {
+              "role": "owner",
+              "on_resource": "folder",
+              "linked_by_relation": "parent",
+              "when": {"no_direct_roles_on_object": true}
+            }
+          ]
+        },
+        {"path": "granted_to.when.no_direct_roles_on_object", "before": false},
+        {"path": "id", "before": "10600000-0000-4000-8000-000000000001"},
+        {"path": "key", "before": "viewer"},
+        {"path": "name", "before": "Viewer"},
+        {"path": "permissions", "removed": ["document:edit", "document:read"]},
+        {"path": "updated_at", "before": "2026-02-03T04:05:06Z"}
+      ],
+      "goes_along": [
+        {
+          "what": "assignments of the role",
+          "total_count": 120,
+          "items": [
+            {
+              "id": "10000000-0000-4000-8000-000000000001",
+              "role": {"id": "10600000-0000-4000-8000-000000000001", "key": "viewer"},
+              "user": {"id": "10a00000-0000-4000-8000-000000000001", "key": "dana"},
+              "tenant": {"id": "10700000-0000-4000-8000-000000000001", "key": "acme"},
+              "resource_instance": null,
+              "created_at": "2026-01-02T03:04:05Z"
+            }
+          ],
+          "more": true
+        },
+        {
+          "what": "invites with the role",
+          "total_count": 1,
+          "items": [
+            {
+              "id": "10000000-0000-4000-8000-000000000002",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z",
+              "key": "lee",
+              "status": "pending",
+              "email": "lee@example.com",
+              "first_name": "Lee",
+              "last_name": null,
+              "resource_instance_id": null,
+              "role_id": "10600000-0000-4000-8000-000000000001",
+              "tenant_id": "10700000-0000-4000-8000-000000000001"
+            }
+          ],
+          "more": false
+        },
+        {
+          "what": "condition sets below the user set that Permit makes for the role",
+          "total_count": 1,
+          "items": [
+            {
+              "id": "10d00000-0000-4000-8000-000000000002",
+              "key": "sales_viewers",
+              "name": "Viewers in sales",
+              "type": "userset"
+            }
+          ],
+          "more": false
+        },
+        {
+          "what": "condition set rules with the user set of the role or one below it",
+          "items": [
+            {
+              "id": "10000000-0000-4000-8000-000000000003",
+              "user_set": "__autogen_viewer",
+              "permission": "deal:read",
+              "resource_set": "big_deals",
+              "created_at": "2026-01-02T03:04:05Z"
+            },
+            {
+              "id": "10000000-0000-4000-8000-000000000004",
+              "user_set": "sales_viewers",
+              "permission": "deal:edit",
+              "resource_set": "big_deals",
+              "created_at": "2026-01-02T03:04:05Z"
+            }
+          ],
+          "more": false
+        },
+        {
+          "what": "resource types, with what their roles lose: derived role rules that start from the role, and the role among those that they extend. __tenant has the environment roles",
+          "total_count": 2,
+          "items": [
+            {
+              "id": "10500000-0000-4000-8000-000000000002",
+              "key": "folder",
+              "name": "Folder",
+              "roles": {
+                "reader": {
+                  "granted_to": {
+                    "users_with_role": [
+                      {
+                        "role": "viewer",
+                        "on_resource": "__tenant",
+                        "linked_by_relation": "shop",
+                        "when": {"no_direct_roles_on_object": false}
+                      }
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "id": "10500000-0000-4000-8000-000000000001",
+              "key": "__tenant",
+              "name": "Tenant",
+              "roles": {"admin": {"extends": ["viewer"]}}
+            }
+          ],
+          "more": false
+        }
+      ],
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
+    }
+  },
+  {
+    "operation": "assign_permissions_to_role",
+    "arguments": {
+      "proj_id": "shop",
+      "env_id": "prod",
+      "role_id": "viewer",
+      "body": {"permissions": ["document:read", "document:share"]}
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/roles/viewer",
+        "answer": {
+          "name": "Viewer",
+          "permissions": ["document:read"],
+          "v1compat_settings": {"theme": "planted-theme"},
+          "key": "viewer",
+          "id": "10600000-0000-4000-8000-000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999-0000-4000-8000-000000000006",
+          "environment_id": "99999999-0000-4000-8000-000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z"
+        }
+      }
+    ],
+    "result": {
+      "outcome": "changed",
+      "changes": [{"path": "permissions", "added": ["document:share"]}],
+      "goes_along": [],
+      "apply_with": "apply_policy_change",
+      "scope": "permit:policy:write"
+    }
+  },
+  {
+    "operation": "remove_permissions_from_role",
+    "arguments": {
+      "proj_id": "shop",
+      "env_id": "prod",
+      "role_id": "viewer",
+      "body": {"permissions": ["document:read", "document:share"]}
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/schema/shop/prod/roles/viewer",
+        "answer": {
+          "name": "Viewer",
+          "permissions": ["document:edit", "document:read"],
+          "v1compat_settings": {"theme": "planted-theme"},
+          "key": "viewer",
+          "id": "10600000-0000-4000-8000-000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999-0000-4000-8000-000000000006",
+          "environment_id": "99999999-0000-4000-8000-000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z"
+        }
+      }
+    ],
+    "result": {
+      "outcome": "changed",
+      "changes": [{"path": "permissions", "removed": ["document:read"]}],
+      "goes_along": [],
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
+    }
+  }
+]

@@ -131,13 +131,13 @@ func serveStdio(t *testing.T, planted func() string) stdio {
 	return serveStdioOn(t, s)
 }
 
-func serveStdioOn(t *testing.T, s *mcp.Server) stdio {
+func serveStdioOn(t *testing.T, s *server.Server) stdio {
 	t.Helper()
 	return serveStdioThrough(t, s, func(out io.Writer) io.Writer { return out })
 }
 
 // serveStdioThrough is serveStdioOn with what wrap makes of the output of the server.
-func serveStdioThrough(t *testing.T, s *mcp.Server, wrap func(io.Writer) io.Writer) stdio {
+func serveStdioThrough(t *testing.T, s *server.Server, wrap func(io.Writer) io.Writer) stdio {
 	t.Helper()
 	inReader, inWriter := io.Pipe()
 	outReader, outWriter := io.Pipe()
@@ -235,7 +235,7 @@ func TestStdioReadsAhead(t *testing.T) {
 func TestStdioPassesOnWhatIsNoCall(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		srv := newServer()
-		mcp.AddTool(srv, &mcp.Tool{Name: "planted"}, func(
+		mcp.AddTool(srv.Server, &mcp.Tool{Name: "planted"}, func(
 			ctx context.Context, req *mcp.CallToolRequest, _ struct{},
 		) (*mcp.CallToolResult, any, error) {
 			return &mcp.CallToolResult{}, nil, req.Session.NotifyProgress(ctx,
@@ -316,8 +316,8 @@ func TestStdioAnswersTheCallInFlight(t *testing.T) {
 }
 
 // TestStdioGivesUp checks that a call that does not end, although it is canceled, does not keep the
-// server. Its client can have canceled it before, and waits for no answer then. Nor does an answer
-// that nobody reads.
+// server for longer than one that has just begun to change something. Its client can have canceled
+// it before, and waits for no answer then. Nor does an answer that nobody reads.
 func TestStdioGivesUp(t *testing.T) {
 	const canceled, unread = "a call that its client canceled", "an answer that nobody reads"
 	for _, tt := range connectionEnds {
@@ -349,7 +349,7 @@ func TestStdioGivesUp(t *testing.T) {
 					err := <-s.done
 					waited := time.Since(before)
 					if err == nil || !strings.Contains(err.Error(), "not finished in time") ||
-						waited != tt.drain+time.Second {
+						waited != tt.drain+22*time.Second {
 						t.Errorf("ServeStdio returned %v after %s", err, waited)
 					}
 					close(release)
@@ -382,7 +382,7 @@ func TestStdioStopsAtASignal(t *testing.T) {
 		t.Run("stdin is "+stdin, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				srv := newServer()
-				started, ended := addEndlessTool(srv)
+				started, ended := addEndlessTool(srv.Server)
 				inReader, inWriter := io.Pipe()
 				outReader, outWriter := io.Pipe()
 				ctx, stop := context.WithCancel(t.Context())
@@ -442,7 +442,7 @@ func TestStdioForgetsCancelledCalls(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				srv := newServer()
-				started, _ := addEndlessTool(srv)
+				started, _ := addEndlessTool(srv.Server)
 				s := serveStdioOn(t, srv)
 				meta := ""
 				if tt.version == legacy {

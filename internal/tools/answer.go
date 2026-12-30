@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -274,10 +275,7 @@ func (f *fields) pick(value any) (any, bool) {
 		}
 		picked := map[string]any{}
 		for key, item := range value {
-			below, named := f.below[key]
-			if !named {
-				below = f.below["*"]
-			}
+			below := f.at(key)
 			if below == nil {
 				continue
 			}
@@ -291,6 +289,37 @@ func (f *fields) pick(value any) (any, bool) {
 		return nil, false
 	}
 	return value, true
+}
+
+// at returns the fields below the key of an object, or nil when none of them is seen.
+func (f *fields) at(key string) *fields {
+	if below, named := f.below[key]; named {
+		return below
+	}
+	return f.below["*"]
+}
+
+// hidden returns the paths in value that f does not have, each once. path is that of value.
+func (f *fields) hidden(path []string, value any) []string {
+	if f == nil {
+		return []string{strings.Join(path, ".")}
+	}
+	var found []string
+	if f.all {
+		return nil
+	}
+	switch value := value.(type) {
+	case []any:
+		for _, item := range value {
+			found = append(found, f.hidden(path, item)...)
+		}
+	case map[string]any:
+		for key, item := range value {
+			found = append(found, f.at(key).hidden(append(path, key), item)...)
+		}
+	}
+	slices.Sort(found)
+	return slices.Compact(found)
 }
 
 // fit picks from the items of a list, from the first one on, as many as fit into the data. It also

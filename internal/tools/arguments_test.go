@@ -108,21 +108,25 @@ func TestCheckArguments(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			// A read has the numbers as floats, and a plan as they are written.
 			var arguments map[string]any
-			if json.Unmarshal([]byte(tt.arguments), &arguments) != nil {
+			var exact exactArguments
+			if json.Unmarshal([]byte(tt.arguments), &arguments) != nil ||
+				json.Unmarshal([]byte(tt.arguments), &exact) != nil {
 				t.Fatalf("%s is no JSON", tt.arguments)
 			}
-			got := checkArguments(c, operation, arguments)
-			if tt.want == "" {
-				if got != nil {
-					t.Errorf("got %v", got)
+			for _, given := range []map[string]any{arguments, exact} {
+				got := checkArguments(c, operation, given)
+				invalid, _ := errors.AsType[inputError](got)
+				if (got == nil) != (tt.want == "") || string(invalid) != tt.want {
+					t.Errorf("%v: got %v\nwant %s", given, got, tt.want)
 				}
-				return
-			}
-			if invalid, ok := errors.AsType[inputError](got); !ok || invalid.Error() != tt.want {
-				t.Errorf("got %v\nwant %s", got, tt.want)
 			}
 		})
+	}
+	err = checkArguments(c, operation, map[string]any{"per_page": json.Number("1e999")})
+	if !errors.Is(err, errNumber) {
+		t.Errorf("got %v for a number that is too large", err)
 	}
 	err = checkArguments(c, catalog.Operation{ID: "get"}, map[string]any{"planted": 1.0})
 	if want := wrong + other + " It takes none." + hint; err == nil || err.Error() != want {

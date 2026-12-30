@@ -71,7 +71,7 @@ func TestTwoAuthorizationHeaders(t *testing.T) {
 
 func TestMissingScope(t *testing.T) {
 	for _, scope := range []any{
-		nil, "", "openid", ScopeDelete, "permit:reader", "PERMIT:READ",
+		nil, "", "openid", "permit:reader", "PERMIT:READ",
 		[]string{ScopeRead},
 		1,
 		// Only a space separates two scopes (RFC 6749).
@@ -97,6 +97,63 @@ func TestMissingScope(t *testing.T) {
 		}
 		env.checkSecrecy(t, signed, answer)
 	}
+}
+
+// TestChallenge wants every scope that the call needs in the one challenge, as a client asks its
+// user for what the challenge names, and with them those that the caller has allowed.
+func TestChallenge(t *testing.T) {
+	const metadata = "https://mcp.example.test/.well-known/oauth-protected-resource/mcp"
+	for _, tt := range []struct {
+		scope   string
+		allowed []string
+		scopes  string
+	}{
+		{ScopeRead, nil, "permit:read"},
+		{ScopeDelete, []string{ScopeRead}, "permit:read permit:delete"},
+		{
+			ScopePolicyWrite,
+			[]string{ScopeDelete, ScopeRead, ScopeDataWrite},
+			"permit:read permit:data:write permit:policy:write permit:delete",
+		},
+		// A scope that is not one of this server is not repeated.
+		{ScopeDataWrite, []string{ScopeRead, `other"`, "email"}, "permit:read permit:data:write"},
+	} {
+		answer := httptest.NewRecorder()
+		newEnvironment(t, testConfig()).server.Challenge(
+			answer, &Caller{Scopes: tt.allowed}, tt.scope)
+		want := []string{`Bearer error="insufficient_scope", resource_metadata="` + metadata +
+			`", scope="` + tt.scopes + `"`}
+		if got := answer.Header().Values("WWW-Authenticate"); !slices.Equal(got, want) {
+			t.Errorf("%s: the challenge is %q, want %q", tt.scope, got, want)
+		}
+		text := "insufficient scope: this needs " + tt.scope + ", which the access token does not" +
+			" grant; sign in again and allow it\n"
+		if answer.Code != http.StatusForbidden || answer.Body.String() != text {
+			t.Errorf("%s: the answer is %d %q", tt.scope, answer.Code, answer.Body)
+		}
+	}
+}
+
+// TestATokenWithoutTheScopeToRead has a good token without the scope that every request needs. The
+// challenge also names what the token does grant, as that of a call does, and the log says why the
+// request was refused.
+func TestATokenWithoutTheScopeToRead(t *testing.T) {
+	env := newEnvironment(t, testConfig())
+	token := env.goodToken()
+	token.claims["scope"] = ScopeDelete + " openid " + ScopeDataWrite
+	signed := token.sign(t)
+	answer, reached := env.call(t, "Bearer "+signed)
+	if reached != nil || answer.Code != http.StatusForbidden {
+		t.Errorf("the answer is %d %q", answer.Code, answer.Body)
+	}
+	got := answer.Header().Get("WWW-Authenticate")
+	if !strings.HasSuffix(got, `scope="permit:read permit:data:write permit:delete"`) {
+		t.Errorf("the challenge is %q", got)
+	}
+	if !strings.Contains(env.log.String(), `"reason":"`+ErrInsufficientScope.Error()+`"`) {
+		t.Errorf("the log is %s", env.log)
+	}
+	env.checkSecrecy(t, signed, answer)
 }
 
 // TestRefusalsDoNotFillTheLog has someone who sends one bad token after the other.

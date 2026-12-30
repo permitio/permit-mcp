@@ -156,5 +156,11 @@ var elementsEntries = map[string]Entry{
 			"and so do the actions and roles that a component for operation approval added to a " +
 			"resource. Components for user management that link to a deleted one for access " +
 			"requests, and the other way round, lose that link.",
+		Change: &Change{
+			Kind: KindDelete, Before: Lookup{
+				Read:  "list_elements_configs",
+				Match: map[string]From{"key": "path.elements_config_id"},
+			},
+		},
 	},
 }

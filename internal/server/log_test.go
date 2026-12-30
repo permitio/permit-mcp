@@ -186,3 +186,20 @@ func TestPanicOfATool(t *testing.T) {
 		t.Errorf("the logs are:\n%s", got)
 	}
 }
+
+// elsewhere is what a tool panics with that has caught a panic on another goroutine.
+type elsewhere struct{}
+
+func (elsewhere) Stack() []byte { return []byte("the-other-goroutine") }
+
+// TestPanicOnAnotherGoroutine checks that the log has the stack that leads to the mistake.
+func TestPanicOnAnotherGoroutine(t *testing.T) {
+	logger, logs := capture(t)
+	s := server.New("v9.9.9", noDeps, logger)
+	addTool(s, "planted", func() string { panic(elsewhere{}) })
+	base := listen(t, s, server.HTTPConfig{Logger: logger})
+	send(t, base, request{header: versioned(legacy), body: call(legacy)})
+	if got := logs.String(); !strings.Contains(got, "stack=the-other-goroutine") {
+		t.Errorf("the logs are:\n%s", got)
+	}
+}

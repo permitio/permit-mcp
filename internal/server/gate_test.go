@@ -404,7 +404,7 @@ func TestProgress(t *testing.T) {
 		t.Run(version, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s := newServer()
-				mcp.AddTool(s, &mcp.Tool{Name: "planted"}, func(
+				mcp.AddTool(s.Server, &mcp.Tool{Name: "planted"}, func(
 					ctx context.Context, req *mcp.CallToolRequest, _ struct{},
 				) (*mcp.CallToolResult, any, error) {
 					progress := req.Params.GetProgressToken()

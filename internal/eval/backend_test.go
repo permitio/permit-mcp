@@ -348,7 +348,7 @@ func TestTheStandInsStillRefuseWhatNothingExpects(t *testing.T) {
 		{standin.PDP, "POST", "/authorized_users", "not JSON"},
 		{standin.PDP, "POST", "/user-permissions", "not JSON"},
 	} {
-		if got, ok := answer(tt.service, tt.method, tt.path, tt.body); ok {
+		if got, ok := answer(tt.service, tt.method, tt.path, nil, tt.body); ok {
 			t.Errorf("%s %s %s was answered: %+v", tt.service, tt.method, tt.path, got)
 		}
 	}

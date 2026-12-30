@@ -68,6 +68,11 @@ func (c *Caller) RequireScope(scope string) error {
 	if c.HasScope(scope) {
 		return nil
 	}
+	return insufficientScope(scope)
+}
+
+// insufficientScope returns the error for a token that does not grant scope.
+func insufficientScope(scope string) error {
 	return fmt.Errorf("%w: this needs %s, which the access token does not grant;"+
 		" sign in again and allow it", ErrInsufficientScope, scope)
 }

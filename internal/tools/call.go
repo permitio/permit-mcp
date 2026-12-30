@@ -24,6 +24,7 @@ type call struct {
 	tier catalog.Tier
 	// caller is nil when the server acts with an API key.
 	caller *oauth.Caller
+	reply  reply
 }
 
 // authorize finds out who makes the call, and refuses it unless they granted scope. The
@@ -52,11 +53,13 @@ func (c *call) open(ctx context.Context, organization string) (*permitapi.Sessio
 	}
 	// The Permit API has confirmed that the caller has access, so the call counts for it.
 	c.record.Organization = session.Organization().ID
-	if wait := c.registry.organizations.Take(c.record.Organization.String()); wait > 0 {
+	if wait := c.registry.organization.Take(ctx, c.record.Organization.String()); wait > 0 {
 		return nil, &limitError{"The members of this organization make", wait}
 	}
 	return session, nil
 }
+
+const textCanceled = "The call was canceled."
 
 // refuse returns the answer to a call that failed with err, and records how it ended. The user is
 // told what to do next. Why it failed is for the log, as an error can name what is inside the
@@ -64,9 +67,12 @@ func (c *call) open(ctx context.Context, organization string) (*permitapi.Sessio
 func (c *call) refuse(ctx context.Context, err error) *mcp.CallToolResult {
 	outcome, text := explain(err, c.registry.deps.APIKey)
 	switch ended := ctx.Err(); {
+	// A call that has sent a change goes on without its client. Nothing takes the place of what is
+	// said then, as the client would send the change again.
+	case c.record.Outcome == audit.Unknown:
 	case ended == nil || !errors.Is(err, ended): // The end of the call is not why it failed.
 	case errors.Is(ended, context.Canceled):
-		outcome, text = audit.Canceled, "The call was canceled."
+		outcome, text = audit.Canceled, textCanceled
 	default:
 		text = "The call took too long and was given up."
 	}

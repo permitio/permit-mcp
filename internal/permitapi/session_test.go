@@ -402,11 +402,11 @@ func TestASuperuserChangesNothing(t *testing.T) {
 		send := func(api *backend) (sent int, err error) {
 			session := opened(t, api)
 			before := len(api.received())
-			err = session.send(t.Context(), method, orgA, new(any), nil, "v2", "projects")
+			err = session.Write(t.Context(), method, nil, nil, "v2", "projects")
 			return len(api.received()) - before, err
 		}
 		if sent, err := send(superuser(grant(orgA, "admin"))); sent != 0 ||
-			!errors.Is(err, ErrSuperuser) {
+			!errors.Is(err, ErrSuperuser) || !errors.Is(err, ErrNotSent) {
 			t.Errorf("%q of a superuser: %d requests, %v", method, sent, err)
 		}
 		if sent, err := send(
@@ -414,6 +414,34 @@ func TestASuperuserChangesNothing(t *testing.T) {
 		); sent != 1 ||
 			err != nil {
 			t.Errorf("%q of a member: %d requests, %v", method, sent, err)
+		}
+	}
+}
+
+func TestSuperuser(t *testing.T) {
+	source, err := credentials.NewAPIKey(logging.NewSecret(tokenOf("key")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := &backend{accounts: map[string]account{
+		tokenOf("key"): {scope: scope(orgA), orgs: []uuid.UUID{orgA}},
+	}}
+	withKey, err := serve(t, key, source).Open(t.Context(), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tt := range map[string]struct {
+		session *Session
+		want    bool
+	}{
+		"a superuser": {opened(t, superuser(grant(orgA, "admin"))), true},
+		"a member": {
+			opened(t, member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)), false,
+		},
+		"an API key": {withKey, false},
+	} {
+		if got := tt.session.Superuser(); got != tt.want {
+			t.Errorf("%s is a superuser: %t", name, got)
 		}
 	}
 }

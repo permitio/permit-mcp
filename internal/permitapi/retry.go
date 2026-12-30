@@ -33,7 +33,7 @@ func (a *Account) readIn(
 	segments ...string,
 ) error {
 	for _, about := range []time.Duration{500 * time.Millisecond, time.Second} {
-		err := a.send(ctx, http.MethodGet, organization, out, query, segments...)
+		_, err := a.send(ctx, http.MethodGet, organization, nil, out, query, segments...)
 		status, answered := errors.AsType[*StatusError](err)
 		// The statuses that make the Permit API unavailable are the ones to try again after.
 		if !errors.Is(err, errConnection) && (!answered || !errors.Is(status, ErrUnavailable)) {
@@ -53,5 +53,6 @@ func (a *Account) readIn(
 			return fmt.Errorf("%w: waiting to try again: %w", ErrUnavailable, ctx.Err())
 		}
 	}
-	return a.send(ctx, http.MethodGet, organization, out, query, segments...)
+	_, err := a.send(ctx, http.MethodGet, organization, nil, out, query, segments...)
+	return err
 }

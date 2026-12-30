@@ -45,7 +45,7 @@ type searchOutput struct {
 }
 
 type searchResult struct {
-	ID          string `json:"id"          jsonschema:"What to give describe_operation and read"`
+	ID          string `json:"id"          jsonschema:"What to give describe_operation"`
 	Description string `json:"description"`
 	Tier        string `json:"tier"        jsonschema:"How much harm the operation can do. The tool read runs those of the tier read"`
 }
@@ -56,8 +56,8 @@ func searchOperations() definition[searchInput, searchOutput] {
 		name:  "search_operations",
 		title: "Search Permit API operations",
 		description: "Finds operations of the Permit.io API by a few words, best first. Use it" +
-			" first, to learn what there is. Then call describe_operation with the id of one, and" +
-			" after that the tool read with the id and arguments that fit its input schema.",
+			" first, to learn what there is. Then call describe_operation with the id of one, to" +
+			" see its input schema and the tool to call for it.",
 		scope: oauth.ScopeRead, operation: "catalog.search", tier: catalog.TierRead,
 		idempotent: true,
 		targets:    func(searchInput) []string { return nil },
@@ -68,9 +68,9 @@ func searchOperations() definition[searchInput, searchOutput] {
 // match is an operation that has at least one word of a query.
 type match struct {
 	operation catalog.Operation
-	// words is how many words of the query it has, and points where it has them. cannotRun is 1
-	// when no tool runs it, and 0 otherwise.
-	words, points, cannotRun, idLength int
+	// words is how many words of the query it has, and points where it has them. Of equal ones,
+	// those that read come first: later is 1 for one that needs a plan, and 2 when no tool runs it.
+	words, points, later, idLength int
 }
 
 func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutput, error) {
@@ -85,12 +85,18 @@ func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutp
 			continue
 		}
 		if found := matchOperation(operation, query); found.words > 0 {
+			switch c.registry.toolFor(operation) {
+			case toolPlan:
+				found.later = 1
+			case "":
+				found.later = 2
+			}
 			matches = append(matches, found)
 		}
 	}
 	slices.SortFunc(matches, func(a, b match) int {
 		return cmp.Or(cmp.Compare(b.words, a.words), cmp.Compare(b.points, a.points),
-			cmp.Compare(a.cannotRun, b.cannotRun), cmp.Compare(a.idLength, b.idLength),
+			cmp.Compare(a.later, b.later), cmp.Compare(a.idLength, b.idLength),
 			cmp.Compare(a.operation.ID, b.operation.ID))
 	})
 	out := searchOutput{Operations: []searchResult{}}
@@ -161,9 +167,6 @@ func queryWords(query string) []string {
 func matchOperation(operation catalog.Operation, query []string) match {
 	id := words(operation.ID)
 	found := match{operation: operation, idLength: len(id)}
-	if !readable(operation) {
-		found.cannotRun = 1
-	}
 	description, path := words(operation.Description), words(operation.Path)
 	for _, word := range query {
 		starts := func(text string) bool {

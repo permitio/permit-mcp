@@ -3,11 +3,13 @@ package oauth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
@@ -116,7 +118,9 @@ func (s *ResourceServer) Protect(next http.Handler) http.Handler {
 			caller, err := s.verify(ctx, logging.NewSecret(token))
 			if err == nil {
 				if !caller.HasScope(ScopeRead) {
-					s.logRefusal(ctx, ErrInsufficientScope) // The SDK answers 403.
+					// The SDK refuses it, with a challenge that does not name what it grants.
+					s.logRefusal(ctx, ErrInsufficientScope)
+					answer.challenge = s.challengeFor(caller, ScopeRead)
 				}
 				return caller.tokenInfo(), nil
 			}
@@ -141,6 +145,30 @@ func (s *ResourceServer) Protect(next http.Handler) http.Handler {
 	})
 }
 
+// Challenge answers 403 to a request of caller whose token does not grant scope, and says which
+// scopes it needs. A client can then have its user allow them and try again. The text is for a
+// client that does not.
+func (s *ResourceServer) Challenge(w http.ResponseWriter, caller *Caller, scope string) {
+	w.Header().Set("WWW-Authenticate", s.challengeFor(caller, scope))
+	http.Error(w, insufficientScope(scope).Error(), http.StatusForbidden)
+}
+
+// challengeFor returns the challenge to a caller whose token does not grant scope.
+func (s *ResourceServer) challengeFor(caller *Caller, scope string) string {
+	// One challenge names all that the request needs, which includes what Protect wants of each. It
+	// also names what the token grants already: a client of the 2025-11-25 version may ask for no
+	// more than the challenge says, and its next token would lack the rest.
+	scopes := slices.Clone(s.challenge.Scopes)
+	for _, known := range []string{ScopeDataWrite, ScopePolicyWrite, ScopeDelete, ScopeAdmin} {
+		if known == scope || caller.HasScope(known) {
+			scopes = append(scopes, known)
+		}
+	}
+	// This is the format of auth.RequireBearerToken, which writes the other challenges.
+	return fmt.Sprintf("Bearer error=%q, resource_metadata=%q, scope=%q",
+		"insufficient_scope", s.challenge.ResourceMetadataURL, strings.Join(scopes, " "))
+}
+
 // logRefusal writes down why a token is refused. Anyone can send as many bad ones as they like, so
 // there is a limit for each reason. There are few of those, and their texts are fixed.
 func (s *ResourceServer) logRefusal(ctx context.Context, reason error) {
@@ -155,6 +183,7 @@ type refusal struct {
 	http.ResponseWriter
 
 	unavailable bool
+	challenge   string // of a token that does not grant ScopeRead
 }
 
 // WriteHeader implements http.ResponseWriter.
@@ -162,6 +191,9 @@ func (w *refusal) WriteHeader(status int) {
 	if w.unavailable {
 		status = http.StatusServiceUnavailable
 		w.Header().Set("Retry-After", strconv.Itoa(int(refreshEvery.Seconds())))
+	}
+	if w.challenge != "" && status == http.StatusForbidden {
+		w.Header().Set("WWW-Authenticate", w.challenge)
 	}
 	w.ResponseWriter.WriteHeader(status)
 }

@@ -21,10 +21,22 @@ var factsTupleFields = []string{
 	"id", "subject", "relation", "object", "tenant", "created_at",
 }
 
+// factsTuple gets the relationship that the body of a write names. There is one at most, whatever
+// its tenant.
+var factsTuple = Lookup{Read: "list_relationship_tuples", With: map[string]any{
+	"subject": From("body.subject"), "relation": From("body.relation"),
+	"object": From("body.object"),
+}}
+
 // factsInstanceFields are shown of a resource instance. Only a detailed answer has relationships.
 var factsInstanceFields = []string{
 	"id", "key", "resource", "tenant", "attributes.*", "relationships.subject",
 	"relationships.relation", "relationships.object", "created_at", "updated_at",
+}
+
+// factsInstanceState is what an instance has itself, without its relationships.
+var factsInstanceState = []string{
+	"id", "key", "resource", "tenant", "attributes.*", "created_at", "updated_at",
 }
 
 // factsAssignmentFields are shown of a role assignment that an operation made or removed.
@@ -48,6 +60,26 @@ var factsInviteFields = []string{
 	"resource_instance_id", "created_at", "updated_at",
 }
 
+// factsDirectRole and factsNoDirectRole say what else an assignment does, and the end of one.
+// update_implicit_grants_conditions sets which derived roles do not apply to a user who has a role
+// on the instance directly.
+const (
+	factsDirectRole = "On a resource instance, a derived role that is set not to apply next to a " +
+		"direct one stops applying to the user."
+	factsNoDirectRole = "On a resource instance, a derived role that is set not to apply next to " +
+		"a direct one can apply to the user again."
+)
+
+// factsInvitesTo looks up the invites to a resource instance that goes. No list has a filter for
+// them, so a plan looks through those of the tenant of the instance. An invite to an instance of
+// another tenant can never be approved.
+func factsInvitesTo(tenant From) Along {
+	return Along{
+		What: "invites to it", Read: "list_user_invites", Scan: true,
+		With: map[string]any{"tenant": tenant},
+	}
+}
+
 // factsUserFields are shown of a user. The roles on resource instances are missing, because only
 // the lists of users can have them.
 var factsUserFields = []string{
@@ -61,6 +93,58 @@ var factsListedUserFields = slices.Concat(factsUserFields, []string{
 	"associated_tenants.resource_instance_roles.resource_instance",
 	"associated_tenants.resource_instance_roles.role",
 })
+
+// factsAssignment gets the role assignment that the body of a write names. The key of a role can
+// also be that of a role on resource instances, so an assignment for a whole tenant is one that
+// names no instance.
+var factsAssignment = Lookup{
+	Read: "list_role_assignments_detailed",
+	With: map[string]any{
+		"user": From("body.user"), "role": From("body.role"), "tenant": From("body.tenant"),
+		"resource_instance": From("body.resource_instance"),
+	},
+	Exact: []string{"resource_instance"},
+	OneOf: []string{"tenant", "resource_instance"},
+	Show:  factsAssignmentKeys,
+}
+
+// factsPathAssignment gets the one of a write that has the user in its path.
+var factsPathAssignment = Lookup{
+	Read: factsAssignment.Read,
+	With: map[string]any{
+		"user": From("path.user_id"), "role": From("body.role"), "tenant": From("body.tenant"),
+		"resource_instance": From("body.resource_instance"),
+	},
+	Exact: factsAssignment.Exact, OneOf: factsAssignment.OneOf, Show: factsAssignmentKeys,
+}
+
+// factsLastRole says whether a user stays a member of a tenant when a role is taken away.
+var factsLastRole = Along{
+	What: "roles of the user in the tenant, with this one: when it is the only one, " +
+		"the membership ends too",
+	Read: "list_role_assignments_detailed",
+	With: map[string]any{"user": From("before.user.id"), "tenant": From("before.tenant.id")},
+	Show: factsAssignmentKeys,
+}
+
+// factsRule gets the rule that the body of a write names. The filter of the list for a permission
+// takes the key of an action alone, which can be one of several resource types.
+var factsRule = Lookup{
+	Read: "list_set_permissions",
+	With: map[string]any{
+		"user_set": From("body.user_set"), "resource_set": From("body.resource_set"),
+	},
+	Match: map[string]From{"permission": "body.permission"},
+}
+
+// factsRuleKeys are what of a rule names a part of the policy.
+var factsRuleKeys = []string{"user_set", "permission", "resource_set"}
+
+// factsAssignmentKeys say which user has which role where, without their names and attributes.
+var factsAssignmentKeys = []string{
+	"id", "user.id", "user.key", "role.id", "role.key", "tenant.id", "tenant.key",
+	"resource_instance.id", "resource_instance.key", "resource_instance.resource", "created_at",
+}
 
 // factsActsAsUser is why no operation on access requests is exposed.
 const factsActsAsUser = "It acts as the end user that the path names, and no tool acts as " +
@@ -96,8 +180,21 @@ var factsEntries = map[string]Entry{
 			"those that exist. create_resource_instance creates one, and " +
 			"update_resource_instance changes one.",
 		Effects: "Replaces all attributes of an instance that exists, and removes them all when " +
-			"none are sent. Such an instance stays in its tenant and keeps its relationships and " +
-			"role assignments.",
+			"none are sent. The conditions of resource sets use them, so users can gain or lose " +
+			"access to the instances. Such an instance stays in its tenant and keeps its " +
+			"relationships and role assignments.",
+		Change: &Change{
+			Kind: KindReplace, Items: "body.operations", Same: []string{"key", "tenant"},
+			Resets: map[string]any{"attributes": map[string]any{}}, Keys: []string{"resource"},
+			// Its search also finds an instance by its id, and Same refuses that one.
+			Before: Lookup{
+				Read: "list_resource_instances_detailed",
+				With: map[string]any{
+					"resource": From("body.resource"), "search": From("body.key"),
+				},
+				Show: factsInstanceState,
+			},
+		},
 	},
 	"bulk_delete_resource_instances": {
 		Exposed: true,
@@ -107,12 +204,25 @@ var factsEntries = map[string]Entry{
 		Effects: "Also deletes the relationships of each instance, the role assignments on it " +
 			"and the invites to it, so users lose the access that came from them. When it is a " +
 			"group, its users are no longer members.",
+		Change: &Change{
+			Kind: KindDelete, Items: "body.idents", Idempotent: true,
+			Before: Lookup{
+				Read: "get_resource_instance",
+				With: map[string]any{"instance_id": From(FromBody)},
+			},
+		},
 	},
 	"bulk_create_tenants": {
 		Exposed: true,
 		Tier:    TierDataWrite,
 		Description: "Creates many tenants at once. It fails when one of them exists. " +
 			"create_tenant creates one.",
+		Change: &Change{
+			Kind: KindCreate, Items: "body.operations",
+			Before: Lookup{
+				Read: "get_tenant", With: map[string]any{"tenant_id": From("body.key")},
+			},
+		},
 	},
 	"bulk_delete_tenants": {
 		Exposed:     true,
@@ -121,6 +231,10 @@ var factsEntries = map[string]Entry{
 		Effects: "Also deletes their resource instances, relationships, role assignments and " +
 			"invites, and ends the membership and the Elements sessions of their users. The " +
 			"users stay, but lose the access that they had there.",
+		Change: &Change{
+			Kind: KindDelete, Items: "body.idents",
+			Before: Lookup{Read: "get_tenant", With: map[string]any{"tenant_id": From(FromBody)}},
+		},
 	},
 	"bulk_create_users": {
 		Exposed: true,
@@ -128,18 +242,33 @@ var factsEntries = map[string]Entry{
 		Description: "Creates many users at once, with roles when role_assignments has some. It " +
 			"fails when one of them exists; bulk_replace_users updates those. create_user " +
 			"creates one.",
-		Effects: "Each of role_assignments makes the user a member of the tenant that it names, " +
-			"and creates the resource instance that it names as type:key when there is none.",
+		Effects: "The conditions of user sets use the attributes, so a user can have access from " +
+			"the start. Each of role_assignments makes the user a member of the tenant that it " +
+			"names, creates the resource instance that it names as type:key when there is none, " +
+			"and can give more roles through role derivations.",
+		// Any of role_assignments gives access.
+		Change: &Change{
+			Kind: KindCreate, Items: "body.operations", Access: true,
+			Keys:   []string{"role_assignments.role"},
+			Before: Lookup{Read: "get_user", With: map[string]any{"user_id": From("body.key")}},
+		},
 	},
 	"bulk_replace_users": {
 		Exposed: true,
 		Tier:    TierDelete,
 		Description: "Creates many users at once, and updates those that exist with the fields " +
 			"that are sent. replace_user does so for one user.",
-		Effects: "attributes replaces all attributes of a user. A field that is not sent keeps " +
-			"its value, and null clears it. role_assignments adds roles and removes none. Each " +
-			"of role_assignments makes the user a member of the tenant that it names, and " +
-			"creates the resource instance that it names as type:key when there is none.",
+		Effects: "attributes replaces all attributes of a user. The conditions of user sets use " +
+			"them, so users can gain or lose access. A field that is not sent keeps its value, " +
+			"and null clears it. role_assignments adds roles and removes none. Each of " +
+			"role_assignments makes the user a member of the tenant that it names, creates the " +
+			"resource instance that it names as type:key when there is none, and can give more " +
+			"roles through role derivations. " + factsDirectRole,
+		Change: &Change{
+			Kind: KindReplace, Items: "body.operations", Same: []string{"key"},
+			Before: Lookup{Read: "get_user", With: map[string]any{"user_id": From("body.key")}},
+			Adds:   []string{"role_assignments"}, Keys: []string{"role_assignments.role"},
+		},
 	},
 	"bulk_delete_users": {
 		Exposed:     true,
@@ -147,7 +276,12 @@ var factsEntries = map[string]Entry{
 		Description: "Deletes many users of an environment at once. delete_user deletes one.",
 		Effects: "Also deletes the role assignments of each user, their memberships of tenants " +
 			"and groups, and their Elements sessions. Access requests that they reviewed no " +
-			"longer name a reviewer.",
+			"longer name a reviewer. A text that is the id of one user and the key of another " +
+			"deletes both, and a plan shows one of them.",
+		Change: &Change{
+			Kind: KindDelete, Items: "body.idents", Idempotent: true,
+			Before: Lookup{Read: "get_user", With: map[string]any{"user_id": From(FromBody)}},
+		},
 	},
 	"get_email_configuration": {
 		Exposed: true,
@@ -237,8 +371,13 @@ var factsEntries = map[string]Entry{
 			"bulk_create_relationship_tuples creates many.",
 		Fields: factsTupleFields,
 		Effects: "Creates the subject or object when it is named as type:key and there is none, " +
-			"in the tenant of the other one or in the one that is named. Users get the roles " +
+			"in the tenant of the other one, or in the one that is named when there is neither. " +
+			"When both are there, the tenant that is named has no effect. Users get the roles " +
 			"that role derivations give them through the relationship.",
+		Change: &Change{
+			Kind: KindCreate, Idempotent: true, Access: true, Keys: []string{"relation"},
+			Before: factsTuple,
+		},
 	},
 	"delete_relationship_tuple": {
 		Exposed: true,
@@ -248,6 +387,8 @@ var factsEntries = map[string]Entry{
 		Effects: "Users lose the roles that role derivations gave them through the relationship. " +
 			"This can also take a role away from a group, or a group out of another one, because " +
 			"these are relationships too.",
+		// A list has a relationship by the id of its relation too, and Permit deletes none by it.
+		Change: &Change{Kind: KindDelete, Before: factsTuple, Keys: []string{"relation"}},
 	},
 	"bulk_create_relationship_tuples": {
 		Exposed: true,
@@ -255,8 +396,13 @@ var factsEntries = map[string]Entry{
 		Description: "Creates many relationships between resource instances at once. Those that " +
 			"exist are skipped. create_relationship_tuple creates one.",
 		Effects: "Creates each subject or object that is named as type:key when there is none, " +
-			"in the tenant of the other one or in the one that is named. Users get the roles " +
+			"in the tenant of the other one, or in the one that is named when there is neither. " +
+			"When both are there, the tenant that is named has no effect. Users get the roles " +
 			"that role derivations give them through the relationships.",
+		Change: &Change{
+			Kind: KindCreate, Items: "body.operations", Idempotent: true, Access: true,
+			Keys: []string{"relation"}, Before: factsTuple,
+		},
 	},
 	"bulk_delete_relationship_tuples": {
 		Exposed: true,
@@ -266,6 +412,10 @@ var factsEntries = map[string]Entry{
 		Effects: "Users lose the roles that role derivations gave them through the " +
 			"relationships. This can also take a role away from a group, or a group out of " +
 			"another one, because these are relationships too.",
+		Change: &Change{
+			Kind: KindDelete, Items: "body.idents", Idempotent: true, Before: factsTuple,
+			Keys: []string{"relation"},
+		},
 	},
 	"list_relationship_tuples_detailed": {
 		Exposed: true,
@@ -294,6 +444,19 @@ var factsEntries = map[string]Entry{
 			"type has an instance with this key; update_resource_instance changes that one. " +
 			"bulk_replace_resource_instances creates many.",
 		Fields: factsInstanceFields,
+		Effects: "The conditions of resource sets use its attributes, so users can get access to " +
+			"it from the start.",
+		Change: &Change{
+			Kind: KindCreate, Access: true, Keys: []string{"resource"},
+			// Its search also finds an instance by its id, and then nothing is created.
+			Before: Lookup{
+				Read: "list_resource_instances_detailed",
+				With: map[string]any{
+					"resource": From("body.resource"), "search": From("body.key"),
+				},
+				Show: factsInstanceState,
+			},
+		},
 	},
 	"list_resource_instances_detailed": {
 		Exposed: true,
@@ -315,8 +478,12 @@ var factsEntries = map[string]Entry{
 		Tier:    TierDelete,
 		Description: "Replaces the attributes of one resource instance. Nothing else of an " +
 			"instance can change.",
-		Fields:  factsInstanceFields,
-		Effects: "Replaces all attributes: those that are not sent are removed.",
+		Fields: factsInstanceFields,
+		Effects: "Replaces all attributes: those that are not sent are removed. The conditions " +
+			"of resource sets use them, so users can gain or lose access to the instance.",
+		Change: &Change{
+			Kind: KindUpdate, Before: Lookup{Read: "get_resource_instance"},
+		},
 	},
 	"delete_resource_instance": {
 		Exposed:     true,
@@ -325,6 +492,32 @@ var factsEntries = map[string]Entry{
 		Effects: "Also deletes the relationships of the instance, the role assignments on it and " +
 			"the invites to it, so users lose the access that came from them. When it is a " +
 			"group, its users are no longer members.",
+		Change: &Change{
+			Kind:   KindDelete,
+			Before: Lookup{Read: "get_resource_instance"},
+			Along: []Along{
+				{
+					What: "relationships that have it as the subject",
+					Read: "list_relationship_tuples",
+					With: map[string]any{
+						"subject": From("before.id"), "include_total_count": true,
+					},
+				},
+				{
+					What: "relationships that have it as the object",
+					Read: "list_relationship_tuples",
+					With: map[string]any{
+						"object": From("before.id"), "include_total_count": true,
+					},
+				},
+				{
+					What: "role assignments on it", Read: "list_role_assignments_detailed",
+					With: map[string]any{"resource_instance": From("before.id")},
+					Show: factsAssignmentKeys,
+				},
+				factsInvitesTo("before.tenant_id"),
+			},
+		},
 	},
 	"list_role_assignments": {
 		Exposed: true,
@@ -347,7 +540,12 @@ var factsEntries = map[string]Entry{
 			"instance. bulk_assign_role assigns many; assign_role_to_user does the same as this.",
 		Fields: factsAssignmentFields,
 		Effects: "Makes the user a member of the tenant. Creates the resource instance when it " +
-			"is named as type:key and there is none.",
+			"is named as type:key and there is none. The role can give more roles through role " +
+			"derivations. " + factsDirectRole,
+		Change: &Change{
+			Kind: KindCreate, Idempotent: true, Access: true, Keys: []string{"role"},
+			Before: factsAssignment,
+		},
 	},
 	"unassign_role": {
 		Exposed: true,
@@ -357,7 +555,11 @@ var factsEntries = map[string]Entry{
 			"the same as this.",
 		Fields: factsAssignmentFields,
 		Effects: "When this was the last role of the user in the tenant and on its resource " +
-			"instances, also ends their membership of the tenant. The user stays.",
+			"instances, also ends their membership of the tenant. The user stays, and loses the " +
+			"roles that role derivations gave them through this one. " + factsNoDirectRole,
+		Change: &Change{
+			Kind: KindDelete, Before: factsAssignment, Along: []Along{factsLastRole},
+		},
 	},
 	"bulk_assign_role": {
 		Exposed: true,
@@ -367,7 +569,13 @@ var factsEntries = map[string]Entry{
 			"ignored or is created.",
 		Fields: []string{"assignments_created"},
 		Effects: "Makes the users members of the tenants. Creates each resource instance that is " +
-			"named as type:key when there is none, and with the policy create also each user.",
+			"named as type:key when there is none, and with the policy create also each user. " +
+			"The roles can give more roles through role derivations. " + factsDirectRole +
+			" A text that is the id of one user and the key of another means the one with the id.",
+		Change: &Change{
+			Kind: KindCreate, Items: FromBody, Idempotent: true, Access: true,
+			Keys: []string{"role"}, Before: factsAssignment,
+		},
 	},
 	"bulk_unassign_role": {
 		Exposed: true,
@@ -376,7 +584,13 @@ var factsEntries = map[string]Entry{
 			"are not assigned are skipped. unassign_role takes away one.",
 		Fields: []string{"assignments_removed"},
 		Effects: "Ends the membership of a tenant for each user who has no role left in it and " +
-			"on its resource instances. The users stay.",
+			"on its resource instances. The users stay, and lose the roles that role derivations " +
+			"gave them through these. " + factsNoDirectRole + " Permit refuses the whole call " +
+			"when an item names a resource instance that is not in its tenant.",
+		Change: &Change{
+			Kind: KindDelete, Items: FromBody, Idempotent: true, Before: factsAssignment,
+			Keys: []string{"role"},
+		},
 	},
 	"list_role_assignments_detailed": {
 		Exposed: true,
@@ -408,7 +622,9 @@ var factsEntries = map[string]Entry{
 			"set. It fails when the rule exists.",
 		Fields: factsRuleFields,
 		Effects: "Every user who matches the user set gets the permission on everything that " +
-			"matches the resource set.",
+			"matches the resource set. For a role or a resource type, Permit writes the rule for " +
+			"the set that it made for it, whose key is __autogen_ and the key of the role or type.",
+		Change: &Change{Kind: KindCreate, Keys: factsRuleKeys, Before: factsRule},
 	},
 	"unassign_set_permissions": {
 		Exposed:     true,
@@ -416,6 +632,7 @@ var factsEntries = map[string]Entry{
 		Description: "Takes one permission on a resource set away from a user set. Both sets stay.",
 		Effects: "Every user who matches the user set loses the permission on what matches the " +
 			"resource set, unless another role or rule gives it.",
+		Change: &Change{Kind: KindDelete, Keys: factsRuleKeys, Before: factsRule},
 	},
 	"list_tenants": {
 		Exposed: true,
@@ -430,6 +647,12 @@ var factsEntries = map[string]Entry{
 		Description: "Creates one tenant. It fails when there is one with this key; " +
 			"update_tenant changes that one. bulk_create_tenants creates many.",
 		Fields: factsTenantFields,
+		Change: &Change{
+			Kind: KindCreate,
+			Before: Lookup{
+				Read: "get_tenant", With: map[string]any{"tenant_id": From("body.key")},
+			},
+		},
 	},
 	"get_tenant": {
 		Exposed:     true,
@@ -442,8 +665,10 @@ var factsEntries = map[string]Entry{
 		Tier:    TierDelete,
 		Description: "Changes the name, description or attributes of one tenant. What is not " +
 			"sent stays.",
-		Fields:  factsTenantFields,
-		Effects: "attributes replaces all attributes of the tenant.",
+		Fields: factsTenantFields,
+		Effects: "attributes replaces all attributes of the tenant. The conditions of condition " +
+			"sets use them, so users can gain or lose access in it.",
+		Change: &Change{Kind: KindUpdate, Before: Lookup{Read: "get_tenant"}},
 	},
 	"delete_tenant": {
 		Exposed: true,
@@ -453,6 +678,35 @@ var factsEntries = map[string]Entry{
 		Effects: "Also deletes its resource instances, relationships, role assignments and " +
 			"invites, and ends the membership and the Elements sessions of its users. The users " +
 			"stay, but lose the access that they had there.",
+		Change: &Change{
+			Kind: KindDelete, Before: Lookup{Read: "get_tenant"},
+			Along: []Along{
+				{
+					What: "members, who lose their roles in it", Read: "list_tenant_users",
+					With: map[string]any{"tenant_id": From("before.id")},
+					Show: []string{"id", "key", "associated_tenants.roles"},
+				},
+				{
+					What: "resource instances", Read: "list_resource_instances",
+					With: map[string]any{"tenant": From("before.id"), "include_total_count": true},
+					Show: []string{"id", "key", "resource"},
+				},
+				{
+					What: "role assignments in it and on its resource instances",
+					Read: "list_role_assignments_detailed",
+					With: map[string]any{"tenant": From("before.id")},
+					Show: factsAssignmentKeys,
+				},
+				{
+					What: "relationships", Read: "list_relationship_tuples",
+					With: map[string]any{"tenant": From("before.id"), "include_total_count": true},
+				},
+				{
+					What: "invites", Read: "list_user_invites",
+					With: map[string]any{"tenant": From("before.id")},
+				},
+			},
+		},
 	},
 	"list_tenant_users": {
 		Exposed: true,
@@ -469,8 +723,15 @@ var factsEntries = map[string]Entry{
 			"exists; assign_role makes such a user a member. create_user creates a user without " +
 			"a tenant.",
 		Fields: factsUserFields,
-		Effects: "Each of role_assignments makes the user a member of the tenant that it names, " +
-			"and creates the resource instance that it names as type:key when there is none.",
+		Effects: "The conditions of user sets use the attributes, so the user can have access " +
+			"from the start. Each of role_assignments makes the user a member of the tenant that " +
+			"it names, also when that is another one, creates the resource instance that it " +
+			"names as type:key when there is none, and can give more roles through role " +
+			"derivations.",
+		Change: &Change{
+			Kind: KindCreate, Access: true, Keys: []string{"role_assignments.role"},
+			Before: Lookup{Read: "get_user", With: map[string]any{"user_id": From("body.key")}},
+		},
 	},
 	"delete_tenant_user": {
 		Exposed: true,
@@ -480,6 +741,33 @@ var factsEntries = map[string]Entry{
 		Effects: "Takes away all roles of the user in the tenant and on its resource instances, " +
 			"and the membership of its groups. Also deletes the user when they have no role or " +
 			"membership in another tenant.",
+		Change: &Change{
+			Kind: KindDelete,
+			// It names the user. What is removed is what the list of the members has of them.
+			Before: Lookup{
+				Read: "get_user",
+				Show: []string{
+					"id", "key", "associated_tenants.tenant", "associated_tenants.roles",
+					"associated_tenants.status",
+				},
+			},
+			Along: []Along{
+				{
+					What: "roles of the user in the tenant and on its resource instances",
+					Read: "list_role_assignments_detailed",
+					With: map[string]any{
+						"user": From("before.id"), "tenant": From("path.tenant_id"),
+					},
+					Show: factsAssignmentKeys,
+				},
+				{
+					What: "the user with all their tenants: when this is the only one, the user " +
+						"is deleted too",
+					Read: "get_user",
+					With: map[string]any{"user_id": From("before.id")},
+				},
+			},
+		},
 	},
 	"list_user_invites": {
 		Exposed: true,
@@ -495,7 +783,25 @@ var factsEntries = map[string]Entry{
 		Description: "Stores an invite of a person to a tenant with a role, both by id, for " +
 			"approve_user_invite or for the person to accept in the application. Leave the " +
 			"status pending: approve_user_invite refuses an approved invite. It sends no email.",
-		Fields: factsInviteFields,
+		Fields:  factsInviteFields,
+		Effects: "The person who accepts it becomes a member of the tenant with the role.",
+		Change: &Change{
+			Kind: KindCreate, Access: true,
+			// Permit makes a second invite of the same body, and nobody can tell the two apart.
+			Before: Lookup{
+				Read: "list_user_invites",
+				With: map[string]any{
+					"search": From("body.email"), "role": From("body.role_id"),
+					"tenant": From("body.tenant_id"),
+				},
+				Match: map[string]From{
+					"email": "body.email", "resource_instance_id": "body.resource_instance_id",
+					// Nobody can accept one that is approved already.
+					"status": "body.status",
+				},
+				Exact: []string{"resource_instance_id"},
+			},
+		},
 	},
 	"get_user_invite": {
 		Exposed:     true,
@@ -512,6 +818,7 @@ var factsEntries = map[string]Entry{
 		Effects: "Only a person with the new key can accept the invite from then on, or with the " +
 			"new email when it has no key. Do not set the status approved: it neither creates " +
 			"the user nor assigns the role, and approve_user_invite then refuses the invite.",
+		Change: &Change{Kind: KindUpdate, Access: true, Before: Lookup{Read: "get_user_invite"}},
 	},
 	"delete_user_invite": {
 		Exposed:     true,
@@ -519,6 +826,7 @@ var factsEntries = map[string]Entry{
 		Description: "Deletes one invite.",
 		Effects: "The person can no longer accept it. A user whom an approved invite created " +
 			"stays and keeps the role.",
+		Change: &Change{Kind: KindDelete, Before: Lookup{Read: "get_user_invite"}},
 	},
 	"approve_user_invite": {
 		Exposed: true,
@@ -526,10 +834,26 @@ var factsEntries = map[string]Entry{
 		Description: "Approves one invite without the person, for the user with the key that is " +
 			"sent. The email has to be that of the invite.",
 		Fields: factsUserFields,
-		Effects: "Creates the user when there is none with the key, makes them a member of the " +
-			"tenant and assigns the role of the invite. A user that exists with another email " +
+		Effects: "Creates the user, with the names in the invite, when there is none with the " +
+			"key, makes them a member of the tenant and assigns the role of the invite. The " +
+			"invite gets the status approved and the key. A user that exists with another email " +
 			"gets that of the invite, and then attributes replaces all of their attributes when " +
-			"it is not empty.",
+			"it is not empty. For any other user that exists, attributes is ignored. The " +
+			"conditions of user sets use the attributes, so the user can gain or lose access. " +
+			factsDirectRole,
+		// It is planned as a write of the user, whose fields and role come from the invite.
+		Change: &Change{
+			Kind:   KindReplace,
+			Before: Lookup{Read: "get_user", With: map[string]any{"user_id": From("body.key")}},
+			Along: []Along{{
+				What: "the user, who exists already with these tenants and roles", Read: "get_user",
+				With: map[string]any{"user_id": From("before.id")},
+				Show: []string{
+					"id", "key", "email", "first_name", "last_name", "associated_tenants.tenant",
+					"associated_tenants.roles", "associated_tenants.status",
+				},
+			}},
+		},
 	},
 	"list_users": {
 		Exposed: true,
@@ -546,8 +870,15 @@ var factsEntries = map[string]Entry{
 		Description: "Creates one user, with roles when role_assignments has some. It fails when " +
 			"the user exists; replace_user updates that one. bulk_create_users creates many.",
 		Fields: factsUserFields,
-		Effects: "Each of role_assignments makes the user a member of the tenant that it names, " +
-			"and creates the resource instance that it names as type:key when there is none.",
+		Effects: "The conditions of user sets use the attributes, so the user can have access " +
+			"from the start. Each of role_assignments makes the user a member of the tenant that " +
+			"it names, creates the resource instance that it names as type:key when there is " +
+			"none, and can give more roles through role derivations.",
+		// Any of role_assignments gives access.
+		Change: &Change{
+			Kind: KindCreate, Access: true, Keys: []string{"role_assignments.role"},
+			Before: Lookup{Read: "get_user", With: map[string]any{"user_id": From("body.key")}},
+		},
 	},
 	"get_user": {
 		Exposed: true,
@@ -562,18 +893,26 @@ var factsEntries = map[string]Entry{
 		Description: "Creates one user, or updates the one that exists with the fields that are " +
 			"sent. update_user never creates one. bulk_replace_users does so for many.",
 		Fields: factsUserFields,
-		Effects: "attributes replaces all attributes of the user. A field that is not sent keeps " +
-			"its value, and null clears it. role_assignments adds roles and removes none. Each " +
-			"of role_assignments makes the user a member of the tenant that it names, and " +
-			"creates the resource instance that it names as type:key when there is none.",
+		Effects: "attributes replaces all attributes of the user. The conditions of user sets " +
+			"use them, so the user can gain or lose access. A field that is not sent keeps its " +
+			"value, and null clears it. role_assignments adds roles and removes none. Each of " +
+			"role_assignments makes the user a member of the tenant that it names, creates the " +
+			"resource instance that it names as type:key when there is none, and can give more " +
+			"roles through role derivations. " + factsDirectRole,
+		Change: &Change{
+			Kind: KindReplace, Before: Lookup{Read: "get_user"}, Adds: []string{"role_assignments"},
+			Keys: []string{"role_assignments.role"},
+		},
 	},
 	"update_user": {
 		Exposed: true,
 		Tier:    TierDelete,
 		Description: "Changes the email, name or attributes of one user. What is not sent stays. " +
 			"assign_role and unassign_role change the roles.",
-		Fields:  factsUserFields,
-		Effects: "attributes replaces all attributes of the user.",
+		Fields: factsUserFields,
+		Effects: "attributes replaces all attributes of the user. The conditions of user sets " +
+			"use them, so the user can gain or lose access.",
+		Change: &Change{Kind: KindUpdate, Before: Lookup{Read: "get_user"}},
 	},
 	"delete_user": {
 		Exposed: true,
@@ -583,6 +922,14 @@ var factsEntries = map[string]Entry{
 		Effects: "Also deletes the role assignments of the user, their memberships of tenants " +
 			"and groups, and their Elements sessions. Access requests that they reviewed no " +
 			"longer name a reviewer.",
+		Change: &Change{
+			Kind: KindDelete, Before: Lookup{Read: "get_user"},
+			Along: []Along{{
+				What: "role assignments", Read: "list_role_assignments_detailed",
+				With: map[string]any{"user": From("before.id")},
+				Show: factsAssignmentKeys,
+			}},
+		},
 	},
 	"assign_role_to_user": {
 		Exposed: true,
@@ -591,7 +938,12 @@ var factsEntries = map[string]Entry{
 			"It does the same as assign_role, with the user in the path.",
 		Fields: factsAssignmentFields,
 		Effects: "Makes the user a member of the tenant. Creates the resource instance when it " +
-			"is named as type:key and there is none.",
+			"is named as type:key and there is none. The role can give more roles through role " +
+			"derivations. " + factsDirectRole,
+		Change: &Change{
+			Kind: KindCreate, Idempotent: true, Access: true, Keys: []string{"role"},
+			Before: factsPathAssignment,
+		},
 	},
 	"unassign_role_from_user": {
 		Exposed: true,
@@ -600,6 +952,10 @@ var factsEntries = map[string]Entry{
 			"does the same as unassign_role, with the user in the path.",
 		Fields: factsAssignmentFields,
 		Effects: "When this was the last role of the user in the tenant and on its resource " +
-			"instances, also ends their membership of the tenant. The user stays.",
+			"instances, also ends their membership of the tenant. The user stays, and loses the " +
+			"roles that role derivations gave them through this one. " + factsNoDirectRole,
+		Change: &Change{
+			Kind: KindDelete, Before: factsPathAssignment, Along: []Along{factsLastRole},
+		},
 	},
 }

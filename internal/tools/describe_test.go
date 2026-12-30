@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -67,7 +68,7 @@ func TestDescribeARead(t *testing.T) {
 	var want map[string]any
 	if err := json.Unmarshal([]byte(`{
 		"id": "get_user", "description": "Gets a user.", "tier": "read",
-		"scope": "permit:read", "can_run": true,
+		"scope": "permit:read", "run_with": "read",
 		"input_schema": {
 			"type": "object", "additionalProperties": false, "required": ["user_id"],
 			"properties": {"user_id": {"type": "string"}, "kind": {"$ref": "#/$defs/Kind"}},
@@ -85,13 +86,43 @@ func TestDescribeARead(t *testing.T) {
 func TestDescribeAWriteThatCannotRun(t *testing.T) {
 	got := describeText(t, described(t), "delete_user")
 	note, _ := got["note"].(string)
-	if got["can_run"] != false || !strings.Contains(note, "cannot run this operation yet") {
-		t.Errorf("can_run is %v and the note %q", got["can_run"], note)
+	if _, runs := got["run_with"]; runs ||
+		!strings.Contains(note, "cannot run this operation yet") {
+		t.Errorf("run_with is %v and the note %q", got["run_with"], note)
 	}
 	fields, ok := got["output_fields"].([]any)
 	if !ok || len(fields) != 0 || got["effects"] != "Their roles are deleted too." ||
 		got["tier"] != "delete" || got["scope"] != "permit:delete" {
 		t.Errorf("the answer is %v", got)
+	}
+}
+
+// TestDescribeAWriteHasNoOutputFields has a write whose answer has fields. No tool shows them: the
+// one that applies a plan says what changed.
+func TestDescribeAWriteHasNoOutputFields(t *testing.T) {
+	t.Parallel()
+	b, _ := planBench(t, false, nil)
+	got := describeText(t, b, "create_role")
+	fields, isList := got["output_fields"].([]any)
+	if got["run_with"] != toolPlan || !isList || len(fields) > 0 {
+		t.Errorf("it runs with %v and has the output fields %v", got["run_with"], fields)
+	}
+}
+
+// TestDescribeSaysHowManyItems has operations whose schemas have the limit of Permit, or none.
+func TestDescribeSaysHowManyItems(t *testing.T) {
+	t.Parallel()
+	b := writeBench(t, false, nil)
+	for id, want := range map[string]any{
+		"bulk_delete_users": fmt.Sprintf(
+			"One call takes at most %d items, whatever the input schema says.", maxItems),
+		"bulk_assign_role": fmt.Sprintf(
+			"One call takes at most %d items, whatever the input schema says.", maxItems),
+		"delete_user": nil,
+	} {
+		if got := describeText(t, b, id)["note"]; got != want {
+			t.Errorf("the note of %s is %v, want %v", id, got, want)
+		}
 	}
 }
 

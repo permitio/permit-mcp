@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"maps"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -245,7 +246,7 @@ func TestWireCasesCoverEveryOperation(t *testing.T) {
 	}
 	var cases []wireCase
 	for _, load := range []func() ([]wireCase, error){
-		loadReadCases, loadDecisionCases, loadRefusedCases,
+		loadReadCases, loadPlanCases, loadDecisionCases, loadRefusedCases,
 	} {
 		loaded, err := load()
 		if err != nil {
@@ -299,5 +300,48 @@ func TestWireCasesSeeAChangedPath(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "sent api GET /v2/project/") {
 			t.Errorf("%s: %v, want an error that names the changed path", one.title(), err)
 		}
+	}
+}
+
+// TestWireCasesOfItemsSeeEachRequest changes the requests of a case whose reads are sent at once:
+// their order is free, and nothing else is.
+func TestWireCasesOfItemsSeeEachRequest(t *testing.T) {
+	t.Parallel()
+	c, err := catalog.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases, err := loadPlanCases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := slices.IndexFunc(cases, func(w wireCase) bool { return w.Operation == bulkAssign })
+	for name, tt := range map[string]struct {
+		change func(requests []wireRequest) []wireRequest
+		passes bool
+	}{
+		"another order": {func(r []wireRequest) []wireRequest {
+			slices.Reverse(r)
+			return r
+		}, true},
+		"one missing": {func(r []wireRequest) []wireRequest { return r[1:] }, false},
+		"one more":    {func(r []wireRequest) []wireRequest { return append(r, r[0]) }, false},
+		"another path": {func(r []wireRequest) []wireRequest {
+			r[len(r)-1].Path += "s"
+			return r
+		}, false},
+		"another query": {func(r []wireRequest) []wireRequest {
+			r[0].Query = url.Values{"user": {"dana"}}
+			return r
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			one := cases[at]
+			one.Requests = tt.change(slices.Clone(one.Requests))
+			if err := runCase(t.Context(), c, one); (err == nil) != tt.passes {
+				t.Errorf("the case ends with %v", err)
+			}
+		})
 	}
 }

@@ -19,11 +19,15 @@ func guard(logger *slog.Logger) mcp.Middleware {
 			// The SDK runs a method on a goroutine of its own, where a panic would end the
 			// process, and with it the calls of every client.
 			defer func() {
-				if recover() != nil {
+				if with := recover(); with != nil {
+					stack := debug.Stack()
+					if from, ok := with.(interface{ Stack() []byte }); ok {
+						stack = from.Stack() // It panicked on another goroutine.
+					}
 					// What the panic says may hold what the call did, so only the stack is logged.
 					// tools/cmd/conformancepeers looks for this message.
 					logger.ErrorContext(ctx, "server: a method panicked", "method", method,
-						"stack", string(debug.Stack()))
+						"stack", string(stack))
 					res, err = nil, &jsonrpc.Error{
 						Code: jsonrpc.CodeInternalError, Message: "internal error",
 					}

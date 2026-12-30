@@ -13,7 +13,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
@@ -26,24 +25,14 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/tools"
 )
 
-// signIn is Protect for a member who granted no scope of the tools.
-func signIn(next http.Handler) http.Handler {
-	verify := func(context.Context, string, *http.Request) (*auth.TokenInfo, error) {
-		return &auth.TokenInfo{Expiration: time.Now().Add(time.Hour), Extra: map[string]any{
-			"permit.caller": &oauth.Caller{
-				Issuer: "https://issuer.test", Subject: "dana", ClientID: "a-client",
-			},
-		}}, nil
-	}
-	return auth.RequireBearerToken(verify, nil)(next)
-}
-
-// audited returns a server with its audit log, and the log that both write to.
-func audited() (*mcp.Server, *audit.Log, *lockedBuffer) {
+// audited returns a server that has every tool, its audit log, and the log that both write to.
+func audited() (*server.Server, *audit.Log, *lockedBuffer) {
 	logs := new(lockedBuffer)
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
 	log := audit.New(logger, nil)
-	return server.New("v9.9.9", tools.Deps{Audit: log}, logger), log, logs
+	deps := writing
+	deps.Audit = log
+	return server.New("v9.9.9", deps, logger), log, logs
 }
 
 // outcomes returns how the calls of the audit records ended, and checks who they name.
@@ -82,7 +71,6 @@ func TestEachCallOverHTTPHasOneRecord(t *testing.T) {
 		body   string
 		want   []string
 	}{
-		"a missing scope": {versioned(legacy), whoami, []string{"missing_scope"}},
 		"an unknown tool": {
 			versioned(legacy), toolCall(`,"params":{"name":"planted"}`), []string{"unknown_tool"},
 		},
@@ -117,7 +105,8 @@ func TestEachCallOverHTTPHasOneRecord(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s, log, logs := audited()
 			cfg := config(server.HTTPConfig{Audit: log})
-			h, err := server.NewHTTPServer(s, cfg, server.Auth{Protect: signIn})
+			h, err := server.NewHTTPServer(s, cfg,
+				server.Auth{Protect: signInWith(oauth.ScopeRead), Challenge: challenge})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -148,7 +137,7 @@ func TestAClientThatIsGoneHasOneRecord(t *testing.T) {
 				s, log, logs := audited()
 				h, err := server.NewHTTPServer(s, config(server.HTTPConfig{
 					Audit: log, CallerRequests: limits.Limit{PerMinute: calls, Burst: calls},
-				}), server.Auth{Protect: signIn})
+				}), server.Auth{Protect: signInWith(), Challenge: challenge})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -556,7 +545,7 @@ func TestTheGuardCoversTheAuditLog(t *testing.T) {
 // TestWhatIsSentUpfront checks the size of what a client gives its model before the first call. A
 // client may cut off what is longer.
 func TestWhatIsSentUpfront(t *testing.T) {
-	session := connect(t, newServer(), "")
+	session := connect(t, newKeyServer(), "")
 	instructions := session.InitializeResult().Instructions
 	listed, err := session.ListTools(t.Context(), nil)
 	if err != nil {

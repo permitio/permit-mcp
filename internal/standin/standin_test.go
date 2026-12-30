@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
@@ -50,7 +52,7 @@ func send(
 		t.Fatal(err)
 	}
 	maps.Copy(req.Header, header)
-	response, err := s.api.Client().Do(req)
+	response, err := s.client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,4 +389,21 @@ func TestLeaked(t *testing.T) {
 			t.Errorf("Leaked(%q) is %v", text, got)
 		}
 	}
+}
+
+// TestServicesInABubble has a caller wait between two requests. No service is on a real network,
+// where the clock of the bubble would stand still, and the wait never end.
+func TestServicesInABubble(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := start(t)
+		s.Answer(API, http.MethodGet, "/v2/first", Answer{Body: "1"})
+		header := bearer(s.GiveServerKey(orgID, "", "").Reveal())
+		for range 2 {
+			if got := send(t, s, API, http.MethodGet, "/v2/first", header, ""); got.body != "1" {
+				t.Errorf("the answer is %+v", got)
+			}
+			time.Sleep(time.Hour)
+		}
+	})
 }

@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptrace"
 	"net/url"
 	"slices"
+	"sync/atomic"
 	"uuid"
 
 	"github.com/permitio/permit-mcp/v2/internal/credentials/httpcall"
@@ -35,8 +37,9 @@ const maxNamed = 20
 //
 // Open a session for each tool call and do not keep it. When the member loses the grant in the
 // organization, the Permit API runs a request in another organization of theirs and does not say
-// so. Opening a session finds that out. After that, an answer that names another organization is
-// refused, but a request that changes something has done so by then.
+// so. Opening a session finds that out, and Confirm, which a write needs right before it. After
+// that, an answer that names another organization is refused, but a request that changes something
+// has done so by then.
 type Session struct {
 	Account
 
@@ -215,6 +218,16 @@ func (s *Session) confirmOrganization(ctx context.Context) error {
 	return nil
 }
 
+// Confirm asks the Permit API again which organization it uses for this session. A member can have
+// lost their grant since it was opened, and then the Permit API uses another one and does not say
+// so. An API key is of one organization.
+func (s *Session) Confirm(ctx context.Context) error {
+	if s.caller == nil {
+		return nil
+	}
+	return s.confirmOrganization(ctx)
+}
+
 // confirmProjects checks for a superuser that every project that the Permit API shows in the
 // organization is of it. For other members the Permit API makes sure of that.
 func (s *Session) confirmProjects(ctx context.Context) error {
@@ -241,13 +254,17 @@ func (s *Session) Organization() Organization {
 // Get requests the path that segments name and decodes the JSON of the answer into out. An answer
 // that is not a success is a StatusError.
 func (s *Session) Get(ctx context.Context, out any, query url.Values, segments ...string) error {
-	return s.send(ctx, http.MethodGet, s.organization.ID, out, query, segments...)
+	_, err := s.send(ctx, http.MethodGet, s.organization.ID, nil, out, query, segments...)
+	return err
 }
 
 // Member returns the signed-in member, or nil for an API key.
 func (a *Account) Member() *Member {
 	return a.member
 }
+
+// Superuser reports whether the account is one of a Permit superuser, who can only read here.
+func (a *Account) Superuser() bool { return a.superuser }
 
 // Grants returns the grants of the member in every organization, or the one scope of the API key.
 func (a *Account) Grants() []Grant {
@@ -325,68 +342,92 @@ func (a *Account) allowsOrganization(segments []string) bool {
 }
 
 // send sends a request that runs in organization, or in the one that the Permit API picks when it
-// is the nil UUID. Only a request whose answer is the same in each may go without it.
+// is the nil UUID. Only a request whose answer is the same in each may go without it. The request
+// has no body when body is empty. Any method but GET is a write, which may have an empty answer.
+//
+// When there is an error, sent is false only if surely nothing of the request was sent.
 func (a *Account) send(
 	ctx context.Context,
 	method string,
 	organization uuid.UUID,
+	body json.RawMessage,
 	out any,
 	query url.Values,
 	segments ...string,
-) error {
+) (sent bool, err error) {
 	if !a.allows(method, segments) {
-		return ErrSuperuser
+		return false, ErrSuperuser
 	}
-	answer, token, err := a.request(ctx, method, organization, query, segments)
-	if err == nil && answer.Status == http.StatusUnauthorized &&
+	answer, token, sent, err := a.request(ctx, method, organization, body, query, segments)
+	if err == nil && answer.Status == http.StatusUnauthorized && method == http.MethodGet &&
 		a.client.credentials.Refused(a.caller, token) {
-		// The Permit API refuses a token before its end when it was revoked. It has done nothing
-		// for the request then, so the request may be sent again, whatever it is.
-		answer, _, err = a.request(ctx, method, organization, query, segments)
+		// The Permit API refuses a token before its end when it was revoked. A write is sent once
+		// all the same: Confirm had an answer with the same token right before it.
+		answer, _, sent, err = a.request(ctx, method, organization, body, query, segments)
 	}
 	if err != nil {
-		return err
+		return sent, err
 	}
 	if answer.Status < 200 || answer.Status > 299 {
-		return &StatusError{
+		return sent, &StatusError{
 			Code: answer.Status, ErrorCode: errorCode(answer.Body), RetryAfter: answer.RetryAfter,
 		}
 	}
+	if method != http.MethodGet && len(answer.Body) == 0 {
+		return sent, nil
+	}
 	if organization != uuid.Nil() && !isOf(organization, answer.Body) {
-		return fmt.Errorf("%w: the Permit API answered for another organization than the one of"+
-			" the session", ErrUnavailable)
+		return sent, errOtherOrganization
 	}
 	if json.Unmarshal(answer.Body, out) != nil {
 		// The error of the decoder can quote the answer.
-		return fmt.Errorf("%w: the answer of the Permit API cannot be read", ErrUnavailable)
+		return sent, fmt.Errorf("%w: the answer of the Permit API cannot be read", ErrUnavailable)
 	}
-	return nil
+	return sent, nil
 }
 
-// request sends one request, and returns the answer to it and the credential that it had.
+// request sends one request, and returns the answer to it and the credential that it had. sent is
+// what it is for send.
 func (a *Account) request(
 	ctx context.Context,
 	method string,
 	organization uuid.UUID,
+	body json.RawMessage,
 	query url.Values,
 	segments []string,
-) (httpcall.Answer, logging.Secret, error) {
-	token, err := a.client.credentials.Token(ctx, a.caller)
+) (answer httpcall.Answer, token logging.Secret, sent bool, err error) {
+	token, err = a.client.credentials.Token(ctx, a.caller)
 	if err != nil {
-		return httpcall.Answer{}, token, err
+		return answer, token, false, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, a.client.timeout)
+	ctx, cancel := httpcall.WithTimeout(ctx, a.client.timeout)
 	defer cancel()
-	req, err := a.client.newRequest(ctx, method, segments, query, nil)
+	// Only now, as getting the credential can take a connection of its own.
+	var asked, connected atomic.Bool
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		GetConn: func(string) { asked.Store(true) },
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+	})
+	req, err := a.client.newRequest(ctx, method, segments, query, body)
 	if err != nil {
-		return httpcall.Answer{}, token, err
+		return answer, token, false, err
+	}
+	httpClient := a.client.http
+	if method != http.MethodGet {
+		httpClient = a.client.writes
+	}
+	if len(body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+token.Reveal())
 	if organization != uuid.Nil() {
 		req.Header.Set("X-Permit-Active-Org-Id", organization.String())
 	}
-	answer, err := httpcall.Do(a.client.http, req, "Permit API "+req.Method, maxAnswerBytes)
+	answer, err = a.client.breaker.Do(httpClient, req, "Permit API "+req.Method, maxAnswerBytes)
+	// The error does not settle this: one of a handshake can come after the request went out. A
+	// transport that never said that it looks for a connection may have sent the request.
+	sent = !errors.Is(err, httpcall.ErrOpen) && (connected.Load() || !asked.Load())
 	switch {
 	case httpcall.ConnectionFailed(err), errors.Is(err, httpcall.ErrNoAnswer):
 		err = fmt.Errorf("%w: %w", errConnection, err)
@@ -395,8 +436,13 @@ func (a *Account) request(
 	case err != nil:
 		err = fmt.Errorf("%w: the request to the Permit API failed: %w", ErrUnavailable, err)
 	}
-	return answer, token, err
+	return answer, token, sent, err
 }
+
+// errOtherOrganization says that an answer names another organization than the one of the session,
+// so the Permit API ran the request there.
+var errOtherOrganization = fmt.Errorf("%w: the Permit API answered for another organization than"+
+	" the one of the session", ErrUnavailable)
 
 // isOf reports whether everything that an answer is about is of organization, as far as the answer
 // says: an object, each item of a list, and each item of a page, which has them in data.

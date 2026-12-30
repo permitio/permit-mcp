@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -24,12 +25,29 @@ const (
 	defaultPageSize = 30
 )
 
+// exactArguments are arguments whose numbers stay as they are written, as json.Number. A float64
+// has no room for every integer that a customer can have.
+type exactArguments map[string]any
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (a *exactArguments) UnmarshalJSON(text []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(text))
+	decoder.UseNumber()
+	return decoder.Decode((*map[string]any)(a))
+}
+
+const errNumber = inputError("A number in the arguments is too large.")
+
 // checkArguments returns an inputError that says what is wrong when the arguments do not fit the
 // input schema of the operation. It names parameters of the catalog and nothing that the client
 // sent, neither a value nor a name, as that can be text of a customer.
 func checkArguments(
 	c *catalog.Catalog, operation catalog.Operation, arguments map[string]any,
 ) error {
+	arguments, err := withFloats(arguments)
+	if err != nil {
+		return err
+	}
 	text, err := inputSchema(c, operation)
 	if err != nil {
 		return err
@@ -43,7 +61,7 @@ func checkArguments(
 		return fmt.Errorf("the input schema of %s: %w", operation.ID, err)
 	}
 	if whole.Validate(arguments) == nil {
-		return nil
+		return checkItems(operation, arguments)
 	}
 	// The error of the validator quotes the value. So what is wrong is found by checking each
 	// argument alone, for which none may be required.
@@ -68,6 +86,20 @@ func checkArguments(
 		}
 	}
 	return argumentsError(names, missing, wrong, len(arguments) > known)
+}
+
+// withFloats returns the arguments with float64 for each number, since the validator takes a
+// json.Number for a text.
+func withFloats(arguments map[string]any) (map[string]any, error) {
+	text, err := json.Marshal(arguments)
+	if err != nil {
+		return nil, fmt.Errorf("the arguments: %w", err)
+	}
+	var plain map[string]any
+	if json.Unmarshal(text, &plain) != nil {
+		return nil, errNumber
+	}
+	return plain, nil
 }
 
 // argumentsError returns the inputError for arguments of which some are missing or wrong, or have a
@@ -169,6 +201,8 @@ func texts(value any) ([]string, error) {
 		case float64:
 			// Without an exponent, which Permit does not take in an integer.
 			found = append(found, strconv.FormatFloat(item, 'f', -1, 64))
+		case json.Number:
+			found = append(found, item.String())
 		default:
 			return nil, fmt.Errorf("a %T cannot be part of a request", item)
 		}

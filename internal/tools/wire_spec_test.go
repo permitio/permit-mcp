@@ -5,6 +5,7 @@ package tools
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -457,6 +459,135 @@ func TestWireCasesOfDecisionsFitTheSpecification(t *testing.T) {
 	}
 }
 
+// checkPlanRequests returns an error unless the requests of a plan are all reads of the
+// specification, and their answers fit it. A plan that sends a write has a case that does not pass.
+func (s specification) checkPlanRequests(one wireCase) error {
+	var problems []error
+	for _, request := range one.Requests {
+		path := strings.Split(request.Path, "/")
+		var found *endpoint
+		for _, e := range s.endpoints {
+			fits := func(segment, value string) bool {
+				return segment == value || strings.HasPrefix(segment, "{") && value != ""
+			}
+			if e.method == http.MethodGet && request.Method == http.MethodGet &&
+				slices.EqualFunc(strings.Split(e.path, "/"), path, fits) &&
+				// A path with fewer parameters is the one that Permit takes.
+				(found == nil || strings.Count(e.path, "{") < strings.Count(found.path, "{")) {
+				found = &e
+			}
+		}
+		switch {
+		case found == nil:
+			problems = append(problems, fmt.Errorf("%s is no read", request))
+		case cmp.Or(request.Status, http.StatusOK) == http.StatusOK:
+			if err := s.fits(found.Responses["200"].schema(), request.Answer); err != nil {
+				problems = append(problems, fmt.Errorf("the answer to %s: %w", request, err))
+			}
+		}
+	}
+	return errors.Join(problems...)
+}
+
+func TestWireCasesOfPlansFitTheSpecification(t *testing.T) {
+	t.Parallel()
+	api := loadSpecification(t, "permit-api.json")
+	cases, err := loadPlanCases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range cases {
+		t.Run(one.title(), func(t *testing.T) {
+			t.Parallel()
+			body := struct {
+				Body json.RawMessage `json:"body"`
+			}{}
+			if err := json.Unmarshal(one.Arguments, &body); err != nil {
+				t.Fatal(err)
+			}
+			e := api.endpoints[one.Operation]
+			if schema := e.RequestBody.schema(); schema != nil {
+				if err := api.fits(schema, body.Body); err != nil {
+					t.Errorf("the body: %v", err)
+				}
+			}
+			if err := api.checkPlanRequests(one); err != nil {
+				t.Error(err)
+			}
+			if bytes.Contains(one.Result, []byte("planted")) {
+				t.Error("the result holds what must not come out")
+			}
+		})
+	}
+}
+
+// TestWireCasesOfAppliesFitTheSpecification checks the write, its answer and what is read after it.
+func TestWireCasesOfAppliesFitTheSpecification(t *testing.T) {
+	t.Parallel()
+	api := loadSpecification(t, "permit-api.json")
+	cases, err := loadApplyCases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, one := range cases {
+		t.Run(one.title(), func(t *testing.T) {
+			t.Parallel()
+			if err := api.checkApply(one); err != nil {
+				t.Error(err)
+			}
+			if bytes.Contains(one.Result, []byte("planted")) {
+				t.Error("the result holds what must not come out")
+			}
+		})
+	}
+}
+
+// checkApply returns how the requests of an apply differ from what the specification says: first
+// the operation itself with the arguments of the plan, and then only reads.
+func (s specification) checkApply(one wireCase) error {
+	e := s.endpoints[one.Operation]
+	decoded, err := decodeExact(one.Arguments)
+	if err != nil {
+		return err
+	}
+	arguments, _ := decoded.(map[string]any)
+	path, query := map[string]string{}, url.Values{}
+	for _, parameter := range e.Parameters {
+		text, given := arguments[parameter.Name].(string)
+		switch {
+		case !given:
+		case parameter.In == "path":
+			path[parameter.Name] = text
+		case parameter.In == "query":
+			query.Set(parameter.Name, text)
+		}
+	}
+	if len(one.Requests) < 2 {
+		return errors.New("an apply has to write and to read back")
+	}
+	write := one.Requests[0]
+	problems := []error{checkOwnRequests(wireCase{Requests: one.Requests[:1]},
+		wireRequest{Method: e.method, Path: e.fill(path), Query: query})}
+	body, err := json.Marshal(arguments[bodyInput])
+	if err != nil {
+		return err
+	}
+	if write.Body == nil {
+		write.Body = json.RawMessage("null")
+	}
+	problems = append(problems, write.checkBody(string(body)))
+	status := cmp.Or(write.Status, http.StatusOK)
+	answer, listed := e.Responses[strconv.Itoa(status)]
+	switch {
+	case !listed || status > 299:
+		problems = append(problems, fmt.Errorf("the write has the status %d", status))
+	case write.Answer != nil || answer.schema() != nil:
+		problems = append(problems, s.fits(answer.schema(), write.Answer))
+	}
+	return errors.Join(append(problems,
+		s.checkPlanRequests(wireCase{Requests: one.Requests[1:]}))...)
+}
+
 // TestWireCasesOfDecisionsGiveEveryArgument looks at the arguments of the tools. It does not look
 // inside them, such as at the fields of a question.
 func TestWireCasesOfDecisionsGiveEveryArgument(t *testing.T) {
@@ -475,7 +606,7 @@ func TestWireCasesOfDecisionsGiveEveryArgument(t *testing.T) {
 		given[one.Tool] = arguments
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "test"}, nil)
-	Register(server, Deps{})
+	Register(server, Deps{APIKey: true})
 	listed, err := (&bench{t: t, server: server}).session().ListTools(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -485,6 +616,7 @@ func TestWireCasesOfDecisionsGiveEveryArgument(t *testing.T) {
 		if !ok {
 			continue
 		}
+		delete(given, tool.Name)
 		schema, _ := tool.InputSchema.(map[string]any)
 		properties, ok := schema["properties"].(map[string]any)
 		if !ok {
@@ -495,6 +627,9 @@ func TestWireCasesOfDecisionsGiveEveryArgument(t *testing.T) {
 				t.Errorf("no case of %s gives %s", tool.Name, name)
 			}
 		}
+	}
+	for name := range given {
+		t.Errorf("there are cases of %s, which is not listed", name)
 	}
 }
 
@@ -561,11 +696,11 @@ func TestWireFilesAreAllRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, file := range files {
-		reads, err := filepath.Match("reads_*.json", file.Name())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !reads && file.Name() != "decisions.json" && file.Name() != "refused.json" {
+		reads, _ := filepath.Match("reads_*.json", file.Name())
+		plans, _ := filepath.Match("plans_*.json", file.Name())
+		applies, _ := filepath.Match("applies_*.json", file.Name())
+		if !reads && !plans && !applies &&
+			file.Name() != "decisions.json" && file.Name() != "refused.json" {
 			t.Errorf("nothing reads testdata/wire/%s", file.Name())
 		}
 	}

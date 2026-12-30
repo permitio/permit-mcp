@@ -1,0 +1,1642 @@
+[
+  {
+    "operation": "create_relationship_tuple",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/facts/shop/prod/relationship_tuples",
+        "body": {
+          "subject": "team:staff",
+          "relation": "parent",
+          "object": "document:report",
+          "tenant": "acme"
+        },
+        "answer": {
+          "subject": "planted-subject",
+          "relation": "parent",
+          "object": "document:report",
+          "id": "10000000-0000-4000-8000-000000000001",
+          "tenant": "acme",
+          "subject_id": "99999999-0000-4000-8000-000000000001",
+          "relation_id": "99999999-0000-4000-8000-000000000002",
+          "object_id": "99999999-0000-4000-8000-000000000003",
+          "tenant_id": "99999999-0000-4000-8000-000000000004",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999-0000-4000-8000-000000000006",
+          "environment_id": "99999999-0000-4000-8000-000000000007",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "1999-12-31T23:59:59Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/relationship_tuples",
+        "query": {
+          "subject": ["team:staff"],
+          "relation": ["parent"],
+          "object": ["document:report"],
+          "per_page": ["100"]
+        },
+        "answer": [
+          {
+            "subject": "team:staff",
+            "relation": "parent",
+            "object": "document:report",
+            "id": "10000000-0000-4000-8000-000000000001",
+            "tenant": "acme",
+            "subject_id": "99999999-0000-4000-8000-000000000001",
+            "relation_id": "99999999-0000-4000-8000-000000000002",
+            "object_id": "99999999-0000-4000-8000-000000000003",
+            "tenant_id": "99999999-0000-4000-8000-000000000004",
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999-0000-4000-8000-000000000006",
+            "environment_id": "99999999-0000-4000-8000-000000000007",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "1999-12-31T23:59:59Z"
+          }
+        ]
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+        {"path": "id", "after": "10000000-0000-4000-8000-000000000001"},
+        {"path": "object", "after": "document:report"},
+        {"path": "relation", "after": "parent"},
+        {"path": "subject", "after": "team:staff"},
+        {"path": "tenant", "after": "acme"}
+      ]
+    }
+  },
+  {
+    "operation": "delete_resource_instance",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/facts/shop/prod/resource_instances/document:report",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/resource_instances/document:report",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "attributes.department", "before": "sales"},
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {"path": "id", "before": "10b00000-0000-4000-8000-000000000001"},
+        {"path": "key", "before": "report"},
+        {"path": "resource", "before": "document"},
+        {"path": "tenant", "before": "acme"},
+        {"path": "updated_at", "before": "2026-02-03T04:05:06Z"}
+      ]
+    }
+  },
+  {
+    "operation": "assign_role",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/facts/shop/prod/role_assignments",
+        "body": {"user": "dana", "role": "viewer", "tenant": "acme"},
+        "answer": {
+          "id": "10000000-0000-4000-8000-000000000002",
+          "user": "planted-user",
+          "role": "viewer",
+          "tenant": "acme",
+          "user_id": "10a00000-0000-4000-8000-000000000001",
+          "role_id": "10600000-0000-4000-8000-000000000001",
+          "tenant_id": "10700000-0000-4000-8000-000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999-0000-4000-8000-000000000006",
+          "environment_id": "99999999-0000-4000-8000-000000000007",
+          "created_at": "2026-02-03T04:05:06Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/role_assignments/detailed",
+        "query": {
+          "user": ["dana"],
+          "role": ["viewer"],
+          "tenant": ["acme"],
+          "per_page": ["100"]
+        },
+        "answer": {
+          "data": [
+            {
+              "id": "10000000-0000-4000-8000-000000000001",
+              "role": {"id": "10600000-0000-4000-8000-000000000002", "key": "viewer", "name": "planted-name"},
+              "user": {"id": "10a00000-0000-4000-8000-000000000001", "key": "dana"},
+              "tenant": {"id": "10700000-0000-4000-8000-000000000001", "key": "acme", "name": "planted-name"},
+              "resource_instance": {
+                "id": "10b00000-0000-4000-8000-000000000001",
+                "key": "report",
+                "resource": "document"
+              },
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "99999999-0000-4000-8000-000000000006",
+              "environment_id": "99999999-0000-4000-8000-000000000007",
+              "created_at": "2026-01-02T03:04:05Z"
+            },
+            {
+              "id": "10000000-0000-4000-8000-000000000002",
+              "role": {"id": "10600000-0000-4000-8000-000000000001", "key": "viewer", "name": "planted-name"},
+              "user": {
+                "id": "10a00000-0000-4000-8000-000000000001",
+                "key": "dana",
+                "email": "planted@example.com"
+              },
+              "tenant": {"id": "10700000-0000-4000-8000-000000000001", "key": "acme", "name": "planted-name"},
+              "resource_instance": null,
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "99999999-0000-4000-8000-000000000006",
+              "environment_id": "99999999-0000-4000-8000-000000000007",
+              "created_at": "2026-02-03T04:05:06Z"
+            }
+          ],
+          "total_count": 2,
+          "page_count": 1
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "after": "2026-02-03T04:05:06Z"},
+        {"path": "id", "after": "10000000-0000-4000-8000-000000000002"},
+        {"path": "role.id", "after": "10600000-0000-4000-8000-000000000001"},
+        {"path": "role.key", "after": "viewer"},
+        {"path": "tenant.id", "after": "10700000-0000-4000-8000-000000000001"},
+        {"path": "tenant.key", "after": "acme"},
+        {"path": "user.id", "after": "10a00000-0000-4000-8000-000000000001"},
+        {"path": "user.key", "after": "dana"}
+      ]
+    }
+  },
+  {
+    "operation": "unassign_role",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/facts/shop/prod/role_assignments",
+        "body": {
+          "user": "dana",
+          "role": "viewer",
+          "tenant": "acme",
+          "resource_instance": "document:report"
+        },
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/role_assignments/detailed",
+        "query": {
+          "user": ["dana"],
+          "role": ["viewer"],
+          "tenant": ["acme"],
+          "resource_instance": ["document:report"],
+          "per_page": ["100"]
+        },
+        "answer": {"data": [], "total_count": 0, "page_count": 0}
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {"path": "id", "before": "10000000-0000-4000-8000-000000000001"},
+        {"path": "resource_instance.id", "before": "10b00000-0000-4000-8000-000000000001"},
+        {"path": "resource_instance.key", "before": "report"},
+        {"path": "resource_instance.resource", "before": "document"},
+        {"path": "role.id", "before": "10600000-0000-4000-8000-000000000001"},
+        {"path": "role.key", "before": "viewer"},
+        {"path": "tenant.id", "before": "10700000-0000-4000-8000-000000000001"},
+        {"path": "tenant.key", "before": "acme"},
+        {"path": "user.id", "before": "10a00000-0000-4000-8000-000000000001"},
+        {"path": "user.key", "before": "dana"}
+      ]
+    }
+  },
+  {
+    "operation": "create_user",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/facts/shop/prod/users",
+        "body": {
+          "key": "dana",
+          "email": "dana@example.com",
+          "attributes": {"department": "sales"},
+          "role_assignments": [{"role": "viewer", "tenant": "acme"}]
+        },
+        "answer": {
+          "key": "dana",
+          "id": "10a00000-0000-4000-8000-000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999-0000-4000-8000-000000000002",
+          "environment_id": "99999999-0000-4000-8000-000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "first_name": "planted-name"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/users/dana",
+        "answer": {
+          "key": "dana",
+          "id": "10a00000-0000-4000-8000-000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999-0000-4000-8000-000000000002",
+          "environment_id": "99999999-0000-4000-8000-000000000003",
+          "associated_tenants": [{"tenant": "acme", "roles": ["viewer"], "status": "active"}],
+          "roles": [{"role": "planted-role", "tenant": "planted-tenant"}],
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:06Z",
+          "email": "dana@example.com",
+          "first_name": null,
+          "last_name": null,
+          "attributes": {"department": "sales"}
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {
+          "path": "associated_tenants",
+          "after": [{"tenant": "acme", "roles": ["viewer"], "status": "active"}]
+        },
+        {"path": "attributes.department", "after": "sales"},
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+        {"path": "email", "after": "dana@example.com"},
+        {"path": "id", "after": "10a00000-0000-4000-8000-000000000001"},
+        {"path": "key", "after": "dana"},
+        {"path": "updated_at", "after": "2026-01-02T03:04:06Z"}
+      ],
+      "not_compared": ["role_assignments"],
+      "note": "Permit made the change. Decisions can still come from the old data for a short time, because the PDP gets a change a little later. Permit does not show the fields in not_compared, so nobody can tell from here what they have now."
+    }
+  },
+  {
+    "operation": "update_user",
+    "requests": [
+      {
+        "method": "PATCH",
+        "path": "/v2/facts/shop/prod/users/dana",
+        "body": {
+          "email": "dana@example.org",
+          "last_name": null,
+          "attributes": {"team": "west"}
+        },
+        "answer": {
+          "key": "dana",
+          "id": "10a00000-0000-4000-8000-000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999-0000-4000-8000-000000000002",
+          "environment_id": "99999999-0000-4000-8000-000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "first_name": "planted-name"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/users/dana",
+        "answer": {
+          "key": "dana",
+          "id": "10a00000-0000-4000-8000-000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999-0000-4000-8000-000000000002",
+          "environment_id": "99999999-0000-4000-8000-000000000003",
+          "associated_tenants": [{"tenant": "acme", "roles": ["viewer"], "status": "active"}],
+          "roles": [{"role": "planted-role", "tenant": "planted-tenant"}],
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "email": "dana@example.org",
+          "first_name": "Dana",
+          "last_name": null,
+          "attributes": {"team": "west"}
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "attributes.department", "before": "sales"},
+        {"path": "attributes.team", "after": "west"},
+        {"path": "email", "before": "dana@example.com", "after": "dana@example.org"},
+        {"path": "last_name", "before": "Lee"}
+      ]
+    }
+  },
+  {
+    "operation": "replace_user",
+    "name": "who is not there",
+    "requests": [
+      {
+        "method": "PUT",
+        "path": "/v2/facts/shop/prod/users/lee",
+        "body": {
+          "key": "lee",
+          "email": "lee@example.com",
+          "attributes": {
+            "department": "sales"
+          }
+        },
+        "status": 201,
+        "answer": {
+          "id": "10a00000-0000-4000-8000-000000000002",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999-0000-4000-8000-000000000002",
+          "environment_id": "99999999-0000-4000-8000-000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "key": "lee",
+          "first_name": "planted-name"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/users/lee",
+        "answer": {
+          "key": "lee",
+          "email": "lee@example.com",
+          "attributes": {
+            "department": "sales"
+          },
+          "id": "10a00000-0000-4000-8000-000000000002",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999-0000-4000-8000-000000000002",
+          "environment_id": "99999999-0000-4000-8000-000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-03-04T05:06:07Z",
+          "associated_tenants": [],
+          "roles": [
+            {
+              "role": "planted-role",
+              "tenant": "planted-tenant"
+            }
+          ]
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {
+          "path": "attributes.department",
+          "after": "sales"
+        },
+        {
+          "path": "created_at",
+          "after": "2026-01-02T03:04:05Z"
+        },
+        {
+          "path": "email",
+          "after": "lee@example.com"
+        },
+        {
+          "path": "id",
+          "after": "10a00000-0000-4000-8000-000000000002"
+        },
+        {
+          "path": "key",
+          "after": "lee"
+        },
+        {
+          "path": "updated_at",
+          "after": "2026-03-04T05:06:07Z"
+        }
+      ]
+    }
+  },
+  {
+    "operation": "create_resource_instance",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/facts/shop/prod/resource_instances",
+        "body": {
+          "key": "report",
+          "tenant": "acme",
+          "resource": "document",
+          "attributes": {"department": "sales"}
+        },
+        "answer": {
+          "key": "report",
+          "tenant": "acme",
+          "resource": "document",
+          "id": "10b00000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "resource_id": "99999999000040008000000000000004",
+          "tenant_id": "10700000000040008000000000000001",
+          "attributes": {"department": "sales"}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/resource_instances/detailed",
+        "query": {"resource": ["document"], "search": ["report"], "per_page": ["100"]},
+        "answer": {
+          "data": [
+            {
+              "key": "report",
+              "tenant": "acme",
+              "resource": "document",
+              "id": "10b00000000040008000000000000001",
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "99999999000040008000000000000002",
+              "environment_id": "99999999000040008000000000000003",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-01-02T03:04:05Z",
+              "resource_id": "99999999000040008000000000000004",
+              "tenant_id": "10700000000040008000000000000001",
+              "attributes": {"department": "sales"},
+              "relationships": [
+                {"subject": "planted-subject", "relation": "parent", "object": "document:report"}
+              ]
+            }
+          ],
+          "total_count": 1,
+          "page_count": 1
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "attributes.department", "after": "sales"},
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+        {"path": "id", "after": "10b00000000040008000000000000001"},
+        {"path": "key", "after": "report"},
+        {"path": "resource", "after": "document"},
+        {"path": "tenant", "after": "acme"},
+        {"path": "updated_at", "after": "2026-01-02T03:04:05Z"}
+      ]
+    }
+  },
+  {
+    "operation": "create_tenant",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/facts/shop/prod/tenants",
+        "body": {
+          "key": "acme",
+          "name": "Acme",
+          "description": "Our first customer",
+          "attributes": {"plan": "gold"}
+        },
+        "answer": {
+          "key": "acme",
+          "id": "10700000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_action_at": "1999-12-31T23:59:59Z",
+          "name": "Acme",
+          "description": "Our first customer",
+          "attributes": {"plan": "gold"}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/tenants/acme",
+        "answer": {
+          "key": "acme",
+          "id": "10700000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "last_action_at": "1999-12-31T23:59:59Z",
+          "name": "Acme",
+          "description": "Our first customer",
+          "attributes": {"plan": "gold"}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/tenants",
+        "query": {"search": ["acme"], "page": ["1"], "per_page": ["100"]},
+        "answer": [
+          {
+            "key": "acme",
+            "id": "10700000000040008000000000000001",
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999000040008000000000000002",
+            "environment_id": "99999999000040008000000000000003",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "2026-01-02T03:04:05Z",
+            "last_action_at": "1999-12-31T23:59:59Z",
+            "name": "Acme",
+            "description": "Our first customer",
+            "attributes": {"plan": "gold"}
+          }
+        ]
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "attributes.plan", "after": "gold"},
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+        {"path": "description", "after": "Our first customer"},
+        {"path": "id", "after": "10700000000040008000000000000001"},
+        {"path": "key", "after": "acme"},
+        {"path": "name", "after": "Acme"},
+        {"path": "updated_at", "after": "2026-01-02T03:04:05Z"}
+      ]
+    }
+  },
+  {
+    "operation": "add_user_to_tenant",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/facts/shop/prod/tenants/acme/users",
+        "body": {
+          "key": "lee",
+          "email": "lee@example.com",
+          "first_name": "Lee",
+          "attributes": {"team": "red"},
+          "role_assignments": [
+            {"role": "viewer", "tenant": "globex"}
+          ]
+        },
+        "answer": {
+          "key": "lee",
+          "id": "10a00000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "associated_tenants": [
+            {"tenant": "acme", "roles": [], "status": "active", "resource_instance_roles": []},
+            {
+              "tenant": "globex",
+              "roles": ["viewer"],
+              "status": "active",
+              "resource_instance_roles": []
+            }
+          ],
+          "roles": [
+            {"role": "planted-role", "tenant": "planted-tenant"}
+          ],
+          "email": "lee@example.com",
+          "first_name": "Lee",
+          "last_name": null,
+          "attributes": {"team": "red"}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/users/lee",
+        "answer": {
+          "key": "lee",
+          "id": "10a00000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "associated_tenants": [
+            {"tenant": "acme", "roles": [], "status": "active", "resource_instance_roles": []},
+            {
+              "tenant": "globex",
+              "roles": ["viewer"],
+              "status": "active",
+              "resource_instance_roles": []
+            }
+          ],
+          "roles": [
+            {"role": "planted-role", "tenant": "planted-tenant"}
+          ],
+          "email": "lee@example.com",
+          "first_name": "Lee",
+          "last_name": null,
+          "attributes": {"team": "red"}
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {
+          "path": "associated_tenants",
+          "after": [
+            {"tenant": "acme", "roles": [], "status": "active"},
+            {"tenant": "globex", "roles": ["viewer"], "status": "active"}
+          ]
+        },
+        {"path": "attributes.team", "after": "red"},
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+        {"path": "email", "after": "lee@example.com"},
+        {"path": "first_name", "after": "Lee"},
+        {"path": "id", "after": "10a00000000040008000000000000001"},
+        {"path": "key", "after": "lee"},
+        {"path": "updated_at", "after": "2026-02-03T04:05:06Z"}
+      ],
+      "not_compared": ["role_assignments"],
+      "note": "Permit made the change. Decisions can still come from the old data for a short time, because the PDP gets a change a little later. Permit does not show the fields in not_compared, so nobody can tell from here what they have now."
+    }
+  },
+  {
+    "operation": "delete_user_invite",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/facts/shop/prod/user_invites/10c00000000040008000000000000001",
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/user_invites/10c00000000040008000000000000001",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {"path": "email", "before": "lee@example.com"},
+        {"path": "first_name", "before": "Lee"},
+        {"path": "id", "before": "10c00000000040008000000000000001"},
+        {"path": "resource_instance_id", "before": "10b00000000040008000000000000001"},
+        {"path": "role_id", "before": "10600000000040008000000000000001"},
+        {"path": "status", "before": "pending"},
+        {"path": "tenant_id", "before": "10700000000040008000000000000001"},
+        {"path": "updated_at", "before": "2026-01-02T03:04:05Z"}
+      ]
+    }
+  },
+  {
+    "operation": "assign_role_to_user",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/facts/shop/prod/users/lee/roles",
+        "body": {"role": "viewer", "tenant": "acme", "resource_instance": "document:report"},
+        "answer": {
+          "id": "10000000000040008000000000000001",
+          "user": "planted-user",
+          "role": "viewer",
+          "tenant": "acme",
+          "resource_instance": "document:report",
+          "resource_instance_id": "10b00000000040008000000000000001",
+          "user_id": "10a00000000040008000000000000001",
+          "role_id": "10600000000040008000000000000001",
+          "tenant_id": "10700000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/role_assignments/detailed",
+        "query": {
+          "user": ["lee"],
+          "role": ["viewer"],
+          "tenant": ["acme"],
+          "resource_instance": ["document:report"],
+          "per_page": ["100"]
+        },
+        "answer": {
+          "data": [
+            {
+              "id": "10000000000040008000000000000001",
+              "role": {
+                "id": "10600000000040008000000000000001",
+                "key": "viewer",
+                "name": "planted-name",
+                "permissions": ["planted-permission"]
+              },
+              "user": {
+                "id": "10a00000000040008000000000000001",
+                "key": "lee",
+                "attributes": {"theme": "planted-theme"}
+              },
+              "tenant": {
+                "id": "10700000000040008000000000000001",
+                "key": "acme",
+                "name": "planted-name"
+              },
+              "resource_instance": {
+                "id": "10b00000000040008000000000000001",
+                "key": "report",
+                "resource": "document"
+              },
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "99999999000040008000000000000002",
+              "environment_id": "99999999000040008000000000000003",
+              "created_at": "2026-01-02T03:04:05Z"
+            }
+          ],
+          "total_count": 1,
+          "page_count": 1
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+        {"path": "id", "after": "10000000000040008000000000000001"},
+        {"path": "resource_instance.id", "after": "10b00000000040008000000000000001"},
+        {"path": "resource_instance.key", "after": "report"},
+        {"path": "resource_instance.resource", "after": "document"},
+        {"path": "role.id", "after": "10600000000040008000000000000001"},
+        {"path": "role.key", "after": "viewer"},
+        {"path": "tenant.id", "after": "10700000000040008000000000000001"},
+        {"path": "tenant.key", "after": "acme"},
+        {"path": "user.id", "after": "10a00000000040008000000000000001"},
+        {"path": "user.key", "after": "lee"}
+      ]
+    }
+  },
+  {
+    "operation": "unassign_role_from_user",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/facts/shop/prod/users/lee/roles",
+        "body": {"role": "viewer", "tenant": "acme", "resource_instance": "document:report"},
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/role_assignments/detailed",
+        "query": {
+          "user": ["lee"],
+          "role": ["viewer"],
+          "tenant": ["acme"],
+          "resource_instance": ["document:report"],
+          "per_page": ["100"]
+        },
+        "answer": {"data": [], "total_count": 0, "page_count": 0}
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {"path": "id", "before": "10000000000040008000000000000001"},
+        {"path": "resource_instance.id", "before": "10b00000000040008000000000000001"},
+        {"path": "resource_instance.key", "before": "report"},
+        {"path": "resource_instance.resource", "before": "document"},
+        {"path": "role.id", "before": "10600000000040008000000000000001"},
+        {"path": "role.key", "before": "viewer"},
+        {"path": "tenant.id", "before": "10700000000040008000000000000001"},
+        {"path": "tenant.key", "before": "acme"},
+        {"path": "user.id", "before": "10a00000000040008000000000000001"},
+        {"path": "user.key", "before": "lee"}
+      ]
+    }
+  },
+  {
+    "operation": "delete_relationship_tuple",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/facts/shop/prod/relationship_tuples",
+        "body": {"subject": "team:staff", "relation": "parent", "object": "document:report"},
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/relationship_tuples",
+        "query": {
+          "subject": ["team:staff"],
+          "relation": ["parent"],
+          "object": ["document:report"],
+          "per_page": ["100"]
+        },
+        "answer": []
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/resource_instances/team:staff",
+        "answer": {
+          "key": "staff",
+          "tenant": "acme",
+          "resource": "team",
+          "id": "10b00000000040008000000000000002",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "resource_id": "99999999000040008000000000000004",
+          "tenant_id": "10700000000040008000000000000001",
+          "attributes": {}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/resource_instances/document:report",
+        "answer": {
+          "key": "report",
+          "tenant": "acme",
+          "resource": "document",
+          "id": "10b00000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "resource_id": "99999999000040008000000000000004",
+          "tenant_id": "10700000000040008000000000000001",
+          "attributes": {"department": "sales"}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/relationship_tuples",
+        "query": {
+          "subject": ["10b00000000040008000000000000002"],
+          "relation": ["parent"],
+          "object": ["10b00000000040008000000000000001"],
+          "per_page": ["100"]
+        },
+        "answer": []
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {"path": "id", "before": "10000000000040008000000000000001"},
+        {"path": "object", "before": "document:report"},
+        {"path": "relation", "before": "parent"},
+        {"path": "subject", "before": "team:staff"},
+        {"path": "tenant", "before": "acme"}
+      ]
+    }
+  },
+  {
+    "operation": "delete_tenant",
+    "requests": [
+      {"method": "DELETE", "path": "/v2/facts/shop/prod/tenants/acme", "status": 204},
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/tenants/acme",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "attributes.plan", "before": "gold"},
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {"path": "description", "before": "Our first customer"},
+        {"path": "id", "before": "10700000000040008000000000000001"},
+        {"path": "key", "before": "acme"},
+        {"path": "name", "before": "Acme"},
+        {"path": "updated_at", "before": "2026-01-02T03:04:05Z"}
+      ]
+    }
+  },
+  {
+    "operation": "delete_tenant_user",
+    "requests": [
+      {"method": "DELETE", "path": "/v2/facts/shop/prod/tenants/acme/users/lee", "status": 204},
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/users/lee",
+        "answer": {
+          "key": "lee",
+          "id": "10a00000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "associated_tenants": [
+            {"tenant": "globex", "roles": [], "status": "active", "resource_instance_roles": []}
+          ],
+          "roles": [
+            {"role": "planted-role", "tenant": "planted-tenant"}
+          ],
+          "email": "lee@example.com",
+          "first_name": "Lee",
+          "last_name": null,
+          "attributes": {"team": "red"}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/tenants/acme/users",
+        "query": {"search": ["lee"], "page": ["1"], "per_page": ["100"]},
+        "answer": {"data": [], "total_count": 0, "page_count": 0}
+      }
+    ],
+    "result": {
+      "changes": [
+        {
+          "path": "associated_tenants",
+          "before": [
+            {"tenant": "acme", "roles": ["editor"], "status": "active"}
+          ]
+        },
+        {"path": "id", "before": "10a00000000040008000000000000001"},
+        {"path": "key", "before": "lee"}
+      ]
+    }
+  },
+  {
+    "operation": "delete_tenant_user",
+    "name": "the last tenant of the user",
+    "requests": [
+      {"method": "DELETE", "path": "/v2/facts/shop/prod/tenants/acme/users/lee", "status": 204},
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/users/lee",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "changes": [
+        {
+          "path": "associated_tenants",
+          "before": [
+            {"tenant": "acme", "roles": ["editor"], "status": "active"}
+          ]
+        },
+        {"path": "id", "before": "10a00000000040008000000000000001"},
+        {"path": "key", "before": "lee"}
+      ]
+    }
+  },
+  {
+    "operation": "delete_user",
+    "requests": [
+      {"method": "DELETE", "path": "/v2/facts/shop/prod/users/lee", "status": 204},
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/users/lee",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "changes": [
+        {
+          "path": "associated_tenants",
+          "before": [
+            {"tenant": "acme", "roles": ["editor"], "status": "active"}
+          ]
+        },
+        {"path": "attributes.team", "before": "red"},
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {"path": "email", "before": "lee@example.com"},
+        {"path": "first_name", "before": "Lee"},
+        {"path": "id", "before": "10a00000000040008000000000000001"},
+        {"path": "key", "before": "lee"},
+        {"path": "updated_at", "before": "2026-02-03T04:05:06Z"}
+      ]
+    }
+  },
+  {
+    "operation": "assign_set_permissions",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/facts/shop/prod/set_rules",
+        "body": {"user_set": "staff", "permission": "document:read", "resource_set": "reports"},
+        "answer": [
+          {
+            "id": "10000000000040008000000000000001",
+            "key": "planted-key",
+            "user_set": "staff",
+            "permission": "document:read",
+            "resource_set": "reports",
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999000040008000000000000002",
+            "environment_id": "99999999000040008000000000000003",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "1999-12-31T23:59:59Z"
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/set_rules",
+        "query": {
+          "user_set": ["staff"],
+          "resource_set": ["reports"],
+          "page": ["1"],
+          "per_page": ["100"]
+        },
+        "answer": [
+          {
+            "id": "10000000000040008000000000000002",
+            "key": "planted-key",
+            "user_set": "staff",
+            "permission": "document:write",
+            "resource_set": "reports",
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999000040008000000000000002",
+            "environment_id": "99999999000040008000000000000003",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "1999-12-31T23:59:59Z"
+          },
+          {
+            "id": "10000000000040008000000000000001",
+            "key": "planted-key",
+            "user_set": "staff",
+            "permission": "document:read",
+            "resource_set": "reports",
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999000040008000000000000002",
+            "environment_id": "99999999000040008000000000000003",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "1999-12-31T23:59:59Z"
+          }
+        ]
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+        {"path": "id", "after": "10000000000040008000000000000001"},
+        {"path": "permission", "after": "document:read"},
+        {"path": "resource_set", "after": "reports"},
+        {"path": "user_set", "after": "staff"}
+      ]
+    }
+  },
+  {
+    "operation": "unassign_set_permissions",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/facts/shop/prod/set_rules",
+        "body": {"user_set": "staff", "permission": "document:read", "resource_set": "reports"},
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/set_rules",
+        "query": {
+          "user_set": ["staff"],
+          "resource_set": ["reports"],
+          "page": ["1"],
+          "per_page": ["100"]
+        },
+        "answer": [
+          {
+            "id": "10000000000040008000000000000002",
+            "key": "planted-key",
+            "user_set": "staff",
+            "permission": "document:write",
+            "resource_set": "reports",
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999000040008000000000000002",
+            "environment_id": "99999999000040008000000000000003",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "1999-12-31T23:59:59Z"
+          }
+        ]
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {"path": "id", "before": "10000000000040008000000000000001"},
+        {"path": "permission", "before": "document:read"},
+        {"path": "resource_set", "before": "reports"},
+        {"path": "user_set", "before": "staff"}
+      ]
+    }
+  },
+  {
+    "operation": "assign_set_permissions",
+    "name": "a role on a resource type",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/facts/shop/prod/set_rules",
+        "body": {"user_set": "editor", "permission": "document:read", "resource_set": "document"},
+        "answer": [
+          {
+            "id": "10000000000040008000000000000001",
+            "key": "planted-key",
+            "user_set": "__autogen_editor",
+            "permission": "document:read",
+            "resource_set": "__autogen_document",
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999000040008000000000000002",
+            "environment_id": "99999999000040008000000000000003",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "1999-12-31T23:59:59Z"
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/set_rules",
+        "query": {
+          "user_set": ["__autogen_editor"],
+          "resource_set": ["__autogen_document"],
+          "page": ["1"],
+          "per_page": ["100"]
+        },
+        "answer": [
+          {
+            "id": "10000000000040008000000000000002",
+            "key": "planted-key",
+            "user_set": "__autogen_editor",
+            "permission": "document:write",
+            "resource_set": "__autogen_document",
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999000040008000000000000002",
+            "environment_id": "99999999000040008000000000000003",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "1999-12-31T23:59:59Z"
+          },
+          {
+            "id": "10000000000040008000000000000001",
+            "key": "planted-key",
+            "user_set": "__autogen_editor",
+            "permission": "document:read",
+            "resource_set": "__autogen_document",
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999000040008000000000000002",
+            "environment_id": "99999999000040008000000000000003",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "1999-12-31T23:59:59Z"
+          }
+        ]
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+        {"path": "id", "after": "10000000000040008000000000000001"},
+        {"path": "permission", "after": "document:read"},
+        {"path": "resource_set", "after": "__autogen_document"},
+        {"path": "user_set", "after": "__autogen_editor"}
+      ]
+    }
+  },
+  {
+    "operation": "unassign_set_permissions",
+    "name": "a role on a resource type",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/facts/shop/prod/set_rules",
+        "body": {"user_set": "editor", "permission": "document:read", "resource_set": "document"},
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/set_rules",
+        "query": {
+          "user_set": ["__autogen_editor"],
+          "resource_set": ["__autogen_document"],
+          "page": ["1"],
+          "per_page": ["100"]
+        },
+        "answer": [
+          {
+            "id": "10000000000040008000000000000002",
+            "key": "planted-key",
+            "user_set": "__autogen_editor",
+            "permission": "document:write",
+            "resource_set": "__autogen_document",
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "99999999000040008000000000000002",
+            "environment_id": "99999999000040008000000000000003",
+            "created_at": "2026-01-02T03:04:05Z",
+            "updated_at": "1999-12-31T23:59:59Z"
+          }
+        ]
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "before": "2026-01-02T03:04:05Z"},
+        {"path": "id", "before": "10000000000040008000000000000001"},
+        {"path": "permission", "before": "document:read"},
+        {"path": "resource_set", "before": "__autogen_document"},
+        {"path": "user_set", "before": "__autogen_editor"}
+      ]
+    }
+  },
+  {
+    "operation": "create_user_invite",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/facts/shop/prod/user_invites",
+        "body": {
+          "key": null,
+          "status": "pending",
+          "email": "lee@Example.com",
+          "first_name": "Lee",
+          "last_name": null,
+          "role_id": "10600000-0000-4000-8000-000000000001",
+          "tenant_id": "10700000-0000-4000-8000-000000000001",
+          "resource_instance_id": "10b00000-0000-4000-8000-000000000001"
+        },
+        "answer": {
+          "id": "10c00000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "key": null,
+          "status": "pending",
+          "email": "lee@example.com",
+          "first_name": "Lee",
+          "last_name": null,
+          "role_id": "10600000000040008000000000000001",
+          "tenant_id": "10700000000040008000000000000001",
+          "resource_instance_id": "10b00000000040008000000000000001"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/user_invites",
+        "query": {
+          "role": ["10600000000040008000000000000001"],
+          "search": ["lee@example.com"],
+          "tenant": ["10700000000040008000000000000001"],
+          "page": ["1"],
+          "per_page": ["100"]
+        },
+        "answer": {
+          "data": [
+            {
+              "id": "10c00000000040008000000000000002",
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "99999999000040008000000000000002",
+              "environment_id": "99999999000040008000000000000003",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-01-02T03:04:05Z",
+              "key": null,
+              "status": "pending",
+              "email": "lee@example.com",
+              "first_name": "Lee",
+              "last_name": null,
+              "role_id": "10600000000040008000000000000001",
+              "tenant_id": "10700000000040008000000000000001",
+              "resource_instance_id": "10b00000000040008000000000000002"
+            },
+            {
+              "id": "10c00000000040008000000000000001",
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "99999999000040008000000000000002",
+              "environment_id": "99999999000040008000000000000003",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-01-02T03:04:05Z",
+              "key": null,
+              "status": "pending",
+              "email": "lee@example.com",
+              "first_name": "Lee",
+              "last_name": null,
+              "role_id": "10600000000040008000000000000001",
+              "tenant_id": "10700000000040008000000000000001",
+              "resource_instance_id": "10b00000000040008000000000000001"
+            }
+          ],
+          "total_count": 2,
+          "page_count": 1
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+        {"path": "email", "after": "lee@example.com"},
+        {"path": "first_name", "after": "Lee"},
+        {"path": "id", "after": "10c00000000040008000000000000001"},
+        {"path": "resource_instance_id", "after": "10b00000000040008000000000000001"},
+        {"path": "role_id", "after": "10600000000040008000000000000001"},
+        {"path": "status", "after": "pending"},
+        {"path": "tenant_id", "after": "10700000000040008000000000000001"},
+        {"path": "updated_at", "after": "2026-01-02T03:04:05Z"}
+      ]
+    }
+  },
+  {
+    "operation": "create_user_invite",
+    "name": "to a whole tenant",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/facts/shop/prod/user_invites",
+        "body": {
+          "key": null,
+          "status": "pending",
+          "email": "lee@Example.com",
+          "first_name": "Lee",
+          "last_name": null,
+          "role_id": "10600000-0000-4000-8000-000000000001",
+          "tenant_id": "10700000-0000-4000-8000-000000000001",
+          "resource_instance_id": null
+        },
+        "answer": {
+          "id": "10c00000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-01-02T03:04:05Z",
+          "key": null,
+          "status": "pending",
+          "email": "lee@example.com",
+          "first_name": "Lee",
+          "last_name": null,
+          "role_id": "10600000000040008000000000000001",
+          "tenant_id": "10700000000040008000000000000001",
+          "resource_instance_id": null
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/user_invites",
+        "query": {
+          "role": ["10600000000040008000000000000001"],
+          "search": ["lee@example.com"],
+          "tenant": ["10700000000040008000000000000001"],
+          "page": ["1"],
+          "per_page": ["100"]
+        },
+        "answer": {
+          "data": [
+            {
+              "id": "10c00000000040008000000000000002",
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "99999999000040008000000000000002",
+              "environment_id": "99999999000040008000000000000003",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-01-02T03:04:05Z",
+              "key": null,
+              "status": "pending",
+              "email": "lee@example.com",
+              "first_name": "Lee",
+              "last_name": null,
+              "role_id": "10600000000040008000000000000001",
+              "tenant_id": "10700000000040008000000000000001",
+              "resource_instance_id": "10b00000000040008000000000000002"
+            },
+            {
+              "id": "10c00000000040008000000000000001",
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "99999999000040008000000000000002",
+              "environment_id": "99999999000040008000000000000003",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-01-02T03:04:05Z",
+              "key": null,
+              "status": "pending",
+              "email": "lee@example.com",
+              "first_name": "Lee",
+              "last_name": null,
+              "role_id": "10600000000040008000000000000001",
+              "tenant_id": "10700000000040008000000000000001",
+              "resource_instance_id": null
+            }
+          ],
+          "total_count": 2,
+          "page_count": 1
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+        {"path": "email", "after": "lee@example.com"},
+        {"path": "first_name", "after": "Lee"},
+        {"path": "id", "after": "10c00000000040008000000000000001"},
+        {"path": "role_id", "after": "10600000000040008000000000000001"},
+        {"path": "status", "after": "pending"},
+        {"path": "tenant_id", "after": "10700000000040008000000000000001"},
+        {"path": "updated_at", "after": "2026-01-02T03:04:05Z"}
+      ]
+    }
+  },
+  {
+    "operation": "update_user_invite",
+    "requests": [
+      {
+        "method": "PATCH",
+        "path": "/v2/facts/shop/prod/user_invites/10c00000000040008000000000000001",
+        "body": {
+          "key": null,
+          "status": "pending",
+          "email": "lee@Example.com",
+          "first_name": "Lee",
+          "last_name": null,
+          "role_id": "10600000-0000-4000-8000-000000000002",
+          "tenant_id": "10700000-0000-4000-8000-000000000001",
+          "resource_instance_id": "10b00000-0000-4000-8000-000000000001"
+        },
+        "answer": {
+          "id": "10c00000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "key": null,
+          "status": "pending",
+          "email": "lee@example.com",
+          "first_name": "Lee",
+          "last_name": null,
+          "role_id": "10600000000040008000000000000002",
+          "tenant_id": "10700000000040008000000000000001",
+          "resource_instance_id": "10b00000000040008000000000000001"
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/user_invites/10c00000000040008000000000000001",
+        "answer": {
+          "id": "10c00000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "key": null,
+          "status": "pending",
+          "email": "lee@example.com",
+          "first_name": "Lee",
+          "last_name": null,
+          "role_id": "10600000000040008000000000000002",
+          "tenant_id": "10700000000040008000000000000001",
+          "resource_instance_id": "10b00000000040008000000000000001"
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {
+          "path": "role_id",
+          "before": "10600000000040008000000000000001",
+          "after": "10600000000040008000000000000002"
+        }
+      ]
+    }
+  },
+  {
+    "operation": "approve_user_invite",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/facts/shop/prod/user_invites/10c00000000040008000000000000001/approve",
+        "body": {"email": "lee@Example.com", "key": "lee", "attributes": {"team": "red"}},
+        "answer": {
+          "key": "lee",
+          "id": "10a00000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "associated_tenants": [
+            {"tenant": "acme", "roles": [], "status": "active", "resource_instance_roles": []}
+          ],
+          "roles": [
+            {"role": "planted-role", "tenant": "planted-tenant"}
+          ],
+          "email": "lee@example.com",
+          "first_name": "Lee",
+          "last_name": null,
+          "attributes": {"team": "red"}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/users/lee",
+        "answer": {
+          "key": "lee",
+          "id": "10a00000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "associated_tenants": [
+            {"tenant": "acme", "roles": [], "status": "active", "resource_instance_roles": []}
+          ],
+          "roles": [
+            {"role": "planted-role", "tenant": "planted-tenant"}
+          ],
+          "email": "lee@example.com",
+          "first_name": "Lee",
+          "last_name": null,
+          "attributes": {"team": "red"}
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {
+          "path": "associated_tenants",
+          "after": [{"tenant": "acme", "roles": [], "status": "active"}]
+        },
+        {"path": "attributes.team", "after": "red"},
+        {"path": "created_at", "after": "2026-01-02T03:04:05Z"},
+        {"path": "email", "after": "lee@example.com"},
+        {"path": "first_name", "after": "Lee"},
+        {"path": "id", "after": "10a00000000040008000000000000001"},
+        {"path": "key", "after": "lee"},
+        {"path": "updated_at", "after": "2026-02-03T04:05:06Z"}
+      ],
+      "not_compared": ["role_assignments"],
+      "note": "Permit made the change. Decisions can still come from the old data for a short time, because the PDP gets a change a little later. Permit does not show the fields in not_compared, so nobody can tell from here what they have now."
+    }
+  },
+  {
+    "operation": "approve_user_invite",
+    "name": "for a user with another address",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/facts/shop/prod/user_invites/10c00000000040008000000000000001/approve",
+        "body": {"email": "lee@Example.com", "key": "lee", "attributes": {"team": "red"}},
+        "answer": {
+          "key": "lee",
+          "id": "10a00000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "associated_tenants": [
+            {
+              "tenant": "acme",
+              "roles": ["viewer"],
+              "status": "active",
+              "resource_instance_roles": []
+            },
+            {
+              "tenant": "globex",
+              "roles": ["editor"],
+              "status": "active",
+              "resource_instance_roles": []
+            }
+          ],
+          "roles": [
+            {"role": "planted-role", "tenant": "planted-tenant"}
+          ],
+          "email": "lee@example.com",
+          "first_name": "Lea",
+          "last_name": null,
+          "attributes": {"team": "red"}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/facts/shop/prod/users/lee",
+        "answer": {
+          "key": "lee",
+          "id": "10a00000000040008000000000000001",
+          "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999000040008000000000000002",
+          "environment_id": "99999999000040008000000000000003",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "associated_tenants": [
+            {
+              "tenant": "acme",
+              "roles": ["viewer"],
+              "status": "active",
+              "resource_instance_roles": []
+            },
+            {
+              "tenant": "globex",
+              "roles": ["editor"],
+              "status": "active",
+              "resource_instance_roles": []
+            }
+          ],
+          "roles": [
+            {"role": "planted-role", "tenant": "planted-tenant"}
+          ],
+          "email": "lee@example.com",
+          "first_name": "Lea",
+          "last_name": null,
+          "attributes": {"team": "red"}
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "attributes.team", "before": "blue", "after": "red"},
+        {"path": "email", "before": "old@example.com", "after": "lee@example.com"}
+      ],
+      "not_compared": ["role_assignments"],
+      "note": "Permit made the change. Decisions can still come from the old data for a short time, because the PDP gets a change a little later. Permit does not show the fields in not_compared, so nobody can tell from here what they have now."
+    }
+  }
+]

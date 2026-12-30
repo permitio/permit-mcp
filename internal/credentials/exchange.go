@@ -74,8 +74,10 @@ type ExchangeConfig struct {
 // sign-in does. An expired one is removed when the next exchange starts, and one that the Permit
 // API refused when the client says so.
 type Exchange struct {
-	mcpURL     string
-	issuers    map[string]Issuer
+	mcpURL  string
+	issuers map[string]Issuer
+	// breakers has one for each issuer, so that a provider that is down stops no other.
+	breakers   map[string]*httpcall.Breaker
 	http       *http.Client
 	now        func() time.Time
 	maxEntries int
@@ -109,6 +111,7 @@ func NewExchange(config ExchangeConfig, httpClient *http.Client) (*Exchange, err
 		return nil, errors.New("credentials: an HTTP client, the MCP URL and an issuer are needed")
 	}
 	issuers := make(map[string]Issuer, len(config.Issuers))
+	breakers := make(map[string]*httpcall.Breaker, len(config.Issuers))
 	for _, issuer := range config.Issuers {
 		if err := checkIssuer(issuer, config.MCPURL); err != nil {
 			return nil, fmt.Errorf("credentials: issuer %q: %w", issuer.URL, err)
@@ -117,6 +120,7 @@ func NewExchange(config ExchangeConfig, httpClient *http.Client) (*Exchange, err
 			return nil, fmt.Errorf("credentials: issuer %q is configured twice", issuer.URL)
 		}
 		issuers[issuer.URL] = issuer
+		breakers[issuer.URL] = &httpcall.Breaker{}
 	}
 	own := *httpClient
 	// No redirect is followed: it could take the secret and the token to another server.
@@ -126,7 +130,7 @@ func NewExchange(config ExchangeConfig, httpClient *http.Client) (*Exchange, err
 	// Cookies would be shared between callers.
 	own.Jar = nil
 	return &Exchange{
-		mcpURL: config.MCPURL, issuers: issuers, http: &own, now: time.Now,
+		mcpURL: config.MCPURL, issuers: issuers, breakers: breakers, http: &own, now: time.Now,
 		maxEntries: maxEntries, cache: map[key]*entry{},
 	}, nil
 }
@@ -208,7 +212,7 @@ func (e *Exchange) lookup(ctx context.Context, issuer Issuer, caller oauth.Calle
 	added := &entry{done: make(chan struct{}), expires: caller.ExpiresAt}
 	e.cache[k] = added
 	// The exchange is for every call that waits for it, so it does not end when this call does.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), exchangeTimeout)
+	ctx, cancel := httpcall.WithTimeout(context.WithoutCancel(ctx), exchangeTimeout)
 	go func() {
 		defer cancel()
 		token, expires, err := e.exchange(ctx, issuer, caller)
@@ -321,7 +325,7 @@ func (e *Exchange) request(
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	response, err := httpcall.Do(e.http, req, "token exchange", maxAnswerBytes)
+	response, err := e.breakers[issuer.URL].Do(e.http, req, "token exchange", maxAnswerBytes)
 	if err != nil {
 		return answer{}, fmt.Errorf("%w: token exchange: %w", ErrUnavailable, err)
 	}
