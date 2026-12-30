@@ -300,4 +300,10 @@ func TestTheSwitchOfMCPIsNotOffered(t *testing.T) {
 			t.Errorf("with %q offered the error is %v", id, err)
 		}
 	}
+
+	// The same holds for a route below that of the switch.
+	below := File{Operations: []Definition{{
+		ID: "op", Method: http.MethodPut, Path: "/v2/orgs/{org_id}/mcp/members",
+	}}}
+	refuses(t, below, set, "the switch of MCP is only for an owner")
 }
