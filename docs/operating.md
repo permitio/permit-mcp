@@ -214,7 +214,8 @@ Permit shows the decisions in its audit log, and counts the users that they are 
 limit.
 
 The cloud PDP [limits the requests](https://docs.permit.io/concepts/pdp/cloud-pdp-capabilities/) from
-one IP address in a minute. All callers of one server share those limits.
+one IP address in a minute. All callers of one server share those limits. A question that meets one
+gets no decision, and the [log](#logs-and-traces) says so.
 
 ## Turning on changes
 
