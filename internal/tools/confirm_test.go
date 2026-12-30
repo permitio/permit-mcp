@@ -129,6 +129,31 @@ func TestApplyAsksAPerson(t *testing.T) {
 	}
 }
 
+// TestEveryChangeFindsItsProject has a caller who names the project by its id, before each write
+// that can be planned. Without its name and key, a person could not tell from the question where
+// the change is made.
+func TestEveryChangeFindsItsProject(t *testing.T) {
+	t.Parallel()
+	b, _ := applyBench(t, &permit{now: planned{
+		"/v2/projects/shop": `{"id": "` + shopID + `", "organization_id": "` + orgA + `",
+			"key": "shop", "name": "The shop"}`,
+	}})
+	session, err := b.registry.deps.API.Open(t.Context(), b.caller, orgA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, write := range b.registry.deps.Catalog.Operations() {
+		if write.Change == nil {
+			continue
+		}
+		arguments := map[string]any{"proj_id": shopID, "env_id": prodID}
+		r := newReader(&call{registry: b.registry, caller: b.caller}, session, write, arguments)
+		if _, at, err := r.pin(t.Context(), true); err != nil || at.project["key"] != "shop" {
+			t.Errorf("%s: the project is %v, with the error %v", write.ID, at.project, err)
+		}
+	}
+}
+
 // TestTheQuestionSaysWhere has the project and the environment by their keys and by their ids, in
 // which no person reads what they are.
 func TestTheQuestionSaysWhere(t *testing.T) {

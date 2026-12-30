@@ -107,7 +107,7 @@ func (r reader) object(ctx context.Context) (map[string]any, error) {
 	case read.ID == "get_tenant":
 		// It can answer from a cache that is a week old, and a list does not.
 		items, err = r.among(ctx, "list_tenants", value, values["tenant_id"], errManyTenants)
-	case r.write.ID == "delete_tenant_user":
+	case r.write.ID == "delete_tenant_user" && read.ID == "get_user":
 		// The answer has all tenants of the user, and an item of the list the one that they leave.
 		items, err = r.among(ctx, "list_tenant_users", value, values["user_id"], errManyMembers)
 	case read.ID == "list_relationship_tuples" && len(items) == 0 &&
