@@ -530,6 +530,21 @@ func TestQuestionHasRoomForWhatMatters(t *testing.T) {
 	}
 }
 
+// TestQuestionAboutAListWithoutAnEnd has a list that Permit did not give in full. All that is known
+// of it is there, and the question still starts with the warning.
+func TestQuestionAboutAListWithoutAnEnd(t *testing.T) {
+	t.Parallel()
+	got := asks(t, "delete_tenant", `{}`, prepared{
+		outcome: outcomeRemoved,
+		along:   []alongList{{what: "users", items: []any{"lee"}, more: true}},
+	})
+	for _, want := range []string{"\n" + textNotAll + "\n", "users (more than 1, ", `- "lee"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the question does not have %q:\n%s", want, got)
+		}
+	}
+}
+
 // TestLongValuesHideNothing has values that take as much room as they can. What comes after them is
 // there all the same.
 func TestLongValuesHideNothing(t *testing.T) {
@@ -557,6 +572,10 @@ func TestLongValuesHideNothing(t *testing.T) {
 				{Path: "attributes.level", After: "owner", Free: true},
 			},
 			`- "attributes.level" gets "owner"`,
+		},
+		"update_tenant": { // None of its texts is too long.
+			[]change.Difference{{Path: "attributes.history", After: long, Free: true}},
+			" more characters)",
 		},
 	} {
 		t.Run(operation, func(t *testing.T) {
