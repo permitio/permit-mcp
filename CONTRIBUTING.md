@@ -153,6 +153,61 @@ entry takes effect once it is merged. `main` and `release/v1` each have a list o
 the scheduled scan of either reads the history of every branch, so add the entry to both lists. A
 real secret is revoked, never accepted.
 
+## The text of the docs
+
+`internal/docs/content/` holds the pages of [docs.permit.io](https://docs.permit.io), a Markdown file
+for each, as two commands write them. Do not edit a page there: correct it in
+[permitio/docs](https://github.com/permitio/docs), and take the text again once the site shows it:
+
+```sh
+download=$(mktemp -d)
+.github/scripts/docs-download.sh "$download" &&
+  go -C tools run ./cmd/docstext "$download" "$PWD/internal/docs/content"
+```
+
+`docs-download.sh` leaves nothing out: it fails when a page cannot be downloaded. `docstext` writes
+nothing when a page cannot be converted, such as one without an article or with an invisible
+character. It writes some sample keys and logins differently than the site, as scans for secrets
+report them: `samples.go` lists them. The same download gives the same files, so the diff is what
+changed on the site.
+
+`docs-refresh.yml` runs both every Monday, or when started by hand on `main`. When a page is new,
+changed or gone, it commits the text to the branch `ci/docs-refresh`, which starts anew from `main`
+each time. While the environment `docs-refresh` has no GitHub App, the run pushes the branch and
+posts a link to Slack: open the pull request with it, and copy the description from the summary of
+the run. Nothing merges it by itself. To review it, read its description, not every line:
+
+- The run reads the site, and cannot know who changed it. Compare the lists of pages with the changes
+  in `permitio/docs`, which the description links to.
+- The text is for assistants, so what reads like an order can steer one. When it is one, correct the
+  docs first.
+- An operation that the catalog does not have was renamed or removed, or the pin in
+  `internal/catalog/spec/` is old.
+- For each page that is gone, look where its text went.
+
+Merge the pull request before the next Monday. The next run replaces the pages on the branch, also
+one that somebody changed there. It fails and pushes nothing when the pull request is approved, as
+the approval would stay for text that nobody read. It does the same when somebody changed files
+outside of `internal/docs/content/` on the branch, until its pull request is merged or closed. When
+the docs are as on `main` again, it fails until the pull request with the other text is closed, or
+the branch without one is deleted.
+
+A failed run posts to Slack, and its log says what to do. It also fails when more than 5% of the
+pages are gone. If that was on purpose, raise the limit in `docs-changes.sh` with a pull request,
+start the workflow, and lower it again.
+
+When you commit the text by hand, look for secrets before you push it, as this repository is public:
+
+```sh
+.github/scripts/docs-scan.sh
+```
+
+It scans the commits that `origin/main` does not have, and all files of the folder. CI scans the
+commits only, which misses a key with a line in it that did not change. A real secret is revoked and
+removed from the docs. A sample goes into `tools/cmd/docstext/samples.go`, with what the text has in
+its place, and then the docs are converted again. Do not make an exception in `.gitleaks.toml`: the
+scans of `main` and of `release/v1` read every branch with their own rules.
+
 ## API specifications
 
 `internal/catalog/spec/` pins the specifications of the Permit API and the PDP, byte for byte as
