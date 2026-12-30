@@ -1263,8 +1263,8 @@ func TestMembersDoNotMix(t *testing.T) {
 	}
 }
 
-// TestWhetherMCPIsOn has an owner who turns MCP on and off while a session is open. Confirm sees it,
-// and a Permit API that does not say it counts as off.
+// TestWhetherMCPIsOn has an owner who turns MCP on and off while a session is open. Confirm sees
+// it, and a Permit API that does not say it counts as off.
 func TestWhetherMCPIsOn(t *testing.T) {
 	api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
 	client := serve(t, api, bySubject{})

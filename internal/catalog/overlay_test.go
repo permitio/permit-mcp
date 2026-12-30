@@ -268,8 +268,9 @@ func withTheSwitchOfMCP(t *testing.T) (File, map[string]Entry) {
 	return file, entries
 }
 
-// TestTheSwitchOfMCPIsNotOffered has the specification of a Permit API that has the switch. Somebody
-// has to decide about its operations then, and the one decision that is taken is not to offer them.
+// TestTheSwitchOfMCPIsNotOffered has the specification of a Permit API that has the switch.
+// Somebody has to decide about its operations then, and the one decision that is taken is not to
+// offer them.
 func TestTheSwitchOfMCPIsNotOffered(t *testing.T) {
 	t.Parallel()
 	file, entries := withTheSwitchOfMCP(t)

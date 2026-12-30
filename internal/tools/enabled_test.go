@@ -19,9 +19,9 @@ import (
 // The texts about an organization that has MCP turned off. The guide has them, and others look for
 // them.
 const (
-	mcpOffText = "MCP is turned off for this organization, and this call did nothing. An owner can" +
-		" turn it on in Permit, under Settings, MCP. Tell the person, and do not call again for" +
-		" this organization until they say that it is on."
+	mcpOffText = "MCP is turned off for this organization, and this call did nothing. An owner" +
+		" can turn it on in Permit, under Settings, MCP. Tell the person, and do not call again" +
+		" for this organization until they say that it is on."
 	mcpOffNote = "MCP is turned off for this organization. An owner can turn it on in Permit," +
 		" under Settings, MCP."
 )
@@ -227,9 +227,9 @@ func TestMCPTurnedOffDuringAnApply(t *testing.T) {
 	}
 }
 
-// TestTheFirstReasonIsTold has several switches off at once, before an apply and in the middle of
-// it. The caller is told of the first one: they are blocked, the organization is not served, MCP is
-// off, changes are off.
+// TestTheFirstReasonIsTold has several switches off at once, before a plan, before an apply and in
+// the middle of one. The caller is told of the first one: they are blocked, the organization is not
+// served, MCP is off, changes are off.
 func TestTheFirstReasonIsTold(t *testing.T) {
 	t.Parallel()
 	both := []string{orgA, orgB}
@@ -244,11 +244,14 @@ func TestTheFirstReasonIsTold(t *testing.T) {
 		"MCP is off":           {"", turned{false, both}, mcpOffText},
 		"only MCP is off":      {"", turned{true, both}, mcpOffText},
 	} {
-		for _, during := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, during the apply: %t", name, during), func(t *testing.T) {
+		for when, tool := range map[string]string{
+			"before a plan": toolPlan, "before an apply": "apply_data_change",
+			"during an apply": "apply_data_change",
+		} {
+			t.Run(name+", "+when, func(t *testing.T) {
 				t.Parallel()
 				s, o := newEnabled(t)
-				in := s.input("apply_data_change")
+				in, during := s.input(tool), when == "during an apply"
 				off := func() {
 					s.block(tt.blocked)
 					s.turn(tt.to)
@@ -263,15 +266,15 @@ func TestTheFirstReasonIsTold(t *testing.T) {
 				} else {
 					off()
 				}
-				wantRefusal(t, s.bench, s.permit, s.made, "apply_data_change", in,
+				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
 					refusal{tt.want, audit.Refused}, during)
 			})
 		}
 	}
 }
 
-// TestWithoutTheScopeMCPIsNotAskedFor has a caller who may only read. Permit is asked nothing before
-// they have the scope, so they do not hear of MCP yet.
+// TestWithoutTheScopeMCPIsNotAskedFor has a caller who may only read. Permit is asked nothing
+// before they have the scope, so they do not hear of MCP yet.
 func TestWithoutTheScopeMCPIsNotAskedFor(t *testing.T) {
 	t.Parallel()
 	for _, tool := range append(slices.Collect(maps.Keys(tierWrites)), toolPlan) {
@@ -462,8 +465,8 @@ func TestWhoamiLeavesOutTheSwitchThatItDoesNotKnow(t *testing.T) {
 	}
 }
 
-// TestNoToolTurnsMCPOn has a catalog with the operations of the switch, about which the only entries
-// that a catalog takes are those that do not offer them.
+// TestNoToolTurnsMCPOn has a catalog with the operations of the switch, about which the only
+// entries that a catalog takes are those that do not offer them.
 func TestNoToolTurnsMCPOn(t *testing.T) {
 	t.Parallel()
 	s, _ := newEnabled(t)
@@ -501,8 +504,8 @@ func TestNoToolTurnsMCPOn(t *testing.T) {
 			wantRefusal(t, s.bench, s.permit, s.made, tool, in,
 				refusal{unknown, audit.InvalidInput}, false)
 		}
-		if text, failed := s.call("describe_operation", map[string]any{"operation": operation}); !failed ||
-			!strings.Contains(text, unknown) {
+		text, failed := s.call("describe_operation", map[string]any{"operation": operation})
+		if !failed || !strings.Contains(text, unknown) {
 			t.Errorf("describe_operation answers %q", text)
 		}
 	}

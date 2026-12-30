@@ -56,7 +56,7 @@ type whoamiOrganization struct {
 	Name string `json:"name,omitempty"`
 	// MCPEnabled is nil on a server that does not ask for it, and when only the id is known.
 	MCPEnabled *bool         `json:"mcp_enabled,omitempty" jsonschema:"Whether MCP is turned on for the organization. The other tools refuse where it is false. It is left out when this server does not ask for it, or does not know it"`
-	Grants     []whoamiGrant `json:"grants"         jsonschema:"The access that the Permit API says there is. Nothing is worked out from it here"`
+	Grants     []whoamiGrant `json:"grants"                jsonschema:"The access that the Permit API says there is. Nothing is worked out from it here"`
 }
 
 type whoamiGrant struct {

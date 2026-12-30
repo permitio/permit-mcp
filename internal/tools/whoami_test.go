@@ -57,7 +57,8 @@ func (a *account) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, a.scope)
 	case path == "/v2/orgs/active/org":
 		//nolint:gosec // G705: a test reads it, not a browser.
-		_, _ = fmt.Fprintf(w, `{"id": %q, "key": "active", "name": "Active"%s`, active, a.end(active))
+		_, _ = fmt.Fprintf(w, `{"id": %q, "key": "active", "name": "Active"%s`,
+			active, a.end(active))
 	case path == "/v2/orgs":
 		a.listed.Add(1)
 		var listed []string
