@@ -200,7 +200,7 @@ func TestReadShowsTheFieldsOfTheEntry(t *testing.T) {
 func TestReadRefusesAnOperation(t *testing.T) {
 	texts := map[string]string{}
 	for id, recorded := range map[string]string{
-		"get_thing_key": "catalog.read", "planted": "catalog.read", "create_thing": "create_thing",
+		"get_thing_key": "get_thing_key", "planted": "catalog.read", "create_thing": "create_thing",
 	} {
 		a := new(things)
 		b := readBench(t, false, a)
@@ -217,7 +217,8 @@ func TestReadRefusesAnOperation(t *testing.T) {
 			t.Errorf("the answer or the log has what the client wrote: %s\n%s", text, b.logs)
 		}
 	}
-	if texts["get_thing_key"] != texts["planted"] || texts["create_thing"] != noteCannotRun {
+	if texts["get_thing_key"] != saysNeverRun || texts["planted"] != saysNoOperation ||
+		texts["create_thing"] != noteCannotRun {
 		t.Errorf("the answers are %q", texts)
 	}
 }

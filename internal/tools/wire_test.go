@@ -202,7 +202,7 @@ func loadRefusedCases() ([]wireCase, error) {
 	for _, id := range refused.NotExposed {
 		cases = append(cases, wireCase{
 			Operation: id, Arguments: json.RawMessage(`{}`),
-			refusal: "There is no operation with this id. Call search_operations to find one.",
+			refusal: saysNeverRun,
 		})
 	}
 	return cases, nil

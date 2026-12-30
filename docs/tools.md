@@ -17,7 +17,7 @@ that these run, and what no tool offers.
 
 ### search_operations
 
-- What it does: Finds operations of the Permit.io API by a few words, best first. Use it first, to learn what there is. Then call describe_operation with the id of one, to see its input schema and the tool to call for it.
+- What it does: Finds operations of the Permit.io API by a few words, best first. Use it first, to learn what there is. Then call describe_operation with the id of one, to see its input schema and the tool to call for it. For how Permit works or how to use an SDK, use search_docs.
 - Scope: `permit:read`
 - Changes something: no
 - Listed: over stdio always; over HTTP to a token that grants `permit:read`
@@ -95,6 +95,20 @@ that these run, and what no tool offers.
 ### what_can
 
 - What it does: Lists what a user may do: the tenants and resources where they have permissions, with those and their roles. user is whom the question is about, not who asks. At most 50 of them are listed. Get project and environment from whoami. It changes no data and no policy. A change to roles or policies takes a while to reach the PDP, which answers.
+- Scope: `permit:read`
+- Changes something: no
+- Listed: over stdio always; over HTTP to a token that grants `permit:read`
+
+### search_docs
+
+- What it does: Searches the public docs of Permit.io: concepts, guides, SDKs, deployment and errors. Give 2 to 6 keywords in English. Name an SDK as the docs do: Node.js (not JavaScript), Python, Go, Java, .NET (not C#), PHP, Ruby, C++ or Erlang. Then open a page with read_doc. To find an operation to run, use search_operations.
+- Scope: `permit:read`
+- Changes something: no
+- Listed: over stdio always; over HTTP to a token that grants `permit:read`
+
+### read_doc
+
+- What it does: Shows a page of the public docs of Permit.io as Markdown. It takes the path and the part of a result of search_docs, or the path of a link in a page. When parts is more than 1, get the others with part. Link to the url when you answer from it.
 - Scope: `permit:read`
 - Changes something: no
 - Listed: over stdio always; over HTTP to a token that grants `permit:read`

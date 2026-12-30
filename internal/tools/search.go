@@ -33,6 +33,8 @@ const (
 		" one that is not here."
 	noteNoMatch = "No operation matches. Try other words, such as the name of what you want to" +
 		" work with and what to do with it."
+	noteNeverRun = "The operation that fits best is %s, which this server never runs. If there is" +
+		" no other one for it, leave it to a person: search_docs may say how they do it."
 )
 
 type searchInput struct {
@@ -57,7 +59,8 @@ func searchOperations() definition[searchInput, searchOutput] {
 		title: "Search Permit API operations",
 		description: "Finds operations of the Permit.io API by a few words, best first. Use it" +
 			" first, to learn what there is. Then call describe_operation with the id of one, to" +
-			" see its input schema and the tool to call for it.",
+			" see its input schema and the tool to call for it. For how Permit works or how to" +
+			" use an SDK, use search_docs.",
 		scope: oauth.ScopeRead, operation: "catalog.search", tier: catalog.TierRead,
 		idempotent: true,
 		targets:    func(searchInput) []string { return nil },
@@ -71,6 +74,16 @@ type match struct {
 	// words is how many words of the query it has, and points where it has them. Of equal ones,
 	// those that read come first: later is 1 for one that needs a plan, and 2 when no tool runs it.
 	words, points, later, idLength int
+	// said is how many words of the whole question the id has, also those that queryWords leaves
+	// out.
+	said int
+}
+
+// compareFit says which of two operations fits a query better, whatever tool runs them. Of equal
+// ones, it is the one whose id says less that is not in the question.
+func compareFit(a, b match) int {
+	return cmp.Or(cmp.Compare(b.words, a.words), cmp.Compare(b.points, a.points),
+		cmp.Compare(a.idLength, b.idLength), cmp.Compare(b.said, a.said))
 }
 
 func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutput, error) {
@@ -79,20 +92,46 @@ func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutp
 		return searchOutput{}, inputError("Give a few words about what you want to do, such as" +
 			" \"list users\".")
 	}
+	// A set, as nothing limits how long a query is.
+	asked := map[string]bool{}
+	for _, word := range words(in.Query) {
+		asked[word] = true
+	}
 	var matches []match
+	// never is the best match of those that are not exposed. One that is deprecated has a
+	// successor, from which a note about it would lead away.
+	var never match
 	for _, operation := range c.registry.deps.Catalog.Operations() {
-		if !operation.Exposed {
+		found := matchOperation(operation, query)
+		if found.words == 0 {
 			continue
 		}
-		if found := matchOperation(operation, query); found.words > 0 {
-			switch c.registry.toolFor(operation) {
-			case toolPlan:
-				found.later = 1
-			case "":
-				found.later = 2
+		for _, word := range words(operation.ID) {
+			if asked[word] {
+				found.said++
 			}
-			matches = append(matches, found)
 		}
+		if !operation.Exposed {
+			if !operation.Deprecated && (never.words == 0 || compareFit(found, never) < 0) {
+				never = found
+			}
+			continue
+		}
+		switch c.registry.toolFor(operation) {
+		case toolPlan:
+			found.later = 1
+		case "":
+			found.later = 2
+		}
+		matches = append(matches, found)
+	}
+	var notes []string
+	// One word is too little to say that nothing else will do: "who has access" is no request to
+	// approve one.
+	if never.words > 1 && !slices.ContainsFunc(matches, func(offered match) bool {
+		return compareFit(offered, never) <= 0
+	}) {
+		notes = append(notes, fmt.Sprintf(noteNeverRun, never.operation.ID))
 	}
 	slices.SortFunc(matches, func(a, b match) int {
 		return cmp.Or(cmp.Compare(b.words, a.words), cmp.Compare(b.points, a.points),
@@ -101,12 +140,13 @@ func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutp
 	})
 	out := searchOutput{Operations: []searchResult{}}
 	switch {
-	case len(matches) == 0:
-		out.Note = noteNoMatch
 	case len(matches) > maxResults:
-		out.Note = fmt.Sprintf(noteMore, len(matches), maxResults)
+		notes = append(notes, fmt.Sprintf(noteMore, len(matches), maxResults))
 		matches = matches[:maxResults]
+	case len(matches) == 0 && len(notes) == 0:
+		notes = append(notes, noteNoMatch)
 	}
+	out.Note = strings.Join(notes, " ")
 	for _, found := range matches {
 		out.Operations = append(out.Operations, searchResult{
 			ID: found.operation.ID, Description: found.operation.Description,

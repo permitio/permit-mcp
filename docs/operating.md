@@ -305,7 +305,8 @@ reads it again every 10 seconds. When the file is missing or wrong then, the las
 - **The organization is not listed.** Every tool that works in an organization refuses, and says that
   the server is not open to this one. It does not say which ones are listed. `whoami` still shows the
   caller's organizations with their ids, so that they can ask you for access, but no projects.
-  `search_operations` and `describe_operation` work in no organization, so they still answer.
+  `search_operations`, `describe_operation`, `search_docs` and `read_doc` work in no organization, so
+  they still answer.
 - **One of several organizations is listed.** A member of several still has to say which one a call is
   for. The server does not take the listed one by itself, as an edit of the list would then move their
   calls to another organization without telling them. In the listed one, `read` can list all
@@ -349,6 +350,11 @@ list how to get the rest. One object of more than 64 KiB is not shown. When the 
 reached, or answers with 429 or a server error, the tools ask it up to three times. A write is sent
 once.
 
+`search_docs` takes a query of up to 200 characters and gives up to five pages, each with the passage
+that fits best. `read_doc` shows a page in parts of up to 20,000 characters. Like `search_operations`
+and `describe_operation`, the two ask Permit for nothing. So they answer while it is down, and their
+calls count for the caller only, and not for an organization.
+
 When 10 requests in a row to the Permit API, the PDP or the token endpoint fail, because there is no
 connection, no answer in time or one with a status from 502 up, the server sends that service
 nothing for 5 seconds. Calls that need it fail at once. Then one request goes through, to see
@@ -379,6 +385,10 @@ Set `GOMEMLIMIT` to 90% of what its container may take, which is `921MiB` then, 
 not find that out by itself. Up to 115 requests to Permit can then be under way at once, and up to 86
 of them for one organization.
 
+Apart from the answers, each process holds the text of Permit's documentation and an index of it,
+which it builds when it starts. Because of them it takes about 30 MiB more after the start, and up to
+45 MiB more under load. 1 GiB is still enough.
+
 A call that finds no room waits for up to 3 seconds in all. Then it is refused with the outcome
 `limited` and told to try again. `a tool call failed` in the log has the reason: there is no room in
 the memory for answers. A change is refused only before it is sent, and its plan can still be used.
@@ -406,8 +416,10 @@ confirmation, duration and trace id, and nothing of its input or result. The out
 that Permit carried out in another organization of the member. For a write, `ok` means that Permit
 took it: with some, such as a copy of an environment, Permit goes on after its answer. The operation
 in the record of `read`, `describe_operation`, `plan_change` and the apply tools is the one that the
-call names, once it is known to exist. A call with `missing_scope` ends before that, and its record
-has the operation of the tool, such as `catalog.plan`.
+call names, once it is known to exist. That holds for one that the server never runs too: a call for
+`delete_organization` is refused with `invalid_input`, and its record shows who tried it. A call with
+`missing_scope` ends before that, and its record has the operation of the tool, such as
+`catalog.plan`.
 
 Three more outcomes are about [the question to a person](security-model.md#who-is-asked-to-confirm):
 `asked` for a call that ended with the question, `declined` when they said no, and `dismissed` when

@@ -17,6 +17,7 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/config"
 	"github.com/permitio/permit-mcp/v2/internal/credentials"
+	"github.com/permitio/permit-mcp/v2/internal/docs"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
@@ -72,11 +73,15 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 	if err != nil {
 		return err
 	}
+	pages, err := docs.Load()
+	if err != nil {
+		return err
+	}
 	pdp, err := permitapi.NewPDP(settings.PDPURL, client)
 	if err != nil {
 		return err
 	}
-	deps := tools.Deps{API: api, PDP: pdp, Catalog: operations, Audit: log}
+	deps := tools.Deps{API: api, PDP: pdp, Catalog: operations, Docs: pages, Audit: log}
 	if settings.ValkeyURL.Reveal() != "" {
 		store, failed := valkey.Open(settings.ValkeyURL)
 		if failed != nil {
@@ -175,12 +180,17 @@ func serveStdio(
 	if err != nil {
 		return err
 	}
+	pages, err := docs.Load()
+	if err != nil {
+		return err
+	}
 	changes, err := localChanges()
 	if err != nil {
 		return err
 	}
 	mcpServer := server.New(version(debug.ReadBuildInfo()), tools.Deps{
-		API: api, PDP: pdp, APIKey: true, Catalog: operations, Audit: log, Changes: changes,
+		API: api, PDP: pdp, APIKey: true, Catalog: operations, Docs: pages, Audit: log,
+		Changes: changes,
 	}, logger)
 	return server.ServeStdio(ctx, mcpServer, log, stdin, stdout)
 }

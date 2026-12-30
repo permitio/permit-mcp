@@ -110,12 +110,10 @@ func planChange(operations *catalog.Catalog) definition[planInput, planOutput] {
 }
 
 func runPlanChange(ctx context.Context, c *call, in planInput) (planOutput, error) {
-	operation, err := c.registry.operation(in.Operation)
+	operation, err := c.operation(in.Operation)
 	if err != nil {
 		return planOutput{}, err
 	}
-	// The record names the operation now that it is known to be one of the catalog.
-	c.record.Operation = operation.ID
 	if err = c.registry.runsWith(operation, toolPlan); err != nil {
 		return planOutput{}, err
 	}

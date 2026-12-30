@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
 )
 
@@ -19,9 +20,17 @@ func permitAPI(t *testing.T) []catalog.Definition {
 	return file.Operations
 }
 
-// TestOperationHidesWhatIsNotExposed compares the answer for an operation that is not exposed with
-// that for one that does not exist.
-func TestOperationHidesWhatIsNotExposed(t *testing.T) {
+// The answers for an operation that this server does not run.
+const (
+	saysNoOperation = "There is no operation with this id. Call search_operations to find one."
+	saysNeverRun    = "This server never runs this operation. Call search_operations to look for" +
+		" another one. If there is none, leave it to a person: search_docs may say how they do it."
+)
+
+// TestOperationIsExposed has an operation that is exposed, one that is not and one that does not
+// exist. A person can still do what the second one does, so it does not get the text of the third.
+// The record names both that are there, and nothing that a client made up.
+func TestOperationIsExposed(t *testing.T) {
 	c, err := catalog.New(
 		catalog.File{Operations: []catalog.Definition{
 			{ID: "hidden", Method: "GET"}, {ID: "shown", Method: "POST"},
@@ -34,14 +43,26 @@ func TestOperationHidesWhatIsNotExposed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &registry{deps: Deps{Catalog: c}}
-	if found, err := r.operation("shown"); err != nil || found.ID != "shown" {
-		t.Errorf("got %+v, %v", found, err)
-	}
-	_, hidden := r.operation("hidden")
-	_, missing := r.operation("missing")
-	if _, ok := errors.AsType[inputError](missing); !ok || !errors.Is(hidden, missing) {
-		t.Errorf("a hidden operation gives %v, and a missing one %v", hidden, missing)
+	for id, want := range map[string]struct {
+		found, recorded string
+		err             error
+	}{
+		"shown":   {"shown", "shown", nil},
+		"hidden":  {"", "hidden", inputError(saysNeverRun)},
+		"missing": {"", "test.tool", inputError(saysNoOperation)},
+		"":        {"", "test.tool", inputError(saysNoOperation)},
+	} {
+		asked := &call{
+			registry: &registry{deps: Deps{Catalog: c}},
+			record:   &audit.Call{Operation: "test.tool"},
+		}
+		found, err := asked.operation(id)
+		if !errors.Is(err, want.err) || found.ID != want.found {
+			t.Errorf("%q gives %+v, %v", id, found, err)
+		}
+		if asked.record.Operation != want.recorded {
+			t.Errorf("the record for %q names %s", id, asked.record.Operation)
+		}
 	}
 }
 

@@ -21,6 +21,7 @@ import (
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
+	"github.com/permitio/permit-mcp/v2/internal/docs"
 	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
@@ -65,6 +66,8 @@ type Deps struct {
 	API *permitapi.Client
 	// Catalog has the operations of the Permit API. When it is nil there are none.
 	Catalog *catalog.Catalog
+	// Docs is the documentation of Permit. When it is nil it has no pages.
+	Docs *docs.Index
 	// PDP answers the questions of the decision tools.
 	PDP *permitapi.PDP
 	// Changes is what the tools need that change something. When it is nil the server only reads
@@ -126,6 +129,8 @@ func Register(s *mcp.Server, deps Deps) []Info {
 	add(r, checkBulkTool())
 	add(r, whoCanTool())
 	add(r, whatCanTool())
+	add(r, searchDocs())
+	add(r, readDoc())
 	return r.infos
 }
 
@@ -138,6 +143,8 @@ type definition[In, Out any] struct {
 	// destructive says that the tool can change or remove what is there, and idempotent that a
 	// second call with the same input changes nothing more.
 	destructive, idempotent bool
+	// closedWorld says that the tool works with nothing outside this server.
+	closedWorld bool
 	// scopeOf returns the scope that a call with this input needs, or an empty string for the usual
 	// one, which is scope. It is nil for a tool whose calls all need that one. canAsk says that the
 	// client can show a person a form of the server. It is also asked about an input that the SDK
@@ -202,6 +209,9 @@ func newRegistry(s *mcp.Server, deps Deps) *registry {
 	if deps.Catalog == nil {
 		deps.Catalog = new(catalog.Catalog)
 	}
+	if deps.Docs == nil {
+		deps.Docs = new(docs.Index)
+	}
 	if deps.Audit == nil {
 		deps.Audit = audit.New(deps.Logger, nil)
 	}
@@ -251,6 +261,10 @@ func add[In, Out any](r *registry, d definition[In, Out]) {
 			DestructiveHint: &d.destructive,
 			IdempotentHint:  d.idempotent,
 		},
+	}
+	if d.closedWorld {
+		// A tool that does not say so counts as one that works with the world outside.
+		tool.Annotations.OpenWorldHint = new(false)
 	}
 	//nolint:forbidigo // This is the one place that registers tools.
 	mcp.AddTool(r.server, tool, func(
