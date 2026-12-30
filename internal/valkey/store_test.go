@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,7 +38,8 @@ func claimInRealTime(t *testing.T, store *Store) (first bool, err error) {
 	t.Helper()
 	for range 30 { // Each has a second at least.
 		first, err = store.Claim(t.Context(), uuid.New(), time.Now().Add(time.Minute))
-		if !errors.Is(err, context.DeadlineExceeded) {
+		// The second one is what a connection says that ran out of time before the claim did.
+		if !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, os.ErrDeadlineExceeded) {
 			break
 		}
 	}
