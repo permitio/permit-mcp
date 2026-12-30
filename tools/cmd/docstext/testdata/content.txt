@@ -1,0 +1,397 @@
+=== a paragraph is one line
+<p>Permit   Elements are
+embeddable UI components.</p>
+==>
+Permit Elements are embeddable UI components.
+
+=== a space at which no line breaks
+<p>10&nbsp;GB of&nbsp; memory.
+==>
+10 GB of memory.
+
+=== paragraphs that nothing closes
+<p>Add an element.<p>Then embed it.
+==>
+Add an element.
+
+Then embed it.
+
+=== a comment is nothing, not a space
+<p>Version <!-- -->2<!-- -->.0<!-- --> of the SDK.</p>
+==>
+Version 2.0 of the SDK.
+
+=== a line break
+<p>user.role == admin <br/> <br/> user.region == eu</p><p><a href=/how-to/sync-users/>Sync<br/>users</a></p>
+==>
+user.role == admin
+user.region == eu
+
+[Sync users](/how-to/sync-users/)
+
+=== text in a block of its own kind
+<section><div>Your network</div>VPC or on-prem<figure><figcaption>The two planes</figcaption></figure></section>
+==>
+Your network
+
+VPC or on-prem
+
+The two planes
+
+=== elements that nobody knows
+<pm-note><p>One.<p>Two.</pm-note><p>Press <pm-key>Enter</pm-key> now.
+==>
+One.
+
+Two.
+
+Press Enter now.
+
+=== bold, italic and code
+<p><strong>Short answer:</strong> the <em>PDP</em> runs <code>permit.check()</code>.
+==>
+**Short answer:** the *PDP* runs `permit.check()`.
+
+=== spaces stay outside the marks
+<p>Click<strong> Save </strong>now, or <strong> </strong>wait.
+==>
+Click **Save** now, or wait.
+
+=== code with backticks
+<p>Set <code>`file:${fileKey}`</code>, <code>`a</code>, <code>b`</code> or <code>a ``b`` `c` d</code>.
+==>
+Set `` `file:${fileKey}` ``, `` `a ``, `` b` `` or ```a ``b`` `c` d```.
+
+=== no other character is escaped
+<p>Use * for any, _Reviewer_, &lt;YOUR_API_KEY&gt; and a|b &amp; c.
+==>
+Use * for any, _Reviewer_, <YOUR_API_KEY> and a|b & c.
+
+=== spans that CSS sets apart
+<div><span>npm</span><!-- --><code>permitio</code></div><div><a href=/how-to/sync-users/>Identity</a><i aria-hidden=true></i><span>A user or a service.</span></div>
+==>
+npm `permitio`
+
+[Identity](/how-to/sync-users/) A user or a service.
+
+=== links side by side
+<div><a class=buttonPrimary_NzaW href=/how-to/sync-users/>Sync users<i aria-hidden=true></i></a><a href=https://api.permit.io/v2/redoc>API reference</a></div>
+==>
+[Sync users](/how-to/sync-users/) [API reference](https://api.permit.io/v2/redoc)
+
+=== a span in a sentence
+<p>Roles are <span class=text-blue>blue circles</span>.
+==>
+Roles are blue circles.
+
+=== headings
+<h2 class=anchor id=what-you-build>What you <code>build</code><a href=#what-you-build class=hash-link aria-label="Direct link to What you build" translate=no>&#8203;</a></h2><h3>Prerequisites</h3><h4>Node.js</h4>
+==>
+## What you `build`
+
+### Prerequisites
+
+#### Node.js
+
+=== another heading of level 1
+<div class=hero_RDly><h1 class=heroTitle_zYgD>Permit.io Documentation</h1></div>
+==>
+## Permit.io Documentation
+
+=== a code block
+<div class="language-python codeBlockContainer_Yzw1 theme-code-block"><div class=pm-code-block__content><pre tabindex=0 class="prism-code language-python codeBlock_usIu thin-scrollbar"><code class=codeBlockLines_K2_H><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block><span>def</span> f():</span><br/></div><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>    return 1  </span><br/></div><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block></span><br/></div><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>f()</span><br/></div></code></pre></div></div>
+==>
+```python
+def f():
+    return 1
+
+f()
+```
+
+=== a code block with its title
+<div class="language-js codeBlockContainer_Yzw1 theme-code-block"><div class=pm-code-block__title>app.js</div><div class=pm-code-block__content><pre tabindex=0 class="prism-code language-js codeBlock_usIu thin-scrollbar"><code class=codeBlockLines_K2_H><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>listen(3000);</span><br/></div></code></pre></div></div>
+==>
+**app.js**
+
+```js
+listen(3000);
+```
+
+=== code without lines of its own and without a language
+<pre class=snippetCode_D4M_><code><span>// Ask the PDP</span>
+<span>const</span> ok =<!-- --> <span>await</span> permit.check(<!-- -->
+<!-- -->  <span>"read"</span>);<br/>done()</code></pre>
+==>
+```
+// Ask the PDP
+const ok = await permit.check(
+  "read");
+done()
+```
+
+=== lines of code without a line break of their own
+<pre class="prism-code language-sh"><code><div class=token-line>npm install</div><div class=token-line>npm start</div></code></pre>
+==>
+```sh
+npm install
+npm start
+```
+
+=== a fence in code
+<div class="language-markdown codeBlockContainer_Yzw1 theme-code-block"><div class=pm-code-block__content><pre tabindex=0 class="prism-code language-markdown codeBlock_usIu thin-scrollbar"><code class=codeBlockLines_K2_H><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>```sh</span><br/></div><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>ls</span><br/></div><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>```</span><br/></div></code></pre></div></div><div class="language-markdown codeBlockContainer_Yzw1 theme-code-block"><div class=pm-code-block__content><pre tabindex=0 class="prism-code language-markdown codeBlock_usIu thin-scrollbar"><code class=codeBlockLines_K2_H><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>````</span><br/></div><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>x</span><br/></div><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>````</span><br/></div></code></pre></div></div>
+==>
+````markdown
+```sh
+ls
+```
+````
+
+`````markdown
+````
+x
+````
+`````
+
+=== a list
+<ul>
+<li class="">As a sidecar.</li>
+<li class="">As a cluster of <strong>PDPs</strong>.</li>
+</ul>
+==>
+- As a sidecar.
+- As a cluster of **PDPs**.
+
+=== a numbered list that starts later
+<ol start=9><li>Copy the key.<li>Run it.</ol>
+==>
+9. Copy the key.
+10. Run it.
+
+=== nested lists
+<ol>
+<li>Open the console.
+<li>Create an application:<!-- -->
+<ul>
+<li>Name it.
+<li>Set the address:<ul><li>local</ul>
+</ul>
+<li>Copy the secret.
+</ol>
+==>
+1. Open the console.
+2. Create an application:
+   - Name it.
+   - Set the address:
+     - local
+3. Copy the secret.
+
+=== a list with paragraphs, code and a table
+<ol><li><p>Install it:</p><div class="language-bash codeBlockContainer_Yzw1 theme-code-block"><div class=pm-code-block__content><pre tabindex=0 class="prism-code language-bash codeBlock_usIu thin-scrollbar"><code class=codeBlockLines_K2_H><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>npm install</span><br/></div><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block></span><br/></div><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>npm start</span><br/></div></code></pre></div></div><p>Then wait.</p><li><p>Set these:</p><table><thead><tr><th>Name<tbody><tr><td>PORT</table></ol>
+==>
+1. Install it:
+
+   ```bash
+   npm install
+
+   npm start
+   ```
+
+   Then wait.
+2. Set these:
+
+   | Name |
+   | --- |
+   | PORT |
+
+=== a line break in a list
+<ul><li>First<br/>second</ul>
+==>
+- First
+  second
+
+=== a checklist
+<ul class="contains-task-list containsTaskList_yHxy">
+<li class=task-list-item><input type=checkbox disabled /> <code>kubectl</code> works.</li>
+<li class=task-list-item><input type=checkbox disabled checked /> <!-- -->Resource</li></ul>
+==>
+- [ ] `kubectl` works.
+- [x] Resource
+
+=== a table with code, a pipe, a link and a line break
+<table><thead><tr><th>Key<th style=text-align:center>Set by<th><tbody><tr><td><code>agent|{id}</code><td>a | b<td><a href=/how-to/sync-users/>Sync
+users</a><tr><td>One<br/>two<td><strong>x</strong><td></table>
+==>
+| Key | Set by |  |
+| --- | --- | --- |
+| `agent\|{id}` | a \| b | [Sync users](/how-to/sync-users/) |
+| One two | **x** |  |
+
+=== a table with a caption and without a head
+<table><caption>Ports</caption><tr><td>PDP<td>7000<tr><td>OPAL<td>7002</table>
+==>
+Ports
+
+| PDP | 7000 |
+| --- | --- |
+| OPAL | 7002 |
+
+=== blocks in a cell
+<table>
+<tr><th>Do</tr>
+<tr><td>Either<ul><li>Read<li>Write</ul><code>x</code><p>or</p>neither</tr>
+</table>
+==>
+| Do |
+| --- |
+| Either Read Write `x` or neither |
+
+=== a note without a heading of its own
+<div class="theme-admonition theme-admonition-warning alert alert--warning"><div class=pm-admonition__heading><span class=pm-admonition__icon><svg><path /></svg></span>warning</div><div class=pm-admonition__content><p>Keep it.</p><p>Really.</p></div></div>
+==>
+> **Warning**
+>
+> Keep it.
+>
+> Really.
+
+=== a note without a kind
+<div class="theme-admonition theme-admonition-"><p>Keep it.</p></div>
+==>
+Keep it.
+
+=== a note with a heading of its own, code and a list
+<div class="theme-admonition theme-admonition-tip alert alert--success"><div class="pm-admonition__heading pm-admonition__heading--custom"><span class=pm-admonition__icon></span>Keep the <code>.env</code> file</div><div class=pm-admonition__content><div class="language-bash codeBlockContainer_Yzw1 theme-code-block"><div class=pm-code-block__content><pre tabindex=0 class="prism-code language-bash codeBlock_usIu thin-scrollbar"><code class=codeBlockLines_K2_H><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>ls</span><br/></div><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block></span><br/></div><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>pwd</span><br/></div></code></pre></div></div><ul><li>One<li>Two</ul></div></div>
+==>
+> **Tip: Keep the `.env` file**
+>
+> ```bash
+> ls
+>
+> pwd
+> ```
+>
+> - One
+> - Two
+
+=== a quotation
+<blockquote>
+<p>Should I use it?</p>
+</blockquote>
+==>
+> Should I use it?
+
+=== tabs
+<div class="theme-tabs-container tabs-container tabList_2XTg"><ul role=tablist aria-orientation=horizontal class=tabs><li role=tab tabindex=-1 class="tabs__item tabItem_oBd4">Node.js<li role=tab tabindex=-1 class="tabs__item tabItem_oBd4">Go</ul><div class=margin-top--md><div role=tabpanel class=tabItem_ZTkF><div class="language-js codeBlockContainer_Yzw1 theme-code-block"><div class=pm-code-block__content><pre tabindex=0 class="prism-code language-js codeBlock_usIu thin-scrollbar"><code class=codeBlockLines_K2_H><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>a()</span><br/></div></code></pre></div></div></div><div role=tabpanel class=tabItem_ZTkF hidden><div class="language-go codeBlockContainer_Yzw1 theme-code-block"><div class=pm-code-block__content><pre tabindex=0 class="prism-code language-go codeBlock_usIu thin-scrollbar"><code class=codeBlockLines_K2_H><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>b()</span><br/></div></code></pre></div></div></div></div></div>
+==>
+**Node.js**
+
+```js
+a()
+```
+
+**Go**
+
+```go
+b()
+```
+
+=== tabs in tabs
+<div class="theme-tabs-container tabs-container tabList_2XTg"><ul role=tablist aria-orientation=horizontal class=tabs><li role=tab tabindex=-1 class="tabs__item tabItem_oBd4">Cloud<li role=tab tabindex=-1 class="tabs__item tabItem_oBd4">Local</ul><div class=margin-top--md><div role=tabpanel class=tabItem_ZTkF><p>Managed.</p><div class="theme-tabs-container tabs-container tabList_2XTg"><ul role=tablist aria-orientation=horizontal class=tabs><li role=tab tabindex=-1 class="tabs__item tabItem_oBd4">US<li role=tab tabindex=-1 class="tabs__item tabItem_oBd4">EU</ul><div class=margin-top--md><div role=tabpanel class=tabItem_ZTkF><p>us</p></div><div role=tabpanel class=tabItem_ZTkF hidden><p>eu</p></div></div></div></div><div role=tabpanel class=tabItem_ZTkF hidden><p>Docker.</p></div></div></div>
+==>
+**Cloud**
+
+Managed.
+
+**US**
+
+us
+
+**EU**
+
+eu
+
+**Local**
+
+Docker.
+
+=== steps
+<div class=pm-timeline><div class=pm-timeline__step><div class=pm-timeline__marker>1</div><div class=pm-timeline__body><h3 id=a>1. Create an app<a href=#a class=hash-link>&#8203;</a></h3><p>Open it.</p></div></div><div class=pm-timeline__step><div class=pm-timeline__marker>2</div><div class=pm-timeline__body><h3 id=b>Create users</h3><p>Sync them.</p><h4>With the CLI</h4></div></div></div>
+==>
+### 1. Create an app
+
+Open it.
+
+### 2. Create users
+
+Sync them.
+
+#### With the CLI
+
+=== a step without a heading
+<div class=pm-timeline__step><div class=pm-timeline__marker>3</div><div class=pm-timeline__body><p>Wait.</p></div></div><h2>Next</h2>
+==>
+3
+
+Wait.
+
+## Next
+
+=== images
+<p><img src=/img/a.png alt="The  policy editor" /><img src=/img/b.png /></p><p><img src=/img/c.png alt="" /></p><p><img alt=One /><img alt=Two /></p>
+==>
+(Image: The policy editor)
+
+(Image: One) (Image: Two)
+
+=== an image whose text the site escapes twice
+<p><img src=/img/a.png alt="Click &amp;quot;Save &amp;amp; close&amp;quot;" /></p>
+==>
+(Image: Click "Save & close")
+
+=== a sign in its colored form
+<h2>&#x26A0;&#xFE0F; Limits</h2><p>Look for <code>&#x26A0;&#xFE0F;</code> in the log.</p><pre>warn("&#x26A0;&#xFE0F;")</pre><p><img alt="&#x26A0;&#xFE0F; sign" /></p>
+==>
+## ⚠ Limits
+
+Look for `⚠` in the log.
+
+```
+warn("⚠")
+```
+
+(Image: ⚠ sign)
+
+=== a card with spans
+<ul><li><a class=card_uQDS href=/how-to/sync-users/><span class=cardHead_HExo><span class=cardMarker_xE_w aria-hidden=true>01</span><span>Sync users</span></span><code>sync()</code><span>Keep
+them equal.</span><i aria-hidden=true></i></a></ul>
+==>
+- [Sync users `sync()` Keep them equal.](/how-to/sync-users/)
+
+=== a card with blocks
+<article class=col><a class=card href=/how-to/sync-users/><h2 title=Users>Users</h2><p>Keep them equal.</p></a></article>
+==>
+[Users Keep them equal.](/how-to/sync-users/)
+
+=== a horizontal line
+<p>Above.</p><hr/><p>Below.</p>
+==>
+Above.
+
+Below.
+
+=== what is empty
+<h2></h2><p></p><ul><li></ul><table></table><p>Seen.</p>
+==>
+Seen.
+
+=== what is no text
+<style>:root{--width:52rem}</style><script>go()</script><p>Seen.</p><nav>n</nav><button>Copy</button><div role=button>Click to enlarge</div><iframe src=x>i</iframe><svg><title>s</title></svg><noscript>Turn on <b>JavaScript</b></noscript><template><p>t</p></template><video>v</video><!-- c -->
+==>
+Seen.
+
+=== what is hidden
+<div hidden>a</div><p aria-hidden=true>b</p><p style="color:red; display : none">c</p><p style=visibility:hidden>d</p><p>Slack<span class=srOnly_pJbu> (opens in a new tab)</span></p><p style=display:inline-block aria-hidden=false>Seen.</p>
+==>
+Slack
+
+Seen.
