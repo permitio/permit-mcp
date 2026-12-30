@@ -163,6 +163,8 @@ func TestHTTPRefuses(t *testing.T) {
 		{"port zero", config.JWKSURL, "https://issuer.example.test:0/keys", "a port from 1"},
 		{"an empty port", config.TokenURL, "https://issuer.example.test:/token", "a port from 1"},
 		{"a switch that is neither", config.AllowPlainHTTP, secret, "must be true or false"},
+		{"MCP that is neither", config.RequireEnabled, secret, "must be true or false"},
+		{"MCP with the end of a line", config.RequireEnabled, "true\n", "must be true or false"},
 		{
 			"a path that is written in two ways", config.MCPURL,
 			"https://mcp.example.test/" + secret + "%20", "must have a path without characters",
@@ -351,6 +353,21 @@ func TestGatewayJWKSURL(t *testing.T) {
 		if got, err := config.HTTP(getenv(vars)); err != nil || got.GatewayJWKSURL != url {
 			t.Errorf("%q gave %q, %v", url, got.GatewayJWKSURL, err)
 		}
+	}
+}
+
+func TestRequireEnabled(t *testing.T) {
+	for text, want := range map[string]bool{"": false, "false": false, "true": true} {
+		vars := valid()
+		vars[config.RequireEnabled] = text
+		if got, err := config.HTTP(getenv(vars)); err != nil || got.RequireEnabled != want {
+			t.Errorf("%q gave %t, %v", text, got.RequireEnabled, err)
+		}
+	}
+	// It is a setting of the HTTP mode, so the other one does not mind a wrong one.
+	vars := map[string]string{config.APIKey: "permit_key_FAKE", config.RequireEnabled: "planted"}
+	if _, err := config.Stdio(getenv(vars)); err != nil {
+		t.Errorf("stdio reads it: %v", err)
 	}
 }
 

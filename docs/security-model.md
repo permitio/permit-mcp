@@ -68,6 +68,11 @@ Each of these can only take something away from what the member or the API key c
   for operators and replaces neither permissions nor scopes: `whoami`, `search_operations` and
   `describe_operation` still answer a member of an organization that is blocked or not listed. A member
   who is blocked gets nothing of any organization from a tool here, and keeps what they can do at Permit.
+- **MCP turned on.** Over HTTP, whoever runs the server can [serve only organizations that have MCP
+  turned on](operating.md#only-where-mcp-is-turned-on) at Permit. An owner decides that there, and no
+  tool of this server can turn it on or off. In any other organization `whoami` says that it is off, and
+  every other tool that works in an organization refuses. Permit is asked on every call, and again right
+  before a change.
 - **Limits.** The calls of each member and of each organization [are counted](operating.md#limits),
   and the memory for the answers of all calls [is limited](operating.md#memory).
 

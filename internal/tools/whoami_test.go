@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -26,11 +27,14 @@ type account struct {
 	organizations string
 	// projects has the ids of the listed projects by the id of their organization.
 	projects map[string][]string
+	// ends has the end of what is said of an organization, by its id. Without one it is a brace.
+	ends map[string]string
 	// more is how many environments each project has besides the first.
 	more int
 
-	requests atomic.Int64
-	queries  chan url.Values
+	// requests counts all requests, and listed those for the list of organizations.
+	requests, listed atomic.Int64
+	queries          chan url.Values
 }
 
 const (
@@ -53,8 +57,9 @@ func (a *account) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, a.scope)
 	case path == "/v2/orgs/active/org":
 		//nolint:gosec // G705: a test reads it, not a browser.
-		_, _ = fmt.Fprintf(w, `{"id": %q, "key": "active", "name": "Active"}`, active)
+		_, _ = fmt.Fprintf(w, `{"id": %q, "key": "active", "name": "Active"%s`, active, a.end(active))
 	case path == "/v2/orgs":
+		a.listed.Add(1)
 		var listed []string
 		for _, letter := range a.organizations {
 			id := orgA
@@ -62,13 +67,13 @@ func (a *account) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				id = orgB
 			}
 			listed = append(listed, fmt.Sprintf(
-				`{"id": %q, "key": "key-%c", "name": "Org %[2]c", "settings": {"x": "planted"}}`,
-				inHex(id), letter))
+				`{"id": %q, "key": "key-%c", "name": "Org %[2]c", "settings": {"x": "planted"}%s`,
+				inHex(id), letter, a.end(id)))
 		}
 		_, _ = io.WriteString(w, "["+strings.Join(listed, ",")+"]")
 	case path == "/v2/orgs/"+orgA:
-		_, _ = fmt.Fprintf(w, `{"id": %q, "key": "key-a", "name": "Org a", "settings": "planted"}`,
-			inHex(orgA))
+		_, _ = fmt.Fprintf(w, `{"id": %q, "key": "key-a", "name": "Org a", "settings": "planted"%s`,
+			inHex(orgA), a.end(orgA))
 	case path == "/v2/projects":
 		var listed []string
 		for i, id := range a.projects[active] {
@@ -88,6 +93,10 @@ func (a *account) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "planted", http.StatusForbidden)
 	}
+}
+
+func (a *account) end(organization string) string {
+	return cmp.Or(a.ends[organization], "}")
 }
 
 // inHex writes an id as the Permit API does.

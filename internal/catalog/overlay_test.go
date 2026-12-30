@@ -240,3 +240,64 @@ func TestTextsNameExposedOperations(t *testing.T) {
 		}
 	}
 }
+
+// withTheSwitchOfMCP returns the operations of the Permit API with the two of the switch of MCP,
+// which the pinned specification does not have yet, and the entries of today.
+func withTheSwitchOfMCP(t *testing.T) (File, map[string]Entry) {
+	t.Helper()
+	file, err := PermitAPI()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := map[string]Entry{}
+	for _, section := range sections {
+		maps.Copy(entries, section)
+	}
+	organization := Parameter{
+		Name: "org_id", In: "path", Required: true, Schema: json.RawMessage(`{"type":"string"}`),
+	}
+	response := json.RawMessage(`{"type":"object","properties":{"enabled":{"type":"boolean"}}}`)
+	for id, method := range map[string]string{
+		"get_organization_mcp": http.MethodGet, "set_organization_mcp": http.MethodPut,
+	} {
+		file.Operations = append(file.Operations, Definition{
+			ID: id, Method: method, Path: "/v2/orgs/{org_id}/mcp",
+			Parameters: []Parameter{organization}, Response: response,
+		})
+	}
+	return file, entries
+}
+
+// TestTheSwitchOfMCPIsNotOffered has the specification of a Permit API that has the switch. Somebody
+// has to decide about its operations then, and the one decision that is taken is not to offer them.
+func TestTheSwitchOfMCPIsNotOffered(t *testing.T) {
+	t.Parallel()
+	file, entries := withTheSwitchOfMCP(t)
+	_, err := New(file, entries)
+	for _, id := range []string{"get_organization_mcp", "set_organization_mcp"} {
+		if err == nil || !strings.Contains(err.Error(), `"`+id+`" has no entry of its own`) {
+			t.Errorf("without an entry for %q the error is %v", id, err)
+		}
+	}
+
+	get := Entry{Tier: TierRead, Reason: "a test"}
+	set := Entry{Tier: TierAdmin, Reason: "a test"}
+	entries["get_organization_mcp"], entries["set_organization_mcp"] = get, set
+	if _, err = New(file, entries); err != nil {
+		t.Errorf("not offered: %v", err)
+	}
+	get = Entry{
+		Exposed: true, Tier: TierRead, Description: "Shows it.", Fields: []string{"enabled"},
+	}
+	set = Entry{Exposed: true, Tier: TierAdmin, Description: "Turns it."}
+	for id, offered := range map[string]Entry{
+		"get_organization_mcp": get, "set_organization_mcp": set,
+	} {
+		changed := maps.Clone(entries)
+		changed[id] = offered
+		if _, err = New(file, changed); err == nil || !strings.Contains(err.Error(),
+			`"`+id+`": the switch of MCP is only for an owner`) {
+			t.Errorf("with %q offered the error is %v", id, err)
+		}
+	}
+}

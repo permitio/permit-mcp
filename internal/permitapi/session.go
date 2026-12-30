@@ -63,6 +63,9 @@ type Organization struct {
 	// Key and Name are empty for an API key, whose scope does not have them.
 	Key  string `json:"key"`
 	Name string `json:"name"`
+	// MCPEnabled says that an owner has turned MCP on. It is false when the Permit API does not say
+	// so, and for an API key.
+	MCPEnabled bool `json:"mcp_enabled"`
 }
 
 // Member is a person with an account at Permit.

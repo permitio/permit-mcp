@@ -40,6 +40,7 @@ const (
 	SwitchesFile   = "PERMIT_MCP_SWITCHES_FILE"
 	AllowedClients = "PERMIT_MCP_ALLOWED_CLIENTS"
 	ConnectURL     = "PERMIT_MCP_CONNECT_URL"
+	RequireEnabled = "PERMIT_MCP_REQUIRE_ENABLED"
 )
 
 const (
@@ -87,6 +88,8 @@ type HTTPSettings struct {
 	PlanKeys []logging.Secret
 	// SwitchesFile is the path of the file with the switches. It is empty when there are none.
 	SwitchesFile string
+	// RequireEnabled says that only organizations that have MCP turned on at Permit are served.
+	RequireEnabled bool
 }
 
 // Secrets returns all that must not get into the logs.
@@ -194,6 +197,8 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 		ValkeyURL:    e.valkeyURL(),
 		PlanKeys:     e.planKeys(),
 		SwitchesFile: e.value(SwitchesFile),
+
+		RequireEnabled: e.isTrue(RequireEnabled),
 	}
 	if getenv(GatewayJWKSURL) != "" {
 		settings.GatewayJWKSURL = e.url(GatewayJWKSURL, "")
@@ -211,12 +216,18 @@ type env struct {
 
 func newEnv(getenv func(string) string) *env {
 	e := &env{get: getenv, named: map[string]bool{}}
-	if text := getenv(AllowPlainHTTP); text != "" {
-		if _, err := strconv.ParseBool(text); err != nil {
-			e.problem(AllowPlainHTTP, "must be true or false")
-		}
-	}
+	e.isTrue(AllowPlainHTTP)
 	return e
+}
+
+// isTrue reads a variable that is true or false, and false when it is not set.
+func (e *env) isTrue(name string) bool {
+	text := e.get(name)
+	value, err := strconv.ParseBool(text)
+	if text != "" && err != nil {
+		e.problem(name, "must be true or false")
+	}
+	return value
 }
 
 func (e *env) problem(name, what string) {

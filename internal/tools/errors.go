@@ -94,6 +94,7 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 	status, answered := errors.AsType[*permitapi.StatusError](err)
 	_, choose := errors.AsType[*permitapi.ChooseOrganizationError](err)
 	_, closed := errors.AsType[*notServedError](err)
+	_, mcpIsOff := errors.AsType[*mcpOffError](err)
 	switch {
 	case limited:
 		return audit.Limited, limit.Error()
@@ -110,6 +111,8 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 			" them, and then give the organization_id of the one to use."
 	case closed:
 		return audit.Refused, textNotServed
+	case mcpIsOff:
+		return audit.Refused, textMCPOff
 	case errors.Is(err, errBlocked):
 		return audit.Refused, textBlocked
 	case errors.Is(err, errChangesOff):

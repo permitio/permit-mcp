@@ -1262,3 +1262,39 @@ func TestMembersDoNotMix(t *testing.T) {
 		}
 	}
 }
+
+// TestWhetherMCPIsOn has an owner who turns MCP on and off while a session is open. Confirm sees it,
+// and a Permit API that does not say it counts as off.
+func TestWhetherMCPIsOn(t *testing.T) {
+	api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
+	client := serve(t, api, bySubject{})
+	answer := func(field string) string {
+		return fmt.Sprintf(`{"id": %q, "key": "key-a", "name": "Org a"%s}`, hex(orgA), field)
+	}
+	api.active = answer("")
+	session, err := client.Open(t.Context(), callerNamed("dana"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		field string
+		want  bool
+	}{
+		{"", false},
+		{`, "mcp_enabled": true`, true},
+		{`, "mcp_enabled": false`, false},
+		{`, "mcp_enabled": true`, true},
+		{`, "mcp_enabled": null`, false},
+		{`, "mcp_enabled": true`, true},
+		// It is not what it was when the session was opened, or confirmed before.
+		{"", false},
+	} {
+		api.active = answer(tt.field)
+		if err := session.Confirm(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if got := session.Organization().MCPEnabled; got != tt.want {
+			t.Errorf("with %q MCP is on: %t", tt.field, got)
+		}
+	}
+}
