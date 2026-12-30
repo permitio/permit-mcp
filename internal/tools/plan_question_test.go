@@ -334,6 +334,7 @@ func TestQuestionShowsDataAsData(t *testing.T) {
 			"![a](https://x.test)`b`", `"!\u005ba\u005d(https://x.test)\u0060b\u0060"`,
 		},
 		"a mark of Markdown that hides": {"<!-- &lt;", `"\u003c!-- \u0026lt;"`},
+		"a line through a text":         {"~~a~~", `"\u007e\u007ea\u007e\u007e"`},
 		"letters of any language":       {"é שלום 名", `"é שלום 名"`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -357,6 +358,24 @@ func TestQuestionShowsDataAsData(t *testing.T) {
 				t.Errorf("there is a character that nobody sees at %d:\n%q", at, got)
 			}
 		})
+	}
+}
+
+// TestQuestionKeepsItsQuotes has values that start with a mark, which would join the quote before
+// them. Anywhere else, a mark belongs to the letter before it, as in many languages.
+func TestQuestionKeepsItsQuotes(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]string{
+		"\u0301a": `"\u0301a"`, "\u0903a": `"\u0903a"`, "\u20dda": `"\u20dda"`,
+		"a\u0301": "\"a\u0301\"", "हिन्दी": `"हिन्दी"`,
+	} {
+		got := asks(t, "update_role", `{"role_id": "`+roleID+`"}`, prepared{
+			outcome: outcomeChanged,
+			changes: []change.Difference{{Path: "name", Before: value, After: "x"}},
+		})
+		if !strings.Contains(got, `- "name" was `+want+`, will be "x"`) {
+			t.Errorf("%+q is not shown as %s:\n%s", value, want, got)
+		}
 	}
 }
 
