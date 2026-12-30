@@ -156,9 +156,9 @@ plan. [Tools](#tools) says what each of them does.
 
 ### Facts: proxy configs
 
-- `get_proxy_config`: Returns one proxy config with its mapping rules. The secret and the headers for the backend are not shown. list_proxy_configs returns all.
+- `get_proxy_config`: Returns one proxy config with its mapping rules. The secret, the URLs and the headers for the backend are not shown. list_proxy_configs returns all.
   - Scope `permit:read`. Runs with `read`.
-- `list_proxy_configs`: Lists the proxy configs of an environment, which map the URLs and HTTP methods of a backend to resources and actions. The secret and the headers for the backend are not shown.
+- `list_proxy_configs`: Lists the proxy configs of an environment, which map the URLs and HTTP methods of a backend to resources and actions. The secret, the URLs and the headers for the backend are not shown.
   - Scope `permit:read`. Runs with `read`.
 
 ### Facts: relationship tuples

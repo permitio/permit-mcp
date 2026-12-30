@@ -1001,6 +1001,10 @@ func TestOperatorsSeeWhy(t *testing.T) {
 			`"reason":"the Permit API answered with the status 409"`,
 		},
 		"a limit of the Permit API": {&permitapi.StatusError{Code: 429}, "the status 429"},
+		"a limit of the PDP": {
+			fmt.Errorf("planted: %w", &permitapi.PDPError{Status: 429}),
+			`"reason":"the PDP gave no decision: it answered with the status 429"`,
+		},
 		// Its text could hold what the call was about, so the log has only its type.
 		"a failure that nobody foresaw": {
 			fmt.Errorf("planted: %w", errors.New("planted")), `"reason":"*errors.errorString"`,
@@ -1024,16 +1028,21 @@ func TestOperatorsSeeWhy(t *testing.T) {
 	}
 }
 
-// TestARefusalIsNotForOperators has the Permit API refuse something to the member who asked for it.
+// TestARefusalIsNotForOperators has a call refused for a reason that is up to who made it.
 func TestARefusalIsNotForOperators(t *testing.T) {
-	b := newBench(t, false, nil)
-	add(b.registry, planted(func(context.Context, *call, input) (output, error) {
-		return output{}, &permitapi.StatusError{Code: http.StatusForbidden}
-	}))
-	if text, failed := b.call("planted", input{}); !failed || !strings.Contains(text, "no access") {
-		t.Errorf("the user sees %q", text)
-	}
-	if logs := b.logs.String(); len(b.records()) != 1 || strings.Count(logs, "\n") != 1 {
-		t.Errorf("the log has more than the record of the call: %s", logs)
+	for want, err := range map[string]error{
+		"no access":      &permitapi.StatusError{Code: http.StatusForbidden},
+		"too many calls": &limitError{"You make", time.Second},
+	} {
+		b := newBench(t, false, nil)
+		add(b.registry, planted(func(context.Context, *call, input) (output, error) {
+			return output{}, err
+		}))
+		if text, failed := b.call("planted", input{}); !failed || !strings.Contains(text, want) {
+			t.Errorf("the user sees %q, want %q", text, want)
+		}
+		if logs := b.logs.String(); len(b.records()) != 1 || strings.Count(logs, "\n") != 1 {
+			t.Errorf("the log has more than the record of the call: %s", logs)
+		}
 	}
 }
