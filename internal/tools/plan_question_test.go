@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 	"unicode"
 	"uuid"
 
@@ -451,27 +450,35 @@ func TestQuestionAboutLongLists(t *testing.T) {
 	}
 }
 
-// TestQuestionAboutThousandsOfItems has two lists that take minutes when each item of one is
-// compared with each of the other.
+// countedItem is an item of a list that counts how often it is encoded.
+type countedItem struct {
+	id      int
+	encoded *int
+}
+
+// MarshalJSON implements json.Marshaler.
+func (i countedItem) MarshalJSON() ([]byte, error) {
+	*i.encoded++
+	return json.Marshal(i.id)
+}
+
+// TestQuestionAboutThousandsOfItems compares two long lists that have no item in common. It encodes
+// each item once, and not again for each item of the other list.
 func TestQuestionAboutThousandsOfItems(t *testing.T) {
 	t.Parallel()
-	const many = 100_000
+	const many = 2000
+	encoded := 0
 	before, after := make([]any, many), make([]any, many)
 	for i := range many {
-		before[i], after[i] = json.Number("1"), json.Number("2")
+		before[i] = countedItem{i, &encoded}
+		after[i] = countedItem{many + i, &encoded}
 	}
-	counts := make(chan [2]int, 1)
-	go func() {
-		lost, given, _ := compareLists(before, after)
-		counts <- [2]int{len(lost), len(given)}
-	}()
-	select {
-	case got := <-counts:
-		if got != [2]int{many, many} {
-			t.Errorf("%d items go and %d come, want %d of each", got[0], got[1], many)
-		}
-	case <-time.After(time.Minute):
-		t.Error("it takes longer than a minute")
+	lost, given, _ := compareLists(before, after)
+	if len(lost) != many || len(given) != many {
+		t.Errorf("%d items go and %d come, want %d of each", len(lost), len(given), many)
+	}
+	if encoded != 2*many {
+		t.Errorf("%d items were encoded %d times", 2*many, encoded)
 	}
 }
 

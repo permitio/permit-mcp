@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 
@@ -126,10 +127,11 @@ func serveHTTPFor(
 	if err != nil {
 		t.Fatal(err)
 	}
-	listening := httptest.NewServer(h.Handler())
-	t.Cleanup(listening.Close)
+	listening := httptest.NewTestServer(t, h.Handler())
+	client := listening.Client() // It starts the server, which has no URL before.
 	return &mcp.StreamableClientTransport{
-		Endpoint: listening.URL + "/mcp", HTTPClient: &http.Client{Transport: signedIn{}},
+		Endpoint:             listening.URL + "/mcp",
+		HTTPClient:           &http.Client{Transport: signedIn{client.Transport}},
 		DisableStandaloneSSE: true,
 	}, listening.Close
 }
@@ -180,62 +182,65 @@ func TestAStopDuringAChange(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			services := standin.Start()
-			t.Cleanup(services.Close)
-			writes := oneRole(services)
-			logs := new(lockedBuffer)
-			logger := slog.New(slog.NewJSONHandler(logs, nil))
-			log := audit.New(logger, nil)
-			ctx, stop := context.WithCancel(t.Context())
-			deps := changing(t, services, log, false)
-			if !tt.whileAsked {
-				deps.Changes.Claims = stopping{deps.Changes.Claims, stop}
-			}
-			s := server.New("v9.9.9", deps, logger)
-			stdin, toServer := io.Pipe()
-			fromServer, stdout := io.Pipe()
-			done := make(chan error, 1)
-			go func() {
-				done <- server.ServeStdio(ctx, s, log, stdin, stdout)
-				// The client gets no answer after the stop, and waits until this.
-				_ = stdout.Close()
-			}()
-			client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"},
-				&mcp.ClientOptions{ElicitationHandler: func(
-					ctx context.Context, _ *mcp.ElicitRequest,
-				) (*mcp.ElicitResult, error) {
-					if tt.whileAsked {
-						stop()
-						<-ctx.Done()
-						return nil, ctx.Err()
-					}
-					return &mcp.ElicitResult{
-						Action: "accept", Content: map[string]any{"confirm": true},
-					}, nil
-				}})
-			session, err := client.Connect(t.Context(),
-				&mcp.IOTransport{Reader: fromServer, Writer: toServer},
-				&mcp.ClientSessionOptions{ProtocolVersion: tt.version})
-			if err != nil {
-				t.Fatal(err)
-			}
-			input, _ := planForRole(t, session, nil, "assign_permissions_to_role",
-				map[string]any{"permissions": []string{"doc:read"}})
-			_, _ = session.CallTool(t.Context(),
-				&mcp.CallToolParams{Name: "apply_policy_change", Arguments: input})
-			stop() // An apply that fails too early has not stopped the server.
-			if err = <-done; err == nil || !strings.Contains(err.Error(), "not finished in time") {
-				t.Errorf("ServeStdio returned %v", err)
-			}
-			if got := writes(); !slices.Equal(got, tt.writes) {
-				t.Errorf("the Permit API got the writes %q, want %q", got, tt.writes)
-			}
-			if got := outcomes(t, logs, ""); !slices.Equal(got, tt.outcomes) {
-				t.Errorf("the records are %q, want %q", got, tt.outcomes)
-			}
-			if err = services.Err(); err != nil {
-				t.Error(err)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				services := standin.Start()
+				t.Cleanup(services.Close)
+				writes := oneRole(services)
+				logs := new(lockedBuffer)
+				logger := slog.New(slog.NewJSONHandler(logs, nil))
+				log := audit.New(logger, nil)
+				ctx, stop := context.WithCancel(t.Context())
+				deps := changing(t, services, log, false)
+				if !tt.whileAsked {
+					deps.Changes.Claims = stopping{deps.Changes.Claims, stop}
+				}
+				s := server.New("v9.9.9", deps, logger)
+				stdin, toServer := io.Pipe()
+				fromServer, stdout := io.Pipe()
+				done := make(chan error, 1)
+				go func() {
+					done <- server.ServeStdio(ctx, s, log, stdin, stdout)
+					// The client gets no answer after the stop, and waits until this.
+					_ = stdout.Close()
+				}()
+				client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"},
+					&mcp.ClientOptions{ElicitationHandler: func(
+						ctx context.Context, _ *mcp.ElicitRequest,
+					) (*mcp.ElicitResult, error) {
+						if tt.whileAsked {
+							stop()
+							<-ctx.Done()
+							return nil, ctx.Err()
+						}
+						return &mcp.ElicitResult{
+							Action: "accept", Content: map[string]any{"confirm": true},
+						}, nil
+					}})
+				session, err := client.Connect(t.Context(),
+					&mcp.IOTransport{Reader: fromServer, Writer: toServer},
+					&mcp.ClientSessionOptions{ProtocolVersion: tt.version})
+				if err != nil {
+					t.Fatal(err)
+				}
+				input, _ := planForRole(t, session, nil, "assign_permissions_to_role",
+					map[string]any{"permissions": []string{"doc:read"}})
+				_, _ = session.CallTool(t.Context(),
+					&mcp.CallToolParams{Name: "apply_policy_change", Arguments: input})
+				stop() // An apply that fails too early has not stopped the server.
+				if err = <-done; err == nil ||
+					!strings.Contains(err.Error(), "not finished in time") {
+					t.Errorf("ServeStdio returned %v", err)
+				}
+				if got := writes(); !slices.Equal(got, tt.writes) {
+					t.Errorf("the Permit API got the writes %q, want %q", got, tt.writes)
+				}
+				if got := outcomes(t, logs, ""); !slices.Equal(got, tt.outcomes) {
+					t.Errorf("the records are %q, want %q", got, tt.outcomes)
+				}
+				if err = services.Err(); err != nil {
+					t.Error(err)
+				}
+			})
 		})
 	}
 }
@@ -349,71 +354,75 @@ func TestChangesAreConfirmed(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			services := standin.Start()
-			t.Cleanup(services.Close)
-			writes := oneRole(services)
-			logs := new(lockedBuffer)
-			logger := slog.New(slog.NewJSONHandler(logs, nil))
-			log := audit.New(logger, nil)
-			s := server.New("v9.9.9", changing(t, services, log, tt.http), logger)
-			var transport mcp.Transport
-			var end func()
-			member := ""
-			if tt.http {
-				caller := services.SignIn(confirmOrg, oauth.ScopeRead, oauth.ScopePolicyWrite,
-					oauth.ScopeDelete)
-				member = caller.Subject
-				transport, end = serveHTTPFor(t, s, log, caller)
-			} else {
-				transport, end = serveStdioFor(t, s, log)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				services := standin.Start()
+				t.Cleanup(services.Close)
+				writes := oneRole(services)
+				logs := new(lockedBuffer)
+				logger := slog.New(slog.NewJSONHandler(logs, nil))
+				log := audit.New(logger, nil)
+				s := server.New("v9.9.9", changing(t, services, log, tt.http), logger)
+				var transport mcp.Transport
+				var end func()
+				member := ""
+				if tt.http {
+					caller := services.SignIn(confirmOrg, oauth.ScopeRead, oauth.ScopePolicyWrite,
+						oauth.ScopeDelete)
+					member = caller.Subject
+					transport, end = serveHTTPFor(t, s, log, caller)
+				} else {
+					transport, end = serveStdioFor(t, s, log)
+				}
 
-			var questions []string
-			client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"},
-				&mcp.ClientOptions{ElicitationHandler: func(
-					_ context.Context, req *mcp.ElicitRequest,
-				) (*mcp.ElicitResult, error) {
-					if got := writes(); len(got) != len(questions) {
-						t.Errorf("question %d comes after the writes %q", len(questions)+1, got)
-					}
-					questions = append(questions, req.Params.Message)
-					return &mcp.ElicitResult{
-						Action: "accept", Content: map[string]any{"confirm": true},
-					}, nil
-				}})
-			session, err := client.Connect(t.Context(), transport,
-				&mcp.ClientSessionOptions{ProtocolVersion: tt.version})
-			if err != nil {
-				t.Fatal(err)
-			}
-			said, refusal := changeRole(t, session, tt.meta, "assign_permissions_to_role",
-				"apply_policy_change", map[string]any{"permissions": []string{"doc:read"}})
-			if !strings.Contains(said, tt.confirmation) || refusal != "" {
-				t.Errorf("the plan to give a permission says %q, and the apply ends with %q",
-					said, refusal)
-			}
-			said, refusal = changeRole(t, session, tt.meta, "delete_role", "apply_delete", nil)
-			if !strings.Contains(said, tt.confirmation) || (refusal != "") != (tt.refusal != "") ||
-				!strings.Contains(refusal, tt.refusal) {
-				t.Errorf("the plan to delete says %q, and the apply ends with %q", said, refusal)
-			}
-			if err = session.Close(); err != nil {
-				t.Error(err)
-			}
-			end()
+				var questions []string
+				client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"},
+					&mcp.ClientOptions{ElicitationHandler: func(
+						_ context.Context, req *mcp.ElicitRequest,
+					) (*mcp.ElicitResult, error) {
+						if got := writes(); len(got) != len(questions) {
+							t.Errorf("question %d comes after the writes %q", len(questions)+1, got)
+						}
+						questions = append(questions, req.Params.Message)
+						return &mcp.ElicitResult{
+							Action: "accept", Content: map[string]any{"confirm": true},
+						}, nil
+					}})
+				session, err := client.Connect(t.Context(), transport,
+					&mcp.ClientSessionOptions{ProtocolVersion: tt.version})
+				if err != nil {
+					t.Fatal(err)
+				}
+				said, refusal := changeRole(t, session, tt.meta, "assign_permissions_to_role",
+					"apply_policy_change", map[string]any{"permissions": []string{"doc:read"}})
+				if !strings.Contains(said, tt.confirmation) || refusal != "" {
+					t.Errorf("the plan to give a permission says %q, and the apply ends with %q",
+						said, refusal)
+				}
+				said, refusal = changeRole(t, session, tt.meta, "delete_role", "apply_delete", nil)
+				if !strings.Contains(said, tt.confirmation) ||
+					(refusal != "") != (tt.refusal != "") ||
+					!strings.Contains(refusal, tt.refusal) {
+					t.Errorf("the plan to delete says %q, and the apply ends with %q",
+						said, refusal)
+				}
+				if err = session.Close(); err != nil {
+					t.Error(err)
+				}
+				end()
 
-			if got := writes(); !slices.Equal(got, tt.writes) {
-				t.Errorf("the Permit API got the writes %q, want %q", got, tt.writes)
-			}
-			if !slices.EqualFunc(questions, tt.questions, strings.Contains) {
-				t.Errorf("the person got the questions %q, want %q", questions, tt.questions)
-			}
-			if got := outcomes(t, logs, member); !slices.Equal(got, tt.outcomes) {
-				t.Errorf("the records are %q, want %q", got, tt.outcomes)
-			}
-			if err = services.Err(); err != nil {
-				t.Error(err)
-			}
+				if got := writes(); !slices.Equal(got, tt.writes) {
+					t.Errorf("the Permit API got the writes %q, want %q", got, tt.writes)
+				}
+				if !slices.EqualFunc(questions, tt.questions, strings.Contains) {
+					t.Errorf("the person got the questions %q, want %q", questions, tt.questions)
+				}
+				if got := outcomes(t, logs, member); !slices.Equal(got, tt.outcomes) {
+					t.Errorf("the records are %q, want %q", got, tt.outcomes)
+				}
+				if err = services.Err(); err != nil {
+					t.Error(err)
+				}
+			})
 		})
 	}
 }

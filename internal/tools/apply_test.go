@@ -1016,26 +1016,30 @@ func TestApplyGoesOnWithoutItsClient(t *testing.T) {
 			t.Parallel()
 			p := &permit{now: roleAnswers(aRole), write: answering(tt.status, `{}`)}
 			b, made := applyBench(t, p)
-			planned := b.plan("update_role", rename)
-			p.sent()
-			ctx, cancel := context.WithCancel(t.Context())
-			made.then = func(call context.Context) {
-				cancel()
-				<-call.Done()
-			}
-			_, err := b.session().CallTool(ctx, &mcp.CallToolParams{
-				Name: planned.ApplyWith, Arguments: applyIn(planned, rename),
+			synctest.Test(t, func(t *testing.T) {
+				b.t = t
+				b.through(subjects{}, inProcess{p})
+				planned := b.plan("update_role", rename)
+				p.sent()
+				ctx, cancel := context.WithCancel(t.Context())
+				made.then = func(call context.Context) {
+					cancel()
+					<-call.Done()
+				}
+				_, err := b.session().CallTool(ctx, &mcp.CallToolParams{
+					Name: planned.ApplyWith, Arguments: applyIn(planned, rename),
+				})
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("the error is %v", err)
+				}
+				b.wantRecords(3)
+				read, written := p.sent()
+				if len(read) != tt.reads || !slices.Equal(written, []string{renamed}) ||
+					b.lastRecord()["outcome"] != string(tt.outcome) {
+					t.Errorf("it read %q, wrote %q, and is recorded as %v",
+						read, written, b.lastRecord())
+				}
 			})
-			if !errors.Is(err, context.Canceled) {
-				t.Errorf("the error is %v", err)
-			}
-			b.wantRecords(3)
-			read, written := p.sent()
-			if len(read) != tt.reads || !slices.Equal(written, []string{renamed}) ||
-				b.lastRecord()["outcome"] != string(tt.outcome) {
-				t.Errorf("it read %q, wrote %q, and is recorded as %v",
-					read, written, b.lastRecord())
-			}
 		})
 	}
 }
@@ -1066,35 +1070,39 @@ func TestApplyWorksOnce(t *testing.T) {
 	b, made := applyBench(t, p)
 	// The question and its answer are one call then, so that these are not too many.
 	b.protocol = oldProtocol
-	planned := b.plan("update_role", rename)
-	const calls = 20
-	var succeeded, used atomic.Int32
-	apply := func() {
-		text, failed := b.call(planned.ApplyWith, applyIn(planned, rename))
-		switch {
-		case !failed:
-			succeeded.Add(1)
-		case text == string(errPlanUsed):
-			used.Add(1)
-		default:
-			t.Errorf("the answer is %q", text)
+	synctest.Test(t, func(t *testing.T) {
+		b.t = t
+		b.through(subjects{}, inProcess{p})
+		planned := b.plan("update_role", rename)
+		const calls = 20
+		var succeeded, used atomic.Int32
+		apply := func() {
+			text, failed := b.call(planned.ApplyWith, applyIn(planned, rename))
+			switch {
+			case !failed:
+				succeeded.Add(1)
+			case text == string(errPlanUsed):
+				used.Add(1)
+			default:
+				t.Errorf("the answer is %q", text)
+			}
 		}
-	}
-	var running sync.WaitGroup
-	for range calls {
-		running.Go(apply)
-	}
-	running.Wait()
-	apply()
-	_, written := p.sent()
-	if succeeded.Load() != 1 || used.Load() != calls || made.count() != 1 ||
-		!slices.Equal(written, []string{renamed}) {
-		t.Errorf("%d calls succeeded and %d had a used plan; %d plans were claimed; it wrote %q",
-			succeeded.Load(), used.Load(), made.count(), written)
-	}
-	if got := b.lastRecord()["outcome"]; got != string(audit.InvalidInput) {
-		t.Errorf("a used plan is recorded as %v", got)
-	}
+		var running sync.WaitGroup
+		for range calls {
+			running.Go(apply)
+		}
+		running.Wait()
+		apply()
+		_, written := p.sent()
+		if succeeded.Load() != 1 || used.Load() != calls || made.count() != 1 ||
+			!slices.Equal(written, []string{renamed}) {
+			t.Errorf("%d calls succeeded, %d had a used plan, %d plans were claimed; it wrote %q",
+				succeeded.Load(), used.Load(), made.count(), written)
+		}
+		if got := b.lastRecord()["outcome"]; got != string(audit.InvalidInput) {
+			t.Errorf("a used plan is recorded as %v", got)
+		}
+	})
 }
 
 // TestApplyWritesWhatWasPlanned compares the body with what the client sent, number by number. The

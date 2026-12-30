@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"uuid"
 
@@ -706,7 +707,8 @@ func TestAWireResultLeavesOutWhatReadAdds(t *testing.T) {
 	}
 }
 
-// TestWireCases runs every case.
+// TestWireCases runs every case, with a fake clock, so that none runs out of time however slow the
+// machine is.
 func TestWireCases(t *testing.T) {
 	t.Parallel()
 	operations, err := catalog.Default()
@@ -727,9 +729,11 @@ func TestWireCases(t *testing.T) {
 		for _, one := range cases {
 			t.Run(kind+"/"+one.title(), func(t *testing.T) {
 				t.Parallel()
-				if err := runCase(t.Context(), operations, one); err != nil {
-					t.Error(err)
-				}
+				synctest.Test(t, func(t *testing.T) {
+					if err := runCase(t.Context(), operations, one); err != nil {
+						t.Error(err)
+					}
+				})
 			})
 		}
 	}

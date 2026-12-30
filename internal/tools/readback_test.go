@@ -19,15 +19,19 @@ import (
 )
 
 // applied plans an operation and applies it. now is what Permit has before the write, and then what
-// it has after it.
-func applied(t *testing.T, operation, arguments string, now, then planned) applyOutput {
+// it has after it. The clock is a fake one, so neither runs out of time on a slow machine.
+func applied(t *testing.T, operation, arguments string, now, then planned) (out applyOutput) {
 	t.Helper()
 	p := &permit{now: now, then: then}
 	b, _ := applyBench(t, p)
-	out := b.apply(b.plan(operation, arguments), arguments)
-	if got := b.lastRecord()["outcome"]; got != string(audit.OK) {
-		t.Errorf("it is recorded as %v", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		b.t = t
+		b.through(subjects{}, inProcess{p})
+		out = b.apply(b.plan(operation, arguments), arguments)
+		if got := b.lastRecord()["outcome"]; got != string(audit.OK) {
+			t.Errorf("it is recorded as %v", got)
+		}
+	})
 	if _, written := p.sent(); len(written) != 1 {
 		t.Errorf("it wrote %q", written)
 	}

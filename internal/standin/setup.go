@@ -110,7 +110,7 @@ func (s *Services) ExchangeClients() (*permitapi.Client, *permitapi.PDP, error) 
 			URL: s.idp.URL, TokenEndpoint: s.idp.URL + tokenPath, ClientID: clientID,
 			ClientSecret: logging.NewSecret(s.secret), Audience: audience,
 		}},
-	}, s.api.Client())
+	}, s.client)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -127,11 +127,11 @@ func (s *Services) APIKeyClients(key logging.Secret) (*permitapi.Client, *permit
 }
 
 func (s *Services) clients(source credentials.Source) (*permitapi.Client, *permitapi.PDP, error) {
-	api, err := permitapi.New(s.api.URL, source, s.api.Client())
+	api, err := permitapi.New(s.api.URL, source, s.client)
 	if err != nil {
 		return nil, nil, err
 	}
-	pdp, err := permitapi.NewPDP(s.pdp.URL, s.api.Client())
+	pdp, err := permitapi.NewPDP(s.pdp.URL, s.client)
 	if err != nil {
 		return nil, nil, err
 	}
