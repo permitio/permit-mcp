@@ -67,11 +67,11 @@ Each of these can only take something away from what the member or the API key c
   and the memory for the answers of all calls [is limited](operating.md#memory).
 
 The scopes are no line between giving access and taking it away. `permit:data:write` can give a user
-a role, and can replace attributes that decide who gets access. `permit:policy:write` can change the
-conditions of a user set, and so who is in it. `permit:delete` is for operations that delete an
-object, take away an assignment, or replace what is there as a whole, such as the permissions of a
-role. But `permit:admin` alone is enough to delete a whole project or environment with everything in
-it, to remove a member or a policy guard, and to give any person access to your Permit organization.
+a role. `permit:policy:write` can change the conditions of a user set, and so who is in it.
+`permit:delete` is for operations that delete an object, take away an assignment, or replace what is
+there as a whole, such as the permissions of a role or the attributes of a user. But `permit:admin`
+alone is enough to delete a whole project or environment with everything in it, to remove a member
+or a policy guard, and to give any person access to your Permit organization.
 
 ## What no tool offers
 
@@ -143,7 +143,7 @@ What happens depends on the change and on the client:
 
 | The change | The client can show the form | It cannot |
 | --- | --- | --- |
-| What needs [`permit:delete`](operating.md#scopes), such as a delete, taking away an assignment or an update of a role | The person confirms | Refused |
+| What needs [`permit:delete`](operating.md#scopes), such as a delete, taking away an assignment or an update of a role or a user | The person confirms | Refused |
 | Projects, environments, members and policy guards | The person confirms | Refused |
 | The rest of the policy, and data that gives or takes access | The person confirms | Goes through without a question of the server |
 | Other data | Nobody is asked | Nobody is asked |

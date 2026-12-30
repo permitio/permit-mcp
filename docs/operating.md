@@ -142,10 +142,11 @@ and to plan and apply while a [switch](#switches) turns changes off.
 | `permit:delete` | delete an object, take away an assignment or replace something as a whole | `apply_delete` |
 | `permit:admin` | administer projects, environments, members and policy guards, and delete them | `apply_admin_change` |
 
-An update of a role, an action group or a resource type needs `permit:delete`, whatever it changes,
-because the permissions or actions that it sends replace all that are there.
-`assign_permissions_to_role` and `assign_permissions_to_resource_role` only add some, so
-`permit:policy:write` is enough for them.
+An update of a role, an action, an action group, a resource type, a resource instance, a tenant or a
+user needs `permit:delete`, whatever it changes, because the permissions, actions or attributes that
+it sends replace all that are there. So does `approve_user_invite`, which can replace the attributes
+of a user who exists already. `assign_permissions_to_role` and `assign_permissions_to_resource_role`
+only add some, so `permit:policy:write` is enough for them.
 
 The [tool reference](tools.md) has the scope of every tool and operation. `tools/list` shows a caller
 only the tools whose scope the token grants, so each apply tool appears once the token has its scope.

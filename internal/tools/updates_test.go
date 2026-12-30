@@ -113,7 +113,8 @@ func TestPlanGetsATenantFresh(t *testing.T) {
 	}
 }
 
-// TestPlanReplacesAllAttributes has the two updates of data that remove what is not sent.
+// TestPlanReplacesAllAttributes has the two updates of data that remove what is not sent, which
+// makes them deletes.
 func TestPlanReplacesAllAttributes(t *testing.T) {
 	t.Parallel()
 	answers := planned{
@@ -131,12 +132,9 @@ func TestPlanReplacesAllAttributes(t *testing.T) {
 	} {
 		b, _ := planBench(t, false, answers)
 		got := b.plan(operation, `{`+name+`, "body": {"attributes": {"plan": "gold"}}}`)
-		if !reflect.DeepEqual(got.Changes, want) || got.Outcome != outcomeChanged {
+		if !reflect.DeepEqual(got.Changes, want) || got.Outcome != outcomeChanged ||
+			got.ApplyWith != "apply_delete" {
 			t.Errorf("the plan of %s is %+v", operation, got)
-		}
-		// Condition sets can use the attributes, so a person has to confirm it.
-		if entry, _ := b.registry.deps.Catalog.Operation(operation); !entry.Change.Access {
-			t.Errorf("%s does not say that access can change", operation)
 		}
 	}
 }

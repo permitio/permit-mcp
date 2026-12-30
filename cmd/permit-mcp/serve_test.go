@@ -158,9 +158,12 @@ func newPermitAPI(t *testing.T) string {
 	return api.URL
 }
 
+// createsDana is the write that creates the user of newUserAPI, as planUser plans it.
+const createsDana = `POST {"first_name":"Danielle","key":"dana"}`
+
 // newUserAPI returns the URL of a stand-in like that of newPermitAPI, whose development environment
-// has the user dana, and a function that returns the writes that it got. The first one renames the
-// user.
+// has no user, and a function that returns the writes that it got. The first one creates the user
+// dana.
 func newUserAPI(t *testing.T) (string, func() []string) {
 	t.Helper()
 	rest, err := url.Parse(newPermitAPI(t))
@@ -176,7 +179,9 @@ func newUserAPI(t *testing.T) (string, func() []string) {
 			_, _ = fmt.Fprintf(w, `{"id": %q, "project_id": %q, "key": "dev"}`, orgA, projectA)
 			return
 		case "/v2/facts/shop/dev/users/dana",
-			"/v2/facts/" + projectA + "/" + orgA + "/users/dana": // An apply goes by the ids.
+			// An apply goes by the ids.
+			"/v2/facts/" + projectA + "/" + orgA + "/users/dana",
+			"/v2/facts/" + projectA + "/" + orgA + "/users":
 		default:
 			others.ServeHTTP(w, r)
 			return
@@ -187,11 +192,11 @@ func newUserAPI(t *testing.T) (string, func() []string) {
 		if r.Method != http.MethodGet {
 			writes = append(writes, r.Method+" "+string(body))
 		}
-		name := "Dana"
-		if len(writes) > 0 {
-			name = "Danielle"
+		if len(writes) == 0 {
+			http.NotFound(w, r)
+			return
 		}
-		_, _ = fmt.Fprintf(w, `{"id": %q, "key": "dana", "first_name": %q}`, projectA, name)
+		_, _ = fmt.Fprintf(w, `{"id": %q, "key": "dana", "first_name": "Danielle"}`, projectA)
 	}))
 	t.Cleanup(api.Close)
 	return api.URL, func() []string {
@@ -201,15 +206,15 @@ func newUserAPI(t *testing.T) (string, func() []string) {
 	}
 }
 
-// planRename plans to rename the user of newUserAPI. It returns a function that applies the plan,
-// and returns the answer and whether it is an error.
-func planRename(t *testing.T, session *mcp.ClientSession) func() (string, bool) {
+// planUser plans to create the user of newUserAPI. It returns a function that applies the plan, and
+// returns the answer and whether it is an error.
+func planUser(t *testing.T, session *mcp.ClientSession) func() (string, bool) {
 	t.Helper()
 	input := map[string]any{
-		"operation": "update_user", "organization_id": orgA,
+		"operation": "create_user", "organization_id": orgA,
 		"arguments": map[string]any{
-			"proj_id": "shop", "env_id": "dev", "user_id": "dana",
-			"body": map[string]any{"first_name": "Danielle"},
+			"proj_id": "shop", "env_id": "dev",
+			"body": map[string]any{"key": "dana", "first_name": "Danielle"},
 		},
 	}
 	call := func(tool string) (*mcp.CallToolResult, string) {
@@ -741,7 +746,7 @@ func TestHTTPWhileValkeyIsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	callRead(t, session)
-	apply := planRename(t, session)
+	apply := planUser(t, session)
 	if text, failed := apply(); !failed || !strings.Contains(text, "This call changed nothing") ||
 		len(writes()) > 0 {
 		t.Errorf("the plan is applied: %s, with the writes %q", text, writes())
@@ -905,7 +910,7 @@ func TestHTTPThroughAGateway(t *testing.T) {
 	plans := 0
 	for range 30 {
 		replica.Store(0)
-		apply := planRename(t, session)
+		apply := planUser(t, session)
 		plans++
 		replica.Store(1) // Which did not make the plan.
 		text, failed := apply()
@@ -917,7 +922,7 @@ func TestHTTPThroughAGateway(t *testing.T) {
 		}
 		break
 	}
-	if got := writes(); !slices.Equal(got, []string{`PATCH {"first_name":"Danielle"}`}) {
+	if got := writes(); !slices.Equal(got, []string{createsDana}) {
 		t.Errorf("the Permit API got the writes %q", got)
 	}
 	if err := session.Close(); err != nil {
@@ -1027,14 +1032,14 @@ func testStdio(t *testing.T) {
 	}
 	callRead(t, session)
 	callCheck(t, session)
-	apply := planRename(t, session)
+	apply := planUser(t, session)
 	if text, failed := apply(); failed || !strings.Contains(text, `"after":"Danielle"`) {
 		t.Errorf("the plan is not applied: %s", text)
 	}
 	if text, failed := apply(); !failed {
 		t.Errorf("the plan is applied twice: %s", text)
 	}
-	if got := writes(); !slices.Equal(got, []string{`PATCH {"first_name":"Danielle"}`}) {
+	if got := writes(); !slices.Equal(got, []string{createsDana}) {
 		t.Errorf("the Permit API got the writes %q", got)
 	}
 	// The client ends the server by closing its stdin.
