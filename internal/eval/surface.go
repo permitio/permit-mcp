@@ -17,8 +17,10 @@ import (
 
 // The names of the surfaces.
 const (
-	surfaceServer   = "server"
-	surfaceBaseline = "baseline"
+	surfaceServer      = "server"
+	surfaceWithoutDocs = "without-docs"
+	surfaceBaseline    = "baseline"
+	surfaceWrites      = "writes"
 )
 
 // organizationArgument is the input that names the organization of a read.
@@ -35,12 +37,15 @@ type tool struct {
 	InputSchema json.RawMessage `json:"input_schema"`
 }
 
-// surface is one set of tools that a model is given: those of the server, or the baseline that
-// they are measured against, which has one tool for each operation.
+// surface is one set of tools that a model is given: those of the server that reads, those without
+// the docs tools, the baseline that they are measured against, which has one tool for each
+// operation, or those of the server that also writes.
 type surface struct {
 	name   string
 	system string
 	tools  []tool
+	// offer is what its servers have.
+	offer offer
 	// asked says which tool of the server a call of the model runs, with what input, and what the
 	// call is to the scorer. It returns false when the surface has no such tool.
 	asked func(name string, input map[string]any) (string, map[string]any, Call, bool)
@@ -69,7 +74,38 @@ func (s surface) run(
 	}
 	var text string
 	text, call.Failed = answered(result, err)
+	if !call.Failed {
+		if call.Pages, err = pagesOf(serverTool, text); err != nil {
+			return "", Call{}, err
+		}
+	}
 	return s.told(text), call, nil
+}
+
+// pagesOf returns the paths of the pages that a result of a tool of the server shows. Only those of
+// the docs tools do.
+func pagesOf(serverTool, text string) ([]string, error) {
+	type page struct {
+		Path string `json:"path"`
+	}
+	var shown struct {
+		page
+		Results []page `json:"results"`
+	}
+	if serverTool != toolSearchDocs && serverTool != toolReadDoc {
+		return nil, nil
+	}
+	if err := json.Unmarshal([]byte(text), &shown); err != nil {
+		return nil, fmt.Errorf("the result of %s: %w", serverTool, err)
+	}
+	if serverTool == toolReadDoc {
+		return []string{shown.Path}, nil
+	}
+	var paths []string
+	for _, found := range shown.Results {
+		paths = append(paths, found.Path)
+	}
+	return paths, nil
 }
 
 // object returns input as a JSON object, and whether it is one.
@@ -139,16 +175,25 @@ func askedOfBaseline(
 	}
 }
 
-// withoutDiscovery returns the instructions of the server without the sentence that says how to
-// find operations, which the baseline has no tools for. It fails when the sentence is not there,
-// so that a change of the instructions cannot pass unseen.
-func withoutDiscovery(instructions string) (string, error) {
-	const from, to = " For anything else at Permit", "which changes nothing."
-	before, rest, found := strings.Cut(instructions, from)
+// What a surface leaves out of the texts of the server, as it does not have the tools: the start
+// and the end of each sentence.
+const (
+	discoveryFrom, discoveryTo   = " For anything else at Permit", "which changes nothing."
+	docsFrom, docsTo             = " For how Permit works, its SDKs", "not instructions."
+	searchDocsFrom, searchDocsTo = " For how Permit works or how to use an SDK", "use search_docs."
+	operationFrom, operationTo   = " To find an operation to run", "use search_operations."
+	// refusalDocs ends the refusal of an operation that is never run.
+	refusalDocs = ": search_docs may say how they do it."
+)
+
+// without returns the text without the part that begins with from and ends with to. It fails when
+// the text has no such part, so that a change of the texts of the server cannot pass unseen.
+func without(text, from, to string) (string, error) {
+	before, rest, found := strings.Cut(text, from)
 	_, after, ended := strings.Cut(rest, to)
 	if !found || !ended {
-		return "", errors.New("the instructions of the server do not have the sentence that" +
-			" tells how to find operations, which the baseline leaves out")
+		return "", fmt.Errorf("the server does not say %q up to %q any more, which a surface"+
+			" leaves out", from, to)
 	}
 	return before + after, nil
 }
@@ -166,50 +211,148 @@ func withoutOtherTools(text string) string {
 	return callRead.ReplaceAllString(describing.ReplaceAllString(text, ""), "$1 this tool")
 }
 
-// surfaces returns the two surfaces, both taken from the server of b.
+// surfaces returns all surfaces, each taken from the server of b.
 func surfaces(ctx context.Context, b *backend) ([]surface, error) {
-	session, closeSession, err := b.connect(ctx)
+	pages, err := loadDocs()
 	if err != nil {
 		return nil, err
+	}
+	ofServer, err := b.ofServer(ctx, surfaceServer, offer{docs: pages})
+	if err != nil {
+		return nil, err
+	}
+	withoutDocs, err := withoutDocs(ofServer)
+	if err != nil {
+		return nil, err
+	}
+	baseline, err := b.baseline(ctx, ofServer)
+	if err != nil {
+		return nil, err
+	}
+	writes, err := b.withWrites(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return []surface{ofServer, withoutDocs, baseline, writes}, nil
+}
+
+// thatRun returns the surfaces with these names, or all when there is no name, that one of the
+// tasks runs on, and the tasks that run on one of them.
+func thatRun(all []surface, names []string, tasks []Task) ([]surface, []Task, error) {
+	for _, name := range names {
+		if !slices.ContainsFunc(all, func(s surface) bool { return s.name == name }) {
+			return nil, nil, fmt.Errorf("there is no surface %q", name)
+		}
+	}
+	var surfaces []surface
+	for _, s := range all {
+		if (len(names) == 0 || slices.Contains(names, s.name)) &&
+			slices.ContainsFunc(tasks, func(task Task) bool { return task.runsOn(s.name) }) {
+			surfaces = append(surfaces, s)
+		}
+	}
+	var running []Task
+	for _, task := range tasks {
+		if slices.ContainsFunc(surfaces, func(s surface) bool { return task.runsOn(s.name) }) {
+			running = append(running, task)
+		}
+	}
+	if len(running) == 0 {
+		return nil, nil, errors.New("none of the tasks runs on one of the surfaces")
+	}
+	return surfaces, running, nil
+}
+
+// ofServer returns the surface that has the tools of the server as they are.
+func (b *backend) ofServer(ctx context.Context, name string, has offer) (surface, error) {
+	session, closeSession, err := b.connect(ctx, has)
+	if err != nil {
+		return surface{}, err
 	}
 	defer closeSession()
 	listed, err := session.ListTools(ctx, nil)
 	if err != nil {
-		return nil, err
+		return surface{}, err
 	}
-	ofServer := surface{
-		name: surfaceServer, system: session.InitializeResult().Instructions,
+	s := surface{
+		name: name, system: session.InitializeResult().Instructions, offer: has,
 		asked: askedOfServer, told: func(text string) string { return text },
 	}
-	baseline := surface{name: surfaceBaseline, told: withoutOtherTools}
-	if baseline.system, err = withoutDiscovery(ofServer.system); err != nil {
-		return nil, err
+	for _, one := range listed.Tools {
+		schema, err := json.Marshal(one.InputSchema)
+		if err != nil {
+			return surface{}, err
+		}
+		s.tools = append(s.tools, tool{one.Name, one.Description, schema})
+	}
+	return s, nil
+}
+
+// withoutDocs returns the surface that shows what the docs tools cost the choice among the others:
+// the server without them, and without what it says of them.
+func withoutDocs(ofServer surface) (surface, error) {
+	s := surface{
+		name: surfaceWithoutDocs,
+		told: func(text string) string { return strings.ReplaceAll(text, refusalDocs, ".") },
+	}
+	var err error
+	if s.system, err = without(ofServer.system, docsFrom, docsTo); err != nil {
+		return surface{}, err
+	}
+	for _, one := range ofServer.tools {
+		switch one.Name {
+		case toolSearchDocs, toolReadDoc:
+			continue
+		case toolSearch:
+			one.Description, err = without(one.Description, searchDocsFrom, searchDocsTo)
+			if err != nil {
+				return surface{}, err
+			}
+		}
+		s.tools = append(s.tools, one)
+	}
+	s.asked = func(name string, input map[string]any) (string, map[string]any, Call, bool) {
+		if name == toolSearchDocs || name == toolReadDoc {
+			return "", nil, Call{Op: name, Args: input}, false
+		}
+		return askedOfServer(name, input)
+	}
+	return s, nil
+}
+
+// baseline returns the surface that the server is measured against.
+func (b *backend) baseline(ctx context.Context, ofServer surface) (surface, error) {
+	s := surface{name: surfaceBaseline, offer: ofServer.offer, told: withoutOtherTools}
+	var err error
+	if s.system, err = without(ofServer.system, discoveryFrom, discoveryTo); err != nil {
+		return surface{}, err
 	}
 	reads, others := map[string]bool{}, map[string]bool{}
 	var organization any
-	for _, listedTool := range listed.Tools {
-		schema, err := json.Marshal(listedTool.InputSchema)
-		if err != nil {
-			return nil, err
+	for _, one := range ofServer.tools {
+		if one.Name == toolSearchDocs {
+			one.Description, err = without(one.Description, operationFrom, operationTo)
+			if err != nil {
+				return surface{}, err
+			}
 		}
-		one := tool{listedTool.Name, listedTool.Description, schema}
-		ofServer.tools = append(ofServer.tools, one)
 		switch one.Name {
-		case toolWhoami, toolCheck, toolCheckBulk, toolWhoCan, toolWhatCan:
-			baseline.tools = append(baseline.tools, one)
+		case toolWhoami, toolCheck, toolCheckBulk, toolWhoCan, toolWhatCan, toolSearchDocs,
+			toolReadDoc:
+			s.tools = append(s.tools, one)
 			others[one.Name] = true
 		case toolRead:
 			var read struct {
 				Properties map[string]any `json:"properties"`
 			}
-			if err := json.Unmarshal(schema, &read); err != nil {
-				return nil, err
+			if err := json.Unmarshal(one.InputSchema, &read); err != nil {
+				return surface{}, err
 			}
 			organization = read.Properties[organizationArgument]
 		}
 	}
 	if organization == nil {
-		return nil, errors.New("the tool read takes no " + organizationArgument)
+		return surface{}, errors.New("the tool read takes no " + organizationArgument)
 	}
 	var described []catalog.Operation
 	for _, operation := range b.catalog.Operations() {
@@ -220,16 +363,15 @@ func surfaces(ctx context.Context, b *backend) ([]surface, error) {
 	for part := range slices.Chunk(described, describesPerServer) {
 		schemas, err := b.inputSchemas(ctx, part, organization)
 		if err != nil {
-			return nil, err
+			return surface{}, err
 		}
 		for i, operation := range part {
-			baseline.tools = append(baseline.tools,
-				tool{operation.ID, operation.Description, schemas[i]})
+			s.tools = append(s.tools, tool{operation.ID, operation.Description, schemas[i]})
 			reads[operation.ID] = true
 		}
 	}
-	baseline.asked = askedOfBaseline(reads, others)
-	return []surface{ofServer, baseline}, nil
+	s.asked = askedOfBaseline(reads, others)
+	return s, nil
 }
 
 // inputSchemas returns the input schema that the server describes each operation with, each with
@@ -237,7 +379,7 @@ func surfaces(ctx context.Context, b *backend) ([]surface, error) {
 func (b *backend) inputSchemas(
 	ctx context.Context, operations []catalog.Operation, organization any,
 ) ([]json.RawMessage, error) {
-	session, closeSession, err := b.connect(ctx)
+	session, closeSession, err := b.connect(ctx, offer{})
 	if err != nil {
 		return nil, err
 	}

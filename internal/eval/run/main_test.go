@@ -110,7 +110,7 @@ func TestARun(t *testing.T) {
 	requests := fakeModel(t, http.StatusOK, answer)
 	file := filepath.Join(t.TempDir(), "report.json")
 	got := command(t.Context(), t, fakeKey, "-max-usd", "5", "-tasks", oneTask(t), "-runs", "1",
-		"-effort", "", "-report", file)
+		"-surfaces", "server, baseline", "-effort", "", "-report", file)
 	if got.code != 0 || !strings.HasPrefix(got.stdout, "# Tool evaluation\n") ||
 		strings.Contains(got.stdout, "Stopped") {
 		t.Fatalf("the run gave %+v", got)
@@ -187,7 +187,7 @@ func TestTheBoundIsAnExitCode(t *testing.T) {
 		t.Errorf("the report is %+v", report)
 	}
 	// The counts, which cost nothing.
-	if requests.Load() != 3 {
+	if requests.Load() != 5 {
 		t.Errorf("the run sent %d requests", requests.Load())
 	}
 }
@@ -222,7 +222,7 @@ func TestAnInterruptedRunIsReported(t *testing.T) {
 		!strings.Contains(stdout.String(), "the run was interrupted") {
 		t.Errorf("the run ended with %d and %+v", code, report)
 	}
-	if requests.Load() != 4 {
+	if requests.Load() != 6 {
 		t.Errorf("the run sent %d requests", requests.Load())
 	}
 }
@@ -258,6 +258,9 @@ func TestWhatTheCommandDoesNotTake(t *testing.T) {
 		},
 		"an unknown task": {
 			fakeKey, []string{"-max-usd", "5", "-tasks", "nothing"}, 1, "nothing",
+		},
+		"an unknown surface": {
+			fakeKey, []string{"-max-usd", "5", "-surfaces", "nothing"}, 1, "nothing",
 		},
 		"a report that cannot be written": {
 			fakeKey, []string{"-max-usd", "5", "-report", missing}, 1, "report.json",
@@ -295,7 +298,7 @@ func TestSplitTasks(t *testing.T) {
 	for text, want := range map[string][]string{
 		"": nil, " ": nil, "a": {"a"}, "a, b,,c ": {"a", "b", "c"},
 	} {
-		if got := ids(text); !slices.Equal(got, want) {
+		if got := names(text); !slices.Equal(got, want) {
 			t.Errorf("%q gives %q, want %q", text, got, want)
 		}
 	}

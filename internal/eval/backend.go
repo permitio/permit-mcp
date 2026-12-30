@@ -8,6 +8,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
+	"github.com/permitio/permit-mcp/v2/internal/docs"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 	"github.com/permitio/permit-mcp/v2/internal/server"
 	"github.com/permitio/permit-mcp/v2/internal/standin"
@@ -17,8 +18,12 @@ import (
 // backendVersion is the version that the server and the client of the evaluation go by.
 const backendVersion = "eval"
 
-// loadCatalog reads the catalog once, as it is the same every time and reading it takes a while.
-var loadCatalog = sync.OnceValues(catalog.Default)
+// The catalog and the docs are read once, as they are the same every time and reading them takes a
+// while.
+var (
+	loadCatalog = sync.OnceValues(catalog.Default)
+	loadDocs    = sync.OnceValues(docs.Load)
+)
 
 // backend is what the server of this repository talks to during an evaluation: stand-ins for the
 // services of Permit, which answer from the invented world.
@@ -59,10 +64,21 @@ func startBackend() (*backend, error) {
 
 func (b *backend) close() { b.services.Close() }
 
+// offer is what the servers of a surface have that those of another one do not.
+type offer struct {
+	// docs are the pages that the docs tools find. When it is nil they find none.
+	docs *docs.Index
+	// changes is what the tools need that change something. When it is nil there are none of them.
+	changes *tools.Changes
+}
+
 // connect returns a client of a server of its own, as a server limits how often a caller may call,
 // and a function that closes both. The server logs nothing.
-func (b *backend) connect(ctx context.Context) (*mcp.ClientSession, func(), error) {
-	deps := tools.Deps{API: b.api, PDP: b.pdp, APIKey: true, Catalog: b.catalog}
+func (b *backend) connect(ctx context.Context, has offer) (*mcp.ClientSession, func(), error) {
+	deps := tools.Deps{
+		API: b.api, PDP: b.pdp, APIKey: true, Catalog: b.catalog, Docs: has.docs,
+		Changes: has.changes,
+	}
 	s := server.New(backendVersion, deps, slog.New(slog.DiscardHandler))
 	serverEnd, clientEnd := mcp.NewInMemoryTransports()
 	serving, err := s.Connect(ctx, serverEnd, nil)

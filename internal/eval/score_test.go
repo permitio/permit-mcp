@@ -46,6 +46,9 @@ func TestScoreOfATaskWithARightAnswer(t *testing.T) {
 		"wrong with a failed call":     {one, []Call{broken(roles)}, Wrong},
 		"no call":                      {one, nil, NoCall},
 		"no call but looking":          {one, []Call{search, describe, whoami}, NoCall},
+		"no call but reading the docs": {
+			one, []Call{{Op: toolSearchDocs}, {Op: toolReadDoc}}, NoCall,
+		},
 		"no call of an operation, though whoami is one": {
 			[][]Call{{whoami}}, []Call{search, describe}, NoCall,
 		},

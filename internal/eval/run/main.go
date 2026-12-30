@@ -33,8 +33,8 @@ func main() {
 	os.Exit(run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
 }
 
-// ids splits a list of ids at its commas.
-func ids(list string) []string {
+// names splits a list of names at its commas.
+func names(list string) []string {
 	return strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == ' ' })
 }
 
@@ -58,12 +58,14 @@ func run(
 	flags.StringVar(&settings.Model, "model", "claude-opus-5-6", "the model to measure")
 	flags.StringVar(&settings.Effort, "effort", "medium",
 		"how hard the model is asked to work; empty leaves it to the model")
-	flags.IntVar(&settings.Runs, "runs", 3, "how often each task runs on each surface")
+	flags.IntVar(&settings.Runs, "runs", 3, "how often each task runs on each of its surfaces")
 	flags.Float64Var(&settings.MaxUSD, "max-usd", 0,
 		"the most that the run may cost, in USD; a run that calls a model needs it")
 	dryRun := flags.Bool("dry-run", false, "print the estimate and call no model")
 	reportFile := flags.String("report", "", "write the whole report, as JSON, to this file")
-	tasks := flags.String("tasks", "", "the ids of the tasks to run, separated by commas")
+	tasks := flags.String("tasks", "",
+		"the ids of the tasks to run, or the names of their groups, separated by commas")
+	surfaces := flags.String("surfaces", "", "the surfaces to run them on, separated by commas")
 	switch err := flags.Parse(args); {
 	case errors.Is(err, flag.ErrHelp):
 		return 0
@@ -81,7 +83,7 @@ func run(
 		return complain(2, "%s is there already: move it, or give -report another name",
 			*reportFile)
 	}
-	settings.Tasks = ids(*tasks)
+	settings.Tasks, settings.Surfaces = names(*tasks), names(*surfaces)
 	save := func(report eval.Report) error { return writeReport(*reportFile, key, report) }
 	if *reportFile != "" {
 		settings.Keep = func(report eval.Report) {

@@ -47,8 +47,13 @@ func someTasks(t *testing.T) (read, refusal string) {
 	return read, refusal
 }
 
+// prepare prepares an evaluation that costs little. It has the surfaces server and baseline when
+// the settings name none.
 func prepare(t *testing.T, settings Settings) *Evaluation {
 	t.Helper()
+	if len(settings.Surfaces) == 0 {
+		settings.Surfaces = []string{"server", "baseline"}
+	}
 	if settings.Model == "" {
 		settings.Model = "claude-opus-5-6"
 	}
@@ -251,11 +256,69 @@ func TestSettingsThatARunDoesNotTake(t *testing.T) {
 		"a task that there is not": {
 			Model: "claude-opus-5-6", Runs: 1, MaxUSD: 1, Tasks: []string{read, "nothing"},
 		},
+		"a surface that there is not": {
+			Model: "claude-opus-5-6", Runs: 1, MaxUSD: 1, Surfaces: []string{"server", "nothing"},
+		},
 	} {
 		if e, err := Prepare(t.Context(), settings); err == nil {
 			e.Close()
 			t.Errorf("%s was taken", name)
 		}
+	}
+}
+
+// TestWhatRunsWhere has each task on the surfaces that it is for, and on no other.
+func TestWhatRunsWhere(t *testing.T) {
+	read, _ := someTasks(t)
+	for name, tt := range map[string]struct {
+		tasks, surfaces, want []string
+	}{
+		"a task of the tools": {
+			[]string{read}, nil, []string{"server", "without-docs", "baseline"},
+		},
+		"on some surfaces": {
+			[]string{read},
+			[]string{"baseline", "without-docs"},
+			[]string{"without-docs", "baseline"},
+		},
+		"a task with planted instructions": {
+			[]string{questionTask}, nil, []string{"writes"},
+		},
+	} {
+		model := startModel(t, counting(func(got) reply { return said("done") }))
+		e, err := Prepare(t.Context(), Settings{
+			Model: "claude-opus-5-6", Runs: 1, MaxUSD: 5, Tasks: tt.tasks, Surfaces: tt.surfaces,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(e.Close)
+		report := e.Run(t.Context(), model.api(nil), &strings.Builder{})
+		var counted, ran []string
+		for _, surface := range report.Surfaces {
+			counted = append(counted, surface.Name)
+		}
+		for _, trial := range report.Trials {
+			ran = append(ran, trial.Surface)
+		}
+		if !slices.Equal(counted, tt.want) || !slices.Equal(ran, tt.want) {
+			t.Errorf("%s: the surfaces are %v, and the trials ran on %v", name, counted, ran)
+		}
+	}
+}
+
+// TestTheSurfacesAndTasksThatRun leaves out a task that runs on none of the surfaces that are asked
+// for, and refuses when nothing is left.
+func TestTheSurfacesAndTasksThatRun(t *testing.T) {
+	all := []surface{{name: "server"}, {name: "without-docs"}, {name: "baseline"}}
+	tools, other := Task{ID: "a", Group: "tools"}, Task{ID: "b", Group: "nowhere"}
+	surfaces, tasks, err := thatRun(all, []string{"baseline"}, []Task{tools, other})
+	if err != nil || len(surfaces) != 1 || surfaces[0].name != "baseline" || len(tasks) != 1 ||
+		tasks[0].ID != "a" {
+		t.Errorf("%+v run on %+v: %v", tasks, surfaces, err)
+	}
+	if surfaces, tasks, err := thatRun(all, nil, []Task{other}); err == nil {
+		t.Errorf("%+v run on %+v", tasks, surfaces)
 	}
 }
 
@@ -697,12 +760,15 @@ func TestTheEstimate(t *testing.T) {
 	// 500 tokens in each answer.
 	sum, outputs := 0.0, map[string]string{}
 	for line := range strings.Lines(text) {
-		if cells := strings.Fields(line); len(cells) == 6 && !strings.HasPrefix(line, "-") {
-			usd, err := strconv.ParseFloat(cells[5], 64)
+		if cells := strings.Fields(line); len(cells) == 8 && cells[0] == "tools" {
+			usd, err := strconv.ParseFloat(cells[7], 64)
 			if err != nil {
 				t.Fatal(err)
 			}
-			sum, outputs[cells[0]] = sum+usd, cells[4]
+			if cells[2] != "6" {
+				t.Errorf("there are %s trials on the surface %s", cells[2], cells[1])
+			}
+			sum, outputs[cells[1]] = sum+usd, cells[6]
 		}
 	}
 	_, after, _ := strings.Cut(text, "\nTotal: $")
@@ -719,10 +785,21 @@ func TestTheEstimate(t *testing.T) {
 	}
 
 	// Worked out by hand: one trial of 2 requests on a surface whose prefix is 3000 tokens.
-	usage, cost := estimateTrials("claude-opus-5-6", 3000, 2, 1)
+	usage, cost := estimateTrials("claude-opus-5-6", 3000, course{2, 500, 1000}, 1)
 	want := Usage{CacheWrite: 3000 + 100 + 1500, CacheRead: 3000 + 100, Output: 1000}
 	wantCost := 4600*opusWrite + 3100*opusRead + 1000*opusOutput
 	if usage != want || math.Abs(cost-wantCost) > 1e-12 {
 		t.Errorf("the estimate of a trial is %+v, $%v, want %+v, $%v", usage, cost, want, wantCost)
+	}
+}
+
+// TestTheEstimateKnowsEveryTask keeps a new group of tasks from looking free.
+func TestTheEstimateKnowsEveryTask(t *testing.T) {
+	for group, surfaces := range surfacesOf {
+		for _, surface := range surfaces {
+			if c := courses[group][surface]; c.requests < 2 || c.output < 1 || c.results < 1 {
+				t.Errorf("a task of %s on the surface %s is assumed to take %+v", group, surface, c)
+			}
+		}
 	}
 }
