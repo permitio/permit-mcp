@@ -455,14 +455,14 @@ var factsEntries = map[string]Entry{
 	},
 	"update_resource_instance": {
 		Exposed: true,
-		Tier:    TierDataWrite,
+		Tier:    TierDelete,
 		Description: "Replaces the attributes of one resource instance. Nothing else of an " +
 			"instance can change.",
 		Fields: factsInstanceFields,
 		Effects: "Replaces all attributes: those that are not sent are removed. The conditions " +
 			"of resource sets use them, so users can gain or lose access to the instance.",
 		Change: &Change{
-			Kind: KindUpdate, Access: true, Before: Lookup{Read: "get_resource_instance"},
+			Kind: KindUpdate, Before: Lookup{Read: "get_resource_instance"},
 		},
 	},
 	"delete_resource_instance": {
@@ -641,13 +641,13 @@ var factsEntries = map[string]Entry{
 	},
 	"update_tenant": {
 		Exposed: true,
-		Tier:    TierDataWrite,
+		Tier:    TierDelete,
 		Description: "Changes the name, description or attributes of one tenant. What is not " +
 			"sent stays.",
 		Fields: factsTenantFields,
 		Effects: "attributes replaces all attributes of the tenant. The conditions of condition " +
 			"sets use them, so users can gain or lose access in it.",
-		Change: &Change{Kind: KindUpdate, Access: true, Before: Lookup{Read: "get_tenant"}},
+		Change: &Change{Kind: KindUpdate, Before: Lookup{Read: "get_tenant"}},
 	},
 	"delete_tenant": {
 		Exposed: true,
@@ -809,7 +809,7 @@ var factsEntries = map[string]Entry{
 	},
 	"approve_user_invite": {
 		Exposed: true,
-		Tier:    TierDataWrite,
+		Tier:    TierDelete,
 		Description: "Approves one invite without the person, for the user with the key that is " +
 			"sent. The email has to be that of the invite.",
 		Fields: factsUserFields,
@@ -821,7 +821,7 @@ var factsEntries = map[string]Entry{
 			"conditions of user sets use the attributes, so the user can gain or lose access.",
 		// It is planned as a write of the user, whose fields and role come from the invite.
 		Change: &Change{
-			Kind: KindReplace, Access: true,
+			Kind:   KindReplace,
 			Before: Lookup{Read: "get_user", With: map[string]any{"user_id": From("body.key")}},
 			Along: []Along{{
 				What: "the user, who exists already with these tenants and roles", Read: "get_user",
@@ -884,13 +884,13 @@ var factsEntries = map[string]Entry{
 	},
 	"update_user": {
 		Exposed: true,
-		Tier:    TierDataWrite,
+		Tier:    TierDelete,
 		Description: "Changes the email, name or attributes of one user. What is not sent stays. " +
 			"assign_role and unassign_role change the roles.",
 		Fields: factsUserFields,
 		Effects: "attributes replaces all attributes of the user. The conditions of user sets " +
 			"use them, so the user can gain or lose access.",
-		Change: &Change{Kind: KindUpdate, Access: true, Before: Lookup{Read: "get_user"}},
+		Change: &Change{Kind: KindUpdate, Before: Lookup{Read: "get_user"}},
 	},
 	"delete_user": {
 		Exposed: true,

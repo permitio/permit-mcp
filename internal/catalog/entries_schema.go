@@ -809,7 +809,7 @@ var schemaEntries = map[string]Entry{
 	},
 	"update_resource_action": {
 		Exposed: true,
-		Tier:    TierPolicyWrite,
+		Tier:    TierDelete,
 		Description: "Changes the name, description or attributes of an action. Its key cannot " +
 			"change.",
 		Fields:  schemaActionFields,
