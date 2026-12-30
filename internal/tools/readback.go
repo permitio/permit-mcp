@@ -238,8 +238,9 @@ func (r reader) has(
 	if isMatched(r.write.Change.Before, planned.Path) {
 		return now != nil
 	}
-	id, isText := planned.After.(string)
-	return isText && now[planned.Path+"_id"] == any(id)
+	sent, _ := idIn(text(planned.After))
+	shown, isID := idIn(text(now[planned.Path+"_id"]))
+	return isID && strings.EqualFold(shown, sent)
 }
 
 // isMatched reports whether Match has the value at a path of the body.
