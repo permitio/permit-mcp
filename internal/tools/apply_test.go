@@ -724,6 +724,8 @@ func TestApplyWhilePermitIsBusy(t *testing.T) {
 	const remove = `{"role_id": "editor"}`
 	busy := refusal{"The Permit API allows no more requests now.", audit.Limited}
 	for name, tt := range map[string]struct {
+		// wait is how many seconds Permit asks to wait. It is less than a whole call has, so that
+		// only the limit in question ends the wait.
 		operation, arguments, busy, wait string
 		// before is how many requests to busy are answered first.
 		before int
@@ -735,11 +737,11 @@ func TestApplyWhilePermitIsBusy(t *testing.T) {
 			refusal{string(errPlanExpired), audit.InvalidInput},
 		},
 		"the state gets old": {
-			"delete_role", remove, "/role_assignments/detailed", "55", 0, plan.Lifetime, busy,
+			"delete_role", remove, "/role_assignments/detailed", "20", 0, plan.Lifetime, busy,
 		},
 		// The first one opens the session, and this one comes after the state.
 		"the state gets old after it was read": {
-			"create_tenant", newTenant, "/orgs/active/org", "55", 1, plan.Lifetime, busy,
+			"create_tenant", newTenant, "/orgs/active/org", "20", 1, plan.Lifetime, busy,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
