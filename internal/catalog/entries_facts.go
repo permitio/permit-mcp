@@ -60,6 +60,16 @@ var factsInviteFields = []string{
 	"resource_instance_id", "created_at", "updated_at",
 }
 
+// factsInvitesTo looks up the invites to a resource instance that goes. No list has a filter for
+// them, so a plan looks through those of the tenant of the instance. An invite to an instance of
+// another tenant can never be approved.
+func factsInvitesTo(tenant From) Along {
+	return Along{
+		What: "invites to it", Read: "list_user_invites", Scan: true,
+		With: map[string]any{"tenant": tenant},
+	}
+}
+
 // factsUserFields are shown of a user. The roles on resource instances are missing, because only
 // the lists of users can have them.
 var factsUserFields = []string{
@@ -495,6 +505,7 @@ var factsEntries = map[string]Entry{
 					With: map[string]any{"resource_instance": From("before.id")},
 					Show: factsAssignmentKeys,
 				},
+				factsInvitesTo("before.tenant_id"),
 			},
 		},
 	},

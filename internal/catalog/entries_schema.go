@@ -448,6 +448,7 @@ var schemaEntries = map[string]Entry{
 					With: map[string]any{"resource_instance": From("before.id")},
 					Show: factsAssignmentKeys,
 				},
+				factsInvitesTo("before.group_tenant"),
 				{
 					What: "instances of its type, with this one: when it is the only one, the " +
 						"member role of the type is deleted too",

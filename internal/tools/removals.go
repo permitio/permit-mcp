@@ -34,7 +34,8 @@ const (
 // deleted are the parts of a resource type that a write deletes. An environment role is one of the
 // type of tenants.
 type deleted struct {
-	// typeID and typeKey are those of the type.
+	// typeID and typeKey are those of the type. typeID is that of another object that goes itself,
+	// such as a resource instance.
 	typeID, typeKey string
 	// whole says that the type itself goes, with all its parts.
 	whole bool
@@ -277,6 +278,14 @@ func (d deleted) sets(items []any) []any {
 	})
 }
 
+// invites returns those of the invites that are to a resource instance that goes.
+func (d deleted) invites(items []any) []any {
+	return slices.DeleteFunc(slices.Clone(items), func(item any) bool {
+		invite, _ := item.(map[string]any)
+		return invite["resource_instance_id"] != d.typeID
+	})
+}
+
 // left returns those of the condition sets that stay, although they use an attribute that goes:
 // user sets, sets on another type, and sets where Permit does not see it. gone are those that go.
 func (d deleted) left(items, gone []any) []any {
@@ -459,7 +468,7 @@ func (r *removals) scanFor(ctx context.Context, along catalog.Along) ([]alongLis
 	}
 	uses := map[string]func(deleted, []any) []any{
 		"list_roles": deleted.roles, "list_resources": deleted.types,
-		"list_condition_sets": deleted.sets,
+		"list_condition_sets": deleted.sets, "list_user_invites": deleted.invites,
 	}[read.ID]
 	if uses == nil {
 		return nil, fmt.Errorf("tools: no plan can look through %s", read.ID)
