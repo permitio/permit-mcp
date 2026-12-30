@@ -201,7 +201,7 @@ plan. [Tools](#tools) says what each of them does.
 - `list_resource_instances_detailed`: Lists the resource instances of an environment with their attributes and relationships, by tenant, by resource type or by whole keys. list_resource_instances finds a part of a key.
   - Scope `permit:read`. Runs with `read`.
 - `update_resource_instance`: Replaces the attributes of one resource instance. Nothing else of an instance can change.
-  - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
+  - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: Replaces all attributes: those that are not sent are removed. The conditions of resource sets use them, so users can gain or lose access to the instance.
 
 ### Facts: role assignments
@@ -259,13 +259,13 @@ plan. [Tools](#tools) says what each of them does.
 - `list_tenants`: Lists the tenants of an environment with their attributes, by a part of the name or key. list_tenant_users has the users of one.
   - Scope `permit:read`. Runs with `read`.
 - `update_tenant`: Changes the name, description or attributes of one tenant. What is not sent stays.
-  - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
+  - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: attributes replaces all attributes of the tenant. The conditions of condition sets use them, so users can gain or lose access in it.
 
 ### Facts: user invites
 
 - `approve_user_invite`: Approves one invite without the person, for the user with the key that is sent. The email has to be that of the invite.
-  - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
+  - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: Creates the user, with the names in the invite, when there is none with the key, makes them a member of the tenant and assigns the role of the invite. The invite gets the status approved and the key. A user that exists with another email gets that of the invite, and then attributes replaces all of their attributes when it is not empty. For any other user that exists, attributes is ignored. The conditions of user sets use the attributes, so the user can gain or lose access.
 - `create_user_invite`: Stores an invite of a person to a tenant with a role, both by id, for approve_user_invite or for the person to accept in the application. Leave the status pending: approve_user_invite refuses an approved invite. It sends no email.
   - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
@@ -312,7 +312,7 @@ plan. [Tools](#tools) says what each of them does.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: When this was the last role of the user in the tenant and on its resource instances, also ends their membership of the tenant. The user stays, and loses the roles that role derivations gave them through this one.
 - `update_user`: Changes the email, name or attributes of one user. What is not sent stays. assign_role and unassign_role change the roles.
-  - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
+  - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: attributes replaces all attributes of the user. The conditions of user sets use them, so the user can gain or lose access.
 
 ### History
@@ -584,7 +584,7 @@ plan. [Tools](#tools) says what each of them does.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: actions, attributes, relations and roles each replace the whole map: what a given map leaves out is deleted. An action is also deleted from the roles, action groups and condition set rules that have it, an attribute with the resource sets of the type that use it, a relation with its relationships and derived role rules, a role with its permissions, assignments and invites and the derived role rules that name it. Relations that it lists get a new description. A relation that gets another resource type keeps its relationships and derived role rules, and the access that they give. type_attributes replaces the whole map too. In a role that stays, permissions, extends and granted_to do what they do in update_resource_role.
 - `update_resource_action`: Changes the name, description or attributes of an action. Its key cannot change.
-  - Scope `permit:policy:write`. Runs with `plan_change`, then [`apply_policy_change`](#apply_policy_change).
+  - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: attributes replaces the whole map.
 - `update_resource_action_group`: Changes the name, description, attributes or actions of an action group.
   - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).

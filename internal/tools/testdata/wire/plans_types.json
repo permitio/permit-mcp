@@ -794,8 +794,8 @@
         {"path": "name", "before": "Share", "after": "Send"}
       ],
       "goes_along": [],
-      "apply_with": "apply_policy_change",
-      "scope": "permit:policy:write"
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
     }
   },
   {

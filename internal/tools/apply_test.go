@@ -355,7 +355,7 @@ func TestApplyRunsItsOwnTier(t *testing.T) {
 			"Call the tool apply_delete",
 		},
 		{
-			"apply_policy_change", "update_user", `{"user_id": "dana", "body": {}}`,
+			"apply_policy_change", "create_user", `{"body": {"key": "dana"}}`,
 			"Call the tool apply_data_change",
 		},
 		{"apply_data_change", "get_role", `{"role_id": "editor"}`, "Call the tool read for it."},

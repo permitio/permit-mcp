@@ -1394,8 +1394,8 @@
         {"path": "name", "before": "Acme", "after": "Acme Inc"}
       ],
       "goes_along": [],
-      "apply_with": "apply_data_change",
-      "scope": "permit:data:write"
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
     }
   },
   {
@@ -1433,8 +1433,8 @@
         {"path": "attributes.secret", "before": true}
       ],
       "goes_along": [],
-      "apply_with": "apply_data_change",
-      "scope": "permit:data:write"
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
     }
   }
 ]

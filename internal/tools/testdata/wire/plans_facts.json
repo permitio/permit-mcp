@@ -486,8 +486,8 @@
         {"path": "last_name", "before": "Lee"}
       ],
       "goes_along": [],
-      "apply_with": "apply_data_change",
-      "scope": "permit:data:write"
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
     }
   },
   {
@@ -2889,8 +2889,8 @@
           "more": false
         }
       ],
-      "apply_with": "apply_data_change",
-      "scope": "permit:data:write"
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
     }
   },
   {
@@ -3129,8 +3129,8 @@
           "more": false
         }
       ],
-      "apply_with": "apply_data_change",
-      "scope": "permit:data:write"
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
     }
   }
 ]
