@@ -221,6 +221,7 @@ func TestAStopDuringAChange(t *testing.T) {
 				map[string]any{"permissions": []string{"doc:read"}})
 			_, _ = session.CallTool(t.Context(),
 				&mcp.CallToolParams{Name: "apply_policy_change", Arguments: input})
+			stop() // An apply that fails too early has not stopped the server.
 			if err = <-done; err == nil || !strings.Contains(err.Error(), "not finished in time") {
 				t.Errorf("ServeStdio returned %v", err)
 			}
