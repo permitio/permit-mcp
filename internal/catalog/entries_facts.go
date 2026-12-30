@@ -263,7 +263,7 @@ var factsEntries = map[string]Entry{
 			"and null clears it. role_assignments adds roles and removes none. Each of " +
 			"role_assignments makes the user a member of the tenant that it names, creates the " +
 			"resource instance that it names as type:key when there is none, and can give more " +
-			"roles through role derivations.",
+			"roles through role derivations. " + factsDirectRole,
 		Change: &Change{
 			Kind: KindReplace, Items: "body.operations", Same: []string{"key"},
 			Before: Lookup{Read: "get_user", With: map[string]any{"user_id": From("body.key")}},
@@ -898,7 +898,7 @@ var factsEntries = map[string]Entry{
 			"value, and null clears it. role_assignments adds roles and removes none. Each of " +
 			"role_assignments makes the user a member of the tenant that it names, creates the " +
 			"resource instance that it names as type:key when there is none, and can give more " +
-			"roles through role derivations.",
+			"roles through role derivations. " + factsDirectRole,
 		Change: &Change{
 			Kind: KindReplace, Before: Lookup{Read: "get_user"}, Adds: []string{"role_assignments"},
 			Keys: []string{"role_assignments.role"},
