@@ -80,8 +80,6 @@ func TestNeverExposed(t *testing.T) {
 var keepWhatIsThere = []string{
 	// They add a member to a group.
 	"assign_group_to_group", "assign_user_to_group",
-	// It sets one setting, which is all that its body has.
-	"update_implicit_grants_conditions",
 }
 
 // replacesParts reports whether a write is an update whose body names parts of the policy or has

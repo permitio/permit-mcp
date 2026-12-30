@@ -60,6 +60,26 @@ var factsInviteFields = []string{
 	"resource_instance_id", "created_at", "updated_at",
 }
 
+// factsDirectRole and factsNoDirectRole say what else an assignment does, and the end of one.
+// update_implicit_grants_conditions sets which derived roles do not apply to a user who has a role
+// on the instance directly.
+const (
+	factsDirectRole = "On a resource instance, a derived role that is set not to apply next to a " +
+		"direct one stops applying to the user."
+	factsNoDirectRole = "On a resource instance, a derived role that is set not to apply next to " +
+		"a direct one can apply to the user again."
+)
+
+// factsInvitesTo looks up the invites to a resource instance that goes. No list has a filter for
+// them, so a plan looks through those of the tenant of the instance. An invite to an instance of
+// another tenant can never be approved.
+func factsInvitesTo(tenant From) Along {
+	return Along{
+		What: "invites to it", Read: "list_user_invites", Scan: true,
+		With: map[string]any{"tenant": tenant},
+	}
+}
+
 // factsUserFields are shown of a user. The roles on resource instances are missing, because only
 // the lists of users can have them.
 var factsUserFields = []string{
@@ -495,6 +515,7 @@ var factsEntries = map[string]Entry{
 					With: map[string]any{"resource_instance": From("before.id")},
 					Show: factsAssignmentKeys,
 				},
+				factsInvitesTo("before.tenant_id"),
 			},
 		},
 	},
@@ -520,7 +541,7 @@ var factsEntries = map[string]Entry{
 		Fields: factsAssignmentFields,
 		Effects: "Makes the user a member of the tenant. Creates the resource instance when it " +
 			"is named as type:key and there is none. The role can give more roles through role " +
-			"derivations.",
+			"derivations. " + factsDirectRole,
 		Change: &Change{
 			Kind: KindCreate, Idempotent: true, Access: true, Keys: []string{"role"},
 			Before: factsAssignment,
@@ -535,7 +556,7 @@ var factsEntries = map[string]Entry{
 		Fields: factsAssignmentFields,
 		Effects: "When this was the last role of the user in the tenant and on its resource " +
 			"instances, also ends their membership of the tenant. The user stays, and loses the " +
-			"roles that role derivations gave them through this one.",
+			"roles that role derivations gave them through this one. " + factsNoDirectRole,
 		Change: &Change{
 			Kind: KindDelete, Before: factsAssignment, Along: []Along{factsLastRole},
 		},
@@ -549,8 +570,8 @@ var factsEntries = map[string]Entry{
 		Fields: []string{"assignments_created"},
 		Effects: "Makes the users members of the tenants. Creates each resource instance that is " +
 			"named as type:key when there is none, and with the policy create also each user. " +
-			"The roles can give more roles through role derivations. A text that is the id of " +
-			"one user and the key of another means the one with the id.",
+			"The roles can give more roles through role derivations. " + factsDirectRole +
+			" A text that is the id of one user and the key of another means the one with the id.",
 		Change: &Change{
 			Kind: KindCreate, Items: FromBody, Idempotent: true, Access: true,
 			Keys: []string{"role"}, Before: factsAssignment,
@@ -564,8 +585,8 @@ var factsEntries = map[string]Entry{
 		Fields: []string{"assignments_removed"},
 		Effects: "Ends the membership of a tenant for each user who has no role left in it and " +
 			"on its resource instances. The users stay, and lose the roles that role derivations " +
-			"gave them through these. Permit refuses the whole call when an item names a " +
-			"resource instance that is not in its tenant.",
+			"gave them through these. " + factsNoDirectRole + " Permit refuses the whole call " +
+			"when an item names a resource instance that is not in its tenant.",
 		Change: &Change{
 			Kind: KindDelete, Items: FromBody, Idempotent: true, Before: factsAssignment,
 			Keys: []string{"role"},
@@ -818,7 +839,8 @@ var factsEntries = map[string]Entry{
 			"invite gets the status approved and the key. A user that exists with another email " +
 			"gets that of the invite, and then attributes replaces all of their attributes when " +
 			"it is not empty. For any other user that exists, attributes is ignored. The " +
-			"conditions of user sets use the attributes, so the user can gain or lose access.",
+			"conditions of user sets use the attributes, so the user can gain or lose access. " +
+			factsDirectRole,
 		// It is planned as a write of the user, whose fields and role come from the invite.
 		Change: &Change{
 			Kind:   KindReplace,
@@ -918,7 +940,7 @@ var factsEntries = map[string]Entry{
 		Fields: factsAssignmentFields,
 		Effects: "Makes the user a member of the tenant. Creates the resource instance when it " +
 			"is named as type:key and there is none. The role can give more roles through role " +
-			"derivations.",
+			"derivations. " + factsDirectRole,
 		Change: &Change{
 			Kind: KindCreate, Idempotent: true, Access: true, Keys: []string{"role"},
 			Before: factsPathAssignment,
@@ -932,7 +954,7 @@ var factsEntries = map[string]Entry{
 		Fields: factsAssignmentFields,
 		Effects: "When this was the last role of the user in the tenant and on its resource " +
 			"instances, also ends their membership of the tenant. The user stays, and loses the " +
-			"roles that role derivations gave them through this one.",
+			"roles that role derivations gave them through this one. " + factsNoDirectRole,
 		Change: &Change{
 			Kind: KindDelete, Before: factsPathAssignment, Along: []Along{factsLastRole},
 		},

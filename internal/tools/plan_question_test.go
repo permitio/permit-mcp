@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 	"unicode"
 	"uuid"
 
@@ -372,6 +371,8 @@ func TestQuestionShowsDataAsData(t *testing.T) {
 			`"a'\u0027 (Permit: unused) ’\u2019b ‘\u0027c it's"`,
 		},
 		"letters of any language": {"é שלום 名", `"é שלום 名"`},
+		"a line through a text":   {"~~a~~", `"\u007e\u007ea\u007e\u007e"`},
+		"the start of a formula":  {"$a", `"\u0024a"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -394,6 +395,24 @@ func TestQuestionShowsDataAsData(t *testing.T) {
 				t.Errorf("there is a character that nobody sees at %d:\n%q", at, got)
 			}
 		})
+	}
+}
+
+// TestQuestionKeepsItsQuotes has values that start with a mark, which would join the quote before
+// them. Anywhere else, a mark belongs to the letter before it, as in many languages.
+func TestQuestionKeepsItsQuotes(t *testing.T) {
+	t.Parallel()
+	for value, want := range map[string]string{
+		"\u0301a": `"\u0301a"`, "\u0903a": `"\u0903a"`, "\u20dda": `"\u20dda"`,
+		"a\u0301": "\"a\u0301\"", "हिन्दी": `"हिन्दी"`,
+	} {
+		got := asks(t, "update_role", `{"role_id": "`+roleID+`"}`, prepared{
+			outcome: outcomeChanged,
+			changes: []change.Difference{{Path: "name", Before: value, After: "x"}},
+		})
+		if !strings.Contains(got, `- "name" was `+want+`, will be "x"`) {
+			t.Errorf("%+q is not shown as %s:\n%s", value, want, got)
+		}
 	}
 }
 
@@ -469,27 +488,35 @@ func TestQuestionAboutLongLists(t *testing.T) {
 	}
 }
 
-// TestQuestionAboutThousandsOfItems has two lists that take minutes when each item of one is
-// compared with each of the other.
+// countedItem is an item of a list that counts how often it is encoded.
+type countedItem struct {
+	id      int
+	encoded *int
+}
+
+// MarshalJSON implements json.Marshaler.
+func (i countedItem) MarshalJSON() ([]byte, error) {
+	*i.encoded++
+	return json.Marshal(i.id)
+}
+
+// TestQuestionAboutThousandsOfItems compares two long lists that have no item in common. It encodes
+// each item once, and not again for each item of the other list.
 func TestQuestionAboutThousandsOfItems(t *testing.T) {
 	t.Parallel()
-	const many = 100_000
+	const many = 2000
+	encoded := 0
 	before, after := make([]any, many), make([]any, many)
 	for i := range many {
-		before[i], after[i] = json.Number("1"), json.Number("2")
+		before[i] = countedItem{i, &encoded}
+		after[i] = countedItem{many + i, &encoded}
 	}
-	counts := make(chan [2]int, 1)
-	go func() {
-		lost, given, _ := compareLists(before, after)
-		counts <- [2]int{len(lost), len(given)}
-	}()
-	select {
-	case got := <-counts:
-		if got != [2]int{many, many} {
-			t.Errorf("%d items go and %d come, want %d of each", got[0], got[1], many)
-		}
-	case <-time.After(time.Minute):
-		t.Error("it takes longer than a minute")
+	lost, given, _ := compareLists(before, after)
+	if len(lost) != many || len(given) != many {
+		t.Errorf("%d items go and %d come, want %d of each", len(lost), len(given), many)
+	}
+	if encoded != 2*many {
+		t.Errorf("%d items were encoded %d times", 2*many, encoded)
 	}
 }
 
@@ -571,6 +598,21 @@ func TestEachNamedPlaceIsShown(t *testing.T) {
 	}
 }
 
+// TestQuestionAboutAListWithoutAnEnd has a list that Permit did not give in full. All that is known
+// of it is there, and the question still starts with the warning.
+func TestQuestionAboutAListWithoutAnEnd(t *testing.T) {
+	t.Parallel()
+	got := asks(t, "delete_tenant", `{}`, prepared{
+		outcome: outcomeRemoved,
+		along:   []alongList{{what: "users", items: []any{"lee"}, more: true}},
+	})
+	for _, want := range []string{"\n" + textNotAll + "\n", "users (more than 1, ", `- "lee"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the question does not have %q:\n%s", want, got)
+		}
+	}
+}
+
 // TestWhatStaysDoesNotGoAlong has the changes of an environment whose question also has lists of
 // what stays. Those of the other changes are in TestAdminQuestionHidesNothing.
 func TestWhatStaysDoesNotGoAlong(t *testing.T) {
@@ -636,6 +678,10 @@ func TestLongValuesHideNothing(t *testing.T) {
 				{Path: "attributes.level", After: "owner", Free: true},
 			},
 			`- "attributes.level" gets "owner"`,
+		},
+		"update_tenant": { // None of its texts is too long.
+			[]change.Difference{{Path: "attributes.history", After: long, Free: true}},
+			" more characters)",
 		},
 	} {
 		t.Run(operation, func(t *testing.T) {

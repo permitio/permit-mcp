@@ -19,15 +19,19 @@ import (
 )
 
 // applied plans an operation and applies it. now is what Permit has before the write, and then what
-// it has after it.
-func applied(t *testing.T, operation, arguments string, now, then planned) applyOutput {
+// it has after it. The clock is a fake one, so neither runs out of time on a slow machine.
+func applied(t *testing.T, operation, arguments string, now, then planned) (out applyOutput) {
 	t.Helper()
 	p := &permit{now: now, then: then}
 	b, _ := applyBench(t, p)
-	out := b.apply(b.plan(operation, arguments), arguments)
-	if got := b.lastRecord()["outcome"]; got != string(audit.OK) {
-		t.Errorf("it is recorded as %v", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		b.t = t
+		b.through(subjects{}, inProcess{p})
+		out = b.apply(b.plan(operation, arguments), arguments)
+		if got := b.lastRecord()["outcome"]; got != string(audit.OK) {
+			t.Errorf("it is recorded as %v", got)
+		}
+	})
 	if _, written := p.sent(); len(written) != 1 {
 		t.Errorf("it wrote %q", written)
 	}
@@ -345,12 +349,16 @@ func TestApplyFindsByAnotherName(t *testing.T) {
 	tuples := factsAt + "/relationship_tuples"
 	arguments := `{"body": {"subject": "team:a", "relation": "parent", "object": "doc:b",
 		"tenant": "` + tenantID + `"}}`
+	shown := strings.ReplaceAll(tenantID, "-", "") // Permit shows every id like this.
 	tuple := `[{"id": "1", "subject": "team:a", "relation": "parent", "object": "doc:b",
-		"tenant": "acme", "tenant_id": "` + tenantID + `"}]`
-	out = applied(t, "create_relationship_tuple", arguments, planned{tuples: `[]`},
-		planned{tuples: tuple})
-	if out.NotConfirmed != nil || out.Note != noteLater {
-		t.Errorf("a relationship: %+v", out)
+		"tenant": "acme", "tenant_id": "` + shown + `"}]`
+	for _, tenant := range []string{tenantID, shown, "acme"} {
+		out = applied(t, "create_relationship_tuple",
+			strings.Replace(arguments, tenantID, tenant, 1), planned{tuples: `[]`},
+			planned{tuples: tuple})
+		if out.NotConfirmed != nil || out.Note != noteLater {
+			t.Errorf("a relationship in the tenant %s: %+v", tenant, out)
+		}
 	}
 	out = applied(t, "create_relationship_tuple", arguments, planned{tuples: `[]`},
 		planned{tuples: strings.Replace(tuple, `"tenant_id": "1`, `"tenant_id": "2`, 1)})
