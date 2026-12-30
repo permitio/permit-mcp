@@ -1,0 +1,238 @@
+path: /sdk/golang/resource-instance/resource-instances/
+title: Manage resource instances with the Go SDK
+
+# Manage resource instances with the Go SDK
+
+A resource instance is one object of a resource in a tenant, such as the document `budget` of the resource `document` in the tenant `acme`. This reference is for Go developers who keep resource instances in Permit.io in step with their application data. Relationship-based access control (ReBAC) policies evaluate resource instances, and attribute-based access control (ABAC) policies evaluate their attributes.
+
+`client.ResourceInstances` has these methods:
+
+| Method | Effect |
+| --- | --- |
+| `Create` | Creates one instance. |
+| `Get` | Fetches one instance. |
+| `List`, `All` | Read one page of instances, or every instance. |
+| `ListDetailed`, `AllDetailed` | Read instances with their relationships. |
+| `Update` | Replaces the attributes of one instance. |
+| `Delete` | Deletes one instance. |
+| [`BulkReplace`, `BulkDelete`](/sdk/golang/bulk-operations/#bulk-resource-instances) | Create or replace, or delete, many instances in one request. |
+| `WaitForSync` | Returns a copy of the service that waits until a write reaches the policy decision point (PDP). |
+
+## Prerequisites
+
+- A `client` from `permit.New()` with an [environment API key](/overview/get-api-key/), and a `ctx` of type `context.Context`. See [Configure the Go SDK](/sdk/golang/configuration/).
+- A resource, such as `document`. See [Create a resource with the Go SDK](/sdk/golang/resource/Create/).
+- A tenant, such as `acme`. See [Create a tenant with the Go SDK](/sdk/golang/tenant/Create/).
+
+## Identify a resource instance
+
+`Get`, `Update`, and `Delete` take a string that names the instance in one of two ways:
+
+- `<resource>:<key>`, such as `document:budget`
+- The ID (a UUID) of the instance
+
+The key alone, such as `budget`, doesn't identify an instance, because two resources can have instances with the same key.
+
+## Create a resource instance
+
+`func (s *ResourceInstancesService) Create(ctx context.Context, instance models.ResourceInstanceCreate) (*models.ResourceInstanceRead, error)`
+
+`models.ResourceInstanceCreate` has these fields:
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Key` | `string` | Yes | The key of the instance: letters, digits, `-`, and `_`. You can't change the key later. |
+| `Resource` | `string` | Yes | The key of the resource, such as `document`. |
+| `Tenant` | `string` | Yes | The key of the tenant that the instance belongs to. Without a tenant, the SDK sends no request and returns an error that matches `permit.ErrInvalidConfig`. |
+| `Attributes` | `models.Attributes` | No | Attributes that ABAC policies evaluate, as a `map[string]any`. |
+
+This program creates the instance `document:budget`:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	instance, err := client.ResourceInstances.Create(ctx, models.ResourceInstanceCreate{
+		Key: "budget", Resource: "document", Tenant: "acme",
+		Attributes: models.Attributes{"classification": "internal"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("created", instance.Resource+":"+instance.Key, "in", instance.Tenant)
+}
+```
+
+The program prints `created document:budget in acme`. When the instance exists, `Create` returns an error that matches `permit.ErrConflict`. To create or replace an instance, pass it to [`BulkReplace`](/sdk/golang/bulk-operations/#bulk-resource-instances).
+
+## Get a resource instance
+
+`func (s *ResourceInstancesService) Get(ctx context.Context, instance string) (*models.ResourceInstanceRead, error)`
+
+```go
+instance, err := client.ResourceInstances.Get(ctx, "document:budget")
+if errors.Is(err, permit.ErrNotFound) {
+	fmt.Println("the environment has no document:budget")
+	return nil
+}
+if err != nil {
+	return err
+}
+fmt.Println(instance.Tenant, instance.Attributes["classification"])
+```
+
+For the instance from the example that creates `document:budget`, the code prints `acme internal`. A `models.ResourceInstanceRead` has the fields `Key`, `ID`, `Resource`, `ResourceID`, `Tenant`, `TenantID`, `Attributes`, `CreatedAt`, and `UpdatedAt`.
+
+## List resource instances
+
+`func (s *ResourceInstancesService) List(ctx context.Context, opts *permit.ResourceInstancesListOptions) (*permit.Page[models.ResourceInstanceRead], error)`
+
+`func (s *ResourceInstancesService) All(ctx context.Context, opts *permit.ResourceInstancesListOptions) iter.Seq2[models.ResourceInstanceRead, error]`
+
+`List` returns one page, and `All` iterates over every instance. Both take these filters, next to the page fields of [`permit.ListOptions`](/sdk/golang/lists-and-pagination/#list-options):
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `Tenant` | `string` | Filters by tenant key or ID. |
+| `Resource` | `string` | Filters by resource key or ID. |
+| `Search` | `[]string` | `List` and `All` match part of a key regardless of case, or an exact ID, for up to 25 values. `ListDetailed` and `AllDetailed` match exact keys or IDs for up to 100 values. |
+
+This code prints every document of the tenant `acme`:
+
+```go
+opts := &permit.ResourceInstancesListOptions{Tenant: "acme", Resource: "document"}
+for instance, err := range client.ResourceInstances.All(ctx, opts) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(instance.Key, instance.Attributes)
+}
+```
+
+For one document in the tenant, the code prints:
+
+```text
+budget map[classification:internal]
+```
+
+### List resource instances with their relationships
+
+`ListDetailed` and `AllDetailed` take the same options and return `models.ResourceInstanceDetailedRead` items. The `Relationships` field of each item holds the relationship tuples of the instance:
+
+```go
+for instance, err := range client.ResourceInstances.AllDetailed(ctx, nil) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(instance.Resource + ":" + instance.Key)
+	for _, tuple := range instance.Relationships {
+		fmt.Println("  ", tuple.Subject, tuple.Relation, tuple.Object)
+	}
+}
+```
+
+For a document in a folder, the code prints `document:budget`, and then `folder:finance parent document:budget`.
+
+## Update a resource instance
+
+`func (s *ResourceInstancesService) Update(ctx context.Context, instance string, update models.ResourceInstanceUpdate) (*models.ResourceInstanceRead, error)`
+
+`Update` replaces the attributes of the instance as a whole, so the instance loses every attribute that your map leaves out. Import the standard library package `maps` for this example. It reads the instance, changes one attribute, and keeps the others.
+
+```go
+instance, err := client.ResourceInstances.Get(ctx, "document:budget")
+if err != nil {
+	return err
+}
+attributes := models.Attributes{}
+maps.Copy(attributes, instance.Attributes)
+attributes["classification"] = "public"
+
+updated, err := client.ResourceInstances.Update(ctx, "document:budget",
+	models.ResourceInstanceUpdate{Attributes: models.Some(attributes)})
+if err != nil {
+	return err
+}
+fmt.Println(updated.Attributes["classification"])
+```
+
+The code prints `public`. `models.Some(models.Attributes{})` removes every attribute.
+
+## Delete a resource instance
+
+`func (s *ResourceInstancesService) Delete(ctx context.Context, instance string) error`
+
+> **Warning**
+>
+> `ResourceInstances.Delete` removes the instance and all its related data. The Go SDK has no method to restore a deleted instance.
+
+```go
+if err := client.ResourceInstances.Delete(ctx, "document:budget"); err != nil {
+	return err
+}
+```
+
+`Delete` returns `nil` when the instance is deleted, and also when the Permit API answers 404, because the instance is gone already. A mistyped name therefore returns `nil` and deletes nothing.
+
+## Wait until the PDP has the instance
+
+A PDP gets each change from Permit after the write returns, so a permission check right after `Create` can miss the instance. A PDP container can hold its answer until the change reaches its policy. Build the client with `permit.WithFactsViaPDP()`, and make the write through a `WaitForSync` copy of the service:
+
+```go
+viaPDP, err := permit.New(
+	permit.WithAPIKey("<YOUR_API_KEY>"),
+	permit.WithPDPURL("http://localhost:7766"),
+	permit.WithFactsViaPDP(),
+)
+if err != nil {
+	return err
+}
+defer viaPDP.Close()
+
+instances := viaPDP.ResourceInstances.WaitForSync(10 * time.Second)
+_, err = instances.Create(ctx, models.ResourceInstanceCreate{
+	Key: "roadmap", Resource: "document", Tenant: "acme",
+})
+if err != nil {
+	return err
+}
+```
+
+Only `Create` and `Update` wait. Any other method of the copy returns an error that matches `permit.ErrInvalidConfig` and sends no request. The Cloud PDP doesn't serve these calls.
+
+## Errors of `client.ResourceInstances`
+
+Check the cause of an error with `errors.Is`:
+
+| Error | HTTP status | Cause |
+| --- | --- | --- |
+| `permit.ErrConflict` | 409 | `Create` got an instance that exists. |
+| `permit.ErrNotFound` | 404 | `Get` or `Update` names an instance that doesn't exist. |
+| `permit.ErrValidation` | 422 | A field failed validation, or `PerPage` is above 100. The `Validation` field of the `*permit.Error` names the field. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | 401, 403 | The API key is invalid or has no access to the environment. |
+| `permit.ErrInvalidConfig` | No request | The instance to create has no `Tenant`, or the name of the instance is empty or holds a character such as `/`. |
+
+For all the error types and the retry rules, see [Handle errors and retries with the Go SDK](/sdk/golang/errors-and-retries/).
+
+## Related pages
+
+- [Manage relationship tuples with the Go SDK](/sdk/golang/relationship-tuple/relationship-tuples/)
+- [Assign a role on a resource instance with the Go SDK](/sdk/golang/user/AssignResourceRole/)
+- [Bulk operations with the Go SDK](/sdk/golang/bulk-operations/)
+- [Build a ReBAC policy](/how-to/build-policies/rebac/building-rebac-policies/)

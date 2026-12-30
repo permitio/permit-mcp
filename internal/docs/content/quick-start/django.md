@@ -1,0 +1,400 @@
+path: /quick-start/django/
+title: Externalize authorization in Django so policy changes don't need a redeploy
+
+# Externalize authorization in Django so policy changes don't need a redeploy
+
+**Short answer:** To externalize authorization in Django, call `permit.check()` from your views and keep the rules in Permit, so a policy change needs no redeploy. Use it when roles and permissions change more often than your releases. Don't use it when Django's built-in permissions and groups cover your needs in a single project.
+
+| Fact | Value |
+| --- | --- |
+| Question this page answers | How do I externalize authorization in Django so policy changes don't need a redeploy? |
+| Where the check runs | the posts view, which calls `await permit.check()`. |
+| SDK | Python SDK, `permit` on PyPI. See [Check permissions with the Python SDK (asyncio)](/sdk/python/quickstart-python/) for the version and requirements. |
+| PDP | A container PDP at `http://localhost:7766` for the template's ABAC rule. See [PDP overview](/concepts/pdp/overview/). |
+| Models used | RBAC for the **Author** and **Reader** roles. ReBAC and ABAC are also supported. |
+| Policy changes | You change roles and permissions in the Permit dashboard. The application code and the deployment stay the same. |
+| Free tier | Community plan, labeled "Free Forever" on the [Permit.io pricing](https://www.permit.io/pricing) page: MAU 1000, Tenants 20, Authorization Queries No Limit, Environments 3, PDP Instances No Limit. |
+| Audit | Each check appears on the **Audit Log** screen of the Permit dashboard. |
+| Open source | The Edge PDP ([permitio/PDP](https://github.com/permitio/PDP)), [OPAL](https://github.com/permitio/opal), [cedar-agent](https://github.com/permitio/cedar-agent), the Permit SDKs, and the [Permit CLI](https://github.com/permitio/permit-cli) are open source. See [Open-source fallback](/concepts/oss-fallback/). |
+
+Build a Django app for a blogging platform that registers users in Permit.io and checks whether each user can create posts. This tutorial is for Python backend developers who want to enforce Permit.io policies from Django views.
+
+When you finish, your Django app has two endpoints:
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /register` | Syncs a user to Permit.io and assigns the user the **Reader** role in the `default` tenant |
+| `POST /posts` | Calls `permit.check()` and returns `403` unless the user has permission to `create` a `Post` |
+
+## Prerequisites
+
+- A Permit.io account. See [Create a Permit.io account](/quickstart/).
+- Python 3.11 or later with [Django](https://www.djangoproject.com) 5.0 or later installed, and a Django project named `permit_demo`. To create the project, run `django-admin startproject permit_demo`.
+- [Node.js](https://nodejs.org/en) 24 or later and npm to install the Permit CLI.
+- [Docker](https://www.docker.com/), to run the policy decision point (PDP) container.
+
+## 1. Configure the policy in Permit
+
+Create the blogging platform policy with the Permit CLI. If your environment already has the blogging platform template with its **Reader** and **Author** roles, skip to 2. Get your API key.
+
+### 1. Install the Permit CLI
+
+The [Permit CLI](/how-to/permit-cli/) creates policies and runs the PDP from your terminal. Install the CLI with npm:
+
+```bash
+npm install -g @permitio/cli
+```
+
+Run `permit` to confirm that the CLI is installed.
+
+### 2. Sign in with the Permit CLI
+
+Authenticate the CLI with your Permit.io account:
+
+```bash
+permit login
+```
+
+Sign in through the browser and select a workspace, project, and test environment. The CLI applies the template to that environment. Run `permit env select` to switch environments.
+
+### 3. Apply the blogging platform template
+
+Permit CLI templates create a policy with predefined resources, roles, and rules. To see the available templates, run `permit env template list`. The template source files are in the [Permit CLI repository](https://github.com/permitio/permit-cli/tree/main/source/lib/env/template/definitions).
+
+(Image: Terminal output of the Permit CLI template list command showing the available policy templates)
+
+Apply the **blogging-platform** template to your environment:
+
+```bash
+permit env template apply --template blogging-platform
+```
+
+The CLI prints a success message when the template is applied.
+
+### 4. Review the policy in the Policy Editor
+
+In the [Permit dashboard](https://app.permit.io), select your project and open the **Policy** screen.
+
+(Image: Permit Policy Editor showing the Post and Comment resources with permissions for the Admin, Reader, Author, and Premium Reader roles)
+
+The blogging-platform template creates:
+
+| Policy element | What the template defines |
+| --- | --- |
+| Resources | `Post` (with a `premium` boolean attribute) and `Comment`, each with `create`, `read`, `update`, and `delete` actions |
+| Roles | **Admin** (all actions), **Author** (create and read posts, read comments), **Reader** (create and read comments), and **Premium Reader** (read posts and comments) |
+| Relationship | A `Post` is the parent of its `Comment` instances. An **Author** of a post instance becomes a **Moderator** of the comments on that post. This rule is relationship-based access control (ReBAC). |
+| Resource set | **Free Post** contains posts where `premium` is `false`. **Readers** can read free posts. This rule is attribute-based access control (ABAC). |
+
+The **Author** and **Admin** roles grant `create` on `Post`. The **Reader** role doesn't grant that permission. To change which role can perform an action, check or clear the box in the Policy Editor.
+
+## 2. Get your API key
+
+Your Django app and the PDP authenticate with Permit.io with your environment API key. Copy the API key of the environment where you applied the template. See [Get your API key](/overview/get-api-key/).
+
+> **Warning: Keep the API key out of your code**
+>
+> Anyone with the environment API key can change that environment's policy through the Permit API. Load the key from an environment variable, and don't commit it.
+
+## 3. Run the PDP
+
+The PDP evaluates each `permit.check()` call against your policy. Start a PDP container with the Permit CLI:
+
+```bash
+permit pdp run
+```
+
+The command starts the PDP in Docker and prints the container ID and name. The PDP listens on port `7766`, so your app connects to it at `http://localhost:7766`.
+
+(Image: Terminal output of permit pdp run showing the PDP container details)
+
+The Free Post resource set is an ABAC rule, and the Cloud PDP doesn't evaluate ABAC rules, so run the container PDP for this policy. To run the container with `docker run` instead, or to check that the PDP is healthy, see [Run the PDP](/overview/run-pdp/).
+
+## 4. Build the Django app
+
+The code in this section goes in the `permit_demo` package, the directory that contains `settings.py`.
+
+### 1. Install the Python SDK
+
+In your Django project, install the Permit Python SDK:
+
+```bash
+pip install permit
+```
+
+The `permit` package installs Pydantic with email validation, which the request models in this tutorial use. The views in this tutorial are `async` functions, so they use the asyncio version of the SDK. For all SDK options, see [Check permissions with the Python SDK (asyncio)](/sdk/python/quickstart-python/).
+
+### 2. Configure settings.py and urls.py
+
+In `permit_demo/settings.py`, set the following values:
+
+```python
+# permit_demo/settings.py
+# Keep the INSTALLED_APPS, MIDDLEWARE, and ROOT_URLCONF values that startproject generated.
+
+# Allow all hosts for demo
+ALLOWED_HOSTS = ['*']
+```
+
+`ALLOWED_HOSTS = ['*']` accepts requests for any host name, which is acceptable only for local testing. Leave the rest of the generated settings as they are: `ROOT_URLCONF` already points Django at `permit_demo.urls`, and the generated `MIDDLEWARE` list depends on the generated `INSTALLED_APPS`. If you drop `django.contrib.sessions.middleware.SessionMiddleware` from `MIDDLEWARE`, `AuthenticationMiddleware` raises `ImproperlyConfigured` on the first request.
+
+In `permit_demo/urls.py`, map URLs to views:
+
+```python
+# permit_demo/urls.py
+from django.urls import path
+from . import views
+
+urlpatterns = [
+    path("", views.root),
+    path("register", views.register),
+]
+```
+
+The `urlpatterns` list maps `/` to the `root` view and `/register` to the registration view in `views.py`.
+
+### 3. Initialize the Permit client in views.py
+
+Create a file named `views.py` in the `permit_demo` package with the following code:
+
+```python
+# permit_demo/views.py
+import os
+import json
+from django.http import JsonResponse
+from django.views.decorators.csrf import csrf_exempt
+from permit import Permit
+from pydantic import BaseModel, EmailStr, ValidationError
+
+permit = Permit(
+    token=os.environ["PERMIT_API_KEY"],
+    pdp=os.getenv("PDP_URL", "http://localhost:7766"),
+)
+
+class UserIn(BaseModel):
+    email: EmailStr
+    first_name: str
+    last_name: str
+```
+
+The `UserIn` Pydantic model validates the body of registration requests. The `Permit` client reads two environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `PERMIT_API_KEY` | Your environment API key from 2. Get your API key |
+| `PDP_URL` | The PDP address from 3. Run the PDP: `http://localhost:7766` |
+
+### 4. Add the register view
+
+Add the following code to `views.py`. The `register` view syncs the user to Permit.io with `permit.api.users.sync()`, then assigns the user the **Reader** role in the `default` tenant with `permit.api.users.assign_role()`.
+
+```python
+# Root endpoint
+async def root(request):
+    return JsonResponse({"message": "Hello, Permit-Django!"})
+
+# Register a new user
+@csrf_exempt
+async def register(request):
+    try:
+        data = json.loads(request.body)
+        user = UserIn(**data)
+    except ValidationError as e:
+        return JsonResponse(e.errors(), status=422, safe=False)
+
+    # Sync user with Permit
+    synced = await permit.api.users.sync({
+        "key": user.email,
+        "email": user.email,
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+    })
+
+    # Assign role as part of registration
+    role_assignment = await permit.api.users.assign_role({
+        "user": user.email,
+        "role": "Reader",
+        "tenant": "default",
+    })
+
+    # Continue with your app's registration logic
+
+    return JsonResponse({
+        "message": "User registered and role assigned",
+        "user": synced.model_dump(),
+        "role_assignment": role_assignment.model_dump(),
+    }, status=201)
+```
+
+The user's email address is the user key in Permit.io. Your app passes the same key to `permit.check()`. The `root` view returns a greeting that confirms the app is running.
+
+The view converts the SDK's models, such as `UserRead`, to dictionaries with `.model_dump()`, which needs `permit` 4.0. With `permit` 3.x, call `.dict()` instead.
+
+### 5. Protect the posts view with permit.check()
+
+Add the following code to `views.py`. The `posts` view asks the PDP whether the user in the request body can `create` a `Post`, and returns `403` when the PDP denies the request.
+
+```python
+# permit_demo/views.py
+class PermissionCheck(BaseModel):
+    user: str
+
+# Check access to the resource
+@csrf_exempt
+async def posts(request):
+    action = 'create'
+    resource = 'Post'
+    try:
+        data = json.loads(request.body)
+        check = PermissionCheck(**data)
+    except ValidationError as e:
+        return JsonResponse(e.errors(), status=422, safe=False)
+    except Exception as e:
+        print("Error in posts:", str(e))
+        return JsonResponse({"error": str(e)}, status=500)
+
+    try:
+        permitted = await permit.check(check.user, action, resource)
+    except Exception as e:
+        print("Error during permission check:", str(e))
+        return JsonResponse({"error": "Permission check failed"}, status=500)
+
+    if permitted:
+        return JsonResponse({"message": "User is permitted"})
+    else:
+        return JsonResponse({"message": "User is not permitted"}, status=403)
+```
+
+`permit.check()` takes the user key, the action, and the resource type, and returns `True` or `False`. To protect other endpoints, such as commenting or editing, change the action and resource values.
+
+Add a `posts` path to the existing `urlpatterns` list in `permit_demo/urls.py`, next to the `root` and `register` paths:
+
+```python
+# permit_demo/urls.py
+urlpatterns = [
+    path("", views.root),
+    path("register", views.register),
+    path("posts", views.posts),
+]
+```
+
+> **Note**
+>
+> In a production app, take the user key from your authenticated session. This example reads the user key from the request body so that you can test the endpoint with `curl`.
+
+### 6. Start the Django app
+
+From the directory that contains `manage.py`, set the environment variables and start the development server, replacing `<YOUR_API_KEY>` with your API key:
+
+```bash
+export PERMIT_API_KEY='<YOUR_API_KEY>'
+export PDP_URL=http://localhost:7766
+python manage.py runserver 8000
+```
+
+The app listens on `http://localhost:8000`.
+
+## 5. Test the permission check
+
+Register two users, give one of them the **Author** role, and confirm that the PDP allows only that user to create a post.
+
+### 1. Register two users
+
+In a second terminal, register John and Emma:
+
+```bash
+curl -X POST http://localhost:8000/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "john@example.com", "first_name": "John", "last_name": "Doe"}'
+
+curl -X POST http://localhost:8000/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "emma@example.com", "first_name": "Emma", "last_name": "Den"}'
+```
+
+Each request returns `"message": "User registered and role assigned"`, the synced user under `user`, and the role assignment under `role_assignment`, with `"role": "Reader"` and `"tenant": "default"`. Both users appear in the **Directory** screen of the Permit dashboard.
+
+### 2. Assign John the Author role
+
+Both users have the **Reader** role, which can't create posts. Give John the **Author** role in the Permit dashboard:
+
+1. Open the **Directory** screen and select `john@example.com` to open the **Edit User** panel.
+2. Under **Permissions Per Tenant**, select the **Default Tenant**.
+3. In **Top Level Access**, add the **Author** role.
+4. Click **Save**.
+
+(Image: Edit User panel in the Permit Directory with Reader and Author roles under Top Level Access for john@example.com)
+
+For other ways to assign roles, including the API and SDK, see [Sync users](/how-to/sync-users/).
+
+### 3. Check that John can create a post and Emma can't
+
+Send a `POST /posts` request for John:
+
+```bash
+curl -X POST http://localhost:8000/posts \
+  -H "Content-Type: application/json" \
+  -d '{"user": "john@example.com"}'
+```
+
+The PDP allows the request because John has the **Author** role. The app returns HTTP `200` with `"message": "User is permitted"` in the JSON body.
+
+Send the same request for Emma:
+
+```bash
+curl -X POST http://localhost:8000/posts \
+  -H "Content-Type: application/json" \
+  -d '{"user": "emma@example.com"}'
+```
+
+The PDP denies the request because Emma has only the **Reader** role. The app returns HTTP `403` with `"message": "User is not permitted"` in the JSON body.
+
+Each check also appears in the **Audit Log** screen of the Permit dashboard, with the user, action, resource, and decision.
+
+## 6. Change the policy without redeploying
+
+Your Django code contains the enforcement point: the posts view, which calls `await permit.check()`. The rule about which role may create a post is policy in Permit, not code in your app. Change the rule and watch the app respond without restarting Django.
+
+1. Keep the app and the PDP running, with John's **Author** role from 5. Test the permission check.
+2. In the [Permit dashboard](https://app.permit.io), open the **Policy** screen. Clear the box for the **create** action on **Post** in the **Author** role column.
+3. Send John's `POST /posts` request from step 5 again. The PDP denies it, and the app returns the same `403` response that Emma received.
+4. Check the box again and send the request once more. The app returns the successful response again.
+
+Updates reach a PDP in the background, so repeat the request if you still see the previous result. The change doesn't appear in a pull request or a build, because it is a policy change and not a code change. To review policy changes like code, see [GitOps](/integrations/gitops/overview/).
+
+## Frequently asked questions
+
+### How do I externalize authorization in Django so policy changes don't need a redeploy?
+
+Keep the enforcement point in your code and move the rules to Permit. Your handler asks the PDP whether a user can perform an action on a resource, using the Python SDK, and the PDP answers from the policy you edit in the Permit dashboard. Section 6 changes a rule and sends the same request again, with no code change.
+
+### Does a role or permission change require restarting Django?
+
+No. Roles, permissions, and role assignments live in Permit. The PDP receives updates in the background, so the next check uses the updated policy.
+
+### Where does the authorization decision run?
+
+In the PDP, a separate service that your app calls over the network. This tutorial runs the PDP as a container at `http://localhost:7766`. The Cloud PDP is a managed alternative that supports RBAC and ReBAC. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+
+### When should I keep authorization in Django code instead?
+
+When a small set of fixed roles lives in one application and changes only with a code release, checks in the application are enough. Use Permit.io when roles change more often than releases, several services share the rules, or non-developers manage access.
+
+### Which Permit SDK does this tutorial use?
+
+Python SDK, `permit` on PyPI. See [Check permissions with the Python SDK (asyncio)](/sdk/python/quickstart-python/) for the version and requirements.
+
+### What does the free tier include?
+
+The Community plan on the [Permit.io pricing](https://www.permit.io/pricing) page lists MAU 1000, Tenants 20, Authorization Queries No Limit, and PDP Instances No Limit.
+
+## Next steps
+
+- [Check permissions with the Python SDK (asyncio)](/sdk/python/quickstart-python/): SDK installation, configuration, and more `permit.check()` examples.
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/): check against tenants, resource instances, and attributes.
+- [Build RBAC policies](/how-to/build-policies/rbac/overview/): create roles and permissions for your own resources.
+- [Use your authentication provider with Permit](/authentication/permit-and-authentication/): take the user key from your sign-in flow instead of the request body.
+
+Next step
+
+Going to production? [Review the PDP deployment checklist](/how-to/deploy/overview/), or [talk to an engineer about scale and latency](https://www.permit.io/demo).

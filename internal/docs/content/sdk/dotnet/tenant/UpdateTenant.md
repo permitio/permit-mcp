@@ -1,0 +1,78 @@
+path: /sdk/dotnet/tenant/UpdateTenant/
+title: Update a tenant with the .NET SDK
+
+# Update a tenant with the .NET SDK
+
+`permit.Tenants.UpdateAsync()` changes the name, description, or attributes of a tenant in a Permit.io environment. This reference is for .NET developers who manage tenants from backend code.
+
+## `Tenants.UpdateAsync` signature
+
+`Task<TenantRead> UpdateAsync(string tenant, TenantUpdate update, CancellationToken cancellationToken = default)`
+
+## `Tenants.UpdateAsync` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `tenant` | `string` | Yes | The key of the tenant to update. The tenant ID also works. |
+| `update` | `TenantUpdate` | Yes | The properties to change. |
+| `cancellationToken` | `CancellationToken` | No | Ends the call. |
+
+## `TenantUpdate` properties
+
+`TenantUpdate` is in the namespace `PermitSDK.Api`. All properties are optional. A property that you leave out, or set to `null`, keeps its stored value:
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `Name` | `string?` | A descriptive name for the tenant. |
+| `Description` | `string?` | A longer description of the tenant. |
+| `ClearDescription` | `bool` | Set it to `true` to remove the description. |
+| `Attributes` | `IReadOnlyDictionary<string, object?>?` | Tenant attributes that attribute-based access control (ABAC) policies evaluate, with JSON values. |
+| `ClearAttributes` | `bool` | Set it to `true` to remove all attributes. |
+
+> **Warning**
+>
+> `Attributes` replaces all the stored attributes of the tenant, not only the keys that you pass. To change one attribute, read the tenant with [`Tenants.GetAsync`](/sdk/dotnet/tenant/GetTenant/) and send all its attributes with the change.
+
+## Example: update a tenant
+
+The example changes the name of the tenant `acme` and removes its description. The attributes stay as they are. The examples use a client named `permit`. See [Check permissions with the .NET SDK](/sdk/dotnet/quickstart-dotnet/).
+
+```csharp
+using PermitSDK.Api;
+
+var tenant = await permit.Tenants.UpdateAsync(
+    "acme",
+    new TenantUpdate { Name = "Acme Corporation", ClearDescription = true }
+);
+Console.WriteLine($"{tenant.Key} is now {tenant.Name}");
+```
+
+This example changes one attribute and keeps the others:
+
+```csharp
+using PermitSDK.Api;
+
+var stored = await permit.Tenants.GetAsync("acme");
+var attributes =
+    stored.Attributes?.ToDictionary(item => item.Key, item => (object?)item.Value) ?? new();
+attributes["plan"] = "enterprise";
+await permit.Tenants.UpdateAsync("acme", new TenantUpdate { Attributes = attributes });
+```
+
+## `Tenants.UpdateAsync` return value and errors
+
+On success, `Tenants.UpdateAsync` returns a `TenantRead` with the tenant after the change. [Get a tenant](/sdk/dotnet/tenant/GetTenant/#tenantread) lists its properties. A call that fails throws one of these exceptions:
+
+| Exception | Cause |
+| --- | --- |
+| `PermitNotFoundException` | HTTP 404: the environment has no tenant with that key or ID. |
+| `PermitValidationException` | HTTP 422: a property isn't valid. `Errors` lists the properties. |
+| `ArgumentException` | `tenant` is blank or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+
+[Errors and retries](/sdk/dotnet/errors-and-retries/) describes the other exceptions and the retry rules.
+
+## Related tenant methods
+
+- [Create a tenant with the .NET SDK](/sdk/dotnet/tenant/CreateTenant/)
+- [Get a tenant with the .NET SDK](/sdk/dotnet/tenant/GetTenant/)
+- [Delete a tenant with the .NET SDK](/sdk/dotnet/tenant/DeleteTenant/)

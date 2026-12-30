@@ -1,0 +1,308 @@
+path: /embeddable-uis/email-configuration-and-templates/
+title: Email Configuration and Templates
+
+# Email Configuration and Templates
+
+Send invitation emails from Permit Elements through your own SMTP server, with templates you write in HTML and CSS. This page is for admins and developers who configure the User Management element to invite users by email, and then approve those invites from their backend or frontend.
+
+## How email notifications work
+
+When an element has email notifications turned on, Permit sends emails through the SMTP provider you configure. For example, when a user invites someone in the User Management element, Permit emails the invited person a link that contains an invite code. Your application approves the invite with that code, and Permit then creates the user with the invited role.
+
+## Supported email providers
+
+Permit Elements sends email through an SMTP provider.
+
+## Prerequisites
+
+- A [User Management element](/embeddable-uis/element/user-management/) created in the Permit dashboard.
+- The host, port, and credentials of an SMTP server.
+- An environment API key, to approve invites from your backend with the Permit SDK. See [Get your API key](/overview/get-api-key/).
+
+## Set up email notifications
+
+### 1. Turn on email notifications
+
+Open the element in the [Elements](https://app.permit.io/elements) screen, and turn on **Email Notification**.
+
+(Image: Element form with the Email Notification toggle turned on)
+
+### 2. Enter your SMTP settings
+
+1. On the **Permit Elements** screen, click **Settings**.
+
+   (Image: Permit Elements screen with the Settings button next to Create)
+2. Fill in the required SMTP fields, and click **Save Settings**.
+3. Click **Send Test Email**. A message confirms that Permit sent the test email. Check the inbox to confirm the email arrived. If it didn't arrive, check the SMTP settings.
+
+   (Image: Confirmation message after Send Test Email: test email was sent successfully)
+
+### 3. Customize the email template
+
+Each template has a **Redirect To** field and an HTML and CSS **Code** editor. For the User Management element, the template is the email an invited user receives.
+
+1. Set **Redirect To** to the page in your application that handles invites.
+2. Edit the email body in the **Code** editor.
+3. Click **Save Settings**.
+
+> **Warning: Keep the redirect_to variable**
+>
+> Permit replaces `{{ redirect_to }}` in the template with the invite link, built from the **Redirect To** URL. If you remove the variable, the email has no invite link, and the invited user can't accept the invite.
+
+(Image: Email template Code editor with an HTML email verification template that links to the redirect_to variable)
+
+## Invite and approve users
+
+### 1. Invite a user from the User Management element
+
+In the embedded User Management element, enter the user's email, select a role, and click **Send Invite** (you can change the button text in the element settings). The invited user appears in the element as pending.
+
+(Image: User Management element listing a pending invited user)
+
+### 2. Approve the invite with the SDK
+
+The email links to your **Redirect To** URL with an `invite_code` query parameter, for example:
+
+`https://example.com/?invite_code=ed32bc43e2194a80a5ef5e0339943b44`
+
+In the page that handles the link, confirm the user's identity, and then approve the invite from your backend. The invite code is the `user_invite_id`. Replace `<YOUR_API_KEY>` with your API key, `<INVITE_CODE>` with the invite code, and the email and key with the invited user's email and user key. Take the email and the key from the account that is signed in to your application, and not from the request:
+
+**Node.js**
+
+```js
+const { Permit } = require("permitio");
+
+const permit = new Permit({ token: "<YOUR_API_KEY>" });
+
+async function approveInvite(inviteCode, email, userKey) {
+  return await permit.api.userInvites.approve(inviteCode, {
+    email,
+    key: userKey,
+    attributes: {},
+  });
+}
+
+approveInvite("<INVITE_CODE>", "john@example.com", "john@example.com");
+```
+
+`permit.api.userInvites` needs `permitio` 3.0 or later. See [User invites](/sdk/nodejs/user/user-attributes-and-invites/#user-invites).
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	user, err := client.UserInvites.Approve(context.Background(), "<INVITE_CODE>",
+		models.ElementsUserInviteApprove{
+			Email: "john@example.com",
+			Key:   "john@example.com",
+		})
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	log.Printf("approved the invite of %s", user.Key)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+using PermitSDK.Api;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+
+var user = await permit.UserInvites.ApproveAsync(
+    "<INVITE_CODE>",
+    new UserInviteApprove
+    {
+        Email = "john@example.com",
+        Key = "john@example.com",
+        Attributes = new Dictionary<string, object?>(),
+    }
+);
+Console.WriteLine(user.Key);
+```
+
+`permit.UserInvites` needs version 2.0.0 or later of the `Permit` package. See [User invites](/sdk/dotnet/user/user-attributes-and-invites/#user-invites).
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.model.UserInviteApprove;
+import io.permit.client.model.UserRead;
+
+public class ApproveInvite {
+    static UserRead approveInvite(Permit permit, String inviteCode, String email, String userKey) {
+        return permit.userInvites().approve(
+            inviteCode, UserInviteApprove.builder(email, userKey).build());
+    }
+
+    public static void main(String[] args) {
+        try (Permit permit = Permit.builder().apiKey("<YOUR_API_KEY>").build()) {
+            approveInvite(permit, "<INVITE_CODE>", "john@example.com", "john@example.com");
+        }
+    }
+}
+```
+
+`permit.userInvites()` needs version 3.0.0 or later of the Java SDK.
+
+**Python**
+
+```python
+import asyncio
+from permit import Permit, ElementsUserInviteApprove
+
+permit = Permit(token="<YOUR_API_KEY>")
+
+async def approve_invite(invite_code: str, email: str, user_key: str):
+    approve_data = ElementsUserInviteApprove(
+        email=email,
+        key=user_key,
+        attributes={},
+    )
+    return await permit.api.user_invites.approve(
+        user_invite_id=invite_code,
+        approve_data=approve_data,
+    )
+
+asyncio.run(approve_invite("<INVITE_CODE>", "john@example.com", "john@example.com"))
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>')
+
+user = permit.user_invites.approve(
+  '<INVITE_CODE>',
+  email: 'john@example.com',
+  key: 'john@example.com'
+)
+puts user.key
+```
+
+**PHP**
+
+```php
+use Permit\Model\UserInviteApprove;
+use Permit\Permit;
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>');
+
+$user = $permit->userInvites()->approve(
+    '<INVITE_CODE>',
+    new UserInviteApprove('john@example.com', key: 'john@example.com'),
+);
+echo $user->key, "\n";
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{api_key => ~"<YOUR_API_KEY>"}),
+
+Approval = #{email => ~"john@example.com", key => ~"john@example.com"},
+{ok, #{key := Key}} = permitio_user_invites:approve(Permit, ~"<INVITE_CODE>", Approval),
+io:format("~ts~n", [Key]).
+```
+
+**C++**
+
+```cpp
+#include <exception>
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  try {
+    permit::ClientOptions options;
+    options.api_key = "<YOUR_API_KEY>";
+    const permit::Client client(options);
+
+    const permit::UserInviteApprove approval("john@example.com", "john@example.com");
+    const permit::UserRead user = client.user_invites().approve("<INVITE_CODE>", approval);
+    std::cout << user.key << '\n';
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}
+```
+
+Permit creates the user and assigns the role the user was invited with.
+
+### Approve the invite with permit-js
+
+To approve the invite from the browser instead of your backend, call `permit.elements.approve()` from the `@permitio/permit-js` package. The call uses the invited user's JSON Web Token (JWT), and needs no backend route and no API key. Before you use it, check that:
+
+- Your frontend project has `@permitio/permit-js` 1.0 or later. See [Install permit-js](/embeddable-uis/element-login/#install-permit-js).
+- The environment has a JSON Web Key Set (JWKS) that verifies the JWT. See [Configure JWKS for your environment](/embeddable-uis/embedding-elements/#configuring-jwks-for-your-environment).
+- The JWT's `email` claim is the invited email address, and its `email_verified` claim is the boolean `true`. If you set a `key` on the invite through the Permit API, the JWT must carry that user key instead.
+
+Permit uses the JWT's `sub` claim as the user's key, or the claim [set as the environment's user key claim](/how-to/enforce-permissions/url-mapping/configuring-jwks/#user-key-claim).
+
+Call this function in your **Redirect To** page after the user signs in, with the invited email address and the user's JWT. If the sign-in leaves the page, return to the same URL afterwards, because the function reads `invite_code` from the URL. Replace `<YOUR_ENV_ID>` with the ID of your environment, which is the `envId` value in the iframe `src` that **Generate Code** shows. The function returns a text for the user:
+
+```ts
+import permit, { type ElementsError } from "@permitio/permit-js";
+
+export async function approveInvite(email: string, userJwt: string): Promise<string> {
+  try {
+    await permit.elements.approve({
+      inviteCode: new URLSearchParams(window.location.search).get("invite_code") ?? "",
+      email,
+      token: userJwt,
+      envId: "<YOUR_ENV_ID>",
+    });
+    return "Your invitation is accepted.";
+  } catch (error) {
+    const { code, status = 0 } = error as ElementsError;
+    if (code === "INVALID_OPTIONS") return "This invitation link is not valid.";
+    if (code === "APPROVE_REFUSED" && status < 500) return "Permit refused the invitation.";
+    return "We could not confirm the approval. Check the invitation before you try again.";
+  }
+}
+```
+
+`permit.elements.approve()` rejects with an error that has a `code`. For `APPROVE_REFUSED`, its `status` is the HTTP status, and its `detail` is the reason Permit gives. The `message` and the `detail` can contain email addresses, so don't write them to your logs.
+
+| `code` | `status` | Cause | Fix |
+| --- | --- | --- | --- |
+| `INVALID_OPTIONS` | None | An option is missing or empty, for example because the page URL has no `invite_code`, or `envId` is not an environment ID. Nothing was sent. | Correct the option that `message` names. |
+| `APPROVE_REFUSED` | `400` | The invite is already approved, `email` is not exactly the invited email address, or the environment has no JWKS. | Read `detail` for the cause. |
+| `APPROVE_REFUSED` | `401` | Permit can't verify the JWT, for example because the JWT expired. | Get a new JWT from your identity provider, and check the JWKS of the environment. |
+| `APPROVE_REFUSED` | `403` | The JWT doesn't belong to the invited user. | Sign in as the invited user, and check the `email` and `email_verified` claims. |
+| `APPROVE_REFUSED` | `404` | The invite or the environment doesn't exist. | Check the invite code and the environment ID. |
+| Any other code, or a `5xx` status | Any | No usable answer arrived. Permit may have approved the invite. | Check whether the user still appears as pending before you try again. |
+
+### Verify the approval
+
+In the Permit dashboard, open **Directory**. The invited user appears with the invited role, and the User Management element no longer shows the user as pending.
+
+## Related pages
+
+- [Configure webhooks](/embeddable-uis/webhooks/): get an `invite_user` webhook that includes the `user_invite_id`.
+- [User Management element](/embeddable-uis/element/user-management/)
+- [Embed Permit Elements](/embeddable-uis/embedding-elements/)

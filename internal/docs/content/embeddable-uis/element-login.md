@@ -1,0 +1,1187 @@
+path: /embeddable-uis/element-login/
+title: Log users in to Permit Elements
+
+# Log users in to Permit Elements
+
+Sign a user in to Permit Elements before your application shows an element. This page is for developers who embed Permit Elements, the embeddable UI components, and need to pick and implement a login method. To create an element first, see [Embed Permit Elements](/embeddable-uis/embedding-elements/).
+
+Your frontend calls `permit.elements.login()` from the Elements SDK, `@permitio/permit-js`, and Permit creates an element session for the user in one tenant. Most methods also need a login route in your backend that calls the Permit SDK's `loginAs` method.
+
+(Image: Login methods diagram: cookie, bearer, and header methods call a login route in your server that uses the server-side SDK, while the frontend-only method calls the Permit API directly, and then the element iframe loads)
+
+## Prerequisites
+
+- An element created in the Permit dashboard. See [Embed Permit Elements](/embeddable-uis/embedding-elements/).
+- Version 1.0 or later of `@permitio/permit-js`. To move an application from an earlier version, see [Upgrade permit-js to version 1](/embeddable-uis/upgrade-from-v0/).
+- The user synced to Permit and assigned a role in the tenant the element shows. See [Sync users](/how-to/sync-users/).
+- For methods with a backend route: an environment API key with write or admin access. See [Get your API key](/overview/get-api-key/).
+- For the `frontendOnly` method: a JSON Web Key Set (JWKS) configured for the environment. See [Configure JWKS for your environment](/embeddable-uis/embedding-elements/#configuring-jwks-for-your-environment).
+
+## Choose a login method
+
+Pick the method that matches how your frontend authenticates to your backend.
+
+| Method | `loginMethod` | Backend route | Use it when |
+| --- | --- | --- | --- |
+| Cookie | `"cookie"`, the default | A `GET` route that redirects to `ticket.redirect_url`. | Your backend authenticates requests with a session cookie. |
+| Bearer token | `"bearer"` | A `POST` route that returns `ticket.content`. | Your backend authenticates requests with an `Authorization: Bearer` header. |
+| Other headers | `"header"` | A `POST` route that returns `ticket.content`. | Your backend authenticates requests with a custom HTTP header. |
+| Frontend only | `"frontendOnly"` | None. Permit verifies the user's JWT against the environment JWKS. | You don't want to add a backend route, and your identity provider issues JWTs. |
+| Private browsing | `"supportsPrivateBrowser"` | A `POST` route that returns an element bearer token. | Your users open the element in a browser that blocks third-party cookies, such as a private window. See Support private browsing. |
+
+The elements show one tenant per session. To switch tenants, call `permit.elements.login()` with the other tenant, and then show the elements again. Each login replaces the earlier session and removes the elements that `mount()` added. With a backend login route, the route decides the tenant. Take the tenant from the user's session in your application. If the route uses the tenant that `login()` sends, it must first check that the signed-in user belongs to that tenant. See `<TENANT_KEY>` in Call `loginAs` from the login route.
+
+## 1. Add a backend login route
+
+Skip this step if you use the `frontendOnly` method.
+
+The backend login route identifies the signed-in user from your own authentication, then calls the server-side SDK's `loginAs` method with the user's key and a tenant key or ID. Both values are required. Take the user from your session or from a token that you verified, and never from the body or the query of the request. When nobody is signed in, answer with 401 and don't call `loginAs`. The call returns the login, which this page also calls the ticket:
+
+| SDK | Call | Read the redirect URL |
+| --- | --- | --- |
+| Node.js | `const ticket = await permit.elements.loginAs({ userId, tenantId })` | `ticket.redirect_url` |
+| Go | `login, err := client.Elements.LoginAs(ctx, models.UserLoginRequestInput{UserID: user, TenantID: tenant})` | `login.RedirectURL.Value()` |
+| .NET | `var ticket = await permit.Elements.LoginAsUserAsync(user, tenant)` | `ticket.RedirectUrl.Reveal()` |
+| Java | `ElementsLogin login = permit.elements().loginAs(user, tenant)` | `login.redirectUrl().reveal()` |
+| Python | `ticket = await permit.elements.login_as(user, tenant)` | `ticket.redirect_url` |
+| Ruby | `login = permit.elements.login_as(user: user, tenant: tenant)` | `login.redirect_url.reveal` |
+| PHP | `$login = $permit->elements()->loginAs($user, $tenant)` | `$login->redirectUrl->reveal()` |
+| Erlang | `{ok, #{redirect_url := Url}} = permitio_elements:login_as(Client, User, Tenant)` | `Url()` |
+| C++ | `const permit::ElementsLogin login = client.elements().login_as(user, tenant)` | `login.redirect_url.reveal()` |
+
+- **Hidden values.** Where the last column has a call, such as `Value()` or `reveal()`, the redirect URL and the tokens of the login don't show their text in a log or in JSON. Read the text with that call. In every language, keep the login out of your logs.
+- **`ticket.content`.** For the bearer and header methods, Node.js and Python have the reply for your frontend ready in `ticket.content`, and Go in `login.Content()`, which is in early access. In the other SDKs, return the redirect URL as JSON in a `url` field, as in the examples.
+- **A refused login.** When Permit refuses the login, the call doesn't fail: the `error` of the login holds the reason. Only a request that fails raises an error, or returns one in Go and Erlang.
+
+> **Warning: User must belong to the tenant**
+>
+> If the user is not a member of the tenant you pass to `loginAs`, the login fails with `User not found`, and the element doesn't load. See Login errors.
+
+### Initialize the Permit SDK
+
+Create a Permit client in your backend with your environment API key. Replace `<YOUR_API_KEY>` with the key from [Get your API key](/overview/get-api-key/).
+
+> **Warning: Use an environment API key with write or admin access**
+>
+> The `loginAs` call needs an environment API key with write or admin access. Permit refuses the call when the key has read access, or when the key is a project or organization API key. A refused call returns HTTP 200 with a ticket whose `token` is `null` and whose `error_code` is `403`. The ticket's `redirect_url` opens an error page instead of creating a session, so the element doesn't load. See Login errors.
+
+**Node.js**
+
+```js
+const { Permit } = require("permitio");
+const permit = new Permit({ token: "<YOUR_API_KEY>" });
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .build();
+```
+
+**Python**
+
+```python
+from permit import Permit
+
+permit = Permit(token="<YOUR_API_KEY>")
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>')
+```
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>');
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{api_key => ~"<YOUR_API_KEY>"}).
+```
+
+**C++**
+
+```cpp
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  const permit::Client client(options);
+}
+```
+
+### Call `loginAs` from the login route
+
+Choose the tab that matches your authentication method, then your backend language. Each example is a complete server with one login route. The examples use Express, the standard library of Go, ASP.NET Core, Spring Boot, FastAPI, Sinatra, PHP without a framework, Cowboy, and cpp-httplib. Replace these placeholders:
+
+| Placeholder | Replace with |
+| --- | --- |
+| `<YOUR_API_KEY>` | Your environment API key. Load it from an environment variable in production. |
+| `<USER_KEY>` | Code that reads the signed-in user's key from your own session or token, and returns no key when nobody is signed in. The key must match the user's key in Permit. |
+| `<TENANT_KEY>` | The key of the tenant the element shows. If your users switch tenants, replace it with code that reads the user's current tenant from your session. To use the tenant that `login()` sends, check first that the signed-in user belongs to it in your application, and answer with 403 if not. `login()` sends it as the `tenant` query parameter of a cookie login, and as the `tenant` field of the JSON body of the other methods. |
+
+- **Cookies:** the route handles a `GET` request and redirects to `ticket.redirect_url`. `permit.elements.login()` loads the route in a hidden iframe and appends the tenant as a `tenant` query parameter.
+- **Bearer token** and **Other headers:** both methods use the same route. The route handles a `POST` request and returns `ticket.content` as JSON. `ticket.content` holds the redirect URL in a `url` field, which `permit.elements.login()` reads. The two methods differ only in how the frontend authenticates the request: an `Authorization: Bearer` header or your custom headers.
+
+**Cookies**
+
+**Node.js**
+
+```js
+const express = require("express");
+const { Permit } = require("permitio");
+
+const app = express();
+const permit = new Permit({ token: "<YOUR_API_KEY>" });
+
+function getUserKey(req) {
+  // Replace with code that reads the signed-in user's key from your session,
+  // and returns null when nobody is signed in
+  return "<USER_KEY>";
+}
+
+app.get("/login_cookie", async (req, res) => {
+  const userId = getUserKey(req);
+  if (!userId) {
+    res.status(401).send("Sign in first");
+    return;
+  }
+  const ticket = await permit.elements.loginAs({ userId, tenantId: "<TENANT_KEY>" });
+  if (ticket.error) console.warn("Permit Elements login refused:", ticket.error);
+  // After a refused login, the redirect URL opens an error page
+  res.redirect(302, ticket.redirect_url);
+});
+
+app.listen(4000, () => {
+  console.log("Login route listening at http://localhost:4000/login_cookie");
+});
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"log"
+	"net/http"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func getUserKey(r *http.Request) string {
+	// Replace with code that reads the signed-in user's key from your session,
+	// and returns "" when nobody is signed in
+	return "<USER_KEY>"
+}
+
+func main() {
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	http.HandleFunc("GET /login_cookie", func(w http.ResponseWriter, r *http.Request) {
+		userKey := getUserKey(r)
+		if userKey == "" {
+			http.Error(w, "Sign in first", http.StatusUnauthorized)
+			return
+		}
+		login, err := client.Elements.LoginAs(r.Context(), models.UserLoginRequestInput{
+			UserID:   userKey,
+			TenantID: "<TENANT_KEY>",
+		})
+		if err != nil {
+			log.Printf("Permit Elements login failed: %v", err)
+			http.Error(w, "Permit Elements login failed", http.StatusBadGateway)
+			return
+		}
+		if login.Error != "" {
+			log.Printf("Permit Elements login refused: %s", login.Error)
+		}
+		// After a refused login, the redirect URL opens an error page
+		http.Redirect(w, r, login.RedirectURL.Value(), http.StatusFound)
+	})
+	log.Fatal(http.ListenAndServe("localhost:4000", nil))
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+var builder = WebApplication.CreateBuilder(args);
+var options = new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" };
+builder.Services.AddSingleton(_ => new Permit(options));
+var app = builder.Build();
+
+app.MapGet(
+    "/login_cookie",
+    async (HttpRequest request, Permit permit, ILogger<Program> logger) =>
+    {
+        var userKey = GetUserKey(request);
+        if (string.IsNullOrEmpty(userKey))
+        {
+            return Results.Unauthorized();
+        }
+        var ticket = await permit.Elements.LoginAsUserAsync(userKey, "<TENANT_KEY>");
+        if (ticket.Error is not null)
+        {
+            logger.LogWarning("Permit Elements login refused: {Error}", ticket.Error);
+        }
+        // After a refused login, this URL opens an error page. AbsoluteUri encodes its text.
+        return Results.Redirect(new Uri(ticket.RedirectUrl.Reveal()).AbsoluteUri);
+    }
+);
+app.Run("http://localhost:4000");
+
+static string? GetUserKey(HttpRequest request)
+{
+    // Replace with code that reads the signed-in user's key from your session,
+    // and returns null when nobody is signed in
+    return "<USER_KEY>";
+}
+```
+
+**Java**
+
+```java
+package com.example.myproject;
+
+import io.permit.client.Permit;
+import io.permit.client.model.ElementsLogin;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.annotation.Bean;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@SpringBootApplication
+public class DemoApplication {
+    private static final System.Logger logger = System.getLogger("login");
+
+    private final Permit permit;
+
+    public DemoApplication(Permit permit) {
+        this.permit = permit;
+    }
+
+    // Spring closes the client when the app stops
+    @Bean
+    static Permit permit() {
+        return Permit.builder().apiKey("<YOUR_API_KEY>").build();
+    }
+
+    private static String userKey(HttpServletRequest request) {
+        // Replace with code that reads the signed-in user's key from your session,
+        // and returns null when nobody is signed in
+        return "<USER_KEY>";
+    }
+
+    @GetMapping("/login_cookie")
+    public ResponseEntity<Void> loginWithCookie(HttpServletRequest request) {
+        String userKey = userKey(request);
+        if (userKey == null || userKey.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        ElementsLogin login = permit.elements().loginAs(userKey, "<TENANT_KEY>");
+        if (login.error() != null) {
+            logger.log(System.Logger.Level.WARNING,
+                "Permit Elements login refused: " + login.error());
+        }
+        // After a refused login, the redirect URL opens an error page
+        return ResponseEntity.status(HttpStatus.FOUND)
+            .header("Location", login.redirectUrl().reveal())
+            .build();
+    }
+
+    public static void main(String[] args) {
+        SpringApplication.run(DemoApplication.class, args);
+    }
+}
+```
+
+**Python**
+
+```python
+import logging
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import RedirectResponse
+from permit import Permit
+
+app = FastAPI()
+logger = logging.getLogger("login")
+permit = Permit(token="<YOUR_API_KEY>")
+
+
+def get_user_key(request: Request) -> str | None:
+    # Replace with code that reads the signed-in user's key from your session,
+    # and returns None when nobody is signed in
+    return "<USER_KEY>"
+
+
+@app.get("/login_cookie")
+async def login_cookie(request: Request):
+    user_key = get_user_key(request)
+    if not user_key:
+        raise HTTPException(status_code=401, detail="Sign in first")
+    ticket = await permit.elements.login_as(user_key, "<TENANT_KEY>")
+    if ticket.error:
+        logger.warning("Permit Elements login refused: %s", ticket.error)
+    # After a refused login, the redirect URL opens an error page
+    return RedirectResponse(url=ticket.redirect_url, status_code=302)
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+require 'sinatra'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>')
+
+set :port, 4000
+
+helpers do
+  def user_key
+    # Replace with code that reads the signed-in user's key from your session,
+    # and returns nil when nobody is signed in
+    '<USER_KEY>'
+  end
+end
+
+get '/login_cookie' do
+  user = user_key
+  halt 401, 'Sign in first' if user.nil? || user.empty?
+  begin
+    login = permit.elements.login_as(user: user, tenant: '<TENANT_KEY>')
+  rescue Permit::Error => e
+    logger.error("Permit Elements login failed: #{e.message}")
+    halt 502, 'Permit Elements login failed'
+  end
+  logger.warn("Permit Elements login refused: #{login.error}") if login.error
+  # After a refused login, the redirect URL opens an error page
+  redirect login.redirect_url.reveal
+end
+```
+
+**PHP**
+
+```php
+<?php
+// login_cookie.php. To try it, run: php -S localhost:4000 login_cookie.php
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Permit\Exception\PermitException;
+use Permit\Permit;
+
+function userKey(): ?string
+{
+    // Replace with code that reads the signed-in user's key from your session,
+    // and returns null when nobody is signed in
+    return '<USER_KEY>';
+}
+
+$user = userKey();
+if ($user === null || $user === '') {
+    http_response_code(401);
+    exit('Sign in first');
+}
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>');
+
+try {
+    $login = $permit->elements()->loginAs($user, '<TENANT_KEY>');
+} catch (PermitException $exception) {
+    error_log("Permit Elements login failed: {$exception->getMessage()}");
+    http_response_code(502);
+    exit('Permit Elements login failed');
+}
+if ($login->error !== null) {
+    error_log("Permit Elements login refused: {$login->error}");
+}
+// After a refused login, the redirect URL opens an error page
+header('Location: ' . $login->redirectUrl->reveal(), true, 302);
+```
+
+**Erlang**
+
+```erlang
+-module(login_cookie).
+-behaviour(cowboy_handler).
+-include_lib("kernel/include/logger.hrl").
+
+-export([start/0, init/2]).
+
+%% Call it from the process that starts your application
+start() ->
+    {ok, _} = application:ensure_all_started(cowboy),
+    {ok, Permit} = permitio:start_link(#{api_key => ~"<YOUR_API_KEY>"}),
+    Dispatch = cowboy_router:compile([{'_', [{"/login_cookie", ?MODULE, Permit}]}]),
+    cowboy:start_clear(login_http, [{ip, {127, 0, 0, 1}}, {port, 4000}], #{
+        env => #{dispatch => Dispatch}
+    }).
+
+init(Req, Permit) ->
+    {ok, login(user_key(Req), Req, Permit), Permit}.
+
+login(User, Req, _Permit) when User =:= undefined; User =:= ~"" ->
+    cowboy_req:reply(401, #{}, ~"Sign in first", Req);
+login(User, Req, Permit) ->
+    reply(permitio_elements:login_as(Permit, User, ~"<TENANT_KEY>"), Req).
+
+user_key(_Req) ->
+    %% Replace with code that reads the signed-in user's key from your session,
+    %% and returns undefined when nobody is signed in
+    ~"<USER_KEY>".
+
+reply({ok, #{redirect_url := Url, error := Reason}}, Req) ->
+    case Reason of
+        null -> ok;
+        _ -> ?LOG_WARNING("Permit Elements login refused: ~ts", [Reason])
+    end,
+    %% After a refused login, the redirect URL opens an error page
+    cowboy_req:reply(302, #{~"location" => Url()}, Req);
+reply({error, #{message := Message}}, Req) ->
+    ?LOG_ERROR("Permit Elements login failed: ~ts", [Message]),
+    cowboy_req:reply(502, #{}, ~"Permit Elements login failed", Req).
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+#include <optional>
+#include <string>
+
+#include <httplib.h>
+#include <permit/permit.h>
+
+std::optional<std::string> user_key(const httplib::Request& /*request*/) {
+  // Replace with code that reads the signed-in user's key from your session,
+  // and returns std::nullopt when nobody is signed in
+  return "<USER_KEY>";
+}
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  const permit::Client client(options);
+
+  httplib::Server server;
+  server.Get("/login_cookie", [&client](const httplib::Request& request,
+                                        httplib::Response& response) {
+    const std::optional<std::string> user = user_key(request);
+    if (!user || user->empty()) {
+      response.status = 401;
+      response.set_content("Sign in first", "text/plain");
+      return;
+    }
+    try {
+      const permit::ElementsLogin login = client.elements().login_as(*user, "<TENANT_KEY>");
+      if (login.error) std::cerr << "Permit Elements login refused: " << *login.error << '\n';
+      // After a refused login, the redirect URL opens an error page
+      response.set_redirect(login.redirect_url.reveal());
+    } catch (const permit::Error& error) {
+      std::cerr << "Permit Elements login failed: " << error.what() << '\n';
+      response.status = 502;
+      response.set_content("Permit Elements login failed", "text/plain");
+    }
+  });
+  server.listen("localhost", 4000);
+}
+```
+
+**Bearer Token or Other Headers**
+
+**Node.js**
+
+```js
+const express = require("express");
+const { Permit } = require("permitio");
+
+const app = express();
+const permit = new Permit({ token: "<YOUR_API_KEY>" });
+
+function getUserKey(req) {
+  // Replace with code that verifies the token in the Authorization header or your
+  // custom header, and returns the user's key, or null without a valid token
+  return "<USER_KEY>";
+}
+
+app.post("/login_header", async (req, res) => {
+  const userId = getUserKey(req);
+  if (!userId) {
+    res.status(401).json({ error: "Sign in first" });
+    return;
+  }
+  const ticket = await permit.elements.loginAs({ userId, tenantId: "<TENANT_KEY>" });
+  if (ticket.error) console.warn("Permit Elements login refused:", ticket.error);
+  // ticket.content is { url: ticket.redirect_url }
+  res.status(200).json(ticket.content);
+});
+
+app.listen(4000, () => {
+  console.log("Login route listening at http://localhost:4000/login_header");
+});
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"io"
+	"log"
+	"net/http"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func getUserKey(r *http.Request) string {
+	// Replace with code that verifies the token in the Authorization header or your
+	// custom header, and returns the user's key, or "" without a valid token
+	return "<USER_KEY>"
+}
+
+func main() {
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	http.HandleFunc("POST /login_header", func(w http.ResponseWriter, r *http.Request) {
+		userKey := getUserKey(r)
+		if userKey == "" {
+			http.Error(w, "Sign in first", http.StatusUnauthorized)
+			return
+		}
+		login, err := client.Elements.LoginAs(r.Context(), models.UserLoginRequestInput{
+			UserID:   userKey,
+			TenantID: "<TENANT_KEY>",
+		})
+		if err != nil {
+			log.Printf("Permit Elements login failed: %v", err)
+			http.Error(w, "Permit Elements login failed", http.StatusBadGateway)
+			return
+		}
+		if login.Error != "" {
+			log.Printf("Permit Elements login refused: %s", login.Error)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		// The content is {"url": "<redirect URL>"}
+		if _, err := io.WriteString(w, login.Content().Value()); err != nil {
+			log.Printf("write the login reply: %v", err)
+		}
+	})
+	log.Fatal(http.ListenAndServe("localhost:4000", nil))
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+var builder = WebApplication.CreateBuilder(args);
+var options = new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" };
+builder.Services.AddSingleton(_ => new Permit(options));
+var app = builder.Build();
+
+app.MapPost(
+    "/login_header",
+    async (HttpRequest request, Permit permit, ILogger<Program> logger) =>
+    {
+        var userKey = GetUserKey(request);
+        if (string.IsNullOrEmpty(userKey))
+        {
+            return Results.Unauthorized();
+        }
+        var ticket = await permit.Elements.LoginAsUserAsync(userKey, "<TENANT_KEY>");
+        if (ticket.Error is not null)
+        {
+            logger.LogWarning("Permit Elements login refused: {Error}", ticket.Error);
+        }
+        return Results.Json(new { url = ticket.RedirectUrl.Reveal() });
+    }
+);
+app.Run("http://localhost:4000");
+
+static string? GetUserKey(HttpRequest request)
+{
+    // Replace with code that verifies the token in the Authorization header or your
+    // custom header, and returns the user's key, or null without a valid token
+    return "<USER_KEY>";
+}
+```
+
+**Java**
+
+```java
+package com.example.myproject;
+
+import io.permit.client.Permit;
+import io.permit.client.model.ElementsLogin;
+import jakarta.servlet.http.HttpServletRequest;
+import java.util.Map;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.context.annotation.Bean;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@SpringBootApplication
+public class DemoApplication {
+    private static final System.Logger logger = System.getLogger("login");
+
+    private final Permit permit;
+
+    public DemoApplication(Permit permit) {
+        this.permit = permit;
+    }
+
+    // Spring closes the client when the app stops
+    @Bean
+    static Permit permit() {
+        return Permit.builder().apiKey("<YOUR_API_KEY>").build();
+    }
+
+    private static String userKey(HttpServletRequest request) {
+        // Replace with code that verifies the token in the Authorization header or your
+        // custom header, and returns the user's key, or null without a valid token
+        return "<USER_KEY>";
+    }
+
+    @PostMapping("/login_header")
+    public ResponseEntity<Map<String, String>> loginWithHeader(HttpServletRequest request) {
+        String userKey = userKey(request);
+        if (userKey == null || userKey.isBlank()) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+        }
+        ElementsLogin login = permit.elements().loginAs(userKey, "<TENANT_KEY>");
+        if (login.error() != null) {
+            logger.log(System.Logger.Level.WARNING,
+                "Permit Elements login refused: " + login.error());
+        }
+        return ResponseEntity.ok(Map.of("url", login.redirectUrl().reveal()));
+    }
+
+    public static void main(String[] args) {
+        SpringApplication.run(DemoApplication.class, args);
+    }
+}
+```
+
+**Python**
+
+```python
+import logging
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from permit import Permit
+
+app = FastAPI()
+logger = logging.getLogger("login")
+permit = Permit(token="<YOUR_API_KEY>")
+
+
+def get_user_key(request: Request) -> str | None:
+    # Replace with code that verifies the token in the Authorization header or your
+    # custom header, and returns the user's key, or None without a valid token
+    return "<USER_KEY>"
+
+
+@app.post("/login_header")
+async def login_header(request: Request):
+    user_key = get_user_key(request)
+    if not user_key:
+        raise HTTPException(status_code=401, detail="Sign in first")
+    ticket = await permit.elements.login_as(user_key, "<TENANT_KEY>")
+    if ticket.error:
+        logger.warning("Permit Elements login refused: %s", ticket.error)
+    # ticket.content is {"url": ticket.redirect_url}
+    return JSONResponse(content=ticket.content, status_code=200)
+```
+
+**Ruby**
+
+```ruby
+require 'json'
+require 'permit-sdk'
+require 'sinatra'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>')
+
+set :port, 4000
+
+helpers do
+  def user_key
+    # Replace with code that verifies the token in the Authorization header or your
+    # custom header, and returns the user's key, or nil without a valid token
+    '<USER_KEY>'
+  end
+end
+
+post '/login_header' do
+  user = user_key
+  halt 401, 'Sign in first' if user.nil? || user.empty?
+  begin
+    login = permit.elements.login_as(user: user, tenant: '<TENANT_KEY>')
+  rescue Permit::Error => e
+    logger.error("Permit Elements login failed: #{e.message}")
+    halt 502, 'Permit Elements login failed'
+  end
+  logger.warn("Permit Elements login refused: #{login.error}") if login.error
+  content_type :json
+  { url: login.redirect_url.reveal }.to_json
+end
+```
+
+**PHP**
+
+```php
+<?php
+// login_header.php. To try it, run: php -S localhost:4000 login_header.php
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Permit\Exception\PermitException;
+use Permit\Permit;
+
+function userKey(): ?string
+{
+    // Replace with code that verifies the token in the Authorization header or your
+    // custom header, and returns the user's key, or null without a valid token
+    return '<USER_KEY>';
+}
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    http_response_code(405);
+    exit;
+}
+
+$user = userKey();
+if ($user === null || $user === '') {
+    http_response_code(401);
+    exit('Sign in first');
+}
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>');
+
+try {
+    $login = $permit->elements()->loginAs($user, '<TENANT_KEY>');
+} catch (PermitException $exception) {
+    error_log("Permit Elements login failed: {$exception->getMessage()}");
+    http_response_code(502);
+    exit('Permit Elements login failed');
+}
+if ($login->error !== null) {
+    error_log("Permit Elements login refused: {$login->error}");
+}
+header('Content-Type: application/json');
+echo json_encode(['url' => $login->redirectUrl->reveal()], JSON_THROW_ON_ERROR);
+```
+
+**Erlang**
+
+```erlang
+-module(login_header).
+-behaviour(cowboy_handler).
+-include_lib("kernel/include/logger.hrl").
+
+-export([start/0, init/2]).
+
+%% Call it from the process that starts your application
+start() ->
+    {ok, _} = application:ensure_all_started(cowboy),
+    {ok, Permit} = permitio:start_link(#{api_key => ~"<YOUR_API_KEY>"}),
+    Dispatch = cowboy_router:compile([{'_', [{"/login_header", ?MODULE, Permit}]}]),
+    cowboy:start_clear(login_http, [{ip, {127, 0, 0, 1}}, {port, 4000}], #{
+        env => #{dispatch => Dispatch}
+    }).
+
+init(#{method := ~"POST"} = Req, Permit) ->
+    {ok, login(user_key(Req), Req, Permit), Permit};
+init(Req, Permit) ->
+    {ok, cowboy_req:reply(405, Req), Permit}.
+
+login(User, Req, _Permit) when User =:= undefined; User =:= ~"" ->
+    cowboy_req:reply(401, #{}, ~"Sign in first", Req);
+login(User, Req, Permit) ->
+    reply(permitio_elements:login_as(Permit, User, ~"<TENANT_KEY>"), Req).
+
+user_key(_Req) ->
+    %% Replace with code that verifies the token in the Authorization header or your
+    %% custom header, and returns the user's key, or undefined without a valid token
+    ~"<USER_KEY>".
+
+reply({ok, #{redirect_url := Url, error := Reason}}, Req) ->
+    case Reason of
+        null -> ok;
+        _ -> ?LOG_WARNING("Permit Elements login refused: ~ts", [Reason])
+    end,
+    Body = json:encode(#{~"url" => Url()}),
+    cowboy_req:reply(200, #{~"content-type" => ~"application/json"}, Body, Req);
+reply({error, #{message := Message}}, Req) ->
+    ?LOG_ERROR("Permit Elements login failed: ~ts", [Message]),
+    cowboy_req:reply(502, #{}, ~"Permit Elements login failed", Req).
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+#include <optional>
+#include <string>
+
+#include <httplib.h>
+#include <permit/permit.h>
+
+std::optional<std::string> user_key(const httplib::Request& /*request*/) {
+  // Replace with code that verifies the token in the Authorization header or your custom
+  // header, and returns the user's key, or std::nullopt without a valid token
+  return "<USER_KEY>";
+}
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  const permit::Client client(options);
+
+  httplib::Server server;
+  server.Post("/login_header", [&client](const httplib::Request& request,
+                                         httplib::Response& response) {
+    const std::optional<std::string> user = user_key(request);
+    if (!user || user->empty()) {
+      response.status = 401;
+      response.set_content("Sign in first", "text/plain");
+      return;
+    }
+    try {
+      const permit::ElementsLogin login = client.elements().login_as(*user, "<TENANT_KEY>");
+      if (login.error) std::cerr << "Permit Elements login refused: " << *login.error << '\n';
+      const permit::Json content(permit::JsonObject{{"url", login.redirect_url.reveal()}});
+      response.set_content(content.dump(), "application/json");
+    } catch (const permit::Error& error) {
+      std::cerr << "Permit Elements login failed: " << error.what() << '\n';
+      response.status = 502;
+      response.set_content("Permit Elements login failed", "text/plain");
+    }
+  });
+  server.listen("localhost", 4000);
+}
+```
+
+**FrontendOnly**
+
+The `frontendOnly` method doesn't use a backend route. Go to Call permit.elements.login().
+
+## 2. Log in and show the element in your frontend
+
+Call `permit.elements.login()` after your user signs in to your application, once for the page. After the login resolves, call `permit.elements.mount()` for each element. `mount()` adds the element's iframe to your page.
+
+### Install permit-js
+
+```bash
+npm install @permitio/permit-js
+```
+
+### Log in with your method
+
+Add a container with a height to your page. The element fills the container.
+
+```html
+<div id="permissions" style="height: 600px"></div>
+```
+
+This example uses the cookie method. Set `loginUrl` to your login route and replace `<TENANT_KEY>` with the tenant key. **Generate Code** in the Elements screen shows the other two values in the iframe `src`: `https://embed.permit.io/<ELEMENT_KEY>?envId=<YOUR_ENV_ID>`.
+
+```ts
+import permit from "@permitio/permit-js";
+
+const container = document.getElementById("permissions");
+if (!container) throw new Error('The page has no element with the id "permissions".');
+
+try {
+  await permit.elements.login({
+    loginUrl: "https://example.com/login_cookie",
+    tenant: "<TENANT_KEY>",
+  });
+  permit.elements.mount(container, { element: "<ELEMENT_KEY>", envId: "<YOUR_ENV_ID>" });
+} catch (error) {
+  console.error("Permit Elements login failed", error);
+  container.textContent = "Could not open permissions.";
+}
+```
+
+Every `login()` call logs in, even if the user is already logged in. Call it when the user signs in or changes the tenant: once for the page, not once for each element or render.
+
+For another method, replace the `login()` call in the example:
+
+**Bearer Token**
+
+```ts
+await permit.elements.login({
+  loginMethod: "bearer",
+  loginUrl: "https://example.com/login_header",
+  token: "<USER_ACCESS_TOKEN>",
+  tenant: "<TENANT_KEY>",
+});
+```
+
+**Other Headers**
+
+```ts
+await permit.elements.login({
+  loginMethod: "header",
+  loginUrl: "https://example.com/login_header",
+  headers: { "<AUTH_HEADER_NAME>": "<AUTH_HEADER_VALUE>" },
+  tenant: "<TENANT_KEY>",
+});
+```
+
+**FrontendOnly**
+
+```ts
+await permit.elements.login({
+  loginMethod: "frontendOnly",
+  userJwt: "<YOUR_USER_JWT>",
+  tenant: "<TENANT_KEY>",
+  envId: "<YOUR_ENV_ID>",
+});
+```
+
+The user's key in Permit must match the JWT's `sub` claim, or the claim [set as the environment's user key claim](/how-to/enforce-permissions/url-mapping/configuring-jwks/#user-key-claim). For all steps, see [Embed Permit Elements](/embeddable-uis/embedding-elements/).
+
+For the private browsing method, see Support private browsing. For a React, Vue, or Svelte component, see the [permit-js README](https://github.com/permitio/permit-js#react-vue-and-svelte).
+
+### Login options
+
+`permit.elements.login()` takes one object. It refuses an option that is empty, misspelled, or of another login method.
+
+| Option | Used by | Description |
+| --- | --- | --- |
+| `loginMethod` | All methods except cookie | The method, as in Choose a login method. |
+| `loginUrl` | All methods except `frontendOnly` | The URL of the backend login route from step 1. |
+| `tenant` | All methods, optional except for `frontendOnly` | The key of the tenant to log the user in to. Your login route gets it as the `tenant` query parameter of a cookie login, and in the JSON body of the other methods, and has to check it: see `<TENANT_KEY>` in step 1. |
+| `token` | Bearer. Optional for private browsing | The user's token. `login()` sends it to `loginUrl` as `Authorization: Bearer <token>`. |
+| `headers` | Other headers. Optional for private browsing | The authentication headers that `login()` sends to `loginUrl`. |
+| `userJwt` | `frontendOnly` | The signed-in user's JWT. |
+| `envId` | `frontendOnly` | The ID of the Permit environment, not its key. |
+| `permitApiUrl`, `embedUrl` | Deployments other than Permit's cloud, for example a staging stack | The API URL of the deployment, and the URL where it serves the elements. Pass both to every `permit.elements` call. If your own server forwards the request of a `frontendOnly` login to Permit's cloud, pass its address as `permitApiUrl`: a path on your site, such as `/permit-api`, or the full address. If it isn't on the origin of your page, also pass `embedUrl: "https://embed.permit.io"`. |
+
+### Render the iframe yourself
+
+If you need an iframe of your own, set its `src` to `permit.elements.elementUrl({ element: "<ELEMENT_KEY>", envId: "<YOUR_ENV_ID>" })` after the login resolves. Remove this iframe yourself before the next `login()` or `logout()`. For private browsing, use `mount()`: an iframe of your own doesn't get the token.
+
+## 3. Log the user out of the element
+
+Call `permit.elements.logout()` when the user signs out of your application. Signing out of your application alone leaves the session of the elements active.
+
+```ts
+const isConfirmed = await permit.elements.logout({ envId: "<YOUR_ENV_ID>" });
+if (!isConfirmed) console.warn("Permit did not confirm the logout.");
+```
+
+`logout()` removes the elements that `mount()` added, and resolves to `true` when Permit confirms the end of the session. It resolves to `false` when Permit doesn't confirm within 10 seconds, and always after a private browsing login. The token of a private browsing login stays valid for up to 24 hours.
+
+Pass `envId`, so that `logout()` also ends a session from before the page was reloaded.
+
+## Verify the login
+
+1. Open your browser's developer tools and select the **Network** tab.
+2. Reload the page that runs `permit.elements.login()`.
+3. For cookie-based sessions, follow the redirect and check that the browser stores the `permit_session` cookie. For private browsing, check that your backend returns a token in the `url` field.
+4. Confirm that the element shows the user's data.
+
+With the `frontendOnly` method, step 3 starts with a `POST` to `https://api.permit.io/v2/auth/<YOUR_ENV_ID>/elements_fe_login_as` whose response holds a `redirect_url`.
+
+If the login fails, see Login errors for each error and its cause, and [Troubleshoot Permit Elements](/embeddable-uis/troubleshooting/) for network and cookie problems.
+
+## Support private browsing
+
+Private windows, such as Chrome Incognito, and browsers such as Safari can block the third-party `permit_session` cookie. With the `supportsPrivateBrowser` method, your backend returns an element bearer token instead of a cookie redirect, and `permit.elements.mount()` passes the token to the element.
+
+### Return the element bearer token from the backend
+
+In the backend route, return the element bearer token of the login in a JSON field named `url`. `permit.elements.login()` reads the token from the `url` field of the response. The token is in the result of the call from step 1:
+
+| SDK | Read the element bearer token | File and review requests with the token |
+| --- | --- | --- |
+| Node.js | `ticket.element_bearer_token` | [Node.js](/api/elements/access-requests/#nodejs-sdk) |
+| Go | `login.ElementBearerToken.Value()` | [Go](/api/elements/access-requests/#go-sdk) |
+| .NET | `ticket.ElementsToken.Reveal()` | [.NET](/api/elements/access-requests/#dotnet-sdk) |
+| Java | `login.elementsToken().reveal()` | [Java](/api/elements/access-requests/#java-sdk) |
+| Python | `ticket.element_bearer_token` | [Python](/api/elements/access-requests/#python-sdk) |
+| Ruby | `login.elements_token.reveal` | [Ruby](/sdk/ruby/early-access/#elements-session) |
+| PHP | `$login->elementsToken->reveal()` | [PHP](/sdk/php/early-access/#elements-session) |
+| Erlang | `Token()`, with `elements_token := Token` in the pattern for the result | [Erlang](/sdk/erlang/early-access/#elements-session) |
+| C++ | `login.elements_token->reveal()` | [C++](/sdk/cpp/early-access/#elements-session) |
+
+The last column is for a backend that also files and reviews access requests and operation approvals as that user.
+
+When Permit refuses the login, the call doesn't fail: the `error` of the result holds the reason, and there is no token. Check for that before you read the token. Answer with an error status then, for example 403, and `permit.elements.login()` rejects. This server in Node.js does both:
+
+```js
+const express = require("express");
+const { Permit } = require("permitio");
+
+const app = express();
+const permit = new Permit({ token: "<YOUR_API_KEY>" });
+
+function getUserKey(req) {
+  // Replace with code that reads the signed-in user's key from your session,
+  // and returns null when nobody is signed in
+  return "<USER_KEY>";
+}
+
+app.post("/login_private_browser", async (req, res) => {
+  const userId = getUserKey(req);
+  if (!userId) {
+    res.status(401).json({ error: "Sign in first" });
+    return;
+  }
+  const ticket = await permit.elements.loginAs({ userId, tenantId: "<TENANT_KEY>" });
+  if (!ticket.element_bearer_token) {
+    console.error("Permit Elements login failed:", ticket.error);
+    // The error status makes permit.elements.login() reject
+    res.status(403).json({ error: "Permit Elements login failed" });
+    return;
+  }
+  // Return the element bearer token, not the redirect URL
+  res.status(200).json({ url: ticket.element_bearer_token });
+});
+
+app.listen(4000, () => {
+  console.log("Login route listening at http://localhost:4000/login_private_browser");
+});
+```
+
+### Log in and mount the element
+
+In the example of step 2, replace the `login()` call:
+
+```ts
+await permit.elements.login({
+  loginMethod: "supportsPrivateBrowser",
+  loginUrl: "https://example.com/login_private_browser",
+  token: "<USER_ACCESS_TOKEN>",
+  tenant: "<TENANT_KEY>",
+});
+```
+
+If your login route reads custom headers, pass `headers` instead of `token`. If it reads your session cookie, pass neither.
+
+The page keeps the token in memory only, so log in again after each page load.
+
+## Allow Permit Elements in your Content-Security-Policy
+
+If your page has a Content-Security-Policy, add the sources that your login method uses:
+
+| Directive | Source | Used by |
+| --- | --- | --- |
+| `frame-src` | `https://embed.permit.io` | The elements, and the page that says why Permit refused a login |
+| `frame-src` | `https://*.embed.api.permit.io` | `login()`, except for private browsing, and `logout()` |
+| `frame-src` | The origin of your login route | Cookie login |
+| `connect-src` | The origin of your login route | Bearer, header, and private browsing login |
+| `connect-src` | `https://api.permit.io` | `frontendOnly` login |
+| `connect-src` | `https://*.embed.api.permit.io` | [`approve()`](/embeddable-uis/email-configuration-and-templates/#approve-the-invite-with-permit-js) |
+
+Set `frame-ancestors` too, so that other sites can't show your page in a frame.
+
+## Login errors
+
+When a login fails, `permit.elements.login()` rejects with an `ElementsError`. To tell the errors apart, compare its `code`:
+
+```ts
+import type { ElementsError } from "@permitio/permit-js";
+
+function loginErrorText(error: unknown): string {
+  const { code } = error as ElementsError;
+  return code === "USER_NOT_FOUND" ? "Ask your admin for access." : "Could not open permissions.";
+}
+```
+
+A minor version can add a code, so handle unknown codes too. The `message` can contain the key of the user or the tenant. Show it as text, not as HTML.
+
+| `code` | Cause | Fix |
+| --- | --- | --- |
+| `USER_NOT_FOUND` | The user doesn't exist in Permit, or the user is not a member of the tenant you logged in to. | Sync the user to Permit and assign the user a role in that tenant. |
+| `TENANT_NOT_FOUND` | The tenant passed to `login()` or `loginAs` doesn't exist in the environment. | Check the tenant key, or create the tenant. |
+| `FORBIDDEN_ACCESS` | The API key that the backend login route uses is not an environment API key with write or admin access. A project-level or organization-level key, or an environment API key with read access, is refused here. | Use an environment API key with write or admin access, from the environment the element belongs to. See [Get your API key](/overview/get-api-key/). |
+| `LOGIN_REFUSED` | Your login route answered the `POST` request with an error status, which is in `status`. For `frontendOnly`, Permit couldn't verify the JWT, or the environment has no JWKS. | Read `message` and the logs of your login route. For `frontendOnly`, see [Configure JWKS for your environment](/embeddable-uis/embedding-elements/#configuring-jwks-for-your-environment). |
+| `INVALID_RESPONSE` | Your login route didn't return what `loginAs` gave. For example, the cookie login route refused the user, or didn't redirect to `ticket.redirect_url`. A login link that was already used has the same result. | See [The login page doesn't answer](/embeddable-uis/troubleshooting/#login-did-not-answer). |
+| `TIMEOUT` | The login took longer than 10 seconds. | Check that your login route is running and answers every request. |
+| `REQUEST_FAILED` | The `POST` request to your login route, or to Permit for `frontendOnly`, got no answer. The network, CORS, or the `connect-src` directive of your Content-Security-Policy stopped it. | Read the browser console. |
+| `INVALID_OPTIONS` | An option is missing, empty, misspelled, or of another login method. `mount()` throws this error too, when the login is still running or has failed. | Correct the option that `message` names. |
+| `UNSUPPORTED_ENVIRONMENT` | The code ran on a server, or your page removed the hidden iframe of the login. | Call `login()` in the browser, and don't clear the page while it runs. |
+
+In your backend, the ticket that `loginAs` returns for a refused login has `User not found`, `Tenant not found`, or `Forbidden access` in its `error` field. The `error_code` is `403` for `Forbidden access` and `404` for the other two, and the `token` is `null`.
+
+### A role in Hidden Roles
+
+A role left in **Hidden Roles** doesn't stop the login itself. The login creates the session for any user who is a member of the tenant, and the element then loads and asks Permit for its data. Those data requests return HTTP 403 for a hidden role, so the element renders an error instead of the user list. Assign the role a permission level to fix it.
+
+## Next steps
+
+- [Troubleshoot Permit Elements](/embeddable-uis/troubleshooting/) when the login or the element fails to load.
+- [Assign roles to permission levels](/embeddable-uis/permission-levels/) to control what each user sees in an element.
+- [Call the Access Request API](/api/elements/access-requests/) as a signed-in element user.

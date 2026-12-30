@@ -1,0 +1,154 @@
+path: /api/examples/filter-relationship-tuple/
+title: Filter relationship tuples with the API
+
+# Filter relationship tuples with the API
+
+List the relationship tuples of an environment and filter them by subject, object, relation, resource type, or tenant with the [List Relationship Tuples API](https://api.permit.io/v2/redoc#tag/Relationship-tuples/operation/list_relationship_tuples). This page is for developers who inspect or debug relationship-based access control (ReBAC) data from scripts.
+
+A relationship tuple connects two resource instances with a relation. For example, the tuple `Folder:documents` `parent` `File:my_pdf` says the `documents` folder is the parent of the `my_pdf` file. For the concept, see [ReBAC overview](/how-to/build-policies/rebac/overview/).
+
+## Prerequisites
+
+- An environment API key ([Get your API key](/overview/get-api-key/))
+- The project ID or key and the environment ID or key ([Get the project ID and environment ID](/api/examples/get-project-and-env/))
+
+In each request on this page, replace:
+
+| Placeholder | Value |
+| --- | --- |
+| `{project_id}` | Your project ID or key |
+| `{env_id}` | Your environment ID or key |
+| `API_SECRET_KEY` | Your environment API key |
+
+## List all relationship tuples
+
+Send a `GET` request to `/v2/facts/{project_id}/{env_id}/relationship_tuples`. Use `page` (starting at 1) and `per_page` (up to 100) to page through the results.
+
+```bash
+curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/relationship_tuples?page=1&per_page=10' \
+  -H 'authorization: Bearer <API_SECRET_KEY>'
+```
+
+The API responds with an array of relationship tuple objects:
+
+```json
+[
+    {
+        "subject": "Folder:documents",
+        "relation": "parent",
+        "object": "File:my_pdf",
+        "id": "c76f9a129dbe44f88664b7333fef0cce",
+        "tenant": "default",
+        "subject_id": "6e6855d2b2cf438c9bf79136ec72c188",
+        "relation_id": "9c6aee683f5c482cabd2d536734801c9",
+        "object_id": "3bdd97e40010426bbf0648d962779122",
+        "tenant_id": "f9bcad6ad2a54113ba4f45fc014d4bb0",
+        "organization_id": "78f198a252c04572b098cf3aa70f8520",
+        "project_id": "1bbb39e66e614bbc831346bb1c15babb",
+        "environment_id": "6175ea4cb70b4d08add43ebfa6a30004",
+        "created_at": "2023-11-16T08:30:46+00:00",
+        "updated_at": "2023-11-16T08:30:46+00:00",
+        "subject_details": {
+            "key": "documents",
+            "tenant": "default",
+            "resource": "Folder",
+            "attributes": {}
+        },
+        "relation_details": {
+            "key": "parent",
+            "name": "parent",
+            "description": "Relation expresses possible 'parent' relation between subject of type 'Folder' to object of type 'File'"
+        },
+        "object_details": {
+            "key": "my_pdf",
+            "tenant": "default",
+            "resource": "File",
+            "attributes": {}
+        },
+        "tenant_details": {
+            "key": "default",
+            "name": "Default Tenant",
+            "description": null,
+            "attributes": null
+        }
+    }
+]
+```
+
+## Filter parameters
+
+Add filter query parameters to the list request. When you pass several filters, the API returns only the tuples that match all of the filters (a logical `AND`).
+
+| Query parameter | Accepted values | Example |
+| --- | --- | --- |
+| `subject` | Resource instance ID, or `resource_type:resource_instance` | `Folder:documents` |
+| `object` | Resource instance ID, or `resource_type:resource_instance` | `File:my_pdf` |
+| `relation` | Relation ID or key | `parent` |
+| `object_type` | Resource type ID or key | `File` |
+| `subject_type` | Resource type ID or key | `Folder` |
+| `tenant` | Tenant ID or key | `default` |
+| `detailed` | `true` returns the full subject and object resource instances | `true` |
+
+### Filter by subject
+
+The following request returns the tuples whose subject is the `Folder:documents` resource instance:
+
+```bash
+curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/relationship_tuples?subject=Folder:documents&page=1&per_page=10' \
+  -H 'authorization: Bearer <API_SECRET_KEY>'
+```
+
+### Filter by object
+
+The following request returns the tuples whose object is the `File:my_pdf` resource instance:
+
+```bash
+curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/relationship_tuples?object=File:my_pdf&page=1&per_page=10' \
+  -H 'authorization: Bearer <API_SECRET_KEY>'
+```
+
+### Filter by relation
+
+The following request returns the tuples with the `parent` relation. You can pass the relation ID, such as `9c6aee683f5c482cabd2d536734801c9`, instead of the key.
+
+```bash
+curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/relationship_tuples?relation=parent&page=1&per_page=10' \
+  -H 'authorization: Bearer <API_SECRET_KEY>'
+```
+
+### Filter by object type
+
+The following request returns the tuples whose object is a `File` resource instance. You can pass the resource ID instead of the key.
+
+```bash
+curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/relationship_tuples?object_type=File&page=1&per_page=10' \
+  -H 'authorization: Bearer <API_SECRET_KEY>'
+```
+
+### Filter by subject type
+
+The following request returns the tuples whose subject is a `Folder` resource instance. You can pass the resource ID instead of the key.
+
+```bash
+curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/relationship_tuples?subject_type=Folder&page=1&per_page=10' \
+  -H 'authorization: Bearer <API_SECRET_KEY>'
+```
+
+### Filter by tenant
+
+The following request returns the tuples in the `default` tenant:
+
+```bash
+curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/relationship_tuples?tenant=default&page=1&per_page=10' \
+  -H 'authorization: Bearer <API_SECRET_KEY>'
+```
+
+## Verify the filter
+
+Each tuple in a filtered response matches every filter you passed. For example, with `subject=Folder:documents`, every tuple has `"subject": "Folder:documents"`. An empty array means no tuple matches all of the filters.
+
+## Related
+
+- [Build ReBAC policies](/how-to/build-policies/rebac/building-rebac-policies/)
+- [ReBAC overview](/how-to/build-policies/rebac/overview/)
+- [Relationship tuples API reference](https://api.permit.io/v2/redoc#tag/Relationship-tuples)

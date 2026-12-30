@@ -1,0 +1,380 @@
+path: /how-to/sync-users/
+title: Sync Users
+
+# Sync Users
+
+Add your application's users to Permit.io so the policy decision point (PDP) can check their permissions. This page is for developers who connect their sign-up or sign-in flow to Permit. You can add users in the Permit dashboard, with the `users.sync` SDK function, or with the Permit API.
+
+## Prerequisites
+
+- A Permit.io project and environment ([Quickstart](/quickstart/))
+- For the SDK or API: your environment API key ([Get your API key](/overview/get-api-key/))
+- Optional: roles defined in the Policy Editor, so you can assign one to the user ([Policy basics](/how-to/build-policies/policy-basics/))
+
+## When to sync users
+
+Sync a user during sign-up or sign-in, right after your authentication provider verifies the user's identity. At that point, translate the user's organizational role (for example Head of Marketing, Customer, Consultant, or Patient) and other JSON Web Token (JWT) claims into application-level roles, attributes, and relationships.
+
+The user key you sync is the identifier you later pass to [`permit.check()`](/how-to/enforce-permissions/check/). Use the same identifier your authentication provider gives the user, for example the JWT `sub` claim.
+
+## Choose a sync method
+
+| Method | Use it when |
+| --- | --- |
+| Permit dashboard | You add a few users by hand, for example for testing. |
+| SDK | Your backend syncs users in code, for example in the sign-in callback. |
+| API | You call Permit over HTTP from a language or tool without an SDK. |
+
+## Add a user in the Permit dashboard
+
+1. In Permit, open the [Directory](https://app.permit.io/user-management) screen from the navigation bar.
+2. Select the tenant the user belongs to. Permit creates the user in the selected tenant. Each tenant has its own users, data, and permissions.
+3. In the top right corner, click **Add user**.
+4. Fill out the **Create a new user** form.
+
+   (Image: Create a new user form with Key, Email, First Name, Last Name, Tenant, and Top Level Access fields)
+
+   | Field | Description |
+   | --- | --- |
+   | **Key** | Required. The unique identifier of the user in the environment. When you use an authentication provider, this is usually the user's ID in that provider. |
+   | **Email**, **First Name**, **Last Name** | Optional. Identify the user in the Permit dashboard. |
+   | **Tenant** | The tenant to associate the user with. |
+   | **Top Level Access** | Optional. The roles to assign to the user in that tenant. Define roles first in the [Policy Editor](/how-to/build-policies/policy-basics/). |
+   | Instance roles | Optional. Roles on specific resource instances, for relationship-based access control (ReBAC) policies. See [Build ReBAC policies](/how-to/build-policies/rebac/building-rebac-policies/). |
+5. Click **Save**. The user appears in the Directory list for that tenant.
+
+## Sync a user with the SDK
+
+Call `users.sync` from your backend when a user signs up or signs in. The function creates the user if the key doesn't exist, and updates the user if it does. For a user that exists, the call changes the fields that you set, and keeps the email, names, attributes, and roles that you leave out. If you set `attributes`, they replace all the stored attributes.
+
+| SDK | Function |
+| --- | --- |
+| [Node.js](/sdk/nodejs/user/sync-user/) | `await permit.api.users.sync(user)` |
+| [Go](/sdk/golang/user/SyncUser/) | `client.Users.Sync(ctx, user)` |
+| [.NET](/sdk/dotnet/user/SyncUser/) | `await permit.Users.SyncAsync(user)` |
+| [Java](/sdk/java/user/sync/) | `permit.users().sync(user)` |
+| [Python](/sdk/python/usage-example/#users) | `await permit.api.users.sync(user)` |
+| [Ruby](/sdk/ruby/user/sync/) | `permit.users.sync(key: key, email: email)` |
+| [PHP](/sdk/php/user/sync/) | `$permit->users()->sync($user)` |
+| [Erlang](/sdk/erlang/user/sync/) | `permitio_users:sync(Client, User)` |
+| [C++](/sdk/cpp/user/sync/) | `client.users().sync(user)` |
+
+### User object fields
+
+`users.sync` takes a user object with these fields. In Ruby, each field is a named argument.
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `key` | Yes | The unique ID Permit uses to identify the user in permission checks. You pass the same value to [`permit.check()`](/how-to/enforce-permissions/check/). Use any value that is unique in your system, such as an email or a [UUID](https://en.wikipedia.org/wiki/Universally_unique_identifier). Allowed characters: letters, digits, and `\|`, `@`, `+`, `-`, `.`, `_`. |
+| `email` | No | The user's email. It doesn't have to be unique, because the key identifies the user. |
+| `first_name` | No | The user's first name. |
+| `last_name` | No | The user's last name. |
+| `attributes` | No | Key-value data for attribute-based access control (ABAC) policies. See [Defining attributes](/how-to/build-policies/abac/defining-attributes/). |
+| `role_assignments` | No | A list of `role` and `tenant` pairs to assign to the user. |
+
+### Example user object
+
+Each example takes the API key from the `PERMIT_API_KEY` environment variable and syncs one user. The result has the user and a `created` flag. In Python, the result is the user, without the flag:
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({
+  token: process.env.PERMIT_API_KEY,
+  pdp: "https://cloudpdp.api.permit.io",
+});
+
+const { user, created } = await permit.api.users.sync({
+  key: "user|892179821739812389327",
+  email: "john@permit.io",
+  first_name: "John",
+  last_name: "Smith",
+  attributes: { department: "marketing" },
+  role_assignments: [{ role: "admin", tenant: "default" }],
+});
+
+console.log("User synced:", user.key, "created:", created);
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	client, err := permit.New(permit.WithPDPURL("https://cloudpdp.api.permit.io"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	synced, err := client.Users.Sync(context.Background(), models.UserCreate{
+		Key:             "user|892179821739812389327",
+		Email:           "john@permit.io",
+		FirstName:       "John",
+		LastName:        "Smith",
+		Attributes:      map[string]any{"department": "marketing"},
+		RoleAssignments: []models.UserRoleCreate{{Role: "admin", Tenant: "default"}},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("User synced:", synced.User.Key, "created:", synced.Created)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+using PermitSDK.Api;
+
+using var permit = new Permit(
+    new PermitClientOptions { PdpUrl = new Uri("https://cloudpdp.api.permit.io") }
+);
+
+var synced = await permit.Users.SyncAsync(
+    new UserCreate
+    {
+        Key = "user|892179821739812389327",
+        Email = "john@permit.io",
+        FirstName = "John",
+        LastName = "Smith",
+        Attributes = new Dictionary<string, object?> { ["department"] = "marketing" },
+        RoleAssignments = [new UserRoleCreate { Role = "admin", Tenant = "default" }],
+    }
+);
+Console.WriteLine($"User synced: {synced.User.Key} created: {synced.Created}");
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.UserSyncResult;
+import io.permit.client.model.UserCreate;
+import io.permit.client.model.UserRoleCreate;
+import java.util.List;
+import java.util.Map;
+
+Permit permit = Permit.builder().pdpUrl("https://cloudpdp.api.permit.io").build();
+
+UserSyncResult synced = permit.users().sync(
+    UserCreate.builder("user|892179821739812389327")
+        .email("john@permit.io")
+        .firstName("John")
+        .lastName("Smith")
+        .attributes(Map.of("department", "marketing"))
+        .roleAssignments(List.of(UserRoleCreate.builder("admin").tenant("default").build()))
+        .build());
+System.out.println("User synced: " + synced.user().key() + " created: " + synced.created());
+```
+
+**Python**
+
+```python
+import asyncio
+import os
+
+from permit import Permit
+
+
+async def main():
+    async with Permit(
+        token=os.environ["PERMIT_API_KEY"],
+        pdp="https://cloudpdp.api.permit.io",
+    ) as permit:
+        user = await permit.api.users.sync(
+            {
+                "key": "user|892179821739812389327",
+                "email": "john@permit.io",
+                "first_name": "John",
+                "last_name": "Smith",
+                "attributes": {"department": "marketing"},
+                "role_assignments": [{"role": "admin", "tenant": "default"}],
+            }
+        )
+    print("User synced:", user.key)
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(pdp_url: 'https://cloudpdp.api.permit.io')
+
+synced = permit.users.sync(
+  key: 'user|892179821739812389327',
+  email: 'john@permit.io',
+  first_name: 'John',
+  last_name: 'Smith',
+  attributes: { department: 'marketing' },
+  role_assignments: [{ role: 'admin', tenant: 'default' }]
+)
+puts "User synced: #{synced.user.key} created: #{synced.created?}"
+```
+
+**PHP**
+
+```php
+use Permit\Model\UserCreate;
+use Permit\Model\UserRoleCreate;
+use Permit\Permit;
+
+$permit = new Permit(pdpUrl: 'https://cloudpdp.api.permit.io');
+
+$synced = $permit->users()->sync(new UserCreate(
+    'user|892179821739812389327',
+    email: 'john@permit.io',
+    firstName: 'John',
+    lastName: 'Smith',
+    attributes: ['department' => 'marketing'],
+    roleAssignments: [new UserRoleCreate('admin', tenant: 'default')],
+));
+$created = $synced->created ? 'true' : 'false';
+echo "User synced: {$synced->user->key} created: {$created}\n";
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{pdp_url => ~"https://cloudpdp.api.permit.io"}).
+
+{ok, #{user := #{key := Key}, created := Created}} = permitio_users:sync(Permit, #{
+    key => ~"user|892179821739812389327",
+    email => ~"john@permit.io",
+    first_name => ~"John",
+    last_name => ~"Smith",
+    attributes => #{department => ~"marketing"},
+    role_assignments => [#{role => ~"admin", tenant => ~"default"}]
+}).
+io:format("User synced: ~ts created: ~p~n", [Key, Created]).
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;  // reads the API key from PERMIT_API_KEY
+  options.pdp_url = "https://cloudpdp.api.permit.io";
+  const permit::Client client(options);
+
+  permit::UserRoleCreate admin("admin");
+  admin.tenant = "default";
+
+  permit::UserCreate john("user|892179821739812389327");
+  john.email = "john@permit.io";
+  john.first_name = "John";
+  john.last_name = "Smith";
+  john.attributes = {{"department", "marketing"}};
+  john.role_assignments = {admin};
+
+  const permit::UserSyncResult synced = client.users().sync(john);
+  std::cout << "User synced: " << synced.user.key << " created: " << std::boolalpha
+            << synced.created << '\n';
+}
+```
+
+The first run prints `User synced: user|892179821739812389327 created: true`. Later runs print `created: false`, because the user already exists and `users.sync` updates the user. In .NET, the flag prints as `True` or `False`. The Python program prints the key only. The `role_assignments` entry needs an `admin` role in the `default` tenant to exist in your environment; drop the field if it doesn't.
+
+The spelling of the field names depends on the SDK language. For example, `first_name` is `FirstName` in Go and .NET, and `firstName` in Java and PHP.
+
+### Change roles after the first sync
+
+Use `users.sync` to create the user and keep the profile fields current. A sync adds the roles in `role_assignments`, and never removes a role. To change the roles of a user that already exists, assign and unassign them:
+
+| SDK | Assign a role | Remove a role |
+| --- | --- | --- |
+| Node.js | [`permit.api.users.assignRole()`](/sdk/nodejs/role/assign-role/) | [`permit.api.users.unassignRole()`](/sdk/nodejs/role/unassign-role/) |
+| Go | [`client.Users.AssignRole()`](/sdk/golang/user/AssignRole/) | [`client.Users.UnassignRole()`](/sdk/golang/user/UnassignRole/) |
+| .NET | [`permit.Users.AssignRoleAsync()`](/sdk/dotnet/role/AssignRole/) | [`permit.Users.UnassignRoleAsync()`](/sdk/dotnet/role/UnassignRole/) |
+| Java | [`permit.users().assignRole()`](/sdk/java/role/assign-role/) | [`permit.users().unassignRole()`](/sdk/java/role/unassign-role/) |
+| Python | [`permit.api.users.assign_role()`](/sdk/python/usage-example/#role-assignments) | `permit.api.users.unassign_role()` |
+| Ruby | [`permit.users.assign_role`](/sdk/ruby/user/assign-role/) | [`permit.users.unassign_role`](/sdk/ruby/user/unassign-role/) |
+| PHP | [`$permit->users()->assignRole()`](/sdk/php/user/assign-role/) | [`$permit->users()->unassignRole()`](/sdk/php/user/unassign-role/) |
+| Erlang | [`permitio_users:assign_role/3`](/sdk/erlang/user/assign-role/) | [`permitio_users:unassign_role/3`](/sdk/erlang/user/unassign-role/) |
+| C++ | [`client.users().assign_role()`](/sdk/cpp/user/assign-role/) | [`client.users().unassign_role()`](/sdk/cpp/user/unassign-role/) |
+
+> **Info: users.sync compared with users.create**
+>
+> `users.create` creates a user and fails if the key already exists. `users.sync` creates or updates the user. A user without a role assignment can't perform any action, so assign a role in the same flow, either with `role_assignments` or with the function that assigns a role.
+
+## Create a user with the API
+
+Send a request to the [Create User](https://api.permit.io/v2/redoc#tag/Users/operation/create_user) endpoint:
+
+`POST https://api.permit.io/v2/facts/{proj_id}/{env_id}/users`
+
+Authenticate with your environment API key as a bearer token.
+
+| Path parameter | Description |
+| --- | --- |
+| `proj_id` | The ID or the URL-friendly key (slug) of the project. |
+| `env_id` | The ID or the URL-friendly key (slug) of the environment. |
+
+The request body takes the same fields as the SDK user object: `key` (required, matching `^[A-Za-z0-9|@+\-\._]+$`), `email`, `first_name`, `last_name`, `attributes` (default `{}`), and `role_assignments`.
+
+The following request creates one user. Replace `{proj_id}` and `{env_id}` with your project and environment keys or IDs, and `YOUR_API_KEY` with your environment API key:
+
+```bash
+curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/users' \
+  --request POST \
+  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Content-Type: application/json' \
+  --data '{
+  "key": "user|892179821739812389327",
+  "email": "john@permit.io",
+  "first_name": "John",
+  "last_name": "Smith",
+  "attributes": {
+    "department": "marketing",
+    "age": 30,
+    "subscription": {
+      "tier": "pro",
+      "expired": false
+    }
+  }
+}'
+```
+
+The API returns HTTP `200` with the created user as JSON, including its `key` and `attributes`, or `409` when a user with the same key already exists. To create or update in one call, use `PUT https://api.permit.io/v2/facts/{proj_id}/{env_id}/users/{user_id}`, which is the endpoint `users.sync` calls.
+
+> **Note: Assign a role to the user**
+>
+> A Create User request without `role_assignments` creates a user with no roles. Assign roles in the same request with `role_assignments`, or afterwards with the [Assign Role To User](https://api.permit.io/v2/redoc#tag/Users/operation/assign_role_to_user) endpoint. The [Users section of the API reference](https://api.permit.io/v2/redoc#tag/Users) lists every user endpoint.
+
+## Verify the user was synced
+
+Open the [Directory](https://app.permit.io/user-management) screen and select **All Tenants**. The user appears in the list with its key, and with any roles you assigned under **Top Level Access**. Then run a [`permit.check()`](/how-to/enforce-permissions/check/) with the user key to confirm the user's permissions.
+
+## Users compared with members
+
+The identities you sync with this page are users: the people and automated identities whose access to your application you control. They are not the same as members, who are your own team in the Permit dashboard. For the difference, see [Users and members](/overview/sync-application-data-into-permit/#before-we-start-understanding-users-vs-members).
+
+To let your end users manage access from inside your application, instead of syncing every role assignment from your backend, embed the [User Management element](/embeddable-uis/element/user-management/). Users with the right role can then invite other users and assign roles, within the limits you set.
+
+## Next steps
+
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/)
+- [Plan user sync at sign-in, in bulk, or with SCIM](/overview/sync-application-data-into-permit/)
+- [Sync tenants, resource instances, and relationships](/overview/sync-applications-data/)
+- [Define user attributes for ABAC policies](/how-to/build-policies/abac/defining-attributes/)

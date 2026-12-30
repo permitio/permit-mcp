@@ -1,0 +1,97 @@
+path: /sdk/golang/user/UnassignRole/
+title: Unassign a role from a user with the Go SDK
+
+# Unassign a role from a user with the Go SDK
+
+`client.Users.UnassignRole()` removes a role that a user has within one tenant, or on one resource instance, of a Permit.io environment. If you remove the user's last role across the tenant and its resource instances, the user also loses membership in that tenant. Assignments in other tenants stay in place. This reference is for Go developers who revoke permissions from backend code.
+
+## `Users.UnassignRole` signature
+
+`func (s *UsersService) UnassignRole(ctx context.Context, userKey string, role models.UserRoleRemove) error`
+
+## `Users.UnassignRole` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `userKey` | `string` | Yes | The key of the user who has the role. The user ID also works. |
+| `role` | `models.UserRoleRemove` | Yes | The role to remove, and where the user has it. |
+
+## `UserRoleRemove` fields
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Role` | `string` | Yes | The key or the ID of the role to remove from the user. |
+| `Tenant` | `string` | Yes | The key or the ID of the tenant in which the user has the role. |
+| `ResourceInstance` | `string` | For a resource role | The resource instance on which the user has the role, such as `document:doc-1`. Leave it empty for a role in a tenant. |
+
+## Example: unassign a role with `Users.UnassignRole`
+
+The example removes the role `editor` in the `default` tenant from the user `john@permit.io`. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	err = client.Users.UnassignRole(ctx, "john@permit.io",
+		models.UserRoleRemove{Role: "editor", Tenant: "default"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("the user no longer has the role")
+}
+```
+
+The program prints `the user no longer has the role`.
+
+The policy decision point (PDP) gets the change a moment after the call returns. Until then, a check can still allow the user. To wait for a container PDP, see [Facts through the PDP](/sdk/golang/configuration/#facts-via-pdp).
+
+## `Users.UnassignRole` return value and errors
+
+`Users.UnassignRole` returns only an `error`, which is `nil` when the role is removed.
+
+Unlike the delete methods of the SDK, `Users.UnassignRole` returns an error when there is nothing to remove, because a mistyped role or tenant key looks the same as a role that the user doesn't have. If the call fails, `err` holds a `*permit.Error` with the HTTP status and the details of the reply. Check for a cause with `errors.Is`:
+
+| Sentinel error | Cause |
+| --- | --- |
+| `permit.ErrNotFound` | HTTP 404: the user doesn't have that role in that tenant or on that resource instance. |
+| `permit.ErrValidation` | HTTP 422: a field failed validation. The `Validation` field of the `*permit.Error` lists the fields. |
+| `permit.ErrInvalidConfig` | `userKey` is empty or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | HTTP 401 or 403: the API key is invalid or has no access to the environment. |
+
+The SDK retries `Users.UnassignRole` after HTTP 429, 500, 502, 503, or 504 and after a failed connection. When an attempt removes the role but its reply gets lost, the next attempt can return `permit.ErrNotFound`.
+
+If your code only needs the role to be gone, treat `permit.ErrNotFound` as success:
+
+```go
+role := models.UserRoleRemove{Role: "editor", Tenant: "default"}
+err := client.Users.UnassignRole(ctx, "john@permit.io", role)
+if err != nil && !errors.Is(err, permit.ErrNotFound) {
+	return err
+}
+```
+
+[Errors and retries](/sdk/golang/errors-and-retries/) describes the error type and the retry rules.
+
+## Related role assignment methods
+
+- [Assign a role to a user with the Go SDK](/sdk/golang/user/AssignRole/)
+- [Get the roles assigned to a user with the Go SDK](/sdk/golang/user/GetAssignedRoles/)
+- [Delete a user with the Go SDK](/sdk/golang/user/Delete/)
+- [Assign or remove many roles in one request](/sdk/golang/bulk-operations/)

@@ -1,0 +1,273 @@
+path: /sdk/nodejs/container-pdp-queries/
+title: Query a container PDP with the Node.js SDK
+
+# Query a container PDP with the Node.js SDK
+
+`permit.getUserTenants()`, `permit.getLocalRoleAssignments()`, and `permit.checkUrl()` ask the policy decision point (PDP) questions that `permit.check()` doesn't answer. Of the three, the Cloud PDP serves only `permit.getUserTenants()`. The other two need a container PDP. This reference is for backend developers who need a user's tenants, the role assignments that the PDP holds, or a decision about an HTTP request.
+
+For the other PDP queries, see [Permission checks with the Node.js SDK](/sdk/nodejs/permission-checks/).
+
+## Calls that each PDP serves
+
+A container PDP is one that you run next to your application. The Cloud PDP is the one that Permit.io runs. Every call in the table goes to the `pdp` address of the client:
+
+| Method of the client | Container PDP | Cloud PDP |
+| --- | --- | --- |
+| [`permit.check()`](/sdk/nodejs/permission-checks/#check) | Yes | Yes |
+| [`permit.bulkCheck()`](/sdk/nodejs/permission-checks/#bulk-check), [`permit.filterObjects()`](/sdk/nodejs/permission-checks/#filter-objects) | Yes | Yes |
+| [`permit.getUserPermissions()`](/sdk/nodejs/permission-checks/#user-permissions) | Yes | Yes |
+| [`permit.getAuthorizedUsers()`](/sdk/nodejs/permission-checks/#authorized-users) | Yes | Yes |
+| `permit.getUserTenants()` | Yes | Yes |
+| [`permit.checkAllTenants()`](/sdk/nodejs/all-tenants/) | Yes | No |
+| `permit.checkUrl()` | Yes | No |
+| `permit.getLocalRoleAssignments()` | Yes | No |
+
+Two more cases need a container PDP:
+
+- **Attribute-based access control (ABAC) policies.** The Cloud PDP doesn't evaluate ABAC rules, and its reply doesn't say so. See also Include ABAC rules in a query.
+- **Writes through the PDP.** With [`proxyFactsViaPdp`](/sdk/nodejs/configuration/#options), the calls for users, tenants, role assignments, resource instances, and relationship tuples go to the PDP too.
+
+For the calls that Permit Nexus PDP serves, see [Nexus PDP feature parity](/concepts/pdp/nexus-pdp-feature-parity/).
+
+## Prerequisites
+
+- `permitio` 3.0 or later, and a `permit` client created with an API key for the environment. See [Create a Permit client](/sdk/nodejs/quickstart-nodejs/#3-create-a-permit-client).
+- A PDP as the `pdp` option of the client. `permit.getUserTenants()` works on a container PDP and on the Cloud PDP. `permit.getLocalRoleAssignments()` and `permit.checkUrl()` need a container PDP. See [Run the PDP](/overview/run-pdp/) and [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+- For `permit.getLocalRoleAssignments()`, PDP version 0.3.0 or later.
+- For `permit.checkUrl()`, PDP version 0.2.19 or later, and a URL mapping rule in the environment. See [Simple URL mapping](/how-to/enforce-permissions/url-mapping/url-mapping-check/). Regex rules need PDP version 0.8.0 or later.
+
+If your application runs in a container too, `localhost` is the container of the application, and not the machine. Use the name of the PDP container in the Docker network, such as `http://permit-pdp:7000`. Port 7766 is the port that the machine publishes, and 7000 is the port inside the network.
+
+## Method signatures
+
+| Method | Signature | PDP endpoint |
+| --- | --- | --- |
+| `permit.getUserTenants` | `getUserTenants(user: IUser \| string, context?: Context, config?: CheckConfig): Promise<TenantDetails[]>` | `POST /user-tenants` |
+| `permit.getLocalRoleAssignments` | `getLocalRoleAssignments(query?: ILocalRoleAssignmentsQuery, config?: CheckConfig): Promise<ILocalRoleAssignment[]>` | `GET /local/role_assignments` |
+| `permit.checkUrl` | `checkUrl(user: IUser \| string, httpMethod: string, url: string, config?: CheckUrlConfig): Promise<boolean>` | `POST /allowed_url` |
+
+## List the tenants of a user with `getUserTenants`
+
+`permit.getUserTenants()` returns the tenants in which the user has a tenant-level role. To find the tenants in which the user can perform one action, call [`permit.checkAllTenants()`](/sdk/nodejs/all-tenants/) instead.
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `user` | `IUser` or `string` | Yes | User key, or a user object with `key` and optional `attributes`. |
+| `context` | `Context` | No | Data that the SDK sends with the question. Your own policy code can't read it in this call. Defaults to `{}`. |
+| `config` | `CheckConfig` | No | Options for this call. See Options for one call. |
+
+```ts
+import { Permit } from "permitio";
+
+const permit = new Permit({ pdp: "http://localhost:7766" });
+
+const tenants = await permit.getUserTenants("john@permit.io");
+console.log(tenants.map((tenant) => tenant.key));
+```
+
+For a user with a role in the tenants `default` and `acme-corp`, the example prints:
+
+```text
+[ 'default', 'acme-corp' ]
+```
+
+The method resolves to an array of `TenantDetails` objects, each with the tenant `key` and the tenant `attributes`. The array is empty when the user has no tenant-level role. Membership in a tenant without a role doesn't count.
+
+## List role assignments from the PDP with `getLocalRoleAssignments`
+
+`permit.getLocalRoleAssignments()` reads one page of the role assignments that the PDP holds, without a call to the Permit API. Every field of the `query` object is optional:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `user` | `string` | Key of the user. |
+| `role` | `string` | Key of the role. |
+| `tenant` | `string` | Key of the tenant. If you omit `tenant`, the result covers all tenants. The SDK doesn't add the default tenant. |
+| `resource` | `string` | Key of the resource type. |
+| `resourceInstance` | `string` | Resource instance in the `type:key` format, for example `document:doc-1234`. |
+| `page` | `number` | Page number of the results, starting at 1. Defaults to `1`. |
+| `perPage` | `number` | Number of results per page, from 1 to 100. Defaults to `30`. |
+
+```ts
+const assignments = await permit.getLocalRoleAssignments({
+  user: "john@permit.io",
+  tenant: "acme-corp",
+  perPage: 100,
+});
+
+for (const { role, tenant, resource_instance } of assignments) {
+  console.log(`${role} on ${resource_instance ?? tenant}`);
+}
+```
+
+For a user with the role `viewer` in the tenant and the role `editor` on one document, the code prints:
+
+```text
+viewer on acme-corp
+editor on document:report-7
+```
+
+The method resolves to an array of `ILocalRoleAssignment` objects with the keys `user`, `role`, and `tenant`. An assignment of a resource role also has `resource_instance`. The result has no total count. To read every assignment, request the next `page` until a page has fewer than `perPage` items:
+
+```ts
+const users = new Set<string>();
+const perPage = 100;
+
+for (let page = 1; ; page++) {
+  const found = await permit.getLocalRoleAssignments({ role: "viewer", page, perPage });
+  for (const { user } of found) users.add(user);
+  if (found.length < perPage) break;
+}
+console.log([...users]);
+```
+
+> **Warning: A role assignment isn't a decision**
+>
+> The list doesn't include what a role grants, or the roles that a user gets through role derivation. To allow an action, call [`permit.check()`](/sdk/nodejs/permission-checks/#check).
+
+The PDP answers from the data that it has loaded, so an assignment that you created a moment ago can be missing. To read the assignments that Permit stores, call [`permit.api.users.getAssignedRoles()`](/sdk/nodejs/role/get-assigned-roles/).
+
+A `query` field that isn't in the table, or a `page` or `perPage` value out of range, throws a `PermitError` before the SDK sends the request.
+
+## Check access to a URL with `checkUrl`
+
+`permit.checkUrl()` asks the PDP whether a user can send an HTTP request to a URL. The PDP finds the URL mapping rule that matches the method and the URL, and checks the action and the resource of that rule. Create the rules in the Permit dashboard or with [`permit.api.proxyConfigs`](/sdk/nodejs/environment-administration/#proxy-configurations).
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `user` | `IUser` or `string` | Yes | User key, or a user object with `key` and optional `attributes`. |
+| `httpMethod` | `string` | Yes | HTTP method of the request, for example `GET`. |
+| `url` | `string` | Yes | Full URL of the request, including the scheme and the host. The SDK doesn't fetch the URL. |
+| `config` | `CheckUrlConfig` | No | `tenant`, `context`, and the options for one call. |
+
+If you omit `tenant`, the SDK sends the default tenant of the client. If the client has `multiTenancy.useDefaultTenantIfEmpty` set to `false`, `tenant` is required.
+
+```ts
+const url = "https://app.example.com/documents/report-7";
+
+for (const method of ["GET", "DELETE"]) {
+  const allowed = await permit.checkUrl("jane@permit.io", method, url, { tenant: "acme-corp" });
+  console.log(`${method}: ${allowed ? "Request allowed" : "Request denied"}`);
+}
+```
+
+For a user who may read documents and not delete them, the code prints:
+
+```text
+GET: Request allowed
+DELETE: Request denied
+```
+
+The method resolves to `true` when a rule matches and the policy allows the action. It resolves to `false` when the policy denies the action, when no rule matches the URL and the method, or when a container that has started hasn't loaded its policy yet.
+
+> **Warning: `checkUrl` checks the resource type and not the object**
+>
+> The PDP checks the resource type of the mapping rule. The parts of the URL, such as `report-7`, become attributes, and not the key of a resource instance. A role on `document:report-7` therefore doesn't count, and a role in the tenant counts for every document. To decide about one object, call [`permit.check()`](/sdk/nodejs/permission-checks/#check) with its key and the tenant of its record.
+
+A relative path, such as `/documents/doc-1234`, or a URL with whitespace throws a `PermitError` before the SDK sends the request.
+
+## Include ABAC rules in a query
+
+`permit.check()`, `permit.bulkCheck()`, `permit.filterObjects()`, `permit.checkAllTenants()`, and `permit.checkUrl()` evaluate ABAC rules on a container PDP without a setting. Two queries leave out what only an ABAC rule allows, unless a flag in the context asks for it:
+
+| Method | Flag in the context | Also needed |
+| --- | --- | --- |
+| `permit.getUserPermissions()` | `enable_abac_user_permissions` | `resource_types` with each type to evaluate, and `__tenant` to keep the permissions of the roles in tenants |
+| `permit.getAuthorizedUsers()` | `enable_abac_authorized_users` |  |
+
+`permit.getUserPermissions()` takes the context in its last argument:
+
+```ts
+const found = await permit.getUserPermissions(
+  "john@permit.io",
+  ["acme-corp"],
+  undefined,
+  ["document", "__tenant"],
+  { context: { enable_abac_user_permissions: true } },
+);
+
+for (const [object, entry] of Object.entries(found)) {
+  console.log(`${object}: ${entry.permissions.join(", ")}`);
+}
+```
+
+For a user with the role `viewer` in the tenant, and an ABAC rule that allows `write` on one document, the code prints:
+
+```text
+__tenant:acme-corp: document:read
+document:report-7: document:write
+```
+
+`permit.getAuthorizedUsers()` takes the context after the resource:
+
+```ts
+const report = { type: "document", key: "report-7", tenant: "acme-corp" };
+const context = { enable_abac_authorized_users: true };
+
+const { users } = await permit.getAuthorizedUsers("write", report, context);
+console.log(Object.keys(users));
+```
+
+When the same rule is the only one that allows `write`, the code prints:
+
+```text
+[ 'john@permit.io' ]
+```
+
+- **Cost.** ABAC evaluation takes more PDP resources, so set a flag only for the queries that need it.
+- **The Cloud PDP** accepts the flags, and doesn't evaluate the rules.
+- **Your own policy code** can't read the context in these two calls. If that code makes an attribute from the context, a rule on the attribute can decide otherwise than in `permit.check()`.
+
+## Options for one call
+
+The last argument of each method overrides the settings of the client for one call:
+
+| Option | Type | Description |
+| --- | --- | --- |
+| `timeout` | `number` | Timeout of the request in whole milliseconds. `0` turns the timeout off. |
+| `throwOnError` | `boolean` | Whether the method throws when the request fails. |
+
+`useOpa: true` isn't supported by these methods, and throws a `PermitError`.
+
+## A container that hasn't loaded its policy yet
+
+A container PDP that has started needs a moment to load the policy and the data of the environment. Until then, `permit.check()` throws a `PermitPDPStatusError` with status 500, `permit.checkUrl()` resolves to `false`, and `permit.checkAllTenants()` and `permit.getUserTenants()` resolve to `[]`.
+
+No answer allows an action, but users can be denied for a moment. Send traffic to a container only after its health check answers with status 200. See [Verify the PDP is healthy](/how-to/deploy/deploy-to-production/#pdp-health-check-endpoints).
+
+## Handle a container-only call on the Cloud PDP
+
+The Cloud PDP answers a call that only a container PDP serves with status 404. The method then throws a `PermitPDPStatusError`:
+
+```ts
+import { PermitPDPStatusError } from "permitio";
+
+try {
+  await permit.checkUrl("john@permit.io", "GET", "https://app.example.com/documents/report-7", {
+    tenant: "acme-corp",
+  });
+} catch (error) {
+  if (!(error instanceof PermitPDPStatusError)) throw error;
+  console.log(`No access: the PDP answered with ${error.statusCode}`);
+}
+```
+
+```text
+No access: the PDP answered with 404
+```
+
+The error means a wrong PDP, and not a missing object. Set `pdp` or `PERMIT_PDP_URL` to a container PDP.
+
+## Errors
+
+With `throwOnError` at its default, `true`, a failed request throws a `PermitPDPStatusError` when the PDP answers with an error status or a body that the SDK can't read, and a `PermitConnectionError` when the PDP can't be reached or doesn't answer in time. Catch `PermitPDPStatusError` first, because it extends `PermitConnectionError`.
+
+With `throwOnError: false`, a timeout or connection failure gives `[]` from `getUserTenants()` and `getLocalRoleAssignments()`, and `false` from `checkUrl()`. All three methods still throw a `PermitPDPStatusError` for HTTP `404`, `405`, or `501`. `getLocalRoleAssignments()` and `checkUrl()` also throw this error when the PDP returns HTTP `200` with a malformed response. See [Behavior of throwOnError](/sdk/nodejs/configuration/#throw-on-error).
+
+## Related pages
+
+- [Permission checks with the Node.js SDK](/sdk/nodejs/permission-checks/)
+- [Handle errors and retries in the Node.js SDK](/sdk/nodejs/errors-and-retries/)
+- [Configure the Node.js SDK](/sdk/nodejs/configuration/)
+- [List role assignments from the local PDP](/how-to/enforce-permissions/list-role-assignments/)
+- [Check permissions by URL with simple URL mapping](/how-to/enforce-permissions/url-mapping/url-mapping-check/)
+- [PDP API reference](/api/pdp-api-reference/)

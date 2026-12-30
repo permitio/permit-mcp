@@ -1,0 +1,79 @@
+path: /sdk/dotnet/user/CreateUser/
+title: Create a user with the .NET SDK
+
+# Create a user with the .NET SDK
+
+`permit.Users.CreateAsync()` creates a user in a Permit.io environment, so you can run permission checks on that user. This reference is for .NET developers who sync users from backend code. To create a user or update the user if the key already exists, use [`Users.SyncAsync`](/sdk/dotnet/user/SyncUser/) instead.
+
+## `Users.CreateAsync` signature
+
+`Task<UserRead> CreateAsync(UserCreate user, CancellationToken cancellationToken = default)`
+
+## `Users.CreateAsync` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `user` | `UserCreate` | Yes | The user to create. |
+| `cancellationToken` | `CancellationToken` | No | Ends the call. |
+
+## `UserCreate` properties
+
+`UserCreate` is in the namespace `PermitSDK.Api`:
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Key` | `string` | Yes | A unique ID by which Permit identifies the user. You pass the same key as the user in `permit.CheckAsync()`. Use any value that is unique in your system, such as a user ID from your identity provider. |
+| `Email` | `string?` | No | The email of the user. |
+| `FirstName` | `string?` | No | The first name of the user. |
+| `LastName` | `string?` | No | The last name of the user. |
+| `Attributes` | `IReadOnlyDictionary<string, object?>?` | No | User attributes that attribute-based access control (ABAC) policies evaluate, with JSON values. |
+| `RoleAssignments` | `IReadOnlyList<UserRoleCreate>?` | No | Roles that Permit assigns to the user as it creates the user. Each [`UserRoleCreate`](/sdk/dotnet/role/AssignRole/#payload) has a role and the tenant or the resource instance where it applies. |
+
+Permit uses the names `roles` and `tenants` itself. Don't use them for attributes of a user, and pass on only those claims of a login that your rules need.
+
+## Example: create a user
+
+The example creates a user with one attribute and the role `viewer` in the `default` tenant. The role and the tenant must exist. It uses a client named `permit`. See [Check permissions with the .NET SDK](/sdk/dotnet/quickstart-dotnet/).
+
+```csharp
+using PermitSDK.Api;
+
+var user = await permit.Users.CreateAsync(
+    new UserCreate
+    {
+        Key = "john@permit.io",
+        Email = "john@permit.io",
+        FirstName = "John",
+        LastName = "Smith",
+        Attributes = new Dictionary<string, object?> { ["department"] = "engineering" },
+        RoleAssignments = [new UserRoleCreate { Role = "viewer", Tenant = "default" }],
+    }
+);
+Console.WriteLine($"{user.Key} has the ID {user.Id}");
+```
+
+## Change a user
+
+`permit.Users.UpdateAsync()` changes or clears the email, the names, and the attributes of a user that exists. See [Update a user](/sdk/dotnet/user/UpdateUser/). To change or remove roles, use [`Users.AssignRoleAsync`](/sdk/dotnet/role/AssignRole/) and [`Users.UnassignRoleAsync`](/sdk/dotnet/role/UnassignRole/).
+
+## `Users.CreateAsync` return value and errors
+
+On success, `Users.CreateAsync` returns a `UserRead` with the user as Permit stores it. [Get a user](/sdk/dotnet/user/GetUser/#userread) lists its properties. A call that fails throws one of these exceptions:
+
+| Exception | Cause |
+| --- | --- |
+| `PermitConflictException` | HTTP 409: the environment already has a user with this key, or a role assignment names a resource instance of another tenant. |
+| `PermitNotFoundException` | HTTP 404: a role assignment names a role, a tenant, or a resource that doesn't exist. |
+| `PermitValidationException` | HTTP 422: a property isn't valid, such as an email that isn't an email address. `Errors` lists the properties. |
+
+After a server error or a lost reply, the SDK doesn't send the request again, and the user might exist already. `Users.SyncAsync` has no such problem, because it can run twice. [Errors and retries](/sdk/dotnet/errors-and-retries/) describes the other exceptions and the retry rules.
+
+## Related user methods
+
+- [Sync a user with the .NET SDK](/sdk/dotnet/user/SyncUser/)
+- [Update a user with the .NET SDK](/sdk/dotnet/user/UpdateUser/)
+- [Assign a role to a user with the .NET SDK](/sdk/dotnet/role/AssignRole/)
+- [Get a user with the .NET SDK](/sdk/dotnet/user/GetUser/)
+- [Define user attributes with the .NET SDK](/sdk/dotnet/user/user-attributes-and-invites/)
+- [Create many users in one request](/sdk/dotnet/bulk-operations/)
+- [Sync users and assign roles](/how-to/sync-users/)

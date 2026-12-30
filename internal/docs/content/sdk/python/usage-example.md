@@ -1,0 +1,732 @@
+path: /sdk/python/usage-example/
+title: Manage policy and check permissions with the Python SDK
+
+# Manage policy and check permissions with the Python SDK
+
+This page collects short Python SDK examples for the most common calls: create a Permit client, set its server URLs and timeouts, and turn on its logs, pass keys and IDs, manage resources, roles, tenants, and users, assign and list roles, handle API errors, check permissions, URLs, and all tenants, and refresh the data of your PDPs. It also lists what changes when you upgrade from `permit` 3.x to 4.0. This page is for backend developers who have installed the `permit` package and want the call and argument shape for each task. To install the SDK and run a first check, see [Check permissions with the Python SDK (asyncio)](/sdk/python/quickstart-python/).
+
+The `Permit` class from `from permit import Permit` is asynchronous. Use `await` for permission checks and API requests inside an `async` function. For code that doesn't use `asyncio`, import `Permit` from `permit.sync` instead and call the same methods without `await`. See [Check permissions with the Python SDK (sync)](/sdk/python/quickstart_python_sync/).
+
+From Manage resources on, the examples use what the examples before them created, so run them in the order of the page. Each of these guides covers one subject in full, with the asyncio client and the sync client side by side:
+
+| Task | Guide |
+| --- | --- |
+| Set timeouts, a private certificate authority, logs, and the API context | [Configure the Python SDK](/sdk/python/configuration/) |
+| Check one permission or many, and filter lists | [Check permissions with the Python SDK](/sdk/python/permission-checks/) |
+| Protect the routes of FastAPI, Django, and Flask | [Use the Python SDK with FastAPI, Django, and Flask](/sdk/python/web-frameworks/) |
+| Handle errors, timeouts, and retries | [Handle errors and retries in the Python SDK](/sdk/python/errors-and-retries/) |
+| Create users, tenants, and roles, and assign roles in tenants and on objects | [Manage users and roles with the Python SDK](/sdk/python/users-and-roles/) |
+| Give a role to a group of users | [Manage user groups with the Python SDK](/sdk/python/groups/) |
+| Read long lists page by page, and filter them | [Lists and pagination in the Python SDK](/sdk/python/lists-and-pagination/) |
+| Write many objects in one request | [Bulk operations with the Python SDK](/sdk/python/bulk-operations/) |
+| Check URLs and all tenants, and send attributes | [Query a container PDP with the Python SDK](/sdk/python/container-pdp-queries/) |
+| Manage projects, environments, and condition sets | [Manage projects and environments with the Python SDK](/sdk/python/environment-administration/) |
+| Request access and approve operations as a user signed in to Permit Elements | [Early access APIs in the Python SDK](/sdk/python/early-access/) |
+| Test your checks without a PDP | [Test your permission checks in Python](/sdk/python/testing/) |
+| Find the cause of an error or of a wrong decision | [Troubleshoot the Python SDK](/sdk/python/troubleshooting/) |
+| Look up the parameters, the result, and the errors of a call | [Reference of calls in the Python SDK](/sdk/python/reference-of-calls/) |
+
+## Prerequisites
+
+- The `permit` package installed. See [Check permissions with the Python SDK (asyncio)](/sdk/python/quickstart-python/).
+- An API key for the environment. See [Get your API key](/overview/get-api-key/).
+- A running policy decision point (PDP) for permission checks. See [Run the PDP](/overview/run-pdp/).
+
+## Create a Permit client
+
+Create one `Permit` client and reuse it across your application.
+
+| Argument | Description |
+| --- | --- |
+| `token` | API key of the Permit environment. The API key selects the project and environment of every call. |
+| `pdp` | Address of the PDP that `permit.check()` calls, for example `http://localhost:7766` for a PDP container. |
+| `log` | Optional. SDK log settings: `enable`, `level`, and `label`. See Turn on SDK logs. |
+
+```py
+from permit import Permit
+
+permit = Permit(
+    # the API key to the Permit environment you wish to connect to
+    token="<YOUR_API_KEY>",
+    # the url in which the SDK can connect to the PDP container
+    pdp="http://localhost:7766",
+)
+```
+
+The sync client takes the same arguments:
+
+```py
+from permit.sync import Permit
+
+permit = Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766")
+```
+
+For every setting with its type and default, see [Configure the Python SDK](/sdk/python/configuration/#settings).
+
+### Set the server URLs and timeouts
+
+`pdp` defaults to `http://localhost:7766`. `api_url`, the address of the Permit API, defaults to `https://api.permit.io`. `pdp_timeout` caps how long a permission check or another PDP query may take, in seconds, and `api_timeout` caps a Permit API call, including a facts call that the SDK sends through the PDP.
+
+```py
+from permit import Permit
+
+permit = Permit(
+    token="<YOUR_API_KEY>",
+    pdp="http://localhost:7766",
+    pdp_timeout=2,
+    api_timeout=10,
+)
+```
+
+- The SDK authenticates with the API key, and can't send a user name or password in a URL. In `permit` 3.1 or later, a `pdp` or `api_url` that holds an `@`, as `https://user:password@pdp.example.com` does, or that doesn't parse as a URL, makes every request to that address raise `ValueError` before the SDK sends anything. The client is still created. The error message names the setting and doesn't show the URL. This `ValueError` isn't a `PermitError`, so a handler for `PermitError` doesn't catch it. Set the URL without the user name and password.
+- In `permit` 3.1 or later, a request that runs past `pdp_timeout` or `api_timeout` raises `PermitConnectionError` whose message names the request and the timeout. With logs on, the SDK logs the error at the `ERROR` level. That `PermitConnectionError` is also an `asyncio.TimeoutError`. In `permit` 3.0, the same request raises a bare `asyncio.TimeoutError`, so a handler for `asyncio.TimeoutError` catches the timeout in both releases.
+- Without a timeout, a request can take up to aiohttp's default of five minutes.
+- In `permit` 3.1 or later, `ssl_context` takes an `ssl.SSLContext`, which the client uses for every HTTPS connection: to the Permit API, Elements, and the PDP. Use it to trust a private CA, such as the one that signed your PDP's or proxy's certificate. The same context verifies the Permit API, so start from the default store and add the CA, rather than building a context from the CA file alone. A context that doesn't verify the server's certificate and hostname raises a `ValidationError` when you create the client. Without `ssl_context`, the client trusts Python's default certificate store.
+
+```py
+import ssl
+
+from permit import Permit
+
+context = ssl.create_default_context()
+context.load_verify_locations(cafile="/path/to/private-ca.pem")
+
+# permit 3.1 or later
+permit = Permit(token="<YOUR_API_KEY>", pdp="https://pdp.example.com", ssl_context=context)
+```
+
+### Turn on SDK logs
+
+The SDK logs with [loguru](https://github.com/Delgan/loguru), and logs nothing unless you turn logs on with the `log` option. This section describes the `log` option of `permit` 3.0.1 or later.
+
+```py
+from permit import Permit
+
+# permit 3.0.1 or later
+permit = Permit(
+    token="<YOUR_API_KEY>",
+    pdp="http://localhost:7766",
+    log={"enable": True, "level": "debug", "label": "Permit"},
+)
+```
+
+| Setting | Default | Description |
+| --- | --- | --- |
+| `enable` | `False` | Whether the SDK logs. `False` calls loguru's `logger.disable("permit")`. `True` undoes that call only if an earlier client made it, so a `logger.disable()` that your application made for `permit` still applies. |
+| `level` | `"info"` | The lowest severity the SDK logs, such as `"debug"`, `"info"`, `"warning"`, or `"error"`. The SDK drops its records below this level before they reach a sink, and your application's own records aren't affected. For a level name that loguru doesn't know, the SDK logs at `"info"`, and the first client created with that name logs a warning that names it. |
+| `label` | `"Permit"` | The text the SDK puts in square brackets before every message it logs, as in `[Permit] ...`. An empty string adds nothing. |
+
+- The SDK adds no loguru sink of its own. Its records go to the sinks your application added, or to loguru's default stderr sink, in the format of those sinks.
+- The SDK logs its HTTP requests and the PDP's responses at the `"debug"` level.
+- loguru's logger is process-wide, so the `log` settings are too. The client created last decides whether the SDK logs, and the last client created with `"enable": True` decides the level and the label, for every client in the process. The client that `wait_for_sync()` yields keeps the process's log settings as they are.
+
+For JSON output, replace loguru's default sink with a serialized sink. A serialized sink that you add next to the default sink prints every record a second time. The `json` setting of `permit` 3.x, which the SDK never applied, is gone in 4.0: the SDK ignores it, as it ignores any setting it doesn't define.
+
+```py
+import sys
+
+from loguru import logger
+
+logger.remove()
+logger.add(sys.stderr, serialize=True)
+```
+
+> **Note: loguru 0.8.0 adds the UTC offset to the default log format**
+>
+> `permit` 3.1 requires loguru 0.8.0 or later, so installing `permit` 3.1 upgrades loguru 0.7. A project whose loguru pin allows no release from 0.8.0 up keeps `permit` 3.0.1, without an error. loguru 0.8.0 adds the UTC offset to the time in its default format, as in `2026-12-09 10:15:00.123 +02:00 | INFO | app:main:12 - message`. Every sink added without `format=`, including loguru's default sink, uses that format, so the SDK's records and your own records change together. If your code parses these log lines, update the parser, or keep loguru 0.7's format as C3 in the [Python SDK migration guide](https://github.com/permitio/permit-python/blob/v3.1.0/MIGRATION.md#c3-higher-dependency-floors) shows.
+
+### Close the client's connections
+
+In `permit` 3.1 or later, a client keeps the HTTP connections it opens and reuses them for its next requests, so a request doesn't open a new connection, with a new TLS handshake, each time. The client keeps one pool of connections for the Permit API and one for the PDP, and opens each pool on its first request. The asyncio client keeps these pools per event loop it's used on.
+
+Closing the client is optional. For a client that lives as long as your application, you don't need to close it. For a client that does one task, such as a script, close it when the task ends: use the client as a context manager, or call `close()`. The context manager and `close()` need `permit` 3.1 or later.
+
+```py
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    # permit 3.1 or later
+    async with Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766") as permit:
+        allowed = await permit.check("auth0|user-1", "read", "document")
+        print(allowed)
+
+
+asyncio.run(main())
+```
+
+With the blocking client, use `with Permit(...) as permit:` and call `permit.close()` without `await`.
+
+- `await permit.close()` on the asyncio client, or `permit.close()` on the blocking client, closes the connections, as leaving the `with` block does. A second `close()` closes nothing more. The client stays usable: its next request opens new connections.
+- An asyncio client that you never close leaves nothing open when its event loop shuts down through `asyncio.run()` or `asyncio.Runner`. If you run an event loop yourself, run `await permit.close()` on that loop before you close it. Connections left on a closed loop stay open until the client's next request lets the garbage collector free them, and Python reports each one with a `ResourceWarning`.
+- Close a client once no request is in flight. A request in flight when `close()` runs fails.
+- The blocking client, `permit.sync.Permit`, runs its calls on an event loop in a background daemon thread, which it starts on its first call. Its `close()` waits for the calls that other threads have in flight, then closes the connections and stops the thread. Don't call the blocking client from code that runs on that thread, such as a callback scheduled on its loop: the call raises `RuntimeError`.
+- With `proxy_facts_via_pdp` on, the client that `wait_for_sync()` yields uses the connections of the client you call it on. Close the client you called `wait_for_sync()` on. The yielded client's `close()` does nothing.
+- Under steady traffic, a client keeps sending its requests over the connections it has open, to the server instances it reached first. A PDP scaled out behind a Kubernetes Service, or another load balancer that places connections rather than requests, gets requests from an existing client only after that client's connections close, after 4 seconds idle, or after a burst of concurrent requests opens new ones. Before `permit` 3.1, each request opened its own connection. A load balancer that places each request, such as an HTTP ingress or a service mesh proxy, isn't affected.
+- When a server closes a kept connection just as a request goes out on it, the SDK sends a PDP query, such as `permit.check()`, again, once, within what is left of its timeout. It never sends a `POST` or `PATCH` of `permit.api` or `permit.elements` again, such as a create or a facts write sent through the PDP: the call raises `PermitConnectionError`, and the server may have applied it, so read the object back before you send the request again.
+
+## Pass keys and IDs unencoded
+
+Pass user keys, tenant keys, and the other keys and IDs as they are, such as `auth0|user-1` or `john@permit.io`. In `permit` 3.1 or later, the SDK percent-encodes each key or ID that it puts in the URL path of a request, so the key stays one path segment.
+
+In `permit` 3.1 or later, a method that puts a key or ID in a URL path raises `ValueError`, before the SDK sends anything, for a key or ID that is empty, is `.` or `..`, or has a `/`, `?`, `#`, `%`, `\`, or control character. No Permit key or ID has these characters. A key that your code encoded with `urllib.parse.quote()` before it passed the key, which `permit` 3.0 sent as it was, raises this `ValueError` when the encoding added a `%`:
+
+```py
+from urllib.parse import quote
+
+user = await permit.api.users.get("auth0|user-1")
+
+try:
+    await permit.api.users.get(quote("auth0|user-1", safe=""))
+except ValueError as error:
+    print(error)
+```
+
+The second call raises a `ValueError` whose message names the `user_key` argument, shows the encoded key, lists the characters a key can't have, `%` among them, and says to pass the key as the API returns it, not percent-encoded. Remove the `quote()` call and pass the key itself. See A7 in the [Python SDK migration guide](https://github.com/permitio/permit-python/blob/v4.0.0/MIGRATION.md#a7-permit-310-encodes-the-keys-and-ids-in-a-url-path).
+
+## Manage resources
+
+A resource is a type of object in your application, such as `document`, with the actions that policies grant on it.
+
+### Create a resource
+
+`permit.api.resources.create()` takes a resource object and returns a `ResourceRead` object. The `key` and `name` fields and the `actions` dictionary are required. Each key of `actions` is an action key. The `attributes` dictionary defines resource attributes for attribute-based access control (ABAC) policies.
+
+```py
+from permit import ResourceRead
+
+document: ResourceRead = await permit.api.resources.create(
+    {
+        "key": "document",
+        "name": "Document",
+        "urn": "prn:gdrive:document",
+        "description": "google drive document",
+        "actions": {
+            "create": {},
+            "read": {},
+            "update": {},
+            "delete": {},
+        },
+        "attributes": {
+            "private": {
+                "type": "bool",
+                "description": "whether the document is private",
+            },
+        },
+    }
+)
+print(document.key, sorted(document.actions))
+```
+
+```text
+document ['create', 'delete', 'read', 'update']
+```
+
+A key that exists raises `PermitAlreadyExistsError`. For every field, see [Create a resource](/sdk/python/resource/create/).
+
+### Update a resource
+
+`permit.api.resources.update()` takes the resource key and an object with the fields to change, and returns the updated `ResourceRead` object. The SDK sends a `PATCH` request, so fields that you omit keep their values. The example changes the description of the `document` resource and keeps its actions.
+
+```py
+from permit import ResourceRead
+
+resource_after_changes: ResourceRead = await permit.api.resources.update(
+    # the key of the resource
+    "document",
+    # updated fields
+    {
+        "description": "a document in the document store",
+    },
+)
+print(resource_after_changes.description, sorted(resource_after_changes.actions))
+```
+
+```text
+a document in the document store ['create', 'delete', 'read', 'update']
+```
+
+If you pass `actions`, the Permit API deletes each action that the dictionary doesn't name, with the permissions that use it. See [Update a resource](/sdk/python/resource/update/).
+
+### List resources
+
+`permit.api.resources.list()` returns a list of `ResourceRead` objects. The method takes optional `page` and `per_page` arguments. `per_page` defaults to 100.
+
+```py
+from typing import List
+
+from permit import ResourceRead
+
+resources: List[ResourceRead] = await permit.api.resources.list()
+for resource in resources:
+    print(resource.key, resource.name)
+```
+
+```text
+document Document
+```
+
+The method returns one page. To read all pages, see [Read every page](/sdk/python/lists-and-pagination/#read-every-page).
+
+### Get a resource
+
+`permit.api.resources.get()` takes a resource key and returns a `ResourceRead` object. The example gets the resource with the key `document`:
+
+```py
+from permit import ResourceRead
+
+resource: ResourceRead = await permit.api.resources.get("document")
+print(resource.id, resource.key)
+```
+
+The example prints the ID that Permit gave the resource, and its key. A key that doesn't exist raises `PermitNotFoundError`. See [Get a resource](/sdk/python/resource/get/).
+
+## Handle API errors
+
+Catch `PermitApiError` and read its `status_code` to handle API errors. In `permit` 3.1 or later, a detailed API error gives you a more specific exception for a missing object (`PermitNotFoundError`, 404) or a duplicate key (`PermitAlreadyExistsError`, 409). From 3.2, the SDK also raises those exceptions for a response with a plain text `detail` field. An unexpected error body or a 404 with exactly `{"detail": "Not Found"}` raises a plain `PermitApiError`. Check the API URL if you receive that 404, since an unknown route can return the same response.
+
+```py
+from permit import Permit, PermitApiError
+
+permit = Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766")
+
+# handle not found error
+try:
+    await permit.api.resources.get("nosuchresource")
+except PermitApiError as e:
+    if e.status_code == 404:
+        print("not found")
+    else:
+        raise
+
+# handle cannot create object due to key conflict:
+try:
+    await permit.api.resources.create(
+        {"key": "document", "name": "document2", "actions": {}}
+    )
+except PermitApiError as e:
+    if e.status_code == 409:
+        print("already exists!")
+    else:
+        raise
+```
+
+```text
+not found
+already exists!
+```
+
+`permit.api.users.create()` checks the email address before sending the request. An invalid address raises `pydantic.ValidationError`. The SDK hides the refused value: the `input` of each entry of `errors()` is `"<hidden>"`. `pydantic.ValidationError` isn't a `PermitError`, so a handler for `PermitError` doesn't catch it. In `permit` 3.x with pydantic 2 installed, the same input raises `pydantic.v1.ValidationError`, a different class.
+
+```py
+from pydantic import ValidationError
+
+try:
+    await permit.api.users.create({"key": "auth0|user-3", "email": "not an email"})
+except ValidationError as error:
+    print([entry["loc"] for entry in error.errors()])
+```
+
+```text
+[(1, 'email')]
+```
+
+The number in `loc` is the position of the argument, and `1` is the first one.
+
+For the list of exceptions, the retries, and what to do when a create times out, see [Handle errors and retries in the Python SDK](/sdk/python/errors-and-retries/).
+
+## Manage roles
+
+### Create a role
+
+`permit.api.roles.create()` takes a role object and returns a `RoleRead` object. Each permission uses the format `resource:action`, for example `document:read`. Create the resource before the role.
+
+```py
+from permit import RoleRead
+
+viewer: RoleRead = await permit.api.roles.create(
+    {
+        "key": "viewer",
+        "name": "Viewer",
+        "permissions": ["document:read"],
+    }
+)
+print(viewer.key, viewer.permissions)
+```
+
+```text
+viewer ['document:read']
+```
+
+To add or remove permissions of a role that exists, see [Assign permissions to a role](/sdk/python/role/assign-permissions/). For all fields, see [Create a role](/sdk/python/role/create/).
+
+## Manage tenants
+
+### Create a tenant
+
+`permit.api.tenants.create()` takes a tenant object with a `key` and a `name`, and returns a `TenantRead` object. A tenant is an isolated group of users and resources, such as one customer organization.
+
+```py
+from permit import TenantRead
+
+tenant: TenantRead = await permit.api.tenants.create(
+    {
+        "key": "acme",
+        "name": "Acme Inc",
+        "description": "An example customer",
+    }
+)
+print(tenant.key, tenant.name)
+```
+
+```text
+acme Acme Inc
+```
+
+For all fields, see [Create a tenant](/sdk/python/tenant/create/).
+
+### Create a user as a member of a tenant
+
+`permit.api.tenants.create_user()` takes a tenant key and a user object, creates the user as a member of that tenant with no role there, and returns a `UserRead` object. It needs `permit` 3.1 or later.
+
+```py
+from permit import UserRead
+
+user: UserRead = await permit.api.tenants.create_user(
+    # the tenant key
+    "acme",
+    # the new user
+    {"key": "auth0|user-2", "email": "user2@example.com"},
+)
+print(user.key, user.email)
+```
+
+```text
+auth0|user-2 user2@example.com
+```
+
+- The user must be new. When a user with the same key exists, in any tenant, the Permit API returns status code 409 and the SDK raises `PermitAlreadyExistsError`. To give an existing user access to another tenant, assign the user a role in that tenant with `permit.api.users.assign_role()`.
+- The Permit API grants the role assignments in the user object's `role_assignments` field as it does for `permit.api.users.create()`, each in the tenant it names.
+- The request always goes to the Permit API, even with `proxy_facts_via_pdp` on, so it doesn't wait for the PDP to have the user.
+- `permit.api.tenants.delete_tenant_user()` removes a user from a tenant, with or without a role there: the user's tenant-level roles, the user's roles on the tenant's resource instances, and the membership. The Permit API returns status code 404 only when the user has none of these in the tenant. Once the user has no role and no membership in any tenant, the Permit API deletes the user.
+
+## Sync users
+
+### Create or update a user (sync user)
+
+`permit.api.users.sync()` creates the user if the key doesn't exist in the environment, or updates the user if the key exists. An update changes the fields that you pass and keeps the fields that you leave out. The `attributes` that you pass replace all the user's stored attributes. The method returns a `UserRead` object. The `key` field is required. Pass the same key to `permit.check()`. When you pass a dictionary, `sync()` can send an invalid email address to the API. To validate the fields locally first, construct a `UserCreate` model and pass it to `sync()`. For when and how to sync users, see [Sync users](/how-to/sync-users/).
+
+```py
+from permit import UserRead
+
+user: UserRead = await permit.api.users.sync(
+    {
+        "key": "auth0|user-1",
+        "email": "user1@example.com",
+        "first_name": "Ada",
+        "last_name": "Example",
+        "attributes": {
+            "age": 50,
+            "favorite_color": "red",
+        },
+    }
+)
+print(user.key, user.attributes)
+```
+
+```text
+auth0|user-1 {'age': 50, 'favorite_color': 'red'}
+```
+
+The other calls for users have pages of their own: [get](/sdk/python/user/get/), [list](/sdk/python/user/list/), [update](/sdk/python/user/update/), and [delete](/sdk/python/user/delete/) a user.
+
+## Assign and list roles
+
+### Assign a role to a user in a tenant
+
+`permit.api.users.assign_role()` takes an object with the `user`, `role`, and `tenant` keys, and returns a `RoleAssignmentRead` object. Sync the user and create the role and the tenant before you assign the role.
+
+```py
+ra = await permit.api.users.assign_role(
+    {
+        # the user key
+        "user": "auth0|user-1",
+        # the role key
+        "role": "viewer",
+        # the tenant key
+        "tenant": "acme",
+    }
+)
+print(ra.user, "is", ra.role, "in", ra.tenant)
+```
+
+```text
+auth0|user-1 is viewer in acme
+```
+
+If the user already has the role, the call succeeds and returns the assignment that exists. To assign a role on one resource instance, see [Assign a role on a resource instance](/sdk/python/user/assign-resource-role/). To take a role away, see [Unassign a role](/sdk/python/user/unassign-role/).
+
+### List role assignments
+
+`permit.api.role_assignments.list()` returns a list of `RoleAssignmentRead` objects. Filter the list with the keyword arguments `user_key`, `role_key`, `tenant_key`, `resource_key`, and `resource_instance_key`. The `user_key`, `role_key`, and `tenant_key` arguments accept one key or a list of keys. The method also takes `page` and `per_page` (default 100). For more filters, see [List role assignments](/how-to/enforce-permissions/list-role-assignments/).
+
+```py
+assignments = await permit.api.role_assignments.list(
+    tenant_key="acme",
+    role_key="viewer",
+)
+for assignment in assignments:
+    print(assignment.user, assignment.role, assignment.tenant)
+```
+
+```text
+auth0|user-1 viewer acme
+```
+
+For `resource_instance_key`, pass the type and key together, such as `document:report`, or the instance UUID. A bare instance key returns HTTP 400.
+
+To filter by more than one role, pass a list. With `proxy_facts_via_pdp` on, a list needs PDP version `0.9.17` or later. An older PDP forwards only the last value of a list, so make one call for each role.
+
+```py
+assignments = await permit.api.role_assignments.list(
+    tenant_key="acme",
+    role_key=["viewer", "editor"],
+)
+```
+
+### List facts with their details
+
+`permit.api.role_assignments.list_detailed()` takes the filters of `list()` as keyword arguments, and returns one page of role assignments with the total count. Where `list()` returns the keys of the role, the user, and the tenant, each detailed role assignment has them as objects with their names and attributes, and also has the resource instance of a resource role. It needs `permit` 3.1 or later.
+
+```py
+page = await permit.api.role_assignments.list_detailed(
+    user_key="auth0|user-1",
+    tenant_key="acme",
+)
+for assignment in page.data:
+    print(assignment.role.name, assignment.tenant.name, assignment.user.email)
+print(page.total_count)
+```
+
+```text
+Viewer Acme Inc user1@example.com
+1
+```
+
+`permit.api.resource_instances` and `permit.api.relationship_tuples` have a `list_detailed()` method too, with the filters of their `list()` methods:
+
+| Method | What each result has beyond `list()` |
+| --- | --- |
+| `permit.api.role_assignments.list_detailed()` | The role, the user, the tenant, and for a resource role the resource instance, as objects. `per_page` is up to 1000. |
+| `permit.api.resource_instances.list_detailed()` | `relationships`: the relationship tuples whose subject or object the instance is. `search_key` matches an instance key or ID exactly, where `list()` also matches part of a key. |
+| `permit.api.relationship_tuples.list_detailed()` | `subject_details`, `relation_details`, `object_details`, and `tenant_details`, which `list()` leaves empty. |
+
+- Each method needs an environment API key, or a project or organization API key with the SDK's API context set to the environment.
+- With `proxy_facts_via_pdp` on, the requests go through the PDP. `role_assignments.list_detailed()` takes a list for `user_key`, `role_key`, and `tenant_key`. For a list, it needs the same PDP version as `role_assignments.list()`.
+- `permit.api.resource_instances.list()` has no `detailed_key` argument in `permit` 4.0. Passing `detailed_key`, even as `None`, raises `pydantic.ValidationError` before the SDK sends anything. Where `permit` 3.x code passes `detailed_key=True`, call `list_detailed()`, and read the instances from its `data`.
+
+### List the tenants a user has a role in
+
+`permit.get_user_tenants()` asks the PDP for the tenants in which a user has a tenant-level role, the kind `permit.api.users.assign_role()` grants. It returns a list of `TenantDetails` objects, each with the tenant's `key` and `attributes`. It needs `permit` 3.1 or later. The container PDP and the Cloud PDP both serve this query.
+
+```py
+tenants = await permit.get_user_tenants("auth0|user-1")
+print([tenant.key for tenant in tenants])
+```
+
+After the role assignment in Assign a role to a user in a tenant, the list holds the `acme` tenant once the PDP has the assignment:
+
+```text
+['acme']
+```
+
+- A role on a resource instance doesn't count, and neither does membership without a role, such as `permit.api.tenants.create_user()` creates.
+- The list is empty when the user has no tenant-level role, or the PDP doesn't know the user.
+- When the PDP answers with an error status, `404` included, the SDK raises a `PermitConnectionError` with the status and the response body.
+
+## Check permissions
+
+`permit.check()` takes a user, an action, and a resource, sends the check to the PDP, and returns `True` or `False`. Pass the user as a key string, and the resource as a resource key string or a dictionary with `type` and `tenant`. With the `viewer` role from the preceding examples, the user can `read` a document in `acme`. Change the action to `create` to test a denial if the user has no other grants.
+
+```py
+from permit import Permit, PermitConnectionError
+
+permit = Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766")
+
+# in order to be permitted according to the RBAC policy, a few conditions must be met:
+# 1) the user must exist in the permit system (you called sync user before)
+# 2) the checked resource belongs to tenant X
+# 3) the user has an assigned role in tenant X (the user must have at
+# least one assigned role in the tenant that contains the resource)
+# 4) the role assigned to the user must have the permission to perform
+# the checked action on the checked resource
+try:
+    permitted = await permit.check(
+        # the user key
+        "auth0|user-1",
+        # the action
+        "read",
+        # the resource
+        {
+            # the type of the resource (resource.key)
+            "type": "document",
+            # the tenant that contains the resource
+            "tenant": "acme"
+        },
+    )
+except PermitConnectionError:
+    # without a decision there is no access
+    permitted = False
+
+if permitted:
+    print("permitted")
+else:
+    print("denied")
+```
+
+```text
+permitted
+```
+
+For the action `create`, and when the PDP can't be reached, the example prints `denied`.
+
+> **Warning: Await every check**
+>
+> With the asyncio client, `permit.check()` without `await` returns a coroutine, and `if permit.check(...)` is true for every user. Write a test with a user who is denied: the test fails when the `await` is missing. See [Find a check without await](/sdk/python/testing/#unawaited).
+
+To confirm the result, open the audit log in the Permit dashboard. The check appears with the user, action, resource, and decision.
+
+`permit.check()` raises `PermitConnectionError` when the PDP can't be reached or answers with an error status. In `permit` 3.1 or later, `permit.check()` reads only `"allow": true` in the PDP's answer as `True`, and only `"allow": false` as `False`. Any other answer, such as an `allow` of `null` or `"false"`, raises `PermitConnectionError`, and so does a check that runs past `pdp_timeout`. `permit.bulk_check()` and `permit.filter_objects()` read each decision the same way. For these two methods, and for a check on one resource instance or with attributes, see [Check permissions with the Python SDK](/sdk/python/permission-checks/).
+
+### Check a permission in all tenants
+
+`permit.check_all_tenants()` takes the user, action, and resource that `permit.check()` takes, and returns the tenants in which the PDP allows the action, as a list of `TenantDetails` objects with the tenant's `key` and `attributes`. It needs `permit` 3.2 or later and a container PDP. For the concepts and examples in other languages, see [Check a permission in all tenants](/how-to/enforce-permissions/all-tenants-check/).
+
+```py
+tenants = await permit.check_all_tenants("auth0|user-1", "read", "document")
+print([tenant.key for tenant in tenants])
+```
+
+```text
+['acme']
+```
+
+- The PDP decides in each tenant in turn, so a `tenant` in the resource changes nothing.
+- The list is empty when the user can perform the action in no tenant. A PDP whose policy hasn't loaded yet also answers with an empty list. `permit.check()` raises `PermitConnectionError` until the policy has loaded, or returns `False` if the PDP version is older than 0.9.0.
+- The method reads each tenant's decision as `permit.check()` does. When the PDP can't be reached, answers with an error status, sends an answer that the SDK can't read, or doesn't answer within `pdp_timeout`, the method raises `PermitConnectionError` and returns no part of the list.
+- The cost of the check grows with the number of tenants in the environment. In a large environment, or under many concurrent calls, the PDP's policy engine can time out, and the method raises `PermitConnectionError` with the PDP's error status.
+- The Cloud PDP doesn't serve the all-tenants check. It returns status code 404, and the SDK raises a `PermitConnectionError` that says the query needs a container PDP. On the Cloud PDP, call `permit.get_user_permissions()` with no `tenants` filter instead, which lists the user's permissions in every tenant.
+
+### Check whether a user can call a URL
+
+`permit.check_url()` asks the PDP whether a user can send an HTTP request with a method to a URL, in a tenant. The PDP finds the URL mapping rule that matches the method and the full URL, and checks whether the user can perform the rule's action on the rule's resource in the tenant. It needs `permit` 3.1 or later and a container PDP. To create the mapping rules, see [Check permissions by URL with simple URL mapping](/how-to/enforce-permissions/url-mapping/url-mapping-check/).
+
+```py
+permitted = await permit.check_url(
+    # the user key
+    "auth0|user-1",
+    # the HTTP method
+    "GET",
+    # the full URL of the request
+    "https://app.example.com/documents/1",
+    # the tenant key
+    "acme",
+)
+print("permitted" if permitted else "denied")
+```
+
+With a mapping rule from `GET https://app.example.com/documents/{id}` to the `read` action on `document`, the example prints:
+
+```text
+permitted
+```
+
+- The PDP checks the resource type of the rule, and not the object in the URL. A role in the tenant counts for every document. To decide about one object, call `permit.check()` with its key and the tenant of its record.
+- `permit.check_url()` returns `False` when no mapping rule matches the method and the URL.
+- `permit.check_url()` reads the PDP's answer as `permit.check()` does in `permit` 3.1 or later.
+- The Cloud PDP doesn't serve URL checks. It returns status code 404, and the SDK raises a `PermitConnectionError` that says the query needs a container PDP.
+
+## Refresh the data of the environment's PDPs
+
+`permit.api.pdps.refresh()` makes every PDP connected to the environment fetch all of its authorization data from Permit again, instead of at its next periodic update. Use it when the data the PDPs decide on changed outside Permit, such as in an [external data source](/how-to/manage-data/use-external-data-source/). It needs `permit` 3.1 or later.
+
+```py
+refreshed = await permit.api.pdps.refresh(reason="nightly import")
+print(refreshed.update_id, refreshed.pdp_ids)
+```
+
+- `refresh()` returns once Permit has triggered the refresh, not once the PDPs have finished it. A check sent right after `refresh()` returns can still get an answer from the old data.
+- `reason` is optional, at most 512 characters, and shows in the PDPs' logs. With a longer `reason`, the SDK raises a validation error and sends nothing.
+- The result has the `update_id` of the data update that carries the refresh, and the `pdp_ids` of the PDP configurations it was sent to.
+- `refresh()` needs an environment API key with write or admin access, or a project or organization API key with the SDK's API context set to the environment. The Permit API returns status code 403 for a read-only key, and 404 for an environment with no PDP configuration.
+- `permit.api.pdps.refresh_pdp()` refreshes the PDPs of one PDP configuration. It takes the configuration's ID, one of the `pdp_ids` that `refresh()` returns, the same optional `reason`, and a `shard_id` keyword argument that refreshes one shard of a sharded PDP. It needs `permit` 3.1 or later and the same API key as `refresh()`. The Permit API returns status code 404 for an ID that isn't a PDP configuration of the environment.
+
+## Upgrade from permit 3.x to 4.0
+
+`permit` 4.0 removes the APIs that `permit` 3.x deprecated, and its models are pydantic 2 models. It requires Python 3.11 or later and pydantic 2.10 or later (2.12 or later on Python 3.14), and sends the same requests as `permit` 3.2. [Upgrading from permit 3.x to 4.0.0](https://github.com/permitio/permit-python/blob/v4.0.0/MIGRATION.md#upgrading-from-permit-3x-to-400) in the Python SDK migration guide lists every breaking change, who it affects, and what to change. The [`permit-python-4-migration` skill](https://github.com/permitio/permit-python/tree/v4.0.0/skills/permit-python-4-migration) in the SDK repository walks an AI agent, such as Claude Code, through the upgrade.
+
+For the steps in detail, the replacement of each removed method, and a program that checks the result, see [Upgrade the Python SDK from version 3 to 4](/sdk/python/upgrade-from-v3/). In short:
+
+1. On `permit` 3.2, run your tests with deprecation warnings as errors, `python -m pytest -W error::DeprecationWarning`, and apply the replacement that each warning names.
+2. Move to pydantic 2.10 or later, or 2.12 or later on Python 3.14, and raise an `idna` pin to 3.21 or later.
+3. Change the requirement to `permit>=4.0.1,<5`, and regenerate your lock file.
+4. Run your tests, with deprecation warnings as errors, and your type checker.
+
+### APIs that permit 4.0 removes
+
+`permit` 3.2 warns at each of these APIs with a `DeprecationWarning` that names the replacement, except at the old model names, at `detailed_key=None`, and at a read of `log_as_json`.
+
+| Removed in `permit` 4.0 | Use instead |
+| --- | --- |
+| The 21 flat methods on `permit.api`, such as `permit.api.get_user()` and `permit.api.sync_user()`. Calling one raises `AttributeError`. | The grouped APIs, such as `permit.api.users.get()` and `permit.api.users.sync()`. Seven replacements take a keyword argument under another name, such as `tenant_data` for `tenant` in `permit.api.tenants.create()`. `permit.api.users.assign_role()` and `unassign_role()` take one dict with `user`, `role`, and `tenant` in place of three arguments. `permit.api.elements_login_as()` is `permit.elements.login_as()`. See the [table of all 21 methods](/sdk/python/upgrade-from-v3/#flat-methods). |
+| `PermitException`. Importing it raises `ImportError`. | Catch `PermitConnectionError`, which catches what `PermitException` caught. In 4.0, `PermitConnectionError` derives from `PermitError` directly. `except PermitError` also catches the API errors, such as a 404. |
+| `permit.api.tenants.add_user()`. | `permit.api.tenants.create_user()`, which takes the same arguments. See Create a user as a member of a tenant. |
+| The `detailed_key` argument of `permit.api.resource_instances.list()`. | Drop the argument, or call `permit.api.resource_instances.list_detailed()`. See List facts with their details. |
+| The `json` log setting (`log.log_as_json`), which the SDK never applied. | Remove the setting. For JSON logs, replace loguru's default sink with a serialized sink, as Turn on SDK logs shows. |
+| The old long names of five OPAL data models, such as `PermitBackendSchemasSchemaOpalDataRoleData`. `permit` 3.x kept them without a warning. | `ConditionSetData`, `ResourceInstanceAttributeData`, `RoleData`, `TenantData`, and `UserData`. |
+
+This code runs on `permit` 4.0. Its comments show the `permit` 3.x code that each part replaces:
+
+```py
+# permit 3.x: from permit import PermitException
+from permit import PermitConnectionError
+
+# permit 3.x: user = await permit.api.get_user("auth0|user-1")
+user = await permit.api.users.get("auth0|user-1")
+# permit 3.x: data = user.dict()
+data = user.model_dump()
+
+# permit 3.x: await permit.api.assign_role("auth0|user-1", "viewer", "acme")
+await permit.api.users.assign_role({"user": "auth0|user-1", "role": "viewer", "tenant": "acme"})
+
+try:
+    allowed = await permit.check("auth0|user-1", "read", "document")
+except PermitConnectionError:
+    allowed = False
+```
+
+### Work with pydantic 2 models
+
+In `permit` 4.0, the SDK's models, such as `UserRead`, are pydantic 2 models. In `permit` 3.x, they are pydantic v1 models. `permit` 3.x doesn't warn about these changes:
+
+- Call the pydantic 2 methods: `.model_dump()` for `.dict()`, `.model_dump_json()` for `.json()`, `Model.model_validate()` for `Model.parse_obj()`, and `.model_copy()` for `.copy()`. The pydantic v1 names still work in 4.0, but pydantic warns at each call with `PydanticDeprecatedSince20`, a `DeprecationWarning`. The pydantic 2 names don't work in `permit` 3.x.
+- Invalid input raises `pydantic.ValidationError`, which `except pydantic.v1.ValidationError` doesn't catch. See Handle API errors.
+- Validation is stricter: a bool for a string field, a float with a fraction for an int field, or a model of another class where a method expects an SDK model, raises `pydantic.ValidationError`. `permit` 3.x converted them.
+- An async API method checks its arguments when you await it, not when you call it.
+- The URL fields of the SDK's models, such as `support_link` of `ErrorDetails`, hold pydantic's `AnyUrl`, not a `str`. Call `str()` on them.
+
+For subclasses of SDK models, error contents, and the other changes, see M1 to M8 in the [migration guide](https://github.com/permitio/permit-python/blob/v4.0.0/MIGRATION.md#pydantic-2-models).
+
+### Stay on permit 3.x
+
+`permit` 3.2.x, the last 3.x minor version, gets security fixes, and only those, until 2027-12-13, as the [permit-python security policy](https://github.com/permitio/permit-python/blob/v4.0.0/SECURITY.md#supported-versions) says. To stay on 3.x until you upgrade, require `permit>=3.2.1,<4`. Its deprecation warnings name the replacement of each API that 4.0 removes, so you can clear them before you upgrade. `permit` 3.2.x requires Python 3.11 or later. On Python 3.10, pip installs 3.0.1, which gets no fixes.
+
+## Next steps
+
+- [Protect the routes of FastAPI, Django, and Flask](/sdk/python/web-frameworks/)
+- [Reference of calls in the Python SDK](/sdk/python/reference-of-calls/)
+- [Create resources and roles with a Python policy script](/sdk/python/sync-policy-script/sync-policy/)
+- [Sync users](/how-to/sync-users/)
+- [Python SDK on GitHub](https://github.com/permitio/permit-python)

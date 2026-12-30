@@ -264,11 +264,12 @@ func check(repo fs.FS, name string) ([]string, error) {
 }
 
 // pages returns the Markdown pages of the repository, also those that nobody has committed yet. Git
-// knows what is not a part of it, such as the notes that somebody keeps in an ignored folder.
+// knows what is not a part of it, such as the notes that somebody keeps in an ignored folder. The
+// copy of Permit's docs is left out: its links are paths of the docs site, which checks them.
 func pages(t *testing.T) []string {
 	t.Helper()
 	list := exec.CommandContext(t.Context(), "git", "ls-files", "--cached", "--others",
-		"--exclude-standard", "--", "*.md")
+		"--exclude-standard", "--", "*.md", ":!internal/docs/content/")
 	list.Dir = ".."
 	names, err := list.Output()
 	if err != nil {

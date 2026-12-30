@@ -1,0 +1,432 @@
+path: /quick-start/spring-boot/
+title: Externalize authorization in Spring Boot so policy changes don't need a redeploy
+
+# Externalize authorization in Spring Boot so policy changes don't need a redeploy
+
+**Short answer:** To externalize authorization in Spring Boot, call the Permit.io Java SDK from your controller and keep the rules in Permit, so a policy change needs no redeploy. Use it when roles and permissions change more often than your releases. Don't use it when a few fixed role checks, such as `@PreAuthorize` annotations, in one application cover your needs.
+
+| Fact | Value |
+| --- | --- |
+| Question this page answers | How do I externalize authorization in Spring Boot so policy changes don't need a redeploy? |
+| Where the check runs | the `POST /posts` handler in `PermitController`, which calls `permit.check()`. |
+| SDK | Java SDK, `io.permit:permit-java` from `https://maven.permit.io`. This tutorial uses version 3.1.0. See [Check permissions with the Java SDK](/sdk/java/quickstart-java/). |
+| PDP | A container PDP at `http://localhost:7766` for the template's ABAC rule. See [PDP overview](/concepts/pdp/overview/). |
+| Models used | RBAC for the **Author** and **Reader** roles. ReBAC and ABAC are also supported. |
+| Policy changes | You change roles and permissions in the Permit dashboard. The application code and the deployment stay the same. |
+| Free tier | Community plan, labeled "Free Forever" on the [Permit.io pricing](https://www.permit.io/pricing) page: MAU 1000, Tenants 20, Authorization Queries No Limit, Environments 3, PDP Instances No Limit. |
+| Audit | Each check appears on the **Audit Log** screen of the Permit dashboard. |
+| Open source | The Edge PDP ([permitio/PDP](https://github.com/permitio/PDP)), [OPAL](https://github.com/permitio/opal), [cedar-agent](https://github.com/permitio/cedar-agent), the Permit SDKs, and the [Permit CLI](https://github.com/permitio/permit-cli) are open source. See [Open-source fallback](/concepts/oss-fallback/). |
+
+Build a Spring Boot REST controller for a blogging platform that registers users in Permit.io and checks whether each user can create posts. This tutorial is for Java backend developers who want to enforce Permit.io policies from Spring Boot endpoints.
+
+When you finish, your Spring Boot app has two endpoints:
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /register` | Syncs a user to Permit.io and assigns the user the **Reader** role in the `default` tenant |
+| `POST /posts` | Calls `permit.check()` and returns `403` unless the user in the request body has permission to `create` a `Post` |
+
+## Prerequisites
+
+- A Permit.io account. See [Create a Permit.io account](/quickstart/).
+- A Java development kit, version 17 or later, and [Maven](https://maven.apache.org/).
+- A [Spring Boot](https://spring.io/projects/spring-boot) project with the Spring Web dependency, in the package `com.example.permitdemo`. You can generate one with [Spring Initializr](https://start.spring.io/).
+- [Node.js](https://nodejs.org/en) 24 or later and npm to install the Permit CLI.
+- [Docker](https://www.docker.com/), to run the policy decision point (PDP) container.
+
+## 1. Configure the policy in Permit
+
+Create the blogging platform policy with the Permit CLI. If your environment already uses the blogging platform template with its **Reader** and **Author** roles, skip to 2. Get your API key.
+
+### 1. Install the Permit CLI
+
+The [Permit CLI](/how-to/permit-cli/) creates policies and runs the PDP from your terminal. Install the CLI with npm:
+
+```bash
+npm install -g @permitio/cli
+```
+
+Run `permit` to confirm that the CLI is installed.
+
+### 2. Sign in with the Permit CLI
+
+Authenticate the CLI with your Permit.io account:
+
+```bash
+permit login
+```
+
+Sign in through the browser and select a workspace, project, and test environment. The CLI applies the template to that environment. Run `permit env select` to switch environments.
+
+### 3. Apply the blogging platform template
+
+Permit CLI templates create a policy with predefined resources, roles, and rules. To see the available templates, run `permit env template list`. The template source files are in the [Permit CLI repository](https://github.com/permitio/permit-cli/tree/main/source/lib/env/template/definitions).
+
+(Image: Terminal output of the Permit CLI template list command showing the available policy templates)
+
+Apply the **blogging-platform** template to your environment:
+
+```bash
+permit env template apply --template blogging-platform
+```
+
+The CLI prints a success message when the template is applied.
+
+### 4. Review the policy in the Policy Editor
+
+In the [Permit dashboard](https://app.permit.io), select your project and open the **Policy** screen.
+
+(Image: Permit Policy Editor showing the Post and Comment resources with permissions for the Admin, Reader, Author, and Premium Reader roles)
+
+The blogging-platform template creates:
+
+| Policy element | What the template defines |
+| --- | --- |
+| Resources | `Post` (with a `premium` boolean attribute) and `Comment`, each with `create`, `read`, `update`, and `delete` actions |
+| Roles | **Admin** (all actions), **Author** (create and read posts, read comments), **Reader** (create and read comments), and **Premium Reader** (read posts and comments) |
+| Relationship | A `Post` is the parent of its `Comment` instances. An **Author** of a post instance becomes a **Moderator** of the comments on that post. This rule is relationship-based access control (ReBAC). |
+| Resource set | **Free Post** contains posts where `premium` is `false`. **Readers** can read free posts. This rule is attribute-based access control (ABAC). |
+
+The **Author** and **Admin** roles grant `create` on `Post`. The **Reader** role doesn't grant that permission. To change which role can perform an action, check or clear the box in the Policy Editor.
+
+## 2. Get your API key
+
+Your Spring Boot app and the PDP authenticate with Permit.io with your environment API key. Copy the API key of the environment where you applied the template. See [Get your API key](/overview/get-api-key/).
+
+> **Warning: Keep the API key out of your code**
+>
+> Anyone with the environment API key can change that environment's policy through the Permit API. Load the key from an environment variable, and don't commit it.
+
+## 3. Run the PDP
+
+The PDP evaluates each permission check against your policy. Start a PDP container with the Permit CLI:
+
+```bash
+permit pdp run
+```
+
+The command starts the PDP in Docker and prints the container ID and name. The PDP listens on port `7766`, so your app connects to it at `http://localhost:7766`.
+
+(Image: Terminal output of permit pdp run showing the PDP container details)
+
+The Free Post resource set is an ABAC rule, and the Cloud PDP doesn't evaluate ABAC rules, so run the container PDP for this policy. To run the container with `docker run` instead, or to check that the PDP is healthy, see [Run the PDP](/overview/run-pdp/).
+
+## 4. Build the Spring Boot app
+
+### 1. Install the Java SDK
+
+Add the Permit Maven repository and the Java SDK dependency to your `pom.xml` file. If the file already has a `<dependencies>` element, add only the `<dependency>` to it:
+
+```xml
+<repositories>
+  <repository>
+    <id>central</id>
+    <url>https://repo.maven.apache.org/maven2</url>
+    <snapshots>
+      <enabled>false</enabled>
+    </snapshots>
+  </repository>
+  <repository>
+    <id>permit</id>
+    <url>https://maven.permit.io</url>
+  </repository>
+</repositories>
+
+<dependencies>
+  <dependency>
+    <groupId>io.permit</groupId>
+    <artifactId>permit-java</artifactId>
+    <version>3.1.0</version>
+  </dependency>
+</dependencies>
+```
+
+Run `mvn clean install` to download the dependency. To use a later release, change the `version` value. For all SDK options, see [Check permissions with the Java SDK](/sdk/java/quickstart-java/).
+
+### 2. Check the application class
+
+Your main application class starts Spring Boot. A project generated with Spring Initializr already has a class like this one:
+
+```java
+package com.example.permitdemo;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+
+@SpringBootApplication
+public class PermitdemoApplication {
+    public static void main(String[] args) {
+        SpringApplication.run(PermitdemoApplication.class, args);
+    }
+}
+```
+
+### 3. Create the Permit controller
+
+Create a `PermitController` class in the same package:
+
+```java
+package com.example.permitdemo;
+
+import io.permit.client.Permit;
+import io.permit.client.PermitException;
+import io.permit.client.Resource;
+import io.permit.client.User;
+import io.permit.client.model.RoleAssignmentRead;
+import io.permit.client.model.UserCreate;
+import io.permit.client.model.UserRead;
+import io.permit.client.model.UserRoleCreate;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.util.Map;
+
+@RestController
+public class PermitController implements DisposableBean {
+
+    private static final System.Logger logger = System.getLogger(PermitController.class.getName());
+
+    private final Permit permit;
+
+    public PermitController(
+            @Value("${PERMIT_API_KEY}") String apiKey,
+            @Value("${PDP_URL:http://localhost:7766}") String pdpUrl
+    ) {
+        this.permit = Permit.builder()
+                .apiKey(apiKey)
+                .pdpUrl(pdpUrl)
+                .build();
+    }
+
+    @Override
+    public void destroy() {
+        permit.close();
+    }
+}
+```
+
+The constructor creates a `Permit` client from two properties that Spring resolves from environment variables. When the app stops, Spring calls `destroy()`, which closes the client.
+
+| Variable | Value |
+| --- | --- |
+| `PERMIT_API_KEY` | Your environment API key from 2. Get your API key. The app fails to start when this variable is missing. |
+| `PDP_URL` | The PDP address from 3. Run the PDP. The controller uses `http://localhost:7766` when this variable is missing. |
+
+### 4. Add the /register and /posts endpoints
+
+Add the following methods inside the `PermitController` class, before the closing brace:
+
+```java
+    // Register a user and assign the Reader role
+    @PostMapping("/register")
+    public ResponseEntity<?> register(@RequestBody Map<String, String> body) {
+        String email = body.get("email");
+        String firstName = body.get("first_name");
+        String lastName = body.get("last_name");
+
+        if (email == null || firstName == null || lastName == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Missing required fields"));
+        }
+
+        try {
+            UserRead user = permit.users().sync(
+                    UserCreate.builder(email)
+                            .email(email)
+                            .firstName(firstName)
+                            .lastName(lastName)
+                            .build()
+            ).user();
+            // Assign a role to the user ("Reader" in tenant "default")
+            RoleAssignmentRead roleAssignment = permit.users().assignRole(
+                    email,
+                    UserRoleCreate.builder("Reader").tenant("default").build()
+            );
+            return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
+                "message", "User registered and role assigned",
+                "user", user.key(),
+                "role", roleAssignment.role(),
+                "tenant", "default"
+            ));
+        } catch (PermitException e) {
+            logger.log(System.Logger.Level.ERROR, "Failed to sync user or assign role", e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "Failed to sync user or assign role"));
+        }
+    }
+
+    // Check if the user has access to create a post
+    @PostMapping("/posts")
+    public ResponseEntity<?> posts(@RequestBody Map<String, Object> body) {
+        String userKey = (String) body.get("user");
+        String action = "create";
+        String resource = "Post";
+
+        if (userKey == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Missing required fields"));
+        }
+
+        try {
+            User user = User.of(userKey);
+            Resource res = Resource.of(resource).inTenant("default");
+            boolean permitted = permit.check(user, action, res);
+            if (permitted) {
+                return ResponseEntity.ok(Map.of("message", "User is permitted"));
+            } else {
+                return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("message", "User is not permitted"));
+            }
+        } catch (PermitException e) {
+            logger.log(System.Logger.Level.ERROR, "Permission check failed", e);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("error", "Permission check failed"));
+        }
+    }
+```
+
+The controller has two endpoints:
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /register` | Syncs the user to Permit.io with `permit.users().sync()`, with the email address as the user key, then assigns the **Reader** role in the `default` tenant with `permit.users().assignRole()`. Returns `201` with the user key, the role, and the tenant. |
+| `POST /posts` | Asks the PDP whether the user key in the `user` field of the request body can `create` a `Post`. Returns `"User is permitted"`, or `403` with `"User is not permitted"`. |
+
+Both endpoints return `400` when a required field is missing and `500` when a call to Permit.io or the PDP fails. A failed call throws a `PermitException`, which the controller logs, so a check that gets no answer never allows the action. To protect other endpoints, such as commenting or editing, change the `action` and `resource` values.
+
+> **Note**
+>
+> In a production app, take the user key from your authenticated session. This example reads the user key from the request body so that you can test the endpoint with `curl`. For an app with Spring Security and `@PreAuthorize`, see [Check permissions in Spring Boot, Ktor, and servlet apps](/sdk/java/web-frameworks/#spring-boot).
+
+### 5. Start the Spring Boot app
+
+Set the environment variables and start the app, replacing `<YOUR_API_KEY>` with your API key:
+
+```bash
+export PERMIT_API_KEY="<YOUR_API_KEY>"
+export PDP_URL=http://localhost:7766
+mvn spring-boot:run
+```
+
+The app listens on `http://localhost:8080`, the Spring Boot default port.
+
+## 5. Test the permission check
+
+Register two users, give one of them the **Author** role, and confirm that the PDP allows only that user to create a post.
+
+### 1. Register two users
+
+In a second terminal, register John and Emma:
+
+```bash
+curl -X POST http://localhost:8080/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "john@example.com", "first_name": "John", "last_name": "Doe"}'
+
+curl -X POST http://localhost:8080/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "emma@example.com", "first_name": "Emma", "last_name": "Den"}'
+```
+
+Each request returns HTTP `201` with `"message": "User registered and role assigned"`, the key of the synced user under `user`, and the assigned role and its tenant under `role` and `tenant`.
+
+### 2. Assign John the Author role
+
+Both users have the **Reader** role, which can't create posts. Give John the **Author** role in the Permit dashboard:
+
+1. Open the **Directory** screen and select `john@example.com` to open the **Edit User** panel.
+2. Under **Permissions Per Tenant**, select the **Default Tenant**.
+3. In **Top Level Access**, add the **Author** role.
+4. Click **Save**.
+
+(Image: Edit User panel in the Permit Directory with Reader and Author roles under Top Level Access for john@example.com)
+
+For other ways to assign roles, including the API and SDK, see [Sync users](/how-to/sync-users/).
+
+### 3. Check that John can create a post and Emma can't
+
+Send a `POST /posts` request for John:
+
+```bash
+curl -X POST http://localhost:8080/posts \
+  -H "Content-Type: application/json" \
+  -d '{"user": "john@example.com"}'
+```
+
+The PDP allows the request because John has the **Author** role. The app returns `{"message":"User is permitted"}`.
+
+Send the same request for Emma:
+
+```bash
+curl -X POST http://localhost:8080/posts \
+  -H "Content-Type: application/json" \
+  -d '{"user": "emma@example.com"}'
+```
+
+The PDP denies the request because Emma has only the **Reader** role. The app returns HTTP `403` with `{"message":"User is not permitted"}`.
+
+Each check also appears in the **Audit Log** screen of the Permit dashboard, with the user, action, resource, and decision.
+
+### Find the cause of an error
+
+If an endpoint returns `500`, read the exception in the log of the app:
+
+| Problem | Text in the log | What to do |
+| --- | --- | --- |
+| The app doesn't start | `Could not resolve placeholder 'PERMIT_API_KEY'` | Set the `PERMIT_API_KEY` environment variable in the terminal that starts the app. |
+| `/register` returns `500` | `Role 'Reader' not found` | Apply the blogging platform template to the environment of your API key. Role keys are case-sensitive. |
+| `/posts` returns `500` | `no reply from the PDP` | Start the PDP, and check `PDP_URL`. |
+| `/posts` returns `500` | `Check that the PDP runs with the same API key as this client` | Start the PDP and the app with the API key of the same environment. |
+
+If `/posts` returns `403` for John, the PDP answered, and no rule allows the action. Check that John has the **Author** role in the **Default Tenant**, and that the user key in the request is the email address that you registered. A user who isn't registered gets `403` too.
+
+For other messages, see [Troubleshoot the Java SDK](/sdk/java/troubleshooting/).
+
+## 6. Change the policy without redeploying
+
+Your Spring Boot code contains the enforcement point: the `POST /posts` handler in `PermitController`, which calls `permit.check()`. The rule about which role may create a post is policy in Permit, not code in your app. Change the rule and watch the app respond without restarting the Spring Boot app.
+
+1. Keep the app and the PDP running, with John's **Author** role from 5. Test the permission check.
+2. In the [Permit dashboard](https://app.permit.io), open the **Policy** screen. Clear the box for the **create** action on **Post** in the **Author** role column.
+3. Send John's `POST /posts` request from step 5 again. The PDP denies it, and the app returns the same `403` response that Emma received.
+4. Check the box again and send the request once more. The app returns the successful response again.
+
+Updates reach a PDP in the background, so repeat the request if you still see the previous result. The change doesn't appear in a pull request or a build, because it is a policy change and not a code change. To review policy changes like code, see [GitOps](/integrations/gitops/overview/).
+
+## Frequently asked questions
+
+### How do I externalize authorization in Spring Boot so policy changes don't need a redeploy?
+
+Keep the enforcement point in your code and move the rules to Permit. Your handler asks the PDP whether a user can perform an action on a resource, using the Java SDK, and the PDP answers from the policy you edit in the Permit dashboard. Section 6 changes a rule and sends the same request again, with no code change.
+
+### Does a role or permission change require restarting the Spring Boot app?
+
+No. Roles, permissions, and role assignments live in Permit. The PDP receives updates in the background, so the next check uses the updated policy.
+
+### Where does the authorization decision run?
+
+In the PDP, a separate service that your app calls over the network. This tutorial runs the PDP as a container at `http://localhost:7766`. The Cloud PDP is a managed alternative that supports RBAC and ReBAC. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+
+### When should I keep authorization in Spring Boot code instead?
+
+When a small set of fixed roles lives in one application and changes only with a code release, checks in the application are enough. Use Permit.io when roles change more often than releases, several services share the rules, or non-developers manage access.
+
+### Which Permit SDK does this tutorial use?
+
+Java SDK, `io.permit:permit-java` from `https://maven.permit.io`. This tutorial uses version 3.1.0. See [Check permissions with the Java SDK](/sdk/java/quickstart-java/).
+
+### What does the free tier include?
+
+The Community plan on the [Permit.io pricing](https://www.permit.io/pricing) page lists MAU 1000, Tenants 20, Authorization Queries No Limit, and PDP Instances No Limit.
+
+## Next steps
+
+- [Check permissions with the Java SDK](/sdk/java/quickstart-java/): SDK installation, configuration, and more `permit.check()` examples.
+- [Permission checks with the Java SDK](/sdk/java/permission-checks/): check against tenants, resource instances, and attributes, and filter lists.
+- [Test code that uses the Java SDK](/sdk/java/testing/#spring-boot): test a controller with a user who is allowed, a user who is denied, and a PDP that doesn't answer.
+- [Build RBAC policies](/how-to/build-policies/rbac/building-rbac-policy/): create roles and permissions for your own resources.
+- [Deploy the PDP to production](/how-to/deploy/deploy-to-production/): run the PDP next to your services.
+
+Next step
+
+Going to production? [Review the PDP deployment checklist](/how-to/deploy/overview/), or [talk to an engineer about scale and latency](https://www.permit.io/demo).

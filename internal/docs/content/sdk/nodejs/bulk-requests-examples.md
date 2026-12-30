@@ -1,0 +1,460 @@
+path: /sdk/nodejs/bulk-requests-examples/
+title: Bulk requests with the Node.js SDK
+
+# Bulk requests with the Node.js SDK
+
+The Node.js SDK wraps the bulk endpoints of the Permit.io API, so one call creates, replaces, or deletes many items. This reference is for backend developers who sync many users, tenants, resource instances, or relationships at once, for example during an initial import. For the item limit of each bulk call, see [Bulk limits](/how-to/bulk-operations/#bulk-limits).
+
+To send many permission checks in one request, see [`permit.bulkCheck()`](/sdk/nodejs/permission-checks/#bulk-check).
+
+## Prerequisites
+
+- A `permit` client created with an API key for the environment. See [Create a Permit client](/sdk/nodejs/quickstart-nodejs/#3-create-a-permit-client).
+- For the HTTP samples: your project ID and environment ID. See [Get the project ID and environment ID](/api/examples/get-project-and-env/).
+
+## Bulk methods in the Node.js SDK
+
+Each method takes one array and returns a promise:
+
+| Method | Array of | Permit API endpoint |
+| --- | --- | --- |
+| `permit.api.users.bulkUserCreate` | `UserCreate` | `POST /v2/facts/{proj_id}/{env_id}/bulk/users` |
+| `permit.api.users.bulkUserReplace` | `UserCreate` | `PUT /v2/facts/{proj_id}/{env_id}/bulk/users` |
+| `permit.api.users.bulkUserDelete` | `string` | `DELETE /v2/facts/{proj_id}/{env_id}/bulk/users` |
+| `permit.api.tenants.bulkCreate` | `TenantCreate` | `POST /v2/facts/{proj_id}/{env_id}/bulk/tenants` |
+| `permit.api.tenants.bulkDelete` | `string` | `DELETE /v2/facts/{proj_id}/{env_id}/bulk/tenants` |
+| `permit.api.roleAssignments.bulkAssign` | `RoleAssignmentCreate` | `POST /v2/facts/{proj_id}/{env_id}/role_assignments/bulk` |
+| `permit.api.roleAssignments.bulkUnassign` | `RoleAssignmentRemove` | `DELETE /v2/facts/{proj_id}/{env_id}/role_assignments/bulk` |
+| `permit.api.resourceInstances.bulkReplace` | `ResourceInstanceCreate` | `PUT /v2/facts/{proj_id}/{env_id}/bulk/resource_instances` |
+| `permit.api.resourceInstances.bulkDelete` | `string` | `DELETE /v2/facts/{proj_id}/{env_id}/bulk/resource_instances` |
+| `permit.api.relationshipTuples.bulkRelationshipTuples` | `RelationshipTupleCreate` | `POST /v2/facts/{proj_id}/{env_id}/relationship_tuples/bulk` |
+| `permit.api.relationshipTuples.bulkUnRelationshipTuples` | `RelationshipTupleDelete` | `DELETE /v2/facts/{proj_id}/{env_id}/relationship_tuples/bulk` |
+| `permit.api.roles.bulkCreateOrReplace` | `RoleCreateBulk` | `PUT /v2/schema/{proj_id}/{env_id}/bulk/roles` |
+
+The methods of `permit.api.tenants` and `permit.api.resourceInstances` need `permitio` 3.1.0 or later.
+
+Three of the methods report a result:
+
+- `bulkAssign()` resolves to an object with the count `assignments_created`.
+- `bulkUnassign()` resolves to an object with the count `assignments_removed`.
+- `bulkCreateOrReplace()` resolves to an object with the lists `created` and `updated`.
+
+The result of the other methods has no specified fields. To confirm what a call changed, read the items with a [list call](/sdk/nodejs/lists-and-pagination/), or open the **Directory** screen in the Permit dashboard.
+
+The HTTP sample after an SDK example shows the request that the method sends. In each HTTP sample, replace `{proj_id}` and `{env_id}` with your project and environment IDs or keys, and `<YOUR_API_KEY>` with your API key.
+
+## Split a large list into several calls
+
+The SDK sends the whole array in one request and doesn't split it. The Permit API refuses a request with more items than the [limit](/how-to/bulk-operations/#bulk-limits), so send a long list in slices. This program creates or updates 2,500 users in three requests:
+
+```ts
+const users = Array.from({ length: 2500 }, (_, index) => ({
+  key: `user-${index + 1}`,
+  email: `user-${index + 1}@example.com`,
+}));
+const sliceSize = 1000;
+
+for (let start = 0; start < users.length; start += sliceSize) {
+  const slice = users.slice(start, start + sliceSize);
+  await permit.api.users.bulkUserReplace(slice);
+  console.log(`Replaced ${slice.length} users`);
+}
+```
+
+```text
+Replaced 1000 users
+Replaced 1000 users
+Replaced 500 users
+```
+
+- **An empty list.** The Permit API refuses a request without items with status 400. The loop above sends nothing for an empty list. For a single call, check `length` first.
+- **A failure in the middle.** The slices before the failed one are stored. `bulkUserReplace()` is safe to repeat, so run the whole import again.
+- **Order.** Await each slice before you send the next one. `Promise.all()` over all slices reaches the [API rate limit](/api/api-with-cli/#rate-limiting) sooner, and doesn't stop at the first failure.
+- **Time.** A large slice takes longer. If a call ends with a timeout, use smaller slices or a longer [`apiTimeout`](/sdk/nodejs/configuration/#timeouts).
+
+## Bulk create users
+
+`bulkUserCreate()` creates many users in one request. An entry is a `UserCreate` object with a required `key` and the optional fields `email`, `first_name`, `last_name`, `attributes`, and `role_assignments`. See [Create a user with the Node.js SDK](/sdk/nodejs/user/create-user/) for the field descriptions.
+
+When one of the users exists, the call throws a `PermitApiError` with status 409 and creates none:
+
+```ts
+import { PermitApiError } from "permitio";
+
+try {
+  await permit.api.users.bulkUserCreate([
+    {
+      key: "john@permit.io",
+      email: "john@permit.io",
+      role_assignments: [{ role: "editor", tenant: "acme-corp" }],
+    },
+    { key: "jane@permit.io", email: "jane@permit.io", first_name: "Jane" },
+  ]);
+  console.log("Created two users");
+} catch (error) {
+  if (!(error instanceof PermitApiError && error.status === 409)) throw error;
+  console.log("One of the users exists, so none was created");
+}
+```
+
+The same kind of request as an HTTP call:
+
+```bash
+curl -X POST 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/users' \
+  -H 'Authorization: Bearer <YOUR_API_KEY>' \
+  -H 'Content-Type: application/json' \
+  -d '{
+        "operations": [
+          { "key": "john@permit.io", "email": "john@permit.io" },
+          { "key": "jane@permit.io", "email": "jane@permit.io", "first_name": "Jane" }
+        ]
+      }'
+```
+
+## Bulk replace users
+
+`bulkUserReplace()` creates the users that the environment doesn't have, and updates the others. An entry is a `UserCreate` object. The `key` identifies the user and can't change.
+
+A stored user keeps the fields that its entry leaves out, and keeps all roles. An entry with `role_assignments` adds roles and removes none:
+
+```ts
+await permit.api.users.bulkUserReplace([
+  { key: "john@permit.io", first_name: "John" },
+  { key: "jane@permit.io", first_name: "Jane", attributes: { department: "finance" } },
+]);
+```
+
+The role assignments in all entries together have a [limit of their own](/how-to/bulk-operations/#bulk-limits). If your users have several roles, send smaller slices.
+
+The same request as an HTTP call:
+
+```bash
+curl -X PUT 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/users' \
+  -H 'Authorization: Bearer <YOUR_API_KEY>' \
+  -H 'Content-Type: application/json' \
+  -d '{
+        "operations": [
+          { "key": "john@permit.io", "first_name": "John" },
+          {
+            "key": "jane@permit.io",
+            "first_name": "Jane",
+            "attributes": { "department": "finance" }
+          }
+        ]
+      }'
+```
+
+To sync one user, for example at login, use [`permit.api.users.sync()`](/sdk/nodejs/user/sync-user/).
+
+## Bulk delete users
+
+`bulkUserDelete()` deletes many users in one request. Each string is the key or ID of a user. A user that doesn't exist is skipped:
+
+```ts
+await permit.api.users.bulkUserDelete(["john@permit.io", "jane@permit.io"]);
+```
+
+The same request as an HTTP call:
+
+```bash
+curl -X DELETE 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/users' \
+  -H 'Authorization: Bearer <YOUR_API_KEY>' \
+  -H 'Content-Type: application/json' \
+  -d '{ "idents": ["john@permit.io", "jane@permit.io"] }'
+```
+
+## Bulk create tenants
+
+`permit.api.tenants.bulkCreate()` creates all the tenants or none. An entry is a `TenantCreate` object with the required fields `key` and `name`, and the optional fields `description` and `attributes`. When one of the tenants exists, the call throws a `PermitApiError` with status 409:
+
+```ts
+await permit.api.tenants.bulkCreate([
+  { key: "acme-corp", name: "Acme Corp", attributes: { plan: "pro" } },
+  { key: "example-corp", name: "Example Corp" },
+]);
+```
+
+The same request as an HTTP call:
+
+```bash
+curl -X POST 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/tenants' \
+  -H 'Authorization: Bearer <YOUR_API_KEY>' \
+  -H 'Content-Type: application/json' \
+  -d '{
+        "operations": [
+          { "key": "acme-corp", "name": "Acme Corp", "attributes": { "plan": "pro" } },
+          { "key": "example-corp", "name": "Example Corp" }
+        ]
+      }'
+```
+
+## Bulk delete tenants
+
+`permit.api.tenants.bulkDelete()` deletes many tenants in one request. Each string is the key or ID of a tenant. When one of them names no tenant, the call throws a `PermitApiError` with status 404 and deletes none.
+
+> **Danger: Deleting a tenant deletes its data**
+>
+> `permit.api.tenants.bulkDelete()` also deletes the resource instances, role assignments, and relationship tuples of each tenant. The SDK has no method that restores them.
+
+```ts
+await permit.api.tenants.bulkDelete(["acme-corp", "example-corp"]);
+```
+
+The same request as an HTTP call:
+
+```bash
+curl -X DELETE 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/tenants' \
+  -H 'Authorization: Bearer <YOUR_API_KEY>' \
+  -H 'Content-Type: application/json' \
+  -d '{ "idents": ["acme-corp", "example-corp"] }'
+```
+
+## Bulk assign roles
+
+`permit.api.roleAssignments.bulkAssign()` assigns roles in a tenant or on a resource instance. An entry has a `user`, a `role`, and a `tenant`, and a `resource_instance` for a role on one object:
+
+```ts
+const report = await permit.api.roleAssignments.bulkAssign([
+  { user: "john@permit.io", role: "admin", tenant: "acme-corp" },
+  {
+    user: "jane@permit.io",
+    role: "reviewer",
+    tenant: "acme-corp",
+    resource_instance: "document:report-7",
+  },
+]);
+console.log(`Roles assigned: ${report.assignments_created}`);
+```
+
+```text
+Roles assigned: 2
+```
+
+An assignment that exists isn't an error, and `assignments_created` doesn't count it.
+
+The same kind of request as an HTTP call. The body is the array itself:
+
+```bash
+curl -X POST 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/role_assignments/bulk' \
+  -H 'Authorization: Bearer <YOUR_API_KEY>' \
+  -H 'Content-Type: application/json' \
+  -d '[{ "user": "john@permit.io", "role": "admin", "tenant": "acme-corp" }]'
+```
+
+### Bulk assign roles to users that don't exist
+
+By default, `bulkAssign()` fails when a user in the list doesn't exist, and assigns no role. In `permitio` 3.1.0 or later, pass `missingUserPolicy` in the second argument to change this:
+
+| `missingUserPolicy` | What the Permit API does when a user doesn't exist |
+| --- | --- |
+| `fail` | Rejects the whole request. This is the default. |
+| `ignore` | Skips the assignments of that user. The report doesn't say which ones. |
+| `create` | Creates the user, then assigns the role. |
+
+```ts
+const report = await permit.api.roleAssignments.bulkAssign(
+  [{ user: "sam@permit.io", role: "viewer", tenant: "acme-corp" }],
+  { missingUserPolicy: "create" },
+);
+console.log(report.assignments_created);
+```
+
+The same request as an HTTP call:
+
+```bash
+curl -X POST \
+  'https://api.permit.io/v2/facts/{proj_id}/{env_id}/role_assignments/bulk?missing_user_policy=create' \
+  -H 'Authorization: Bearer <YOUR_API_KEY>' \
+  -H 'Content-Type: application/json' \
+  -d '[{ "user": "sam@permit.io", "role": "viewer", "tenant": "acme-corp" }]'
+```
+
+## Bulk unassign roles
+
+`permit.api.roleAssignments.bulkUnassign()` removes roles. `user`, `role`, and `tenant` are required. For a role on one object, add its `resource_instance`:
+
+```ts
+const report = await permit.api.roleAssignments.bulkUnassign([
+  { user: "john@permit.io", role: "editor", tenant: "acme-corp" },
+  { user: "jane@permit.io", role: "viewer", tenant: "acme-corp" },
+]);
+console.log(`Roles removed: ${report.assignments_removed}`);
+```
+
+```text
+Roles removed: 2
+```
+
+The call skips an assignment that doesn't exist, so compare the count with the number of entries. The policy decision point (PDP) gets the change after the call returns, and can still allow the user for a short time.
+
+The same kind of request as an HTTP call:
+
+```bash
+curl -X DELETE 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/role_assignments/bulk' \
+  -H 'Authorization: Bearer <YOUR_API_KEY>' \
+  -H 'Content-Type: application/json' \
+  -d '[{ "user": "john@permit.io", "role": "editor", "tenant": "acme-corp" }]'
+```
+
+## Bulk create or replace resource instances
+
+`permit.api.resourceInstances.bulkReplace()` creates the resource instances that don't exist, and replaces the attributes of the instances that do. An entry is a `ResourceInstanceCreate` object with the required fields `key`, `resource`, and `tenant`, and the optional field `attributes`:
+
+```ts
+await permit.api.resourceInstances.bulkReplace([
+  { resource: "document", key: "budget", tenant: "acme-corp", attributes: { private: true } },
+  { resource: "document", key: "roadmap", tenant: "acme-corp" },
+]);
+```
+
+- The call removes the attributes that you leave out. Without `attributes`, it removes all of them.
+- An existing instance keeps its tenant, also when `tenant` names another one. To move an instance to another tenant, delete the instance and create it again.
+
+The same request as an HTTP call:
+
+```bash
+curl -X PUT 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/resource_instances' \
+  -H 'Authorization: Bearer <YOUR_API_KEY>' \
+  -H 'Content-Type: application/json' \
+  -d '{
+        "operations": [
+          {
+            "resource": "document",
+            "key": "budget",
+            "tenant": "acme-corp",
+            "attributes": { "private": true }
+          },
+          { "resource": "document", "key": "roadmap", "tenant": "acme-corp" }
+        ]
+      }'
+```
+
+## Bulk delete resource instances
+
+`permit.api.resourceInstances.bulkDelete()` deletes many resource instances in one request. Each string names one instance, in the format `resource_type:instance_key`:
+
+```ts
+await permit.api.resourceInstances.bulkDelete(["document:budget", "document:roadmap"]);
+```
+
+The same request as an HTTP call:
+
+```bash
+curl -X DELETE 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/resource_instances' \
+  -H 'Authorization: Bearer <YOUR_API_KEY>' \
+  -H 'Content-Type: application/json' \
+  -d '{ "idents": ["document:budget", "document:roadmap"] }'
+```
+
+## Bulk create relationship tuples
+
+`bulkRelationshipTuples()` creates many relationship tuples in one request. An entry is a `RelationshipTupleCreate` object:
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `subject` | Yes | Subject resource instance, in the format `resource_type:instance_key`, for example `folder:finance`. |
+| `relation` | Yes | Key of the relation. |
+| `object` | Yes | Object resource instance, in the format `resource_type:instance_key`. |
+| `tenant` | No | Key of the tenant of the subject and object. Required when neither the subject nor the object instance exists. |
+
+A tuple that exists stays as it is:
+
+```ts
+await permit.api.relationshipTuples.bulkRelationshipTuples([
+  {
+    subject: "folder:finance",
+    relation: "parent",
+    object: "document:budget",
+    tenant: "acme-corp",
+  },
+]);
+```
+
+The same request as an HTTP call:
+
+```bash
+curl -X POST 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/relationship_tuples/bulk' \
+  -H 'Authorization: Bearer <YOUR_API_KEY>' \
+  -H 'Content-Type: application/json' \
+  -d '{
+        "operations": [
+          {
+            "subject": "folder:finance",
+            "relation": "parent",
+            "object": "document:budget",
+            "tenant": "acme-corp"
+          }
+        ]
+      }'
+```
+
+## Bulk delete relationship tuples
+
+`bulkUnRelationshipTuples()` deletes many relationship tuples in one request. An entry is a `RelationshipTupleDelete` object with the required fields `subject`, `relation`, and `object`, in the same formats as for creation:
+
+```ts
+await permit.api.relationshipTuples.bulkUnRelationshipTuples([
+  { subject: "folder:finance", relation: "parent", object: "document:budget" },
+]);
+```
+
+The same request as an HTTP call:
+
+```bash
+curl -X DELETE 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/relationship_tuples/bulk' \
+  -H 'Authorization: Bearer <YOUR_API_KEY>' \
+  -H 'Content-Type: application/json' \
+  -d '{
+        "idents": [
+          { "subject": "folder:finance", "relation": "parent", "object": "document:budget" }
+        ]
+      }'
+```
+
+## Bulk create or replace roles
+
+`permit.api.roles.bulkCreateOrReplace()` writes tenant roles and resource roles. `key` and `name` are required. A role with a `resource` is a role of that resource type, and its permissions are action keys:
+
+```ts
+const result = await permit.api.roles.bulkCreateOrReplace([
+  { key: "viewer", name: "Viewer", permissions: ["document:read"] },
+  { key: "publisher", name: "Publisher", permissions: ["document:read", "document:write"] },
+  { key: "owner", name: "Owner", resource: "document", permissions: ["read", "write"] },
+]);
+console.log("Created:", result.created);
+console.log("Updated:", result.updated);
+```
+
+In an environment that has only the role `viewer`, the code prints:
+
+```text
+Created: [ 'publisher', 'document#owner' ]
+Updated: [ 'viewer' ]
+```
+
+> **Warning: A replaced role loses the permissions that its entry leaves out**
+>
+> Users with the role lose this access when the PDP gets the change. To add a permission and keep the others, use `permit.api.roles.assignPermissions()`. See [Create resources and roles](/sdk/nodejs/users-and-roles/#resources-and-roles).
+
+## Errors from bulk methods
+
+| Error | Cause |
+| --- | --- |
+| `PermitApiError` with `status` 400 | The array is empty, or an entry can't be used. |
+| `PermitApiError` with `status` 403 or 422 | The array has more items than the [limit](/how-to/bulk-operations/#bulk-limits), or the entries of `bulkUserReplace()` have too many role assignments together. Status 403 can also mean that the API key isn't allowed to change the environment, and status 422 that a field isn't valid. See [Validation errors](/sdk/nodejs/errors-and-retries/#validation-errors). |
+| `PermitApiError` with `status` 404 | An entry names an object that doesn't exist, such as the role of an assignment. |
+| `PermitApiError` with `status` 409 | `bulkUserCreate()` or `tenants.bulkCreate()` got an object that exists. For `bulkAssign()`, `bulkUserCreate()`, and `bulkUserReplace()`: a role assignment names a resource instance that belongs to another tenant. |
+| `PermitContextError` | The API context configured in the SDK client doesn't match the environment-level context that the endpoint requires, or the SDK can't read the scope of the API key, for example because the key is invalid. |
+
+When the Permit API refuses a bulk call with one of these statuses, it stores none of the entries. After a status of 500 or higher, a timeout, or a lost connection, the API can have stored all of them. See [A write without an answer](/sdk/nodejs/errors-and-retries/#unclear-write).
+
+With [`retry`](/sdk/nodejs/configuration/#retries) turned on, the SDK repeats the bulk calls that use `PUT` or `DELETE`, and never those that use `POST`. After a repeated request, `assignments_removed`, `created`, and `updated` don't count what the first request did.
+
+A bulk method returns before the PDP has the change, also on a client from `waitForSync()`. See [See a change in the next check](/sdk/nodejs/users-and-roles/#read-your-writes).
+
+## Related pages
+
+- [Perform bulk operations](/how-to/bulk-operations/)
+- [Manage users and roles with the Node.js SDK](/sdk/nodejs/users-and-roles/)
+- [Sync a user with the Node.js SDK](/sdk/nodejs/user/sync-user/)
+- [List relationship tuples with the Node.js SDK](/sdk/nodejs/relationship-tuple/list-relationship-tuples/)

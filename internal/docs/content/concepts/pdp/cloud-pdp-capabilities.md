@@ -1,0 +1,446 @@
+path: /concepts/pdp/cloud-pdp-capabilities/
+title: Cloud PDP Capabilities
+
+# Cloud PDP Capabilities
+
+**Short answer:** The Cloud PDP is the managed policy decision point (PDP) that Permit.io runs at cloudpdp.api.permit.io. Use it when you want no PDP containers to operate, your policies use RBAC and ReBAC, and your request rate fits its limits. Don't use it when you need ABAC, custom Rego, the all-tenants check, local APIs, or no built-in rate limits.
+
+| Fact | Value |
+| --- | --- |
+| Policy models | RBAC, ReBAC, and multi-tenant authorization. ABAC and custom policy as code need an Edge PDP. |
+| Deployment | Managed by Permit, served over HTTPS at `https://cloudpdp.api.permit.io`. |
+| Check APIs | `/allowed`, `/allowed/bulk`, `/user-permissions`, `/authorized_users`, `/user-tenants`, and the AuthZen evaluation and search endpoints. |
+| Rate limits | Per client IP address over a 1-minute window: 1000 req/min for `/allowed`, and 3000 req/min across all requests. |
+| SDK languages | Node.js, Go, .NET, Java, [Kotlin](/sdk/kotlin/quickstart-kotlin/) (with the Java SDK), Python, Ruby, PHP, Erlang, and C++ support permission checks. See [SDK feature parity](/sdk/sdks-overview/). |
+| Free tier | Community plan, labeled "Free Forever" on the [Permit.io pricing](https://www.permit.io/pricing) page: MAU 1000, Tenants 20, Authorization Queries No Limit, Environments 3, PDP Instances No Limit. |
+| Audit | Decision logs appear on the **Audit Log** screen, in the same format as logs from an Edge PDP. |
+| Open-source counterpart | The Edge PDP, [permitio/PDP](https://github.com/permitio/PDP). The Cloud PDP is a managed service. |
+
+Look up what the Permit Cloud PDP supports: policy models, permission check APIs, rate limits, and observability. This page is for developers who decide between the Cloud PDP and a self-hosted Edge PDP, or who hit a Cloud PDP limit.
+
+## What is the Cloud PDP?
+
+The Cloud PDP is the managed policy decision point (PDP) that Permit.io runs in its own infrastructure. The Cloud PDP serves authorization decisions over HTTPS at `https://cloudpdp.api.permit.io`. It exposes the same permission check APIs as an Edge PDP (the `permitio/pdp-v2` container you run), so an SDK connects to the Cloud PDP by setting the PDP URL.
+
+Use the Cloud PDP when you don't want to run, upgrade, or scale PDP containers.
+
+Use an [Edge PDP](/concepts/pdp/overview/#run-an-edge-pdp-with-docker) when you need attribute-based access control (ABAC), control over network placement, or container-level configuration.
+
+## Supported policy models
+
+| Policy model | Cloud PDP | Edge PDP |
+| --- | --- | --- |
+| Role-based access control (RBAC) | Supported | Supported |
+| Relationship-based access control (ReBAC) | Supported | Supported |
+| Multi-tenant authorization | Supported | Supported |
+| Attribute-based access control (ABAC) | Not supported | Supported |
+| Custom policy as code (custom Rego through GitOps) | Not supported | Supported |
+
+The Cloud PDP and an Edge PDP evaluate the same policy model from your Permit project. The difference is where the PDP runs and which runtime features you configure yourself.
+
+### Not supported on Cloud PDP
+
+- **ABAC:** use an Edge PDP.
+- **Custom policy as code:** use an Edge PDP with [GitOps](/integrations/gitops/overview/).
+
+## Supported permission check APIs
+
+The Cloud PDP serves these permission check APIs for the policy models above. The SDKs call these endpoints for you, so most applications use SDK methods instead of HTTP requests.
+
+| Question | HTTP endpoint | Docs |
+| --- | --- | --- |
+| Can this user perform this action on this resource? | `POST /allowed` | [Check](/how-to/enforce-permissions/check/) (`permit.check()`) |
+| Several checks in one request | `POST /allowed/bulk` | [Bulk check](/how-to/enforce-permissions/bulk-check/) |
+| What can this user do? | `POST /user-permissions` | [User permissions](/how-to/enforce-permissions/user-permissions/) |
+| Which users can perform this action on this resource? | `POST /authorized_users` | [Authorized users](/how-to/enforce-permissions/authorized-users/) |
+| In which tenants does this user have a tenant-level role? | `POST /user-tenants` | [User tenants in Python](/sdk/python/usage-example/#user-tenants) (`permit.get_user_tenants()`, `permit` 3.1 or later). `permit.getUserTenants()` in Java, and in Node.js, `permitio` 3.0 or later. [`client.UserTenants()`](/sdk/golang/container-pdp-queries/#user-tenants) in Go, version 2.0.0 or later. [`permit.GetUserTenantsAsync()`](/sdk/dotnet/container-pdp-queries/#user-tenants) in .NET, version 2.0.0 or later. Also in [Ruby](/sdk/ruby/permission-checks/#user-tenants), [PHP](/sdk/php/permission-checks/#user-tenants), [Erlang](/sdk/erlang/permission-checks/#user-tenants), and [C++](/sdk/cpp/permission-checks/#user-tenants). |
+
+### AuthZen API endpoints
+
+The Cloud PDP implements the [OpenID AuthZen Authorization API 1.0](https://openid.github.io/authzen/) evaluation and search endpoints:
+
+| AuthZen operation | HTTP endpoint |
+| --- | --- |
+| Access evaluation | `POST /access/v1/evaluation` |
+| Bulk access evaluations | `POST /access/v1/evaluations` |
+| Subject search | `POST /access/v1/search/subject` |
+| Resource search | `POST /access/v1/search/resource` |
+| Action search | `POST /access/v1/search/action` |
+
+### APIs available only on an Edge PDP
+
+The Cloud PDP doesn't serve these APIs. A call to them requires an Edge PDP:
+
+- [All-tenants check](/how-to/enforce-permissions/all-tenants-check/). On the Cloud PDP, get the [permissions of a user](/how-to/enforce-permissions/user-permissions/) with no tenants filter instead. The result lists the user's permissions in every tenant.
+- URL mapping check (`POST /allowed_url`), which maps an HTTP method and a URL to a resource and an action, then checks the permission. See [Check permissions by URL with simple URL mapping](/how-to/enforce-permissions/url-mapping/url-mapping-check/).
+- The Local Facts API under `/facts/`, which a client uses when it sends facts through the PDP. See [Send consistent updates through the PDP](/how-to/manage-data/local-facts-uploader/).
+- Local APIs under `/local/`, such as `/local/role_assignments`. See [List role assignments](/how-to/enforce-permissions/list-role-assignments/).
+
+[Calls that need a container PDP](/sdk/sdks-overview/#container-pdp) lists the method and the client option for each of these APIs in every SDK.
+
+### Facts calls that an SDK sends to the PDP
+
+Facts are users, tenants, role assignments, resource instances, and relationship tuples. A client that sends facts through the PDP needs an Edge PDP for these calls:
+
+| SDK | Version | Client option | Calls that go to the PDP |
+| --- | --- | --- | --- |
+| Node.js | 3.0 or later | `proxyFactsViaPdp: true` | Every facts call except `tenants.addUser()` and the `listDetailed()` methods |
+| Go | 2.0.0 or later | `permit.WithFactsViaPDP()` | Every facts call |
+| .NET | 2.0.0 or later | [`FactsViaPdp`](/sdk/dotnet/configuration/#facts-via-pdp) | Only the writes that the PDP waits on |
+| Java | 3.0.0 or later | `factsViaPdp(true)` | Every facts call except `permit.users().getAssignedRoles()` |
+| Python | 3.1 or later | `proxy_facts_via_pdp=True` | Every facts call except `tenants.create_user()` |
+| Ruby | 1.0.0 or later | [`facts_via_pdp: true`](/sdk/ruby/configuration/#facts-via-pdp) | Every facts call except `permit.users.get_assigned_roles` |
+| PHP | 1.0.0 or later | [`factsViaPdp: true`](/sdk/php/configuration/#facts-via-pdp) | Every facts call except `$permit->users()->getAssignedRoles()` |
+| Erlang | 1.0.0 or later | [`facts_via_pdp => true`](/sdk/erlang/configuration/#facts-via-pdp) | Every facts call except `permitio_users:get_assigned_roles/2` |
+| C++ | 1.0.0 or later | [`options.facts_via_pdp = true`](/sdk/cpp/configuration/#facts-via-pdp) | Every facts call except `client.users().get_assigned_roles()` |
+
+The other calls go to the Permit API.
+
+### Errors of an SDK that calls these APIs on the Cloud PDP
+
+The Cloud PDP answers these APIs with `404`. The SDK reports an error that says the call needs a container PDP:
+
+| SDK | Version | Error |
+| --- | --- | --- |
+| Node.js | 3.1.0 or later | `PermitPDPStatusError` from `permit.checkUrl()`, `permit.checkAllTenants()`, and `permit.getLocalRoleAssignments()`, and `PermitApiError` from a facts call |
+| Go | 2.0.0 or later | An error that matches [`permit.ErrContainerPDPOnly`](/sdk/golang/container-pdp-queries/#container-pdp-only-error), and not `permit.ErrNotFound` |
+| .NET | 2.0.0 or later | [`PermitNotFoundException`](/sdk/dotnet/container-pdp-queries/#container-only-calls) |
+| Java | 3.0.0 or later | [`NotFoundException`](/sdk/java/configuration/#pdp) |
+| Python | 3.2 or later | `PermitConnectionError` from `permit.check_url()` and `permit.check_all_tenants()`, and `PermitApiError` from `permit.pdp_api` and a facts call |
+| Ruby | 1.0.0 or later | [`Permit::NotFoundError`](/sdk/ruby/configuration/#pdp) |
+| PHP | 1.0.0 or later | [`NotFoundException`](/sdk/php/configuration/#pdp) |
+| Erlang | 1.0.0 or later | [`{error, Error}`](/sdk/erlang/configuration/#pdp), where the `kind` of `Error` is `not_found` |
+| C++ | 1.0.0 or later | [`permit::NotFoundError`](/sdk/cpp/configuration/#pdp) |
+
+A Node.js client that you create with `throwOnError: false` returns an empty list from `permit.checkAllTenants()` in place of the error.
+
+These versions also warn you when you create a client that sends facts through the PDP and has the Cloud PDP address as its PDP URL. Python issues a `UserWarning`, and the other SDKs log the warning. In Go, .NET, Ruby, PHP, and C++, the client needs a logger for it.
+
+## Rate limiting
+
+The Cloud PDP applies rate limits to protect the shared service. You don't configure the limits.
+
+### Rate limits
+
+The Cloud PDP counts requests per client IP address over a 1-minute window. When a client exceeds a limit, the Cloud PDP returns HTTP `429 Too Many Requests`.
+
+| Endpoint | Method | Limit |
+| --- | --- | --- |
+| `/allowed/bulk` | POST | 200 req/min |
+| `/access/v1/evaluations` | POST | 200 req/min |
+| `/access/v1/search/*` | POST | 300 req/min |
+| `/user-permissions` | POST | 500 req/min |
+| `/authorized_users` | POST | 500 req/min |
+| `/allowed` | POST | 1000 req/min |
+| `/access/v1/evaluation` | POST | 1000 req/min |
+| All POST requests | POST | 1500 req/min |
+| All requests | Any | 3000 req/min |
+
+When a client exceeds a rate limit, the response body is:
+
+```json
+{
+  "error": "rate_limited",
+  "message": "You have exceeded the rate limit. Please try again later."
+}
+```
+
+> **Note: Shared public IP addresses**
+>
+> The limits are set to accommodate corporate networks where many users share one public IP address. If a large deployment behind a shared IP address receives `429` responses, email [support@permit.io](mailto:support@permit.io).
+
+### Handle 429 responses
+
+When your application receives an HTTP `429` response from the Cloud PDP:
+
+1. **Check the response body.** An `"error": "rate_limited"` body confirms a rate limit, not an application error.
+2. **Retry with backoff.** Wait a few seconds, then retry the request.
+3. **Reduce concurrency.** If several services share one public IP address, reduce their parallel requests, or use `/allowed/bulk` to combine checks.
+
+If your workload needs a higher request rate than these limits, run an Edge PDP. An Edge PDP has no built-in rate limits.
+
+## Observability and logs
+
+- **Decision logs:** the Cloud PDP sends decision logs to Permit. They appear in the **Audit Logs** screen and the audit log APIs in the same format as logs from an Edge PDP.
+- **Debug Mode:** Debug Mode adds context to decision logs. For the Cloud PDP, you enable Debug Mode through the PDP configuration of your environment with the Permit API. You don't run or configure a Cloud PDP container. See [Debug Mode](/how-to/use-audit-logs/debug-mode/).
+
+### Not provided by Cloud PDP
+
+The Cloud PDP is a managed service, so it doesn't expose these container-level features:
+
+- A `/metrics` endpoint or a custom metrics sink.
+- The [logs forwarder](/how-to/use-audit-logs/logs-forwarder/) (Fluent Bit) configuration.
+- Access to the underlying OPA process, OPAL services, or internal logs.
+
+To monitor Cloud PDP usage, use the **Audit Logs** screen, and add metrics and logging around the PDP calls in your application.
+
+## Data handling
+
+Permit manages policy and data ingestion, replication, and storage for the Cloud PDP, and operates the service: patching, upgrades, and tuning. With an Edge PDP, you own that lifecycle: image upgrades, rollout strategy, and observability stack.
+
+The Cloud PDP reads only the data you store in Permit: users, tenants, resource instances, relationship tuples, and role assignments. You can't configure OPAL Scopes or custom data sources for the Cloud PDP.
+
+Use an Edge PDP if you need any of these:
+
+- Custom external data sources through OPAL Scopes. See [Use an external data source](/how-to/manage-data/use-external-data-source/).
+- Read-your-own-writes with [Send Consistent Updates](/how-to/manage-data/local-facts-uploader/).
+- Offline mode, backups, or control over the network path to Permit.
+
+## Cloud PDP vs Edge PDP comparison
+
+| Capability | Cloud PDP | Edge PDP (`permitio/pdp-v2`) |
+| --- | --- | --- |
+| Deployment | Managed by Permit | You run and operate the container image |
+| Policy models | RBAC, ReBAC | RBAC, ReBAC, ABAC |
+| Multi-tenant authorization | Supported | Supported |
+| Single and bulk checks, user permissions, authorized users | Supported | Supported |
+| AuthZen API | Supported | Supported |
+| All-tenants check | Not supported | Supported |
+| User tenants (`/user-tenants`) | Supported | Supported |
+| URL mapping check (`/allowed_url`) | Not supported | Supported |
+| Local APIs (`/local/*`) | Not supported | Supported |
+| External data through OPAL Scopes | Not supported | Supported |
+| Debug Mode configuration | Environment PDP configuration through the Permit API | Environment PDP configuration, or the `PDP_DEBUG` environment variable per container |
+| Logs forwarder (Fluent Bit) | Not supported | Supported |
+| Metrics and APM | Not supported | `/metrics` endpoint and Datadog APM tracing |
+| Updates and maintenance | Operated by Permit | You manage image versions, rollouts, and maintenance |
+| Send Consistent Updates (read-your-own-writes) | Not supported | Supported with `proxy_facts_via_pdp` (`proxyFactsViaPdp` in Node.js, `WithFactsViaPDP` in Go, `FactsViaPdp` in .NET, `factsViaPdp` in Java and PHP, `facts_via_pdp` in Ruby, Erlang, and C++) |
+| Rate limiting | Built in, per IP address | None built in |
+
+## When to use each PDP
+
+**Use the Cloud PDP when:**
+
+- You want a managed PDP without containers to operate.
+- Your policies use RBAC and ReBAC.
+- You call the standard check APIs: `/allowed`, `/allowed/bulk`, `/user-permissions`, `/authorized_users`, and the AuthZen endpoints.
+- Your request rate fits within the rate limits.
+
+**Use an Edge PDP when:**
+
+- You need ABAC.
+- You need control over deployment topology, networks, and scaling.
+- You depend on local APIs, custom data sources, read-your-own-writes, or container-level observability.
+
+## Send a check to the Cloud PDP
+
+Set the SDK's PDP URL to the Cloud PDP address. Replace `<YOUR_API_KEY>` with your environment API key:
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({
+  token: "<YOUR_API_KEY>",
+  pdp: "https://cloudpdp.api.permit.io",
+});
+
+const permitted = await permit.check("john@permit.io", "read", {
+  type: "document",
+  tenant: "default",
+});
+console.log(permitted); // true when a role of John grants read on document
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("https://cloudpdp.api.permit.io"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	permitted, err := client.Check(context.Background(), permit.User{Key: "john@permit.io"}, "read",
+		permit.Resource{Type: "document", Tenant: "default"})
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	fmt.Println(permitted) // true when a role of John grants read on document
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "<YOUR_API_KEY>",
+        PdpUrl = new Uri("https://cloudpdp.api.permit.io"),
+    }
+);
+
+bool permitted = await permit.CheckAsync(
+    "john@permit.io",
+    "read",
+    new Resource("document") { Tenant = "default" }
+);
+Console.WriteLine(permitted); // True when a role of John grants read on document
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+import io.permit.client.User;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("https://cloudpdp.api.permit.io")
+    .build();
+
+boolean permitted = permit.check(
+    User.of("john@permit.io"), "read", Resource.of("document").inTenant("default"));
+System.out.println(permitted); // true when a role of John grants read on document
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    async with Permit(token="<YOUR_API_KEY>", pdp="https://cloudpdp.api.permit.io") as permit:
+        permitted = await permit.check(
+            "john@permit.io", "read", {"type": "document", "tenant": "default"}
+        )
+        print(permitted)  # True when a role of John grants read on document
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(
+  api_key: '<YOUR_API_KEY>',
+  pdp_url: 'https://cloudpdp.api.permit.io'
+)
+
+permitted = permit.check('john@permit.io', 'read', { type: 'document', tenant: 'default' })
+puts permitted # true when a role of John grants read on document
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+use Permit\Permit;
+
+$permit = new Permit(
+    apiKey: '<YOUR_API_KEY>',
+    pdpUrl: 'https://cloudpdp.api.permit.io',
+);
+
+$permitted = $permit->check('john@permit.io', 'read', new CheckResource('document', tenant: 'default'));
+echo json_encode($permitted), "\n"; // true when a role of John grants read on document
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"https://cloudpdp.api.permit.io"
+}),
+
+Document = #{type => ~"document", tenant => ~"default"},
+{ok, Permitted} = permitio:check(Permit, ~"john@permit.io", ~"read", Document),
+io:format("~p~n", [Permitted]). %% true when a role of John grants read on document
+```
+
+**C++**
+
+```cpp
+#include <exception>
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  try {
+    permit::ClientOptions options;
+    options.api_key = "<YOUR_API_KEY>";
+    options.pdp_url = "https://cloudpdp.api.permit.io";
+    const permit::Client client(options);
+
+    permit::Resource document("document");
+    document.tenant = "default";
+    const bool permitted = client.check("john@permit.io", "read", document);
+    // true when a role of John grants read on document
+    std::cout << std::boolalpha << permitted << '\n';
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}
+```
+
+In Node.js, and in Python with `asyncio`, `await` the check. Without `await`, `permitted` holds a promise or a coroutine instead of the decision, and both are always truthy.
+
+The same check over HTTP goes to `POST /allowed` on the Cloud PDP. The response body has `"allow": true` when the user is permitted:
+
+```bash
+curl -X POST https://cloudpdp.api.permit.io/allowed \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <YOUR_API_KEY>" \
+  -d '{"user": "john@permit.io", "action": "read", "resource": {"type": "document", "tenant": "default"}}'
+```
+
+## Frequently asked questions
+
+### Does the Cloud PDP support ABAC?
+
+No. The Cloud PDP evaluates RBAC and ReBAC policies. For ABAC, run an Edge PDP.
+
+### Can I use the Cloud PDP in production?
+
+Yes, for RBAC and ReBAC workloads. Keep the request rate within the rate limits. A workload that needs a higher request rate than these limits needs an Edge PDP, which has no built-in rate limits.
+
+### What are the Cloud PDP rate limits?
+
+The Cloud PDP counts requests per client IP address over a 1-minute window. `/allowed` allows 1000 requests per minute, `/allowed/bulk` allows 200, and all requests together allow 3000. A client over a limit receives HTTP `429` with `"error": "rate_limited"`.
+
+### What do I do when the Cloud PDP returns HTTP 429?
+
+Retry with backoff, reduce concurrency, and combine checks with `/allowed/bulk`. See Handle 429 responses.
+
+### How do I connect an SDK to the Cloud PDP?
+
+Set the SDK's PDP URL to `https://cloudpdp.api.permit.io` and use your environment API key as the token. See Send a check to the Cloud PDP.
+
+### Are Cloud PDP decisions logged?
+
+Yes. The Cloud PDP sends decision logs to Permit. They appear on the **Audit Log** screen and in the audit log APIs.
+
+## Related pages
+
+- [PDP overview](/concepts/pdp/overview/): connect an SDK to the Cloud PDP or run an Edge PDP.
+- [Cloud PDP benchmarks](/concepts/pdp/cloud-pdp-benchmarks/): server-side latency measurements.
+- [PDP configuration](/concepts/pdp/configuration/): environment variables for an Edge PDP.

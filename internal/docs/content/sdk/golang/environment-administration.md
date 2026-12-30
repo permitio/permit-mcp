@@ -1,0 +1,440 @@
+path: /sdk/golang/environment-administration/
+title: Administer an environment with the Go SDK
+
+# Administer an environment with the Go SDK
+
+Besides users and tenants, the Go SDK manages the Permit.io account itself: projects, environments, API keys, audit logs, data refreshes of policy decision points (PDPs), and the policy of an environment. This reference is for Go developers who automate the administration of Permit from scripts or CI/CD pipelines.
+
+## Prerequisites and API key levels
+
+Each example uses a `client` from `permit.New()` and a `ctx` of type `context.Context`. See [Configure the Go SDK](/sdk/golang/configuration/). Build the client with an API key of the level that the call needs:
+
+| Calls | API key level |
+| --- | --- |
+| `client.Projects.List` and `All` | An organization key lists all projects. A project or environment key returns only its own project. |
+| `client.Projects.Create` | Organization. |
+| `client.Projects.Get`, `Update`, and `Delete` | Project or organization. `Get` also accepts an environment API key of the project. |
+| `client.Environments` | Project or organization. `Get`, `List`, and `All` also accept an environment key for its own environment. `Stats` requires more than read access. |
+| `client.APIKeys.GetEnvironmentKey` | Environment, project, or organization. The caller needs at least the same access as the environment key (write or admin). |
+| `client.APIKeys.List` and `All` | Organization with admin access. |
+| `client.APIKeys.Get`, `Create`, `RotateSecret`, and `Delete` | Admin access to the organization, project, or environment of the target key. |
+| `client.AuditLogs`, `client.PDPs`, `client.Roles`, `client.ConditionSets`, `client.ConditionSetRules`, and the other policy services | Environment. For a project or organization API key, select the environment. |
+
+When the API returns HTTP 403, the error matches `permit.ErrForbidden`. Some reads limit the results instead. For example, `client.Environments.Get` returns HTTP 404 if you use an environment key to read another environment. For what each level can do, see [API key levels](/manage-your-account/workspace-settings/#organization-vs-project-vs-environment-keys).
+
+No call on this page needs a PDP. The requests go to the Permit API.
+
+## Select an environment for a project or organization API key
+
+A client with an environment API key acts on the environment of the key. With a project or organization API key, name the environment with `permit.WithScope(project, environment)`. This program lists the roles of two environments with one project API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_PROJECT_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	for _, environment := range []string{"staging", "production"} {
+		scoped, err := client.WithScope("my-project", environment)
+		if err != nil {
+			log.Fatal(err)
+		}
+		for role, err := range scoped.Roles.All(ctx, nil) {
+			if err != nil {
+				log.Fatal(err)
+			}
+			fmt.Println(environment, role.Key)
+		}
+	}
+}
+```
+
+Replace `<YOUR_PROJECT_API_KEY>` with a project API key, and `my-project` with the key or ID of your project. The program prints one line for each role, such as `staging editor`.
+
+`client.WithScope` returns a client for the scope and leaves the original client as it is. The scope applies to calls to the Permit API, not to permission checks, which a PDP answers for the environment of its own API key. Without an explicit scope, the client looks up the scope of the API key. If the key has no environment, the role list returns an error that matches `permit.ErrInvalidConfig` before requesting any roles.
+
+The methods of `client.Projects`, `client.Environments`, and `client.APIKeys` ignore `WithScope`. Pass the identifiers each method requires.
+
+## Projects
+
+`client.Projects` creates, reads, updates, and deletes the projects of your Permit workspace. This code creates a project with one environment:
+
+```go
+project, err := client.Projects.Create(ctx, models.ProjectCreate{
+	Key:                 "billing",
+	Name:                "Billing",
+	InitialEnvironments: []models.EnvironmentCreate{{Key: "dev", Name: "Development"}},
+})
+if errors.Is(err, permit.ErrConflict) {
+	fmt.Println("the workspace has a project billing already")
+	return nil
+}
+if err != nil {
+	return err
+}
+fmt.Println("created", project.Key, project.ID)
+```
+
+With a `nil` `InitialEnvironments`, Permit creates the environments `dev` and `production`. An empty slice creates none.
+
+> **Danger**
+>
+> `client.Projects.Delete` deletes the project with all its environments and their data, and `client.Environments.Delete` deletes one environment with all its data. The Go SDK has no method to restore them. Both methods return `nil` for a key that names nothing.
+
+For every method, see [`ProjectsService` on pkg.go.dev](https://pkg.go.dev/github.com/permitio/permit-golang/v2#ProjectsService).
+
+## Environments
+
+Each method of `client.Environments` takes the key or ID of the project first. This code creates an environment, and then prints every environment of the project:
+
+```go
+created, err := client.Environments.Create(ctx, "my-project", models.EnvironmentCreate{
+	Key: "qa", Name: "QA", Description: "Manual tests",
+})
+if err != nil {
+	return err
+}
+fmt.Println("created", created.Key)
+
+for environment, err := range client.Environments.All(ctx, "my-project", nil) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(environment.Key, "-", environment.Name)
+}
+```
+
+For a project that has the environment `dev`, the code prints:
+
+```text
+created qa
+dev - Dev
+qa - QA
+```
+
+For every method, see [`EnvironmentsService` on pkg.go.dev](https://pkg.go.dev/github.com/permitio/permit-golang/v2#EnvironmentsService).
+
+### Read the statistics of an environment
+
+`client.Environments.Stats` returns the environment with the number of its objects and the configurations of its PDPs:
+
+```go
+environment, err := client.Environments.Stats(ctx, "my-project", "production")
+if err != nil {
+	return err
+}
+fmt.Println("users:", environment.Stats.Users)
+fmt.Println("tenants:", environment.Stats.Tenants)
+fmt.Println("roles:", environment.Stats.Roles)
+fmt.Println("resources:", environment.Stats.Resources)
+fmt.Println("monthly active users:", environment.Stats.MAU)
+for _, pdp := range environment.PDPConfigs {
+	fmt.Println("PDP configuration:", pdp.ID, pdp.Name)
+}
+```
+
+The credentials in `PDPConfigs` are `models.Secret` values, which print `[REDACTED]`.
+
+### Copy an environment
+
+A copy writes the policy of one environment into a new or existing environment of the same project. `client.Environments.Copy` returns when the copy is done. `client.Environments.CopyAsync` starts a background task, which suits a large environment.
+
+This code merges `staging` into the existing environment `production`, and waits for the task:
+
+```go
+ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+defer cancel()
+
+task, err := client.Environments.CopyAsync(ctx, "my-project", "staging", models.EnvironmentCopy{
+	TargetEnv:        models.EnvironmentCopyTarget{Existing: "production"},
+	ConflictStrategy: models.EnvironmentCopyConflictStrategyOverwrite,
+	Scope: models.EnvironmentCopyScope{
+		Roles: models.EnvironmentCopyScopeFilters{Exclude: []string{"test-*"}},
+	},
+}, nil)
+if err != nil {
+	return err
+}
+for task.Status == models.TaskStatusProcessing {
+	task, err = client.Environments.CopyResult(ctx, "my-project", "staging", task.TaskID,
+		&permit.TaskOptions{Wait: 30 * time.Second})
+	if err != nil {
+		return err
+	}
+}
+if task.Status != models.TaskStatusSuccess {
+	return fmt.Errorf("the copy ended with the status %s: %+v", task.Status, task.Error)
+}
+fmt.Println("merged staging into production")
+```
+
+The code prints `merged staging into production`.
+
+`models.EnvironmentCopy` has these fields:
+
+| Field | Description |
+| --- | --- |
+| `TargetEnv` | Required. `New` creates an environment, and `Existing` names one by key or ID. |
+| `ConflictStrategy` | What to do with an object that both environments have. `models.EnvironmentCopyConflictStrategyFail` is the default. With it, a role that both environments have [can still get more permissions](/manage-your-account/creating-environments/#conflict-strategy). `models.EnvironmentCopyConflictStrategyOverwrite` replaces the object in the target. |
+| `Scope` | The objects to copy: `Include` and `Exclude` filters for `Resources`, `Roles`, `UserSets`, `ResourceSets`, and `CustomPolicies`. `*` matches any text. Without a `Scope`, Permit copies everything, with one exception: with the strategy `fail`, a copy into an existing environment leaves out the custom policy files. |
+| `DeleteTargetOnlyConditionSets` | `true` deletes the condition sets, with their rules, that only the target has. You can't restore them. |
+
+A failed copy isn't an error of the call, so check `Status`. For how the wait and the timeout work together, see [Wait for a background task](/sdk/golang/bulk-operations/#background-tasks). For the copy rules, see [Copy and merge environments](/manage-your-account/creating-environments/#coping--merging-environments).
+
+## API keys
+
+`client.APIKeys` reads, creates, rotates, and deletes the API keys of your Permit workspace. `List` and `All` leave the `Secret` field empty. Use `Get` with a key ID to retrieve its secret. The `models.Secret` type prints `[REDACTED]`. Call `Value()` only where you need the credential.
+
+This code reads the API key of an environment and builds a client for the environment:
+
+```go
+key, err := client.APIKeys.GetEnvironmentKey(ctx, "my-project", "production")
+if err != nil {
+	return err
+}
+production, err := permit.New(permit.WithAPIKey(key.Secret.Value()))
+if err != nil {
+	return err
+}
+defer production.Close()
+```
+
+### Create an API key
+
+To create a read-only key for an environment, use a client with admin access to that environment. This example looks up the IDs that `client.APIKeys.Create` requires.
+
+```go
+environment, err := client.Environments.Get(ctx, "my-project", "production")
+if err != nil {
+	return err
+}
+key, err := client.APIKeys.Create(ctx, models.APIKeyCreate{
+	OrganizationID: environment.OrganizationID,
+	ProjectID:      environment.ProjectID,
+	EnvironmentID:  environment.ID,
+	ObjectType:     models.MemberAccessObjEnv,
+	AccessLevel:    models.MemberAccessLevelRead,
+	Name:           "Reporting job",
+})
+if err != nil {
+	return err
+}
+fmt.Println("created", key.Name, key.ID)
+```
+
+Without `AccessLevel`, the API key gets `models.MemberAccessLevelAdmin`. Without `ObjectType`, it is an environment API key.
+
+### Rotate an API key
+
+`client.APIKeys.RotateSecret` replaces the secret of a key and returns the key with its new secret. This example requires admin access to the production environment.
+
+> **Warning**
+>
+> After a rotation, every application and PDP that uses the old secret fails to call Permit until you configure the new one. A `permit.Client` keeps the secret it was built with, so after you rotate the API key of a client, build a new client.
+
+```go
+key, err := client.APIKeys.GetEnvironmentKey(ctx, "my-project", "production")
+if err != nil {
+	return err
+}
+rotated, err := client.APIKeys.RotateSecret(ctx, key.ID)
+if errors.Is(err, permit.ErrRateLimited) {
+	fmt.Println("the secret is not rotated: try again later")
+	return nil
+}
+if err != nil {
+	return err
+}
+newSecret := rotated.Secret.Value()
+```
+
+Store `newSecret` in your secret manager before you update the applications that use the API key. The SDK sends a rotation once and never repeats it. After a server error or a lost connection, the API key can have a new secret that you didn't receive: read the key again with `client.APIKeys.Get`.
+
+For every method, see [`APIKeysService` on pkg.go.dev](https://pkg.go.dev/github.com/permitio/permit-golang/v2#APIKeysService).
+
+## Audit logs
+
+`client.AuditLogs` reads the decisions that PDPs sent to Permit. This code prints the denied permission checks of the tenant `acme` in the last 24 hours, newest first:
+
+```go
+to := time.Now().Unix()
+from := time.Now().Add(-24 * time.Hour).Unix()
+opts := &permit.AuditLogsListOptions{
+	Tenant:        "acme",
+	Decision:      new(false),
+	TimestampFrom: &from,
+	TimestampTo:   &to,
+}
+for entry, err := range client.AuditLogs.All(ctx, opts) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(entry.Timestamp.Format(time.RFC3339), entry.UserKey, entry.Action,
+		entry.ResourceType, entry.Reason)
+}
+```
+
+`permit.AuditLogsListOptions` has these filters, next to the page fields of [`permit.ListOptions`](/sdk/golang/lists-and-pagination/#list-options):
+
+| Field | Type | Keeps the logs of |
+| --- | --- | --- |
+| `Users` | `[]string` | These users, by key, email, or name. |
+| `Resources` | `[]string` | These resources, by key, such as `document`. |
+| `Tenant`, `Action` | `string` | This tenant, or this action. |
+| `Decision` | `*bool` | Allowed (`new(true)`) or denied (`new(false)`) requests. |
+| `TimestampFrom`, `TimestampTo` | `*int64` | This time range, in Unix seconds. Set both: the Permit API ignores a single bound. |
+| `Query` | `models.AuditLogQueryType` | This kind of query. Without it, the list holds permission checks only. `models.AuditLogQueryTypeNone` keeps every kind. |
+| `PDPID` | `string` | The PDP configuration with this ID. |
+
+The Permit API serves the first 10,000 logs of a list. A page after them returns a `*permit.Error` with `StatusCode` 400. To read more, split the time range.
+
+`client.AuditLogs.Get` returns one log by its ID, with the objects that the decision names. A log can appear in the list shortly before `Get` finds it, and `Get` then returns an error that matches `permit.ErrNotFound`. For what the fields mean, see [View and filter audit logs](/how-to/use-audit-logs/types-and-filtering/).
+
+## Refresh the data of PDPs
+
+`client.PDPs.Refresh` makes every PDP of the environment read its data again. Use it when data that your policy depends on changed outside Permit, such as in an [external data source](/how-to/manage-data/use-external-data-source/):
+
+```go
+refresh, err := client.PDPs.Refresh(ctx, models.PDPDataRefreshRequest{
+	Reason: "the billing data changed",
+})
+if errors.Is(err, permit.ErrNotFound) {
+	fmt.Println("the environment has no PDP")
+	return nil
+}
+if err != nil {
+	return err
+}
+fmt.Println("update", refresh.UpdateID, "asks", len(refresh.PDPIDs), "PDPs")
+```
+
+The call returns when Permit accepts the refresh, not when the PDPs have the data. A permission check right after the call can still use the old data. `Reason` holds up to 512 characters.
+
+To refresh one PDP configuration, pass its ID to `client.PDPs.RefreshPDP`. `client.PDPs.List` returns the configurations of the environment. See [`PDPsService` on pkg.go.dev](https://pkg.go.dev/github.com/permitio/permit-golang/v2#PDPsService).
+
+## Policy objects as code
+
+You can keep the roles, resources, and condition sets of an environment in Go code, and apply them from a CI/CD pipeline. To write resources, use [`Resources.Replace`](/sdk/golang/resource/Replace/).
+
+### Create or replace roles in bulk
+
+`client.Roles.BulkReplace` creates the roles that the environment doesn't have and replaces the others. A role that it replaces loses the description, the attributes, and the permissions that its item leaves out. For the largest number of roles in one call, see [Bulk limits](/how-to/bulk-operations/#bulk-limits). This code writes three roles:
+
+```go
+result, err := client.Roles.BulkReplace(ctx, []models.RoleCreateBulk{
+	{Key: "viewer", Name: "Viewer", Permissions: []string{"document:read"}},
+	{
+		Key: "editor", Name: "Editor", Extends: []string{"viewer"},
+		Permissions: []string{"document:edit"},
+	},
+	{Key: "owner", Name: "Owner", Resource: "document", Permissions: []string{"read", "edit"}},
+})
+if err != nil {
+	return err
+}
+fmt.Println("created:", result.Created, "replaced:", result.Updated)
+```
+
+When the environment has the roles `viewer` and `editor`, and `document` has no role `owner`, the code prints:
+
+```text
+created: [owner] replaced: [viewer editor]
+```
+
+The code prints the keys of the roles that the call created and of those that it replaced. A role with a `Resource` is a role of that resource, and its permissions are action keys. A role without a `Resource` is a tenant role, and its permissions have the form `<resource>:<action>`. To work with one role, see [Create a role with the Go SDK](/sdk/golang/role/Create/).
+
+### Create condition sets and their rules
+
+Attribute-based access control (ABAC) policies grant permissions with condition sets: a user set matches users by attributes, and a resource set matches resources. A condition set rule grants a permission to a user set on a resource set.
+
+This code creates a user set for users in the finance department and a resource set for internal documents:
+
+```go
+_, err := client.ConditionSets.Create(ctx, models.ConditionSetCreate{
+	Key: "finance_team", Name: "Finance team", Type: models.ConditionSetTypeUserSet,
+	Conditions: models.Attributes{"allOf": []any{
+		map[string]any{"user.department": map[string]any{"equals": "finance"}},
+	}},
+})
+if err != nil {
+	return err
+}
+_, err = client.ConditionSets.Create(ctx, models.ConditionSetCreate{
+	Key: "internal_documents", Name: "Internal documents",
+	Type: models.ConditionSetTypeResourceSet, ResourceID: "document",
+	Conditions: models.Attributes{"allOf": []any{
+		map[string]any{"resource.classification": map[string]any{"equals": "internal"}},
+	}},
+})
+if err != nil {
+	return err
+}
+```
+
+The attributes `department` and `classification` must exist on the user and on the resource `document`. This code then lets the user set read the resource set:
+
+```go
+rules, err := client.ConditionSetRules.Create(ctx, models.ConditionSetRuleCreate{
+	UserSet: "finance_team", Permission: "document:read", ResourceSet: "internal_documents",
+})
+if err != nil {
+	return err
+}
+for _, rule := range rules {
+	fmt.Println(rule.UserSet, "gets", rule.Permission, "on", rule.ResourceSet)
+}
+```
+
+The code prints `finance_team gets document:read on internal_documents`. `client.ConditionSetRules.Delete` takes the same three keys and removes the permission.
+
+> **Warning**
+>
+> To take away the access of a user set, delete its rules. Don't remove its conditions: when Permit can't generate the policy of a condition set, PDPs keep the last policy that they received for the set. The `RenderIssue` field of a `models.ConditionSetRead` says when a condition set has that problem.
+
+For how ABAC policies work, see [Build an ABAC policy](/how-to/build-policies/abac/building-abac-policy/).
+
+### Other policy services
+
+| Service | Objects |
+| --- | --- |
+| [`client.ResourceRoles`](https://pkg.go.dev/github.com/permitio/permit-golang/v2#ResourceRolesService) | The roles of a resource. |
+| [`client.ResourceRelations`](https://pkg.go.dev/github.com/permitio/permit-golang/v2#ResourceRelationsService) | The relations between resources. |
+| [`client.ImplicitGrants`](https://pkg.go.dev/github.com/permitio/permit-golang/v2#ImplicitGrantsService) | Role derivations, which give users a role through a role on a related resource. |
+| [`client.ResourceAttributes`](https://pkg.go.dev/github.com/permitio/permit-golang/v2#ResourceAttributesService) and [`client.UserAttributes`](/sdk/golang/user/user-attributes-and-invites/) | The attributes that conditions use. |
+| [`client.ConditionSets`](https://pkg.go.dev/github.com/permitio/permit-golang/v2#ConditionSetsService) and [`client.ConditionSetRules`](https://pkg.go.dev/github.com/permitio/permit-golang/v2#ConditionSetRulesService) | Condition sets and their rules. |
+| [`client.ProxyConfigs`](https://pkg.go.dev/github.com/permitio/permit-golang/v2#ProxyConfigsService) | URL mapping rules, which [URL checks](/sdk/golang/container-pdp-queries/) evaluate. |
+
+## Errors of administration calls
+
+Check the cause of an error with `errors.Is`:
+
+| Error | HTTP status | Cause |
+| --- | --- | --- |
+| `permit.ErrForbidden` | 403 | The level or the access of the API key is too low, or a [Policy Guard](/sdk/golang/early-access/#policy-guards) protects the object. |
+| `permit.ErrUnauthorized` | 401 | The Permit API doesn't accept the API key, for example after a rotation. |
+| `permit.ErrConflict` | 409 | An object with the same key exists, or a copy has a conflict. |
+| `permit.ErrNotFound` | 404 | The project, environment, or object doesn't exist, or the API key can't read the requested environment. |
+| `permit.ErrValidation` | 422 | A field failed validation. The `Validation` field of the `*permit.Error` names the field. |
+| `permit.ErrInvalidConfig` | No request | The call needs an environment, and the client has no scope with one. |
+
+For all the error types and the retry rules, see [Handle errors and retries with the Go SDK](/sdk/golang/errors-and-retries/).
+
+## Related pages
+
+- [Bulk operations with the Go SDK](/sdk/golang/bulk-operations/)
+- [Early access APIs in the Go SDK](/sdk/golang/early-access/)
+- [Create, copy, and merge environments](/manage-your-account/creating-environments/)
+- [Policy life cycle with Permit](/how-to/SDLC/CI-CD/)

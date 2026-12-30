@@ -1,0 +1,397 @@
+path: /how-to/build-policies/abac/building-abac-policy/
+title: Building Your First ABAC Policy
+
+# Building Your First ABAC Policy
+
+Build an attribute-based access control (ABAC) policy in the Permit.io dashboard, then confirm it with a `permit.check()` call. This tutorial is for developers who have built a role-based policy in Permit and need rules based on user and resource attributes.
+
+## Prerequisites
+
+- A Permit.io account with a project and an environment. See the [Quickstart](/quickstart/).
+- To run the check at the end: your environment API key ([Get your API key](/overview/get-api-key/)), the Permit SDK for your language ([Use the Permit API and SDK](/overview/use-the-permit-api-and-sdk/)), and a container policy decision point (PDP) running at `http://localhost:7766`. The Cloud PDP doesn't evaluate ABAC policies. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+- Familiarity with user sets and resource sets. See the [ABAC overview](/how-to/build-policies/abac/overview/).
+
+## Example scenario
+
+The tutorial builds this policy:
+
+> **Info: Example policy**
+>
+> **"Only full-time students at Stanford University can rent university bicycles after 5pm."**
+
+The policy uses these names, attributes, and actions. The steps use the same names throughout:
+
+| Part | Name | Type |
+| --- | --- | --- |
+| User attribute | `university` | String |
+| User attribute | `is_full_time` | Boolean |
+| Resource attribute | `time` (hour of the day) | Number |
+| Resource | `bicycle` |  |
+| Actions | `rent`, `ride` |  |
+| User set | `Full-time Stanford Student` |  |
+| Resource set | `Bicycle available after 5pm` |  |
+
+## Build the policy in the dashboard
+
+Create the attributes first, then the user set and the resource set, then the permissions that connect them.
+
+### 1. Create the university and is_full_time user attributes
+
+User attributes describe your users, such as their university or employment status.
+
+1. Open the **Directory** screen.
+2. Click **Settings**.
+3. Select **User Attributes**, then click **Add Attribute**.
+
+(Image: Directory Settings panel with User Attributes selected, listing the built-in roles, email, and key attributes, and the Add Attribute button)
+
+4. Add the two user attributes for the bicycle rental example:
+   - `university` (string): the university the student attends.
+   - `is_full_time` (bool): whether the student is enrolled full-time.
+5. Click **Save**.
+
+(Image: User Attributes list with the university string attribute and the is_full_time bool attribute added)
+
+### 2. Create tenant attributes (optional)
+
+Tenant attributes describe a whole tenant, such as a customer organization. The bicycle policy doesn't need tenant attributes. Add them when your rules depend on the tenant, for example on its subscription plan.
+
+1. On the **Directory** screen, click **Settings**.
+2. Select **Tenant Attributes**, then click **Add Attribute**.
+
+(Image: Directory Settings panel with Tenant Attributes selected and the Add Attribute button)
+
+3. Add the tenant attributes your rules need. For example:
+   - `is_paying`: whether the tenant has an active subscription.
+   - `tier`: the service tier.
+   - `user_count`: the number of licensed users.
+4. Click **Save**.
+
+(Image: Tenant Attributes list with example attributes added)
+
+### 3. Create the Full-time Stanford Student user set
+
+A dynamic role (user set) is a group of users whose attributes match a set of conditions. A user joins or leaves the user set when their attribute values change.
+
+1. Open the **Policy** screen and select the **ABAC Rules** tab.
+
+(Image: ABAC Rules tab with the ABAC Dynamic Role (User Sets) and ABAC Dynamic Resource (Resource Sets) sections, each with a Create New button)
+
+2. In **ABAC Dynamic Role (User Sets)**, click **Create New**.
+3. Name the user set `Full-time Stanford Student`.
+4. Click **Add Condition** and add these conditions:
+   - `user.university` equals `Stanford`
+   - `user.is_full_time` equals `true`
+5. Save the user set. The **ABAC Rules** tab lists `Full-time Stanford Student` under **ABAC Dynamic Role (User Sets)**.
+
+(Image: Dynamic Role (User Set) form named Full-time Stanford Student with two conditions joined by and: university equals Stanford and is_full_time equals True)
+
+> **Warning: Tenant boundaries in user sets**
+>
+> Permit doesn't enforce tenant boundaries for user sets. A user who matches the conditions of a user set matches it in every tenant, so the user set grants its permissions on resources in other tenants too. To keep a user set inside a tenant, do one of the following:
+>
+> - Add a condition on `user.roles`.
+> - Use tenant attributes, and compare them with `resource.tenant` in the resource set.
+
+### 4. Create the bicycle resource
+
+A resource is an object type you want to protect. Each resource has actions and can have attributes.
+
+1. Open the **Policy** screen and select the **Resources** tab.
+2. Click **Add Resource**.
+3. Name the resource `bicycle`.
+4. Add the actions `ride` and `rent`.
+5. Under **ABAC Options**, add the attribute `time` with the type **Number**.
+6. Click **Save**.
+
+(Image: New Resource panel for the bicycle resource) (Image: ABAC Options of the bicycle resource with the time attribute of type Number)
+
+(Image: The bicycle resource with its actions and the time attribute)
+
+### 5. Create the Bicycle available after 5pm resource set
+
+A dynamic resource (resource set) is a group of resources whose attributes match a set of conditions. For the example, create a resource set that matches a `bicycle` whose `time` attribute is greater than `17`.
+
+1. On the **ABAC Rules** tab, in **ABAC Dynamic Resource (Resource Sets)**, click **Create New**.
+2. Name the resource set `Bicycle available after 5pm`, and select the `bicycle` resource type.
+3. Add the condition `resource.time` greater-than `17`.
+4. Save the resource set.
+
+(Image: Dynamic Resource (Resource Set) form named Bicycle available after 5pm for the bicycle resource type, with the condition resource.time greater-than 17)
+
+The **ABAC Rules** tab lists the `Full-time Stanford Student` user set and the `Bicycle available after 5pm` resource set:
+
+(Image: ABAC Rules tab listing the Full-time Stanford Student user set and the Bicycle available after 5pm resource set)
+
+To compare a resource attribute with a user attribute instead of a fixed value, see [Compare a resource attribute with a user attribute](/how-to/build-policies/abac/patterns/#compare-a-resource-attribute-with-a-user-attribute). To build a set from several condition groups, see [Combine several condition groups](/how-to/build-policies/abac/patterns/#combine-several-condition-groups).
+
+### 6. Grant the user set rent and ride on the resource set
+
+Connect the `Full-time Stanford Student` user set to the `Bicycle available after 5pm` resource set with permissions.
+
+1. Open the **Policy** screen and select the **Policy Editor** tab.
+2. Find the `Full-time Stanford Student` user set.
+3. In the column of the `Bicycle available after 5pm` resource set, select `rent` and `ride`.
+4. Save your changes.
+
+(Image: Policy Editor with rent and ride selected for a Full-time Stanford Students user set on a Bicycles available after 5pm resource set)
+
+In the screenshot, the two sets are named `Full-time Stanford Students` and `Bicycles available after 5pm`. The Policy Editor shows the names you entered when you created the sets.
+
+> **Warning: Reserved attribute key**
+>
+> You can't use `type` as the key of an attribute, because `type` is a reserved keyword.
+
+## Check the policy
+
+Call `permit.check()` with the attribute values. The following example passes the user and resource attributes in the call, so you don't need to store attribute values in Permit first. Replace `<YOUR_API_KEY>` with your environment API key:
+
+**Node.js**
+
+```javascript
+import { Permit } from "permitio";
+
+const permit = new Permit({
+  token: "<YOUR_API_KEY>",
+  pdp: "http://localhost:7766",
+});
+
+const permitted = await permit.check(
+  {
+    key: "john@permit.io",
+    attributes: { university: "Stanford", is_full_time: true },
+  },
+  "rent",
+  {
+    type: "bicycle",
+    tenant: "default",
+    attributes: { time: 18 },
+  }
+);
+
+console.log(permitted);
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	permitted, err := client.Check(ctx,
+		permit.User{
+			Key:        "john@permit.io",
+			Attributes: map[string]any{"university": "Stanford", "is_full_time": true},
+		},
+		"rent",
+		permit.Resource{
+			Type:       "bicycle",
+			Tenant:     "default",
+			Attributes: map[string]any{"time": 18},
+		},
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(permitted)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "<YOUR_API_KEY>",
+        PdpUrl = new Uri("http://localhost:7766"),
+    }
+);
+
+var user = new User("john@permit.io")
+{
+    Attributes = new Dictionary<string, object?>
+    {
+        ["university"] = "Stanford",
+        ["is_full_time"] = true,
+    },
+};
+var bicycle = new Resource("bicycle")
+{
+    Tenant = "default",
+    Attributes = new Dictionary<string, object?> { ["time"] = 18 },
+};
+bool permitted = await permit.CheckAsync(user, "rent", bicycle);
+Console.WriteLine(permitted);
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+import io.permit.client.User;
+import java.util.Map;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+User user = User.of("john@permit.io")
+    .withAttributes(Map.of("university", "Stanford", "is_full_time", true));
+Resource bicycle = Resource.of("bicycle").inTenant("default")
+    .withAttributes(Map.of("time", 18));
+boolean permitted = permit.check(user, "rent", bicycle);
+System.out.println(permitted);
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    async with Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766") as permit:
+        user = {
+            "key": "john@permit.io",
+            "attributes": {"university": "Stanford", "is_full_time": True},
+        }
+        bicycle = {"type": "bicycle", "tenant": "default", "attributes": {"time": 18}}
+        permitted = await permit.check(user, "rent", bicycle)
+        print(permitted)
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(
+  api_key: '<YOUR_API_KEY>',
+  pdp_url: 'http://localhost:7766'
+)
+
+user = { key: 'john@permit.io', attributes: { university: 'Stanford', is_full_time: true } }
+bicycle = { type: 'bicycle', tenant: 'default', attributes: { time: 18 } }
+permitted = permit.check(user, 'rent', bicycle)
+puts permitted
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+use Permit\CheckUser;
+use Permit\Permit;
+
+$permit = new Permit(
+    apiKey: '<YOUR_API_KEY>',
+    pdpUrl: 'http://localhost:7766',
+);
+
+$user = new CheckUser(
+    'john@permit.io',
+    attributes: ['university' => 'Stanford', 'is_full_time' => true],
+);
+$bicycle = new CheckResource('bicycle', tenant: 'default', attributes: ['time' => 18]);
+$permitted = $permit->check($user, 'rent', $bicycle);
+echo json_encode($permitted), "\n";
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+User = #{
+    key => ~"john@permit.io",
+    attributes => #{university => ~"Stanford", is_full_time => true}
+}.
+Bicycle = #{type => ~"bicycle", tenant => ~"default", attributes => #{time => 18}}.
+{ok, Permitted} = permitio:check(Permit, User, ~"rent", Bicycle).
+io:format("~p~n", [Permitted]).
+```
+
+**C++**
+
+```cpp
+#include <exception>
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  try {
+    permit::ClientOptions options;
+    options.api_key = "<YOUR_API_KEY>";
+    options.pdp_url = "http://localhost:7766";
+    const permit::Client client(options);
+
+    permit::User user("john@permit.io");
+    user.attributes = {{"university", "Stanford"}, {"is_full_time", true}};
+
+    permit::Resource bicycle("bicycle");
+    bicycle.tenant = "default";
+    bicycle.attributes = {{"time", 18}};
+
+    const bool permitted = client.check(user, "rent", bicycle);
+    std::cout << std::boolalpha << permitted << '\n';
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}
+```
+
+The program prints `true` (`True` in .NET and Python):
+
+```text
+true
+```
+
+Change the attribute values to check the other cases:
+
+| User attributes | Resource attributes | Action | Result |
+| --- | --- | --- | --- |
+| `university: "Stanford"`, `is_full_time: true` | `time: 18` | `rent` | `true` |
+| `university: "Stanford"`, `is_full_time: false` | `time: 18` | `rent` | `false` |
+| `university: "Stanford"`, `is_full_time: true` | `time: 12` | `rent` | `false` |
+
+To store attribute values on users and resources instead, see [Defining attributes](/how-to/build-policies/abac/defining-attributes/). For more on passing attributes in a check, see [Check permissions with permit.check()](/how-to/enforce-permissions/check/).
+
+## Next steps
+
+- [Defining attributes](/how-to/build-policies/abac/defining-attributes/): store attribute values on users, tenants, resources, and roles.
+- [ABAC design patterns](/how-to/build-policies/abac/patterns/): implement ownership and group membership with attributes.
+- [Time-based role example](/how-to/build-policies/abac/time-based-role/): grant a role that expires.
+- [Load custom data](/how-to/manage-data/loading-data/): load attribute data from the dashboard, the check call, or OPAL.

@@ -1,0 +1,109 @@
+path: /sdk/java/role/delete/
+title: Delete a role with the Java SDK
+
+# Delete a role with the Java SDK
+
+`permit.roles().delete()` deletes a tenant role from your Permit.io environment, with everything that belongs to it: its permissions, its assignments to users, and its condition set rules. This reference is for Java developers who manage roles from code. It describes version 3 of the SDK, `io.permit:permit-java`.
+
+To take a role from one user, use [`permit.users().unassignRole()`](/sdk/java/role/unassign-role/).
+
+> **Warning**
+>
+> Every user who has the role loses it in every tenant, and the SDK has no call that restores the assignments. If you create a role with the same key later, the role starts without users.
+
+## Signature
+
+`void delete(String role)`
+
+## Parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `role` | `String` | Yes | The key or the ID (UUID) of the role. The Permit API accepts either value. |
+
+## Example
+
+The program deletes the role `editor`. A `NotFoundException` means that there is nothing to delete. Set the environment variable `PERMIT_API_KEY` to your [environment API key](/overview/get-api-key/):
+
+```java
+import io.permit.client.NotFoundException;
+import io.permit.client.Permit;
+
+public class DeleteRole {
+    public static void main(String[] args) {
+        try (Permit permit = Permit.fromEnv()) {
+            try {
+                permit.roles().delete("editor");
+                System.out.println("Deleted the role editor");
+            } catch (NotFoundException e) {
+                System.out.println("There is no role editor");
+            }
+        }
+    }
+}
+```
+
+The first run prints:
+
+```text
+Deleted the role editor
+```
+
+A second run prints `There is no role editor`.
+
+## Delete a role only if nobody has it
+
+This code looks for users who have the role, and for roles that extend it, before it deletes the role. With `permit` as in the first example:
+
+```java
+import io.permit.client.UserListOptions;
+import io.permit.client.model.RoleRead;
+import java.util.List;
+
+UserListOptions viewers = UserListOptions.builder().role("viewer").build();
+boolean inUse = !permit.users().list(viewers).items().isEmpty();
+List<RoleRead> extending = permit.roles().descendants("viewer");
+
+if (inUse || !extending.isEmpty()) {
+    System.out.println("Kept the role viewer, because it is in use");
+} else {
+    permit.roles().delete("viewer");
+    System.out.println("Deleted the role viewer");
+}
+```
+
+For a role that one user has, the code prints:
+
+```text
+Kept the role viewer, because it is in use
+```
+
+## Return value
+
+`delete()` returns nothing (`void`). If the call returns, the role is deleted.
+
+## Exceptions
+
+All exceptions are unchecked. Those of the SDK are in the package `io.permit.client`.
+
+| Exception | HTTP status | Thrown when |
+| --- | --- | --- |
+| `NotFoundException` | 404 | No tenant role has this key or ID. The SDK doesn't throw it when an earlier attempt of the same call, before a retry, can have deleted the role. |
+| `IllegalArgumentException` | No request | The key is blank, or can't be part of a URL path, for example because it holds a slash. |
+| `IllegalStateException` | No request | The client doesn't know the environment, for example because the API key belongs to a whole organization or project. Name the environment with [`scope()`](/sdk/java/configuration/#scope). |
+| `PermitException` | Any | The call failed in another way, for example because the API key isn't valid or the Permit API can't be reached. |
+
+The client sends the request again after status 429, 500, 502, 503, or 504 and after a lost connection. [Handle errors and retries in the Java SDK](/sdk/java/errors-and-retries/) lists the exceptions that every call can throw.
+
+## What often goes wrong
+
+- **Users of another role lose access too.** Roles that extend the deleted role stay, without the permissions that they had from it. Look for them with [`permit.roles().descendants()`](/sdk/java/role/get/#descendants).
+- **The role is a resource role.** `permit.roles().delete("editor")` deletes the tenant role `editor`. For the role of a resource, use `permit.resourceRoles().delete("document", "editor")`.
+- **Access ends with a delay.** Permit sends the changed policy to the policy decision point (PDP) after the call returns.
+
+## Related methods
+
+- [Update a role with the Java SDK](/sdk/java/role/update/)
+- [Unassign a role from a user with the Java SDK](/sdk/java/role/unassign-role/)
+- [List the roles assigned to a user with the Java SDK](/sdk/java/role/get-assigned-roles/)
+- [Create a role with the Java SDK](/sdk/java/role/create/)

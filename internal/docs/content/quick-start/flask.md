@@ -1,0 +1,303 @@
+path: /quick-start/flask/
+title: Add fine-grained authorization to a Flask app
+
+# Add fine-grained authorization to a Flask app
+
+Build a Flask app for a blogging platform that registers users in Permit.io and checks whether each user can create posts. This tutorial is for Python backend developers who want to enforce Permit.io policies from Flask routes.
+
+When you finish, your Flask app has two endpoints:
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /register` | Syncs a user to Permit.io and assigns the user the **Reader** role in the `default` tenant |
+| `POST /posts` | Calls `permit.check()` and returns `403` unless the user has permission to `create` a `Post` |
+
+## Prerequisites
+
+- A Permit.io account. See [Create a Permit.io account](/quickstart/).
+- Python 3.11 or later with [Flask](https://flask.palletsprojects.com) installed.
+- [Node.js](https://nodejs.org/en) 24 or later and npm to install the Permit CLI.
+- [Docker](https://www.docker.com/), to run the policy decision point (PDP) container.
+
+## 1. Configure the policy in Permit
+
+Create the blogging platform policy with the Permit CLI. If your environment already has the blogging platform template with its **Reader** and **Author** roles, skip to 2. Get your API key.
+
+### 1. Install the Permit CLI
+
+The [Permit CLI](/how-to/permit-cli/) creates policies and runs the PDP from your terminal. Install the CLI with npm:
+
+```bash
+npm install -g @permitio/cli
+```
+
+Run `permit` to confirm that the CLI is installed.
+
+### 2. Sign in with the Permit CLI
+
+Authenticate the CLI with your Permit.io account:
+
+```bash
+permit login
+```
+
+Sign in through the browser and select a workspace, project, and test environment. The CLI applies the template to that environment. Run `permit env select` to switch environments.
+
+### 3. Apply the blogging platform template
+
+Permit CLI templates create a policy with predefined resources, roles, and rules. To see the available templates, run `permit env template list`. The template source files are in the [Permit CLI repository](https://github.com/permitio/permit-cli/tree/main/source/lib/env/template/definitions).
+
+(Image: Terminal output of the Permit CLI template list command showing the available policy templates)
+
+Apply the **blogging-platform** template to your environment:
+
+```bash
+permit env template apply --template blogging-platform
+```
+
+The CLI prints a success message when the template is applied.
+
+### 4. Review the policy in the Policy Editor
+
+In the [Permit dashboard](https://app.permit.io), select your project and open the **Policy** screen.
+
+(Image: Permit Policy Editor showing the Post and Comment resources with permissions for the Admin, Reader, Author, and Premium Reader roles)
+
+The blogging-platform template creates:
+
+| Policy element | What the template defines |
+| --- | --- |
+| Resources | `Post` (with a `premium` boolean attribute) and `Comment`, each with `create`, `read`, `update`, and `delete` actions |
+| Roles | **Admin** (all actions), **Author** (create and read posts, read comments), **Reader** (create and read comments), and **Premium Reader** (read posts and comments) |
+| Relationship | A `Post` is the parent of its `Comment` instances. An **Author** of a post instance becomes a **Moderator** of the comments on that post. This rule is relationship-based access control (ReBAC). |
+| Resource set | **Free Post** contains posts where `premium` is `false`. **Readers** can read free posts. This rule is attribute-based access control (ABAC). |
+
+The **Author** and **Admin** roles grant `create` on `Post`. The **Reader** role doesn't grant that permission. To change which role can perform an action, check or clear the box in the Policy Editor.
+
+## 2. Get your API key
+
+Your Flask app and the PDP authenticate with Permit.io with your environment API key. Copy the API key of the environment where you applied the template. See [Get your API key](/overview/get-api-key/).
+
+> **Warning: Keep the API key out of your code**
+>
+> Anyone with the environment API key can change that environment's policy through the Permit API. Load the key from an environment variable, and don't commit it.
+
+## 3. Run the PDP
+
+The PDP evaluates each `permit.check()` call against your policy. Start a PDP container with the Permit CLI:
+
+```bash
+permit pdp run
+```
+
+The command starts the PDP in Docker and prints the container ID and name. The PDP listens on port `7766`, so your app connects to it at `http://localhost:7766`.
+
+(Image: Terminal output of permit pdp run showing the PDP container details)
+
+The Free Post resource set is an ABAC rule, and the Cloud PDP doesn't evaluate ABAC rules, so run the container PDP for this policy. To run the container with `docker run` instead, or to check that the PDP is healthy, see [Run the PDP](/overview/run-pdp/).
+
+## 4. Build the Flask app
+
+### 1. Install the Python SDK
+
+In your Flask project, install the Permit Python SDK:
+
+```bash
+pip install permit
+```
+
+The `permit` package installs Pydantic with email validation, which the request models in this tutorial use. This tutorial uses the blocking client of the SDK, which matches Flask's synchronous routes. For all SDK options, see [Check permissions with the Python SDK (sync)](/sdk/python/quickstart_python_sync/).
+
+### 2. Initialize the Permit client in app.py
+
+Create a file named `app.py` with the following code:
+
+```python
+# app.py
+from flask import Flask, request, jsonify
+from permit.sync import Permit
+import os
+from pydantic import BaseModel, EmailStr, ValidationError
+
+app = Flask(__name__)
+
+permit = Permit(
+    token=os.environ["PERMIT_API_KEY"],
+    pdp=os.getenv("PDP_URL", "http://localhost:7766"),
+)
+
+class UserIn(BaseModel):
+    email: EmailStr
+    first_name: str
+    last_name: str
+```
+
+The `UserIn` Pydantic model validates the body of registration requests. The `Permit` client reads two environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `PERMIT_API_KEY` | Your environment API key from 2. Get your API key |
+| `PDP_URL` | The PDP address from 3. Run the PDP: `http://localhost:7766` |
+
+The `Permit` class imported from `permit.sync` is the blocking client: its methods return their results directly. The Flask route functions in this tutorial are synchronous, so they call the client without `await`. For more examples of the blocking client, see [Check permissions with the Python SDK (sync)](/sdk/python/quickstart_python_sync/).
+
+### 3. Add the /register endpoint
+
+Add the following code to `app.py`. The `register` route syncs the user to Permit.io with `permit.api.users.sync()`, then assigns the user the **Reader** role in the `default` tenant with `permit.api.users.assign_role()`.
+
+```python
+# app.py
+@app.route("/", methods=["GET"])
+def root():
+    return jsonify({"message": "Hello, Flask with Permit!"})
+
+@app.route("/register", methods=["POST"])
+def register():
+    try:
+        user_in = UserIn(**request.get_json())
+    except ValidationError as e:
+        return jsonify(e.errors()), 422
+
+    # Sync user with Permit
+    user = permit.api.users.sync({
+        "key": user_in.email,
+        "email": user_in.email,
+        "first_name": user_in.first_name,
+        "last_name": user_in.last_name,
+    })
+
+    # Assign Reader role to the user in the 'default' tenant
+    role_assignment = permit.api.users.assign_role({
+        "user": user_in.email,
+        "role": "Reader",
+        "tenant": "default",
+    })
+
+    # Continue with your app's registration logic..
+
+    return jsonify({
+        "message": "User registered and role assigned",
+        "user": user.model_dump(),
+        "role_assignment": role_assignment.model_dump(),
+    }), 201
+```
+
+The user's email address is the user key in Permit.io. Your app passes the same key to `permit.check()`. The `/` route returns a greeting that confirms the app is running.
+
+The route converts the SDK's models, such as `UserRead`, to dictionaries with `.model_dump()`, which needs `permit` 4.0. With `permit` 3.x, call `.dict()` instead.
+
+### 4. Protect the /posts endpoint with permit.check()
+
+Add the following code to `app.py`. The `posts` route asks the PDP whether the user in the request body can `create` a `Post`, and returns `403` when the PDP denies the request.
+
+```python
+# app.py
+# Posts model
+class Posts(BaseModel):
+    user: str
+
+# post creation endpoint
+@app.route("/posts", methods=["POST"])
+def posts():
+    action = 'create'
+    resource = 'Post'
+    try:
+        check = Posts(**request.get_json())
+    except ValidationError as e:
+        return jsonify(e.errors()), 422
+
+    permitted = permit.check(check.user, action, resource)
+    if permitted:
+        return jsonify({"message": "User is permitted"})
+    else:
+        return jsonify({"message": "User is not permitted"}), 403
+
+if __name__ == "__main__":
+    app.run(debug=True, port=8000)
+```
+
+`permit.check()` takes the user key, the action, and the resource type, and returns `True` or `False`. To protect other endpoints, such as commenting or editing, change the action and resource values.
+
+> **Note**
+>
+> In a production app, take the user key from your authenticated session. This example reads the user key from the request body so that you can test the endpoint with `curl`.
+
+### 5. Start the Flask app
+
+Set the environment variables and run `app.py`, replacing `<YOUR_API_KEY>` with your API key:
+
+```bash
+export PERMIT_API_KEY='<YOUR_API_KEY>'
+export PDP_URL=http://localhost:7766
+python app.py
+```
+
+`app.run(debug=True, port=8000)` starts the Flask development server on `http://localhost:8000`.
+
+## 5. Test the permission check
+
+Register two users, give one of them the **Author** role, and confirm that the PDP allows only that user to create a post.
+
+### 1. Register two users
+
+In a second terminal, register John and Emma:
+
+```bash
+curl -X POST http://localhost:8000/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "john@example.com", "first_name": "John", "last_name": "Doe"}'
+
+curl -X POST http://localhost:8000/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "emma@example.com", "first_name": "Emma", "last_name": "Den"}'
+```
+
+Each request returns `"message": "User registered and role assigned"`, the synced user under `user`, and the role assignment under `role_assignment`, with `"role": "Reader"` and `"tenant": "default"`. Both users appear in the **Directory** screen of the Permit dashboard.
+
+### 2. Assign John the Author role
+
+Both users have the **Reader** role, which can't create posts. Give John the **Author** role in the Permit dashboard:
+
+1. Open the **Directory** screen and select `john@example.com` to open the **Edit User** panel.
+2. Under **Permissions Per Tenant**, select the **Default Tenant**.
+3. In **Top Level Access**, add the **Author** role.
+4. Click **Save**.
+
+(Image: Edit User panel in the Permit Directory with Reader and Author roles under Top Level Access for john@example.com)
+
+For other ways to assign roles, including the API and SDK, see [Sync users](/how-to/sync-users/).
+
+### 3. Check that John can create a post and Emma can't
+
+Send a `POST /posts` request for John:
+
+```bash
+curl -X POST http://localhost:8000/posts \
+  -H "Content-Type: application/json" \
+  -d '{"user": "john@example.com"}'
+```
+
+The PDP allows the request because John has the **Author** role. The app returns HTTP `200` with `"message": "User is permitted"` in the JSON body.
+
+Send the same request for Emma:
+
+```bash
+curl -X POST http://localhost:8000/posts \
+  -H "Content-Type: application/json" \
+  -d '{"user": "emma@example.com"}'
+```
+
+The PDP denies the request because Emma has only the **Reader** role. The app returns HTTP `403` with `"message": "User is not permitted"` in the JSON body.
+
+Each check also appears in the **Audit Log** screen of the Permit dashboard, with the user, action, resource, and decision.
+
+## Next steps
+
+- [Check permissions with the Python SDK (sync)](/sdk/python/quickstart_python_sync/): more examples of the blocking client that this tutorial uses.
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/): check against tenants, resource instances, and attributes.
+- [Build RBAC policies](/how-to/build-policies/rbac/building-rbac-policy/): create roles and permissions for your own resources.
+- [Permit Elements overview](/embeddable-uis/overview/): embed user management and other UI components in your app.
+
+Next step
+
+Going to production? [Review the PDP deployment checklist](/how-to/deploy/overview/), or [talk to an engineer about scale and latency](https://www.permit.io/demo).

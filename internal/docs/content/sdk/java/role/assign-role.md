@@ -1,0 +1,177 @@
+path: /sdk/java/role/assign-role/
+title: Assign a role to a user with the Java SDK
+
+# Assign a role to a user with the Java SDK
+
+`permit.users().assignRole()` gives a user a role in one tenant of your Permit.io environment. The role applies only in the tenant that you name. This reference is for Java developers who grant permissions from backend code. It describes version 3 of the SDK, `io.permit:permit-java`.
+
+To give a role on one object, such as one document, see [Assign a resource role to a user](/sdk/java/user/assign-resource-role/).
+
+## Signature
+
+`RoleAssignmentRead assignRole(String user, UserRoleCreate role)`
+
+## Parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `user` | `String` | Yes | The key or ID of the user who gets the role. The user must exist. |
+| `role` | `UserRoleCreate` | Yes | The role, and where the user gets it. The fields are listed in UserRoleCreate fields. |
+
+## UserRoleCreate fields
+
+`UserRoleCreate.builder(role)` takes the role. The class is in the package `io.permit.client.model`.
+
+| Field | Builder method | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `role` | `builder(role)` | `String` | Yes | The key or ID of the role. |
+| `tenant` | `tenant()` | `String` | Yes, for a role in a whole tenant | The key or ID of the tenant. Use `default` for the default tenant. |
+| `resourceInstance` | `resourceInstance()` | `String` | Only for a resource role | The resource instance on which the user gets the role, such as `document:budget`. Leave it out for a role in the whole tenant. |
+
+## Example
+
+The program gives the user `john@permit.io` the role `viewer` in the tenant `acme-corp`. The user, the role, and the tenant must exist. Set the environment variable `PERMIT_API_KEY` to your [environment API key](/overview/get-api-key/):
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.model.RoleAssignmentRead;
+import io.permit.client.model.UserRoleCreate;
+
+public class AssignRole {
+    public static void main(String[] args) {
+        try (Permit permit = Permit.fromEnv()) {
+            RoleAssignmentRead held = permit.users().assignRole(
+                "john@permit.io",
+                UserRoleCreate.builder("viewer").tenant("acme-corp").build());
+
+            System.out.println(held.user() + " is " + held.role() + " in " + held.tenant());
+        }
+    }
+}
+```
+
+The program prints:
+
+```text
+john@permit.io is viewer in acme-corp
+```
+
+A second run prints the same. If the user has the role already, the call returns the existing assignment.
+
+## Check what the role allows
+
+The role `viewer` in this example has the permission `document:read` and not `document:edit`. The checks name the tenant, because the role applies only there. They ask the policy decision point (PDP). With `permit` as in the first example:
+
+```java
+import io.permit.client.Resource;
+import io.permit.client.User;
+
+User john = User.of("john@permit.io");
+Resource document = Resource.of("document").inTenant("acme-corp");
+Resource elsewhere = Resource.of("document").inTenant("default");
+
+System.out.println("Read in acme-corp: " + permit.check(john, "read", document));
+System.out.println("Edit in acme-corp: " + permit.check(john, "edit", document));
+System.out.println("Read in default: " + permit.check(john, "read", elsewhere));
+```
+
+```text
+Read in acme-corp: true
+Edit in acme-corp: false
+Read in default: false
+```
+
+If the PDP can't be reached, `permit.check()` throws a `PermitException` and doesn't return `false`. [Deny access when a check fails](/sdk/java/errors-and-retries/#deny-on-failure) shows how to deny in this case too.
+
+## Wait until the PDP has the role
+
+Permit sends the change to the PDP after the call returns, so a check right after the assignment can still deny. With a container PDP and a client that [sends facts through the PDP](/sdk/java/configuration/#facts-via-pdp), the call can wait until the role has reached the PDP. `waitForSync()` returns a copy of the service with its own longest wait:
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+import io.permit.client.SyncPolicy;
+import io.permit.client.User;
+import io.permit.client.model.UserRoleCreate;
+import java.time.Duration;
+
+try (Permit viaPdp = Permit.builder().factsViaPdp(true).build()) {
+    viaPdp.users().waitForSync(Duration.ofSeconds(5), SyncPolicy.FAIL).assignRole(
+        "sam@permit.io",
+        UserRoleCreate.builder("viewer").tenant("acme-corp").build());
+
+    Resource document = Resource.of("document").inTenant("acme-corp");
+    System.out.println(viaPdp.check(User.of("sam@permit.io"), "read", document));
+}
+```
+
+```text
+true
+```
+
+With `SyncPolicy.FAIL`, the call throws a `PermitApiException` with status 424 if the role doesn't reach the PDP in time, although Permit stored the assignment.
+
+## Assign a role without a separate user argument
+
+`permit.roleAssignments().assign()` does the same with the user as a part of the assignment, which suits code that passes assignments around as objects. `RoleAssignmentCreate.builder(role, user)` takes the role first:
+
+```java
+import io.permit.client.model.RoleAssignmentCreate;
+import io.permit.client.model.RoleAssignmentRead;
+
+RoleAssignmentCreate assignment =
+    RoleAssignmentCreate.builder("viewer", "sam@permit.io").tenant("acme-corp").build();
+RoleAssignmentRead held = permit.roleAssignments().assign(assignment);
+
+System.out.println(held.user() + " is " + held.role() + " in " + held.tenant());
+```
+
+```text
+sam@permit.io is viewer in acme-corp
+```
+
+The return value and the exceptions for each HTTP status are those of `assignRole()`. For many assignments, `permit.roleAssignments().bulkAssign()` sends the same objects in one request. See [Bulk role assignments](/sdk/java/bulk-operations/#bulk-role-assignments).
+
+## Return value
+
+`assignRole()` returns a `RoleAssignmentRead` object (`io.permit.client.model.RoleAssignmentRead`):
+
+| Method | Type | Description |
+| --- | --- | --- |
+| `id()` | `String` | The ID of the role assignment. |
+| `user()`, `userId()` | `String` | The key and the ID of the user. |
+| `role()`, `roleId()` | `String` | The key and the ID of the role. |
+| `tenant()`, `tenantId()` | `String` | The key and the ID of the tenant. |
+| `resourceInstance()`, `resourceInstanceId()` | `String` | The resource instance, such as `document:budget`, and its ID. Both are null for a role in the whole tenant. |
+| `createdAt()` | `Instant` | The time when the role was assigned. |
+| `organizationId()`, `projectId()`, `environmentId()` | `String` | The IDs of the organization, the project, and the environment. |
+
+## Exceptions
+
+All exceptions are unchecked. Those of the SDK are in the package `io.permit.client`.
+
+| Exception | HTTP status | Thrown when |
+| --- | --- | --- |
+| `NotFoundException` | 404 | The user, the role, or the tenant doesn't exist. `detail()` says which one. |
+| `ConflictException` | 409 | Another call makes the same assignment at the same moment. Call `assignRole()` again. |
+| `ValidationException` | 422 | The role has no `tenant()` and no `resourceInstance()`, or `resourceInstance()` is neither an ID nor in `resource_type:resource_instance` format. |
+| `IllegalArgumentException` | No request | The user key is blank, or can't be part of a URL path, for example because it holds a slash. Or the tenant or the resource instance is blank. |
+| `NullPointerException` | No request | A builder method got null. |
+| `IllegalStateException` | No request | The client doesn't know the environment, for example because the API key belongs to a whole organization or project. Name the environment with [`scope()`](/sdk/java/configuration/#scope). |
+| `PermitException` | Any | The call failed in another way, for example because the API key isn't valid or the Permit API can't be reached. |
+
+Assigning the same role twice changes nothing, so the client repeats the call when it can. The client sends the request again after status 429, 500, 502, 503, or 504 and after a lost connection. [Handle errors and retries in the Java SDK](/sdk/java/errors-and-retries/) lists the exceptions that every call can throw.
+
+## What often goes wrong
+
+- **The check denies in the right tenant.** A check without a tenant uses the tenant `default`. Name the tenant in the check, as in the example that checks the role.
+- **The check denies for a moment after the assignment.** The PDP gets the change after the call returns. See the example that waits for the PDP.
+- **The user doesn't exist.** `assignRole()` doesn't create the user. [Sync the user](/sdk/java/user/sync/) first, or set `roleAssignments()` in the sync.
+- **The user gets the role in the whole tenant by accident.** A role in a tenant counts for every object of the tenant. For one object, set `resourceInstance()`. Null for it throws, so that a failed lookup in your code doesn't become a role in the whole tenant.
+
+## Related methods
+
+- [Assign a resource role to a user with the Java SDK](/sdk/java/user/assign-resource-role/)
+- [Unassign a role from a user with the Java SDK](/sdk/java/role/unassign-role/)
+- [List the roles assigned to a user with the Java SDK](/sdk/java/role/get-assigned-roles/)
+- [Assign or remove many roles in one request](/sdk/java/bulk-operations/#bulk-role-assignments)

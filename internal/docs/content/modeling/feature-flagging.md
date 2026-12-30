@@ -1,0 +1,324 @@
+path: /modeling/feature-flagging/
+title: Show or hide UI components by permission
+
+# Show or hide UI components by permission
+
+Model each UI tile in a Next.js dashboard as a Permit.io resource, then render a tile only when the policy allows the signed-in user to `view` it. This worked example is for frontend developers who toggle features per user without shipping a second build.
+
+Use this pattern to limit a feature to a group of test users, or to change the dashboard for paying users based on their plan or location.
+
+## What you build
+
+The dashboard loads four tiles: **Products**, **Product Configurators**, **Project Builder**, and **Topics for you**. Each tile is a resource in Permit with one `view` action. On sign-in, the app asks Permit once whether the user can `view` each of the four resources, stores the four answers, and renders the tiles whose answer is `true`.
+
+The policy that decides this is [role-based access control (RBAC)](/how-to/build-policies/rbac/overview/): a `Viewer` role with `view` checked on some of the four resources. Change which resources the role may view, and the dashboard changes for every viewer. To make one tile depend on the user instead of the role, add an attribute condition as described in Make a tile depend on a user attribute.
+
+The flow has three parts:
+
+| Part | Where it runs | What it does |
+| --- | --- | --- |
+| Permission check route | Your backend (Next.js API route) | Receives a list of actions and resources, calls `permit.bulkCheck()` once against the policy decision point (PDP), and returns one boolean per item. |
+| `AbilityLoader` | Your frontend (React) | Uses `permit-fe-sdk` to call the permission check route once for all four tiles, and stores the results. |
+| Conditional rendering | Your frontend (React) | Calls the frontend client's `check()` for each tile and renders the tile when the stored result is `true`. |
+
+## Prerequisites
+
+- A Permit.io account and an environment API key. See [Get your API key](/overview/get-api-key/).
+- A running PDP that your backend can reach at `http://localhost:7766`. See [Run the PDP](/overview/run-pdp/).
+- A Next.js (React) app that uses TypeScript, to render the dashboard in.
+- Node.js 22.x from 22.13.0, 24.x, or 26 and later. Use a bundler that supports ESM and package exports.
+- An authentication provider that gives your app the signed-in user's ID. This example uses [Clerk](https://clerk.com/).
+- The signed-in users synced to Permit with the `Viewer` role assigned. See [Sync users](/how-to/sync-users/).
+
+Install the browser and server packages in your Next.js project.
+
+```bash
+npm install permit-fe-sdk@2.0.0 permitio@3.1.0
+```
+
+If you upgrade from 1.7.4, swap the last two arguments of four-argument `check()` calls. Use `check(action, resource, resourceAttributes, userAttributes)` in 2.x. Three-argument calls keep resource attributes third. See the [2.x migration guide](https://github.com/permitio/permit-fe-sdk/blob/2.0.0/MIGRATION.md) for changes to headers and service imports.
+
+## 1. Create a resource for each UI component
+
+Each tile the dashboard toggles needs its own resource with a `view` action. The resource key is the string the frontend passes to the client's `check()`, so keep the keys and the component names in step.
+
+1. On the **Policy** screen, open the **Resources** tab and create the first resource. Give it the name **Product Configurators**, the key `Product_Configurators`, and a `view` action.
+
+   (Image: New Resource form with the name Product Configurators, the key Product_Configurators, and a view action)
+2. Create the other three resources the same way, so the environment has four: `Products`, `Product_Configurators`, `Project_Builder`, and `Topics_for_you`. Each one has a `view` action.
+
+   (Image: Permit Resources tab listing the Products, Product Configurators, Project Builder, and Topics for you resources)
+
+**Verify:** the **Resources** tab lists the four resources, and each row shows a `view` action.
+
+## 2. Create the Viewer role and its policy
+
+Create a `Viewer` role on the **Roles** tab. The policy for the `Viewer` role decides which tiles a viewer sees.
+
+(Image: Permit Roles tab with the Viewer role)
+
+In the **Policy Editor**, check `view` for each resource the `Viewer` role may see. A user with the `view` permission on a resource sees the matching tile. In the following policy, viewers see only the **Topics for you** tile:
+
+(Image: Policy Editor where the Viewer role has view checked only on Topics for you)
+
+Check `view` on all four resources to show every tile:
+
+(Image: Policy Editor where the Viewer role has view checked on all four tile resources)
+
+**Verify:** on the **Policy Editor** tab, the `Viewer` row shows a checked `view` box for each resource you granted, and an empty box for the rest.
+
+## 3. Create the permission check route
+
+`permit-fe-sdk` doesn't call Permit directly, because that would put your environment API key in the browser. The frontend sends its checks to a route in your backend, and the route calls the PDP. When the frontend loads permissions in bulk, `permit-fe-sdk` sends a `POST` request to the route with the user ID in the `user` query parameter and a `resourcesAndActions` array in the body. The route must respond with a `permittedList` array holding one boolean per item, in the same order as the request.
+
+The following route handles that request. Save it at `pages/api/permit-check.ts`, which Next.js serves at `/api/permit-check`. Any path works as long as you pass the same path as `backendUrl` in the `AbilityLoader` in step 4.
+
+Use [Clerk's `getAuth()`](https://clerk.com/docs/reference/nextjs/pages-router/get-auth) in a Next.js Pages Router app with Clerk middleware configured. The SDK sends `user` in the query string, but anyone can edit it. The route checks that value against the session and loads the user's attributes from Clerk.
+
+**pages/api/permit-check.ts**
+
+```ts
+import type { NextApiRequest, NextApiResponse } from "next";
+import { clerkClient, getAuth } from "@clerk/nextjs/server";
+import { Permit } from "permitio";
+
+type Check = { action: string; resource: string };
+
+const resources = ["Products", "Product_Configurators", "Project_Builder", "Topics_for_you"];
+const permit = new Permit({
+  token: process.env.PERMIT_API_KEY,
+  pdp: process.env.PERMIT_PDP_URL,
+});
+
+const valid = (item: Partial<Check> | null): item is Check =>
+  item?.action === "view" && resources.includes(item.resource ?? "");
+
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  if (req.method !== "POST") return res.status(405).end();
+  const { userId } = getAuth(req);
+  if (!userId) return res.status(401).end();
+  if (req.query.user !== userId) return res.status(403).end();
+  const checks: unknown = req.body?.resourcesAndActions;
+  if (!Array.isArray(checks) || !checks.length || checks.length > resources.length) {
+    return res.status(400).end();
+  }
+  if (!checks.every(valid)) {
+    return res.status(400).end();
+  }
+  const { publicMetadata } = await (await clerkClient()).users.getUser(userId);
+  const { country, channel } = publicMetadata;
+  const user = { key: userId, attributes: { country, channel } };
+  const queries = checks.map(({ action, resource }) => ({
+    user,
+    action,
+    resource: { type: resource, tenant: "default" },
+  }));
+  const permittedList = await permit.bulkCheck(queries);
+  res.setHeader("Cache-Control", "private, no-store");
+  return res.status(200).json({ permittedList });
+}
+```
+
+Set both environment variables on the server. This example uses the `default` tenant. For a multi-tenant app, derive the tenant from the authenticated session. Enforce permissions again on every protected API request.
+
+| Variable | Value |
+| --- | --- |
+| `PERMIT_API_KEY` | Your environment API key. See [Get your API key](/overview/get-api-key/). |
+| `PERMIT_PDP_URL` | The address of your PDP, for example `http://localhost:7766`. See [Run the PDP](/overview/run-pdp/). |
+
+> **Warning: Keep the API key on the server**
+>
+> Anyone with your environment API key can change that environment's policy through the Permit API. Load the key from an environment variable that your frontend bundle never reads, and don't commit it. A key in a `NEXT_PUBLIC_` variable ships to every browser that loads the dashboard.
+
+**Verify:** sign in as a user with the `Viewer` role. Run the request in the browser console on your app's domain so the session cookie goes with it. Replace `<USER_ID>` with the signed-in user's Clerk ID.
+
+```js
+const response = await fetch("/api/permit-check?user=<USER_ID>", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    resourcesAndActions: [
+      { action: "view", resource: "Products" },
+      { action: "view", resource: "Topics_for_you" },
+    ],
+  }),
+});
+console.log(await response.json());
+```
+
+With `view` granted on `Topics_for_you` and not on `Products`, the route responds:
+
+```json
+{ "permittedList": [false, true] }
+```
+
+## 4. Load the user's permissions with the AbilityLoader
+
+The `AbilityLoader` component runs after the user signs in. It reads the user ID from Clerk, initializes `permit-fe-sdk` with the route from step 3 as `backendUrl`, and calls `loadLocalStateBulk()` once with every action and resource the dashboard checks. `permit-fe-sdk` stores the results, so later checks don't call the backend. The component shares the client through React context.
+
+Use the same key for `loggedInUser`, your Clerk user ID, and the user synced to Permit. Any authentication provider works if it gives your app that key.
+
+In `permit-fe-sdk` 2.x each client has its own cache. Create one client per session. Keep the client that loaded the permissions for subsequent checks.
+
+Add the next three blocks to `components/AbilityLoader.tsx`.
+
+**components/AbilityLoader.tsx**
+
+```tsx
+import { createContext, useEffect, useState, type ReactNode } from "react";
+import { useAuth } from "@clerk/nextjs";
+import { Permit, type ActionResourceSchema, type PermitCheckSchema } from "permit-fe-sdk";
+
+const TILE_RESOURCES = ["Products", "Product_Configurators", "Project_Builder", "Topics_for_you"];
+
+type Access = {
+  userId: string;
+  sessionId: string;
+  permit: PermitCheckSchema;
+};
+
+export const AbilityContext = createContext<Access | null>(null);
+```
+
+One `loadLocalStateBulk()` call covers all four resource keys from step 1.
+
+```ts
+const checks: ActionResourceSchema[] = TILE_RESOURCES.map((resource) => ({
+  action: "view",
+  resource,
+}));
+```
+
+Set `backendUrl` to the route you created. When the session changes, abort the request and reset the old client. The loader hides the controls until the current session has a result.
+
+If a request fails or the response lacks one boolean per check, the SDK denies the batch and rejects the promise. Keep controls hidden on error. You can retry a failed load. After a successful load, call `reset()` before loading a different list on the same client.
+
+```tsx
+export function AbilityLoader({ children }: { children: ReactNode }) {
+  const { userId, sessionId } = useAuth();
+  const [access, setAccess] = useState<Access | null>(null);
+
+  useEffect(() => {
+    setAccess(null);
+    if (!userId || !sessionId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const permit = Permit({
+      loggedInUser: userId,
+      backendUrl: "/api/permit-check",
+      axiosConfig: { signal, timeout: 5000 },
+    });
+
+    permit
+      .loadLocalStateBulk(checks)
+      .then(() => {
+        if (signal.aborted) return;
+        setAccess({ userId, sessionId, permit });
+      })
+      .catch(() => {
+        if (!signal.aborted) console.error("Could not load permissions");
+      });
+    return () => {
+      controller.abort();
+      permit.reset();
+    };
+  }, [userId, sessionId]);
+
+  const current = access?.userId === userId && access?.sessionId === sessionId;
+  const value = current ? access : null;
+  return <AbilityContext.Provider value={value}>{children}</AbilityContext.Provider>;
+}
+```
+
+Wrap the dashboard in `AbilityLoader` inside your `ClerkProvider`. The tiles stay hidden until the permissions load.
+
+**Verify:** sign in and open the browser devtools network tab. A successful `POST` request to `/api/permit-check?user=<user key>` appears, with four items in `resourcesAndActions` and a `permittedList` of four booleans in the response.
+
+## 5. Render tiles based on the stored permissions
+
+Read the loaded client from the context. The frontend client's `check()` reads a stored answer without calling the backend. A missing decision defaults to `false`.
+
+**components/Dashboard.tsx**
+
+```tsx
+import { useContext } from "react";
+import { AbilityContext } from "./AbilityLoader";
+
+export function Dashboard() {
+  const access = useContext(AbilityContext);
+  if (!access) return null;
+  const { permit } = access;
+
+  return (
+    <div className="flex flex-col">
+      {permit.check("view", "Products") && <div>Products</div>}
+      {permit.check("view", "Product_Configurators") && <div>Product Configurators</div>}
+      {permit.check("view", "Project_Builder") && <div>Project Builder</div>}
+      {permit.check("view", "Topics_for_you") && <div>Topics for you</div>}
+    </div>
+  );
+}
+```
+
+If you send attributes in the browser request, pass the same values to `check()`. See [Check ABAC permissions with attributes](/integrations/feature-flagging/casl/#working-with-rbac--abac).
+
+## 6. Verify the dashboard
+
+Sign in as a user with the `Viewer` role and reload the dashboard twice, once per policy.
+
+1. In the **Policy Editor**, check `view` for the `Viewer` role on all four resources. Reload the dashboard.
+
+   The response contains `"permittedList": [ true, true, true, true ]`, and all four tiles render.
+2. Clear `view` on `Products`, `Product_Configurators`, and `Project_Builder`, leaving it checked on `Topics_for_you`. Reload the dashboard.
+
+   The response contains `"permittedList": [ false, false, false, true ]`, and only the **Topics for you** tile renders.
+
+The booleans follow the order of `TILE_RESOURCES` in the `AbilityLoader`, so index 0 is `Products` and index 3 is `Topics_for_you`. A tile that stays hidden while its boolean is `true` means the render check and the loaded item don't match. See Render tiles based on the stored permissions.
+
+### UI example with all permissions enabled
+
+#### The Permit policy for all tiles
+
+(Image: Policy Editor where the Viewer role has view checked on all four tile resources)
+
+#### The dashboard with all tiles
+
+(Image: Custom UI via Permissions dashboard showing all four tiles)
+
+### UI example with some permissions enabled
+
+#### The Permit policy for one tile
+
+(Image: Policy Editor where the Viewer role has view checked only on Topics for you)
+
+#### The dashboard with one tile
+
+(Image: Custom UI via Permissions dashboard showing only the Topics for you tile next to the Support Cases panel)
+
+## Make a tile depend on a user attribute
+
+The `Viewer` role shows the same tiles to every viewer. To show a tile to some viewers only, move the rule to [attribute-based access control (ABAC)](/how-to/build-policies/abac/overview/), which decides from the user's attributes instead of the role alone. The backend reads `country` and `channel` from the user's Clerk metadata.
+
+1. Store the attributes on each user in your authentication provider. In Clerk, the example keeps `country` and `channel` in the user's public metadata.
+
+   (Image: Clerk user metadata editor with country and channel values in the public metadata)
+2. In Permit, declare `country` and `channel` as user attributes of type String on the [User Attributes](https://app.permit.io/user-management/tenant-settings/user-attributes) screen. Permit needs the declaration to offer the attributes as conditions.
+3. On the **ABAC Rules** tab, create a user set with the condition you want, for example `country` equals `Germany`.
+4. In the **Policy Editor**, check `view` for that user set on the tile resource, and clear `view` for the `Viewer` role on the same resource.
+
+The steps for creating a user set and granting permissions to it are in [Building Your First ABAC Policy](/how-to/build-policies/abac/building-abac-policy/).
+
+> **Note: The attribute values live in your identity provider, not in Permit**
+>
+> Declaring `country` and `channel` as user attributes does not require you to store their values in Permit. The permission check route reads them from Clerk and passes them to `permit.bulkCheck()` as the user's attributes. The PDP evaluates the policy with the values from the request. See [Pass just-in-time (JIT) attributes](/how-to/enforce-permissions/check/#just-in-time-jit-attributes).
+
+> **Warning: The Cloud PDP does not evaluate ABAC policies**
+>
+> An attribute condition returns `false` on the Cloud PDP. Point `PERMIT_PDP_URL` at a container PDP before you add a user set. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+
+## Next steps
+
+- [Integrate CASL with Permit](/integrations/feature-flagging/casl/) for the full `permit-fe-sdk` and CASL setup.
+- [Building Your First ABAC Policy](/how-to/build-policies/abac/building-abac-policy/) to create the user sets and resource sets that attribute conditions need.
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/) for the backend check options, including just-in-time (JIT) attributes.
+- [Sync users](/how-to/sync-users/) to create the users and role assignments the checks rely on.

@@ -16,9 +16,11 @@ node_modules/
 *.tfstate*
 credentials*
 .npmrc
-# The credentials package and the Go files under internal are source, whatever their name.
+# The credentials package, the Go files under internal and the pages of the docs are source, whatever
+# their name.
 !/internal/credentials/
 !/internal/**/*.go
+!/internal/docs/content/**/*.md
 
 # Local settings
 .claude/

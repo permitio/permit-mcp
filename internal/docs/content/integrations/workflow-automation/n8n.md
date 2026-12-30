@@ -1,0 +1,311 @@
+path: /integrations/workflow-automation/n8n/
+title: Add Permit.io permission checks to n8n workflows
+
+# Add Permit.io permission checks to n8n workflows
+
+Add Permit.io permission checks to n8n workflows with the Permit community node, so a workflow can branch on whether a user is allowed to act, or find the users who are allowed to approve a request. This guide is for developers who build n8n workflows and already have a Permit policy.
+
+[n8n](https://docs.n8n.io/) is a workflow automation platform. The Permit node sends requests to a Permit policy decision point (PDP) and returns the PDP's response as the node's output, which later nodes in the workflow can read.
+
+## Prerequisites
+
+- An n8n instance, on n8n Cloud or self-hosted, where you can install community nodes. The Permit node needs n8n 1.85 or later, on Node.js 20.19 or later. See [n8n workflows](https://docs.n8n.io/workflows/).
+- A Permit.io policy with the resources, actions, and roles your workflow checks.
+- Your environment API key. See [Get your API key](/overview/get-api-key/).
+- For attribute-based access control (ABAC) policies, an Edge PDP that your n8n instance can reach over the network. See [Run the PDP](/overview/run-pdp/).
+
+## 1. Install the Permit node
+
+1. In the n8n workflow editor, click **+** to add a node.
+2. Search for **Permit** and select the Permit node.
+3. Click **Install node** and wait for the installation to finish.
+
+The package name is `@permitio/n8n-nodes-permitio`. For other installation methods, see [Install community nodes](https://docs.n8n.io/integrations/community-nodes/installation/) in the n8n documentation. If you update the node from 0.2.3, read the [changelog](https://github.com/permitio/integrations/blob/main/n8n-nodes-permitio/CHANGELOG.md) first: conditions that compare `allow` with `false` may need a change.
+
+## 2. Add Permit API credentials
+
+1. In n8n, open **Credentials** and create a credential.
+2. Search for and select **Permit API**.
+3. Fill in the fields:
+
+| Field | Value |
+| --- | --- |
+| **API Key** | Your Permit environment API key. The node sends the key as a bearer token to the PDP. |
+| **PDP URL** | The PDP that the node sends requests to. The default is the Cloud PDP, `https://cloudpdp.api.permit.io`. Enter the base URL, without a path such as `/allowed`, a username, a password, a query string, or a fragment. |
+
+When you save the credential, n8n tests the credential with a permission check request to the PDP URL. The node doesn't follow redirects, so enter the final address of the PDP. The node sends your API key to this address: don't build the URL from workflow data, and use HTTPS across networks.
+
+### Choose a PDP URL
+
+The Cloud PDP supports role-based access control (RBAC) and relationship-based access control (ReBAC). For ABAC policies, use an Edge PDP. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+
+For an Edge PDP, set **PDP URL** to an address that your n8n instance can reach:
+
+| Where the PDP runs | Example PDP URL |
+| --- | --- |
+| Same machine as a self-hosted n8n that doesn't run in a container | `http://localhost:7766` |
+| Another server | `http://your-pdp-server:7766` |
+| Same Docker network as n8n | `http://pdp-container:7766` |
+| Kubernetes | `http://pdp-service.namespace:7766` |
+
+n8n Cloud can't reach `localhost` or a private network. To use an Edge PDP with n8n Cloud, expose the PDP at a public HTTPS address, and restrict who can reach that address.
+
+## 3. Add a permission check to a workflow
+
+Add the Permit node to a workflow, select the **Permit API** credential, and choose an operation:
+
+| Operation | What the node returns | PDP endpoint |
+| --- | --- | --- |
+| **Check** | Whether a user can perform an action on a resource. | `/allowed` |
+| **Get User Permissions** | The permissions of a user, per tenant and resource instance. | `/user-permissions` |
+| **Get Authorized Users** | The users who can perform an action on a resource type, with the role that grants the action. | `/authorized_users` |
+
+Node fields accept n8n expressions, so you can take the user, action, or resource from earlier nodes. For each operation's fields, see Permit node reference.
+
+### Verify the check
+
+1. Set **Operation** to **Check**, and set **User**, **Action**, and **Resource** to a user, action, and resource key from your policy.
+2. Run the node.
+3. The output has an `allow` field. For a user whose role allows the action, `allow` is `true`. For a user without such a role, `allow` is `false`.
+
+If `allow` is `false` for a user who should be allowed, check that the user is synced to the environment of your API key, and look up the decision in the [audit log](/how-to/use-audit-logs/types-and-filtering/).
+
+### Route on the decision
+
+Add an **If** node after the check, with the Boolean condition `{{ $json.allow === true }}`. Connect the protected action to the **true** output only.
+
+Always compare `allow` with `true`. A condition such as `allow` **is not equal to** `false` also accepts an item that has no `allow` field.
+
+### Handle failed requests
+
+By default, a failed request stops the workflow. **On Error**, in the node's settings, changes that:
+
+| On Error | Failed Check | Failed lookup |
+| --- | --- | --- |
+| **Stop Workflow** | The workflow stops. | The workflow stops. |
+| **Continue** | One item with `allow: false` and `error` | One item with `error` |
+| **Continue (using error output)** | One item with `error`, on the error output | One item with `error`, on the error output |
+
+To tell a failed check from a denied one, look for `error`. The message holds the HTTP status, if there was one, and no other details of the response:
+
+| Message contains | Likely cause |
+| --- | --- |
+| `failed with status 401` or `403` | The API key is wrong or belongs to another environment. |
+| `failed with status 404`, or a 3xx status | The PDP URL is wrong or redirects. |
+| `failed without an HTTP status` | n8n can't reach the PDP. |
+| `returned an unexpected response` | The PDP URL isn't the address of a Permit PDP. |
+
+The lookups, **Get User Permissions** and **Get Authorized Users**, never return `allow`. A lookup that finds nothing can still return an item, for example with an empty `users` object. Look for the exact user or permission in the result, and treat a missing one as no access. To decide on access, use **Check**.
+
+## Check RBAC, ABAC, and ReBAC policies
+
+The Permit node sends the same operations for every policy model. The values you set in the node decide which policy the PDP evaluates. The JSON objects below show the values for each model.
+
+### Role-based access control (RBAC)
+
+Set **User**, **Action**, and **Resource**. The PDP allows the action when one of the user's roles has the permission:
+
+```json
+{
+  "user": "alice@company.com",
+  "action": "read",
+  "resource": "document"
+}
+```
+
+### Attribute-based access control (ABAC)
+
+Set **User**, **Action**, and **Resource**, and turn on **Enable ABAC**. In the **Check** operation, **Enable ABAC** sends the `body` field of the incoming item, such as a webhook payload, as the resource attributes. Every field in the body becomes a resource attribute, so build `body` from fields that you have validated. A raw webhook payload lets the caller choose the attributes, such as the amount. The ABAC policy then evaluates conditions on attributes such as `expense_amount`:
+
+```json
+{
+  "user": "john.employee",
+  "action": "submit",
+  "resource": "expense",
+  "attributes": {
+    "expense_amount": 1500,
+    "category": "Travel",
+    "department": "Engineering"
+  }
+}
+```
+
+ABAC checks need an Edge PDP. See Choose a PDP URL.
+
+### Relationship-based access control (ReBAC)
+
+Set **User**, **Action**, and **Resource**, and set **Resource Key** to the key of the resource instance. The PDP evaluates the roles the user has on that instance, including roles derived from relationships:
+
+```json
+{
+  "user": "manager@company.com",
+  "action": "approve",
+  "resource": "expense",
+  "resource_key": "exp-123"
+}
+```
+
+## Example: expense approval workflow
+
+This workflow receives expense submissions, checks with an ABAC policy whether the employee can submit the expense, and emails the users who can approve it.
+
+(Image: The ABAC Expense Approval System workflow in the n8n editor: a Webhook node, a Check Expense Permission node, an If node, then Get Authorized Approvers and Send email on the true branch, and Respond to Webhook on the false branch)
+
+### Workflow structure
+
+### Node settings
+
+1. **Webhook node:** receives the expense submission as JSON, with the employee and expense details.
+2. **Permit node, Check operation:**
+   - **User:** `{{$node['Webhook'].json.body.employee_email}}`
+   - **Action:** `submit`
+   - **Resource:** `expense`
+   - **Enable ABAC:** on. The node sends the webhook body, including `expense_amount` and `category`, as resource attributes.
+3. **If node:** the Boolean condition `{{ $json.allow === true }}`. When it is true, the item goes to the Get Authorized Users node. Otherwise, the item goes to a Respond to Webhook node that returns an error response.
+4. **Permit node, Get Authorized Users operation:**
+   - **Action:** `approve`
+   - **Resource Type:** `expense`
+   - **Resource Attributes (JSON):** `{"expense_amount": 1500, "category": "Travel"}`, or an expression that gives an object with the submitted values
+5. **Send Email node:** emails the users in the Get Authorized Users output about the pending expense. If `users` is empty, nobody can approve the expense.
+
+> **Warning: Verify who sends the request**
+>
+> This example trusts the `employee_email` and the amount in the webhook body, so anyone who can call the webhook can submit an expense as another employee. In production, turn on **Authentication** in the Webhook node, and take the user and the amount from a step that has verified them.
+
+The workflow depends on an ABAC policy in Permit that allows `submit` on `expense` only below an amount limit, and a role that allows `approve` on `expense`. See [Build ABAC policies](/how-to/build-policies/abac/overview/).
+
+### Test the workflow with example payloads
+
+Send this payload to the webhook. When your policy allows the amount, the Check returns `allow: true`, and the workflow emails the authorized approvers:
+
+```json
+{
+  "employee_email": "john.employee",
+  "expense_amount": 1500,
+  "category": "Travel",
+  "description": "Client meeting"
+}
+```
+
+Send this payload with an amount above your policy's limit. The Check returns `allow: false`, and the workflow returns the error response you configured on the denied branch:
+
+```json
+{
+  "employee_email": "john.employee",
+  "expense_amount": 2500,
+  "category": "Travel"
+}
+```
+
+## Use the node as an AI Agent tool
+
+You can connect the Permit node to the **Tool** input of an n8n **AI Agent** node, for example so that the agent can look up who may approve a request. You don't need to set `N8N_COMMUNITY_PACKAGES_ALLOW_TOOL_USAGE`.
+
+The model controls a field only if the field uses `$fromAI()`, which n8n also adds when you choose to let the model define the field. Your API key covers the whole Permit environment, so the PDP doesn't limit whom or what the model asks about. Set these fields yourself:
+
+| Operation | Set yourself | The model may fill in |
+| --- | --- | --- |
+| **Check** | **User**, **Tenant**, **Action**, **Resource** | **Resource Key** |
+| **Get User Permissions** | **User** | **Resource Types** |
+| **Get Authorized Users** | **Tenant**, **Action**, **Resource Type** | **Resource Attributes (JSON)** |
+
+- In the fields you set yourself, enter a fixed value or an expression that names an earlier node, such as `{{ $('Verify user').first().json.employeeKey }}`. Don't use `$json`: in a tool, it can hold arguments that the model wrote.
+- Run the agent for one user per execution. In a tool, n8n resolves an expression for the first item only.
+- Leave **Enable ABAC** off in **Check**. A tool has no verified item to read attributes from, so the node refuses the request.
+- Set **On Error** to **Continue**, so that the model gets the reason of a failed request.
+
+A tool result is only information for the model. To protect an action, put a Permit node and an **If** node in front of it, outside the agent.
+
+## Permit node reference
+
+Each operation sends a `POST` request to the PDP URL of the credential and returns the PDP response as the node output. If a lookup gets an array of objects, the node returns one item per object. For failed requests, see Handle failed requests.
+
+### Check
+
+Checks whether a user can perform an action on a resource.
+
+| Field | Description |
+| --- | --- |
+| **User** | The user key. Supports expressions. |
+| **Action** | The action key, such as `read` or `submit`. |
+| **Tenant** | The tenant key. The default is `default`. |
+| **Resource** | The resource type key, such as `document` or `expense`. |
+| **Enable ABAC** | Sends the `body` field of the incoming item as resource attributes. Off by default. Not available when an AI Agent uses the node as a tool. |
+| **Resource Key** | The resource instance key, for ReBAC checks. Optional. |
+
+The output has an `allow` field with the decision, `true` or `false`. The PDP can also return `query` and `debug` fields with details of the evaluation.
+
+```json
+{
+  "allow": true
+}
+```
+
+### Get User Permissions
+
+Returns the permissions of a user. See [Get user permissions](/how-to/enforce-permissions/user-permissions/).
+
+| Field | Description |
+| --- | --- |
+| **User** | The user key. |
+| **Resource Types** | A comma-separated list of resource types to include, such as `expense,document`. Optional. |
+| **Enable ABAC** | Includes permissions granted by ABAC policies. Off by default. |
+
+The PDP returns an object with one entry per tenant or resource instance. Each entry lists the `permissions` of the user there, as `resource:action` strings, and can include the `roles` that grant them:
+
+```json
+{
+  "__tenant:default": {
+    "tenant": { "key": "default", "attributes": {} },
+    "permissions": ["expense:submit"],
+    "roles": ["employee"]
+  }
+}
+```
+
+### Get Authorized Users
+
+Returns the users who can perform an action on a resource type, and the role assignment that grants each user the action. See [Get authorized users](/how-to/enforce-permissions/authorized-users/).
+
+| Field | Description |
+| --- | --- |
+| **Action** | The action key, such as `approve`. |
+| **Resource Type** | The resource type key, such as `expense`. |
+| **Tenant** | The tenant key. The default is `default`. |
+| **Resource Attributes (JSON)** | A JSON object of resource attributes. The default is `{}`. Any other JSON value is an error. |
+| **Enable ABAC** | Includes users authorized by ABAC policies. Off by default. |
+
+Example output:
+
+```json
+{
+  "resource": "expense:*",
+  "tenant": "default",
+  "users": {
+    "finance.admin@company.com": [
+      {
+        "user": "finance.admin@company.com",
+        "tenant": "default",
+        "resource": "__tenant:default",
+        "role": "finance_approver"
+      }
+    ]
+  }
+}
+```
+
+In the output, `users` maps each user key to the role assignments that allow the action.
+
+## Get help
+
+- For bugs in the Permit node, open an issue in the [permitio/integrations repository](https://github.com/permitio/integrations/issues), which holds [the node's source code](https://github.com/permitio/integrations/tree/main/n8n-nodes-permitio).
+- For n8n questions, use the [n8n community forum](https://community.n8n.io).
+- For Permit questions, ask in the [Permit Slack community](https://io.permit.io/slack).
+
+## Next steps
+
+- [Build ABAC policies](/how-to/build-policies/abac/overview/)
+- [Build ReBAC policies](/how-to/build-policies/rebac/overview/)
+- [Run an Edge PDP](/concepts/pdp/overview/)
+- [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/)
+- [Manage policy as code with Terraform](/integrations/infra-as-code/terraform-provider/)

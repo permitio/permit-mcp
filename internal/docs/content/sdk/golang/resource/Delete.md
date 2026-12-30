@@ -1,0 +1,78 @@
+path: /sdk/golang/resource/Delete/
+title: Delete a resource with the Go SDK
+
+# Delete a resource with the Go SDK
+
+`client.Resources.Delete()` deletes a resource, a type of object such as `document`, and all its related data from the Permit.io environment that your API key belongs to. This reference is for Go developers who maintain their policy schema from backend code.
+
+> **Warning**
+>
+> `Resources.Delete` removes the resource and all its related data in one call. The Go SDK has no method to restore a deleted resource.
+
+## `Resources.Delete` signature
+
+`func (s *ResourcesService) Delete(ctx context.Context, resourceKey string) error`
+
+## `Resources.Delete` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `resourceKey` | `string` | Yes | The key of the resource to delete. The resource ID also works. |
+
+## Example: delete a resource with `Resources.Delete`
+
+This program deletes the resource `document`. It reads the resource first, because `Resources.Delete` returns `nil` for a key that names no resource. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	resource, err := client.Resources.Get(ctx, "document")
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := client.Resources.Delete(ctx, resource.Key); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("deleted", resource.Key)
+}
+```
+
+The program prints `deleted document`. When the environment has no resource `document`, `Resources.Get` returns an error that matches `permit.ErrNotFound`, and the program deletes nothing.
+
+The policy decision point (PDP) gets the change a moment after the call returns. Until then, a check can still use the old policy.
+
+## `Resources.Delete` return value and errors
+
+`Resources.Delete` returns only an `error`, which is `nil` when the resource is deleted. It is also `nil` when the Permit API answers 404, because the resource is gone already. A mistyped key therefore returns `nil` and deletes nothing.
+
+For any other failure, check the cause with `errors.Is`:
+
+| Error | HTTP status | Cause |
+| --- | --- | --- |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | 401, 403 | The API key is invalid or may not delete the resource. |
+| `permit.ErrInvalidConfig` | No request | `resourceKey` is empty or holds a character that can't be part of a key, such as `/`. |
+
+For all the error types and the retry rules, see [Handle errors and retries with the Go SDK](/sdk/golang/errors-and-retries/).
+
+## Related resource methods
+
+- [Get a resource with the Go SDK](/sdk/golang/resource/Get/)
+- [Create a resource with the Go SDK](/sdk/golang/resource/Create/)
+- [Update a resource with the Go SDK](/sdk/golang/resource/Update/)

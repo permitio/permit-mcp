@@ -1,0 +1,338 @@
+path: /ai-security/access-request-mcp/implementation-guide/
+title: Add the Access Request MCP server to your agent
+
+# Add the Access Request MCP server to your agent
+
+Install, configure, and run the Permit.io Access Request MCP server, then connect the server to an MCP client or add its tools to your own Model Context Protocol (MCP) server. This page is for AI agent builders who already have an agent and want the agent to request access and approvals that a human reviews.
+
+To learn what the server does and when to use it, see the [Access Request MCP overview](/ai-security/access-request-mcp/overview/). For a complete agent built step by step, see the [food ordering demo](/ai-security/access-request-mcp/food-ordering-demo-example/).
+
+## Choose how to run the server
+
+| Mode | Who uses the tools | Where the server runs |
+| --- | --- | --- |
+| Local | A reviewer with Permit credentials lists, approves, and denies requests from an AI assistant such as Claude Desktop. | On the reviewer's machine, as a subprocess of the MCP client. Credentials come from the MCP client's configuration. |
+| Hosted | End users send access requests and approval requests from inside your AI application. | In your backend, next to the LLM (large language model) and the agent framework, such as LangGraph or LangChain. |
+
+Both modes use the same server code and the same environment variables, except for the acting user. A local server acts as one user, set in `PERMIT_MCP_USER`. A hosted server identifies the user of each call in code.
+
+## Prerequisites
+
+- Python 3.11 to 3.15.
+- [uv](https://github.com/astral-sh/uv) 0.13.4 or later, the Python package manager that installs and runs the server. See the [uv installation instructions](https://github.com/astral-sh/uv#installation).
+- A Permit.io account and your environment API key. See [Get your API key](/overview/get-api-key/).
+- A resource in your Permit policy for the agent to request access to, with the roles users can request.
+- The Permit Elements that store requests:
+  - A [User Management element](/embeddable-uis/element/user-management/) for access requests.
+  - An [Operation Approval element](/embeddable-uis/element/operation-approval/) and an [Approval Management element](/embeddable-uis/element/approval-management/) for operation approvals.
+
+The [food ordering demo](/ai-security/access-request-mcp/food-ordering-demo-example/#permitio-policy-setup) creates an example resource and all three elements.
+
+## Install the server
+
+The server is the [`permit-mcp` package](https://pypi.org/project/permit-mcp/) on PyPI. This page covers version 1, whose source is on the [`release/v1` branch](https://github.com/permitio/permit-mcp/tree/release/v1) of the repository.
+
+`uvx`, which comes with uv, downloads the package and runs the server in one command:
+
+```bash
+uvx permit-mcp
+```
+
+Without any settings, the command exits with an error that starts with `permit-mcp: configuration error: PERMIT_API_KEY is not set.` The error means that the package is installed, and that the server needs its environment variables.
+
+## Configure the environment variables
+
+The server reads its settings from environment variables. The server doesn't load a `.env` file. When you run the server from the command line, `uvx --env-file .env permit-mcp` loads the file. When an MCP client starts the server, set the variables in the client's configuration.
+
+### Create the `.env` file
+
+To run the server from the command line, create a file named `.env` in your working directory, and set the variables in the environment variable reference. For a complete file, see the example `.env` file.
+
+### Environment variable reference
+
+| Variable | Required | Description |
+| --- | --- | --- |
+| `PERMIT_API_KEY` | Yes | Your environment API key. The server reads the project and environment from the key. See [Get your API key](/overview/get-api-key/). |
+| `PERMIT_RESOURCE` | Yes | The key of the resource type the requests are for, for example `restaurants`. |
+| `PERMIT_MCP_USER` | Yes, for the `permit-mcp` command | The key of the Permit user that every tool call acts as. |
+| `PERMIT_ACCESS_REQUEST_ELEMENT` | At least one of the two elements | The config ID of the User Management element that stores access requests. The ID appears in the element's embed code after you click **Get Code**. Without this variable, the server has no access request tools. |
+| `PERMIT_OPERATION_APPROVAL_ELEMENT` | At least one of the two elements | The config ID of the Approval Management element that stores operation approvals. The ID appears in the element's embed code after you click **Get Code**. Without this variable, the server has no operation approval tools. |
+| `PERMIT_TENANT` | No | The tenant key of the users and resource instances. Defaults to `default`. |
+| `PERMIT_PDP_URL` | No | The URL of the policy decision point (PDP) that answers the `check_permission` tool. Defaults to the Cloud PDP, `https://cloudpdp.api.permit.io`. |
+
+### Example `.env` file
+
+In this example, the PDP runs on your machine, the resource is `restaurants`, the element config IDs are `restaurant-requests` and `dish-requests`, and the server acts as the user `joe`. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```bash
+PERMIT_API_KEY=<YOUR_API_KEY>
+PERMIT_RESOURCE=restaurants
+PERMIT_MCP_USER=joe
+PERMIT_ACCESS_REQUEST_ELEMENT=restaurant-requests
+PERMIT_OPERATION_APPROVAL_ELEMENT=dish-requests
+PERMIT_TENANT=default
+PERMIT_PDP_URL=http://localhost:7766
+```
+
+> **Warning: Keep the `.env` file out of version control**
+>
+> The `.env` file holds your environment API key. Anyone with that key can change the environment's policy through the Permit API. Don't commit the file.
+
+### Choose a PDP for your policy model
+
+The Cloud PDP evaluates role-based access control (RBAC) and relationship-based access control (ReBAC) policies. If your policy uses attribute-based access control (ABAC), the Cloud PDP can't evaluate the policy: run an Edge PDP container and point `PERMIT_PDP_URL` at the container:
+
+```bash
+PERMIT_PDP_URL=http://localhost:7766
+```
+
+To start the container on port `7766`, see [Run the PDP](/overview/run-pdp/). For the policy models each PDP supports, see [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/#supported-policy-models).
+
+### Sync users with their names
+
+The list tools return the requesting user's Permit profile with each request. Sync users with a `first_name`, so a reviewer sees who sent a request instead of a bare user key:
+
+```python
+await permit.api.users.sync({
+    "key": user_id,
+    "first_name": firstname
+})
+```
+
+## Run the server
+
+Run the server locally from an MCP client for development and review, or deploy the server with your AI application.
+
+### Connect the server to Claude Desktop
+
+Claude Desktop starts the server as a subprocess and sends tool calls to the server over standard input and output (stdio). Add this entry to the `mcpServers` object in your Claude Desktop configuration file:
+
+```json
+{
+  "mcpServers": {
+    "permit": {
+      "command": "uvx",
+      "args": ["permit-mcp"],
+      "env": {
+        "PERMIT_API_KEY": "<YOUR_API_KEY>",
+        "PERMIT_RESOURCE": "restaurants",
+        "PERMIT_ACCESS_REQUEST_ELEMENT": "restaurant-requests",
+        "PERMIT_OPERATION_APPROVAL_ELEMENT": "dish-requests",
+        "PERMIT_MCP_USER": "joe"
+      }
+    }
+  }
+}
+```
+
+Replace the `env` values with your own. Restart Claude Desktop. The `permit` server's tools, such as `list_access_requests`, appear in Claude Desktop's tool list.
+
+### Run the server from the command line
+
+To check your configuration without an MCP client, run the server from the directory that holds your `.env` file:
+
+```bash
+uvx --env-file .env permit-mcp
+```
+
+The server waits for MCP messages on standard input, so a terminal that stays open means the server started. If a variable is missing or invalid, the command exits with status 2 and names the variable, for example `permit-mcp: configuration error: PERMIT_API_KEY is not set.` The server doesn't contact Permit until a tool call, so this check doesn't test the API key. Press `Ctrl+C` to stop the server.
+
+### Deploy the server with your application
+
+In a hosted deployment, your backend runs the MCP server next to the LLM application:
+
+- The **MCP server** holds the Permit API key and calls the Permit API and the PDP.
+- The **agent**, for example a LangGraph or LangChain agent, calls the MCP tools when a user asks for access or approval.
+- **Reviewers** approve or deny requests in the Permit Elements embedded in your application, through the Permit API, or through the approve and deny tools.
+
+Authenticate your end users in the backend. No tool takes a user as a parameter, so a prompt can't make the agent act as another user. Your code tells the server who the caller is, with one of these identity resolvers:
+
+- `bound_user("<USER_KEY>")`: every call acts as one user. Use it when your backend starts one server per signed-in user.
+- `access_token_subject()`: each call acts as the subject of the access token that the server verified. Use it for a server that several users reach over HTTP.
+- Your own async function that takes the tool call's context and returns the user's key.
+
+For a complete example of each, see [Embedding the tools](https://github.com/permitio/permit-mcp/tree/release/v1#embedding-the-tools) in the version 1 README.
+
+For a hosted example with a FastAPI backend, a WebSocket chat endpoint, and tools filtered by user role, see the [version 1 food ordering example](https://github.com/permitio/examples/tree/main/ai-access-request-mcp).
+
+## Add the tools to your own MCP server
+
+Register the tools on your own MCP server with the `PermitTools` class, to use the access request tools next to your domain tools. You can:
+
+- Add domain tools, for example to list, update, or delete your application's entities.
+- Check permissions with `permit.check()` inside your tools, and send an access request when a check denies.
+- Remove Permit tools that a group of users must not call.
+
+### Register the built-in tools
+
+Add the package to your uv project:
+
+```bash
+uv add permit-mcp==1.0.0
+```
+
+`PermitTools` registers the Permit tools on an `MCPServer` instance from version 2 of the MCP Python SDK. `Settings.from_env()` reads the environment variables. Replace `joe` with the key of the user the server acts as:
+
+```python
+import contextlib
+
+from mcp.server.mcpserver import MCPServer
+from permit_mcp import PermitTools, Settings, bound_user
+
+permit_tools = PermitTools(Settings.from_env(), bound_user("joe"))
+
+
+@contextlib.asynccontextmanager
+async def lifespan(_server):
+    try:
+        yield
+    finally:
+        await permit_tools.aclose()
+
+
+mcp = MCPServer("custom_server_name", lifespan=lifespan)
+permit_tools.register(mcp)
+```
+
+The `mcp` instance exposes every tool in the tool reference whose element you configured. The lifespan closes the connection to Permit when the server stops.
+
+### Exclude tools
+
+To keep tools off your server, replace the `register()` call with one that passes their names in `exclude`:
+
+```python
+permit_tools.register(
+    mcp,
+    exclude={"create_access_request", "create_operation_approval"},
+)
+```
+
+Your agent can call every other Permit tool. The excluded tools aren't registered.
+
+### Add custom tools
+
+Register your own tools on the same instance with the `@mcp.tool()` decorator, and start the server after the last tool:
+
+```python
+@mcp.tool()
+async def list_dishes(restaurant_id: str) -> list[str]:
+    """List the dishes at a restaurant."""
+    # Replace with a query to your database
+    return ["Margherita"]
+
+
+if __name__ == "__main__":
+    mcp.run("stdio")
+```
+
+Don't add a user parameter to a custom tool. Take the user from the same source as the identity resolver, so the agent can't choose another user. The [version 1 food ordering example](https://github.com/permitio/examples/tree/main/ai-access-request-mcp) has complete `list_dishes` and `order_dish` tools that check permissions with the Permit SDK.
+
+## Tool reference
+
+The server registers these tools. Any MCP client or agent framework that supports MCP tools can call them, for example Claude Desktop, or LangGraph through `langchain-mcp-adapters`. Every tool uses the resource type in `PERMIT_RESOURCE` and the tenant in `PERMIT_TENANT`, and acts as the user from `PERMIT_MCP_USER` or your identity resolver. A failed API call returns a tool error with the HTTP status code.
+
+### Access request tools
+
+The server registers these tools when `PERMIT_ACCESS_REQUEST_ELEMENT` is set.
+
+| Tool | What it does | Parameters |
+| --- | --- | --- |
+| `create_access_request` | Requests a role for the acting user. | `role` (required): the role key. `reason` (required): why the user needs access. `resource_instance` (optional): the resource instance key or ID. Required for ReBAC policies. |
+| `list_access_requests` | Lists access requests that the acting user can see, with the requesting user's email and name. | `status` (optional): `pending`, `approved`, `denied`, or `canceled`. `role` (optional). `resource_instance` (optional). `page` (default `1`). `per_page` (default `30`, maximum `100`). |
+| `get_access_request` | Gets one access request, for a reviewer. | `access_request_id` (required). |
+| `approve_access_request` | Approves an access request. Permit assigns the requested role. | `access_request_id` (required): from `list_access_requests`. `reviewer_comment` (optional). |
+| `deny_access_request` | Denies an access request. | `access_request_id` (required). `reviewer_comment` (optional). |
+| `cancel_access_request` | Cancels a pending access request. | `access_request_id` (required). `resource_instance` (optional): the instance the request was created for. |
+
+### Operation approval tools
+
+The server registers these tools when `PERMIT_OPERATION_APPROVAL_ELEMENT` is set.
+
+| Tool | What it does | Parameters |
+| --- | --- | --- |
+| `create_operation_approval` | Requests one-time approval of an operation for the acting user. | `reason` (required). `resource_instance` (optional): the resource instance key or ID. Required for ReBAC policies. |
+| `list_operation_approvals` | Lists operation approval requests that the acting user can see, with the requesting user's email and name. | `status` (optional). `resource_instance` (optional). `page` (default `1`). `per_page` (default `30`, maximum `100`). |
+| `get_operation_approval` | Gets one operation approval request, for its requester or a reviewer. | `operation_approval_id` (required). |
+| `approve_operation_approval` | Approves an operation approval request. Permit assigns the `_Approved_` role on the resource instance. | `operation_approval_id` (required): from `list_operation_approvals`. `reviewer_comment` (optional). |
+| `deny_operation_approval` | Denies an operation approval request. | `operation_approval_id` (required). `reviewer_comment` (optional). |
+| `cancel_operation_approval` | Cancels a pending operation approval request. | `operation_approval_id` (required). |
+
+### Resource and permission tools
+
+| Tool | What it does | Parameters |
+| --- | --- | --- |
+| `list_resource_instances` | Lists the instances of `PERMIT_RESOURCE` in `PERMIT_TENANT`, with each instance's ID and key. The list isn't filtered by the acting user's permissions. Agents call this tool first to get the `resource_instance` value for the other tools. | `page` (default `1`). `per_page` (default `30`, maximum `100`). |
+| `check_permission` | Asks the PDP whether the acting user can perform an action. | `action` (required): the action key, such as `read`. `resource_instance` (optional): the instance key. |
+
+## Connect the tools to an agent
+
+The [food ordering demo](/ai-security/access-request-mcp/food-ordering-demo-example/#serve-the-agent-with-fastapi-and-a-cli) connects the tools to an agent in a FastAPI backend. The backend authenticates each user, starts an MCP server that acts as that user, filters the tools by role, and lets Gemini or another model call them in a WebSocket chat.
+
+## Best practices
+
+### Use named users
+
+Sync each user with a `first_name`, as in Sync users with their names. A reviewer who sees only user keys can't tell who sent a request, and audit trails are harder to read.
+
+```python
+await permit.api.users.sync({
+    "key": user_id,
+    "first_name": firstname
+})
+```
+
+### Give resource instances readable attributes
+
+With relationship-based access control (ReBAC), the agent and the reviewer identify resource instances by key:
+
+- Give each resource instance, such as a restaurant, a unique key that doesn't change.
+- When the key isn't the instance's name, store the name and other facts the reviewer needs, such as `allowed_for_children`, as attributes.
+
+```python
+await permit.api.resource_instances.create({
+    "resource": "restaurants",
+    "key": restaurant_id,
+    "tenant": TENANT,
+    "attributes": {
+        "name": restaurant_name,
+        "allowed_for_children": bool(allowed_for_children)
+    }
+})
+```
+
+### Enforce permissions in policy, not in code
+
+Don't hardcode who can do what in your tools. Call `await permit.check()` in each tool, and define the rules in your Permit policy. You change a rule in the policy without redeploying the agent, and each decision appears in the Permit audit log.
+
+### Log tool calls
+
+Log each tool call your agent makes, especially access requests and approvals, in your application's structured logs. Permit records permission checks in the [audit log](/how-to/use-audit-logs/types-and-filtering/). Your own logs record the prompt and the tool arguments that led to each check.
+
+### Support asynchronous approvals
+
+A reviewer doesn't always answer right away. Let reviewers approve in an embedded [Approval Management element](/embeddable-uis/element/approval-management/) or [User Management element](/embeddable-uis/element/user-management/), and have the agent tell the user that the request is pending instead of waiting.
+
+### Test with several roles and scenarios
+
+Test that:
+
+- Users without permission can't perform sensitive actions.
+- Only users with the reviewer role can approve requests.
+- The agent handles a denied request and a failed tool call.
+
+To generate permission-check test cases from your policy, use `permit test generate e2e` in the Permit CLI. See [Policy testing commands in the Permit CLI](/how-to/permit-cli/permit-cli-test/#execute-e2e-tests).
+
+### Pause the agent for approval with LangGraph
+
+LangGraph's `interrupt()` function pauses a graph before a tool runs and resumes the graph with a human decision. Use `interrupt()` before high-risk tools, such as `approve_access_request`. See [Interrupts](https://docs.langchain.com/oss/python/langgraph/interrupts) in the LangGraph documentation.
+
+## Next steps
+
+- [Food ordering demo](/ai-security/access-request-mcp/food-ordering-demo-example/): run a complete agent with access requests and operation approvals that parents review.
+- [Operation Approval element](/embeddable-uis/element/operation-approval/): embed the element where users request approvals.
+- [Permit MCP Gateway](/permit-mcp-gateway/): authorize every MCP tool call without changing your MCP servers.
+- Questions: join the [Permit.io Slack community](https://io.permit.io/slack).
+
+Next step
+
+Rolling out agents across your org? [Book a security review →](https://www.permit.io/demo)

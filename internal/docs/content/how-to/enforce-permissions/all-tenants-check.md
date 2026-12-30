@@ -1,0 +1,501 @@
+path: /how-to/enforce-permissions/all-tenants-check/
+title: Check a permission in all tenants
+
+# Check a permission in all tenants
+
+Find every tenant in which a user can perform an action on a resource, in one call to the policy decision point (PDP). This page is for developers of multi-tenant applications who need to show a user the tenants they can act in, without running one [`permit.check()`](/how-to/enforce-permissions/check/) per tenant.
+
+## Prerequisites
+
+- A Permit SDK client connected to a container PDP ([Run the PDP](/overview/run-pdp/)). The Cloud PDP doesn't support the all-tenants check ([Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/)).
+- Users with role assignments in one or more tenants
+
+## All-tenants check function by SDK
+
+The all-tenants check takes the same `user`, `action`, and `resource` arguments as [`permit.check()`](/how-to/enforce-permissions/check/). The PDP ignores a tenant key in the resource, because it evaluates the check in every tenant.
+
+| SDK | Function | Returns |
+| --- | --- | --- |
+| Node.js | `permit.checkAllTenants(user, action, resource, context?)` | `TenantDetails[]` |
+| Go | `client.AllTenantsCheck(ctx, user, action, resource, opts...)` | `[]permit.TenantDetails` and an `error` |
+| .NET | `permit.CheckInAllTenantsAsync(user, action, resource, context, cancellationToken)` | `IReadOnlyList<TenantDetails>` |
+| Java | `permit.checkInAllTenants(user, action, resource[, context])` | `List<TenantDetails>` |
+| Python | `permit.check_all_tenants(user, action, resource, context=None)` | `list[TenantDetails]` |
+| [Ruby](/sdk/ruby/permission-checks/#all-tenants) | `permit.check_in_all_tenants(user, action, resource, context: {})` | An array of tenants |
+| [PHP](/sdk/php/permission-checks/#all-tenants) | `$permit->checkInAllTenants($user, $action, $resource, $context = [])` | `list<TenantDetails>` |
+| [Erlang](/sdk/erlang/permission-checks/#all-tenants) | `permitio:check_in_all_tenants(Client, User, Action, Resource)` | `{ok, Tenants}` or `{error, Error}` |
+| [C++](/sdk/cpp/permission-checks/#all-tenants) | `client.check_in_all_tenants(user, action, resource, context = {})` | `std::vector<permit::TenantDetails>` |
+| PDP API | `POST /allowed/all-tenants` | `{"allowed_tenants": [...]}` |
+
+The Python method needs `permit` 3.2 or later. On the asyncio client, `permit.Permit`, the method returns a coroutine, so call it with `await`. The blocking client, `permit.sync.Permit`, has the same method. Call it there without `await`.
+
+In Go, `client` is the `*permit.Client` that `permit.New()` returns. The option `permit.WithDecisionContext()` passes a context to the policy.
+
+The .NET method needs version 2.0.0 or later of the `Permit` package.
+
+## Run an all-tenants check
+
+This example asks in which tenants `john@doe.com` can `read` a `document`:
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "<YOUR_API_KEY>", pdp: "http://localhost:7766" });
+const allowedTenants = await permit.checkAllTenants("john@doe.com", "read", "document");
+
+if (allowedTenants.length > 0) {
+  console.log("John is PERMITTED to read a document in these tenants:");
+  for (const tenant of allowedTenants) {
+    console.log(tenant.key, tenant.attributes);
+  }
+} else {
+  console.log("John is NOT PERMITTED to read a document in any tenant in the environment");
+}
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	tenants, err := client.AllTenantsCheck(ctx,
+		permit.User{Key: "john@doe.com"}, "read", permit.Resource{Type: "document"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if len(tenants) == 0 {
+		fmt.Println("John is NOT PERMITTED to read a document in any tenant in the environment")
+		return
+	}
+	fmt.Println("John is PERMITTED to read a document in these tenants:")
+	for _, tenant := range tenants {
+		fmt.Println(tenant.Key, tenant.Attributes)
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+
+var tenants = await permit.CheckInAllTenantsAsync("john@doe.com", "read", "document");
+if (tenants.Count > 0)
+{
+    Console.WriteLine("John is PERMITTED to read a document in these tenants:");
+    foreach (var tenant in tenants)
+    {
+        Console.WriteLine(tenant.Key);
+    }
+}
+else
+{
+    Console.WriteLine("John is NOT PERMITTED to read a document in any tenant in the environment");
+}
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+import io.permit.client.TenantDetails;
+import io.permit.client.User;
+import java.util.List;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+List<TenantDetails> allowedTenants = permit.checkInAllTenants(
+    User.of("john@doe.com"), "read", Resource.of("document"));
+
+if (allowedTenants.isEmpty()) {
+    System.out.println("John is NOT PERMITTED to read a document in any tenant in the environment");
+} else {
+    System.out.println("John is PERMITTED to read a document in these tenants:");
+    for (TenantDetails tenant : allowedTenants) {
+        System.out.println(tenant.key() + " " + tenant.attributes());
+    }
+}
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    async with Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766") as permit:
+        allowed_tenants = await permit.check_all_tenants("john@doe.com", "read", "document")
+
+    if allowed_tenants:
+        print("John is PERMITTED to read a document in these tenants:")
+        for tenant in allowed_tenants:
+            print(tenant.key, tenant.attributes)
+    else:
+        print("John is NOT PERMITTED to read a document in any tenant in the environment")
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>', pdp_url: 'http://localhost:7766')
+allowed_tenants = permit.check_in_all_tenants('john@doe.com', 'read', 'document')
+
+if allowed_tenants.empty?
+  puts 'John is NOT PERMITTED to read a document in any tenant in the environment'
+else
+  puts 'John is PERMITTED to read a document in these tenants:'
+  allowed_tenants.each { |tenant| puts "#{tenant.key} #{tenant.attributes}" }
+end
+```
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>', pdpUrl: 'http://localhost:7766');
+$allowedTenants = $permit->checkInAllTenants('john@doe.com', 'read', 'document');
+
+if ($allowedTenants === []) {
+    echo "John is NOT PERMITTED to read a document in any tenant in the environment\n";
+} else {
+    echo "John is PERMITTED to read a document in these tenants:\n";
+    foreach ($allowedTenants as $tenant) {
+        echo $tenant->key, ' ', json_encode($tenant->attributes), "\n";
+    }
+}
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+case permitio:check_in_all_tenants(Permit, ~"john@doe.com", ~"read", ~"document") of
+    {ok, []} ->
+        io:format("John is NOT PERMITTED to read a document in any tenant in the environment~n");
+    {ok, AllowedTenants} ->
+        io:format("John is PERMITTED to read a document in these tenants:~n"),
+        [
+            io:format("~ts ~tp~n", [Key, Attributes()])
+         || #{key := Key, attributes := Attributes} <- AllowedTenants
+        ]
+end.
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+#include <vector>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  const std::vector<permit::TenantDetails> allowed_tenants =
+      client.check_in_all_tenants("john@doe.com", "read", "document");
+
+  if (allowed_tenants.empty()) {
+    std::cout << "John is NOT PERMITTED to read a document in any tenant in the environment\n";
+  } else {
+    std::cout << "John is PERMITTED to read a document in these tenants:\n";
+    for (const permit::TenantDetails& tenant : allowed_tenants) {
+      std::cout << tenant.key << '\n';
+    }
+  }
+}
+```
+
+## Read the all-tenants check result
+
+The result is a list with one entry for each tenant in which the PDP allows the action. Each entry holds the tenant `key` and the tenant `attributes`. An empty list means the user can't perform the action in any tenant. A PDP whose policy hasn't loaded yet also answers with an empty list. The PDP answers `permit.check()` with HTTP status 500 until the policy has loaded, or with `false` if the PDP version is older than 0.9.0.
+
+The PDP evaluates the check once for each tenant, so the cost of one all-tenants check grows with the number of tenants in the environment. In a large environment, or under many concurrent calls, the PDP's policy engine can time out, and the PDP answers with an error status.
+
+In Python, `permit.check_all_tenants()` raises `PermitConnectionError` when the PDP can't be reached, answers with an error status, sends an answer that the SDK can't read, or doesn't answer within `pdp_timeout`. The method doesn't return part of the list in these cases. The Cloud PDP answers `404`, and the `PermitConnectionError` says that the query needs a container PDP. On the Cloud PDP, call `permit.get_user_permissions()` with no `tenants` filter instead, which lists the user's permissions in every tenant. See [Get all permissions of a user](/how-to/enforce-permissions/user-permissions/).
+
+In Node.js, `permit.checkAllTenants()` throws when the request fails: a `PermitPDPStatusError` when the PDP answers with an error status, such as the Cloud PDP's `404`, and a `PermitConnectionError` when the PDP can't be reached or doesn't answer within the client's `timeout`. In `permitio` 3.0 or later, a client created with `throwOnError: false` returns an empty list instead, so an empty list can also mean that the request failed. See [the Node.js return value](/sdk/nodejs/all-tenants/#return-value). On the Cloud PDP, call `permit.getUserPermissions()` with no `tenants` argument instead.
+
+In Go, `client.AllTenantsCheck()` returns an error when the request fails, and no tenants with it, so an empty slice with a `nil` error means that the PDP allows the action in no tenant. The error from the Cloud PDP matches `permit.ErrContainerPDPOnly` with `errors.Is()`. On the Cloud PDP, call `client.UserPermissions()` without `permit.WithTenants()` instead. See [Query a container PDP with the Go SDK](/sdk/golang/container-pdp-queries/).
+
+In .NET, `permit.CheckInAllTenantsAsync()` throws a `PermitException` when the request fails, so an empty list means that the PDP allows the action in no tenant, or hasn't loaded its policy yet. The Cloud PDP's `404` is a `PermitNotFoundException`. On the Cloud PDP, call `permit.GetUserPermissionsAsync()` without `Tenants` instead. See [Query a container PDP with the .NET SDK](/sdk/dotnet/container-pdp-queries/#check-in-all-tenants).
+
+In Java, `permit.checkInAllTenants()` throws a `PermitException` when the request fails, so an empty list means that the PDP allows the action in no tenant, or hasn't loaded its policy yet. On the Cloud PDP, the method throws a `NotFoundException` whose message says that the call needs a container PDP. Call `permit.getUserPermissions()` without `withTenants()` instead. See [Handle errors and retries in the Java SDK](/sdk/java/errors-and-retries/).
+
+In Ruby, PHP, Erlang, and C++, a failed request raises an exception, or returns an error in Erlang, so an empty list means that the PDP allows the action in no tenant, or hasn't loaded its policy yet. On the Cloud PDP, the message of the error says that the call needs a container PDP. [Get all permissions of the user](/how-to/enforce-permissions/user-permissions/) without a filter for tenants instead.
+
+## Run an all-tenants check with attributes
+
+For attribute-based access control (ABAC) policies, pass user and resource attributes the same way as in [`permit.check()`](/how-to/enforce-permissions/check/#attributes). The PDP evaluates the attributes in every tenant.
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "<YOUR_API_KEY>", pdp: "http://localhost:7766" });
+const allowedTenants = await permit.checkAllTenants(
+  {
+    key: "john@doe.com",
+    attributes: { location: "England", department: "Engineering" },
+  },
+  "read",
+  { type: "document", attributes: { hasApproval: "true" } },
+);
+
+console.log(allowedTenants.map((tenant) => tenant.key));
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	user := permit.User{
+		Key:        "john@doe.com",
+		Attributes: map[string]any{"location": "England", "department": "Engineering"},
+	}
+	document := permit.Resource{
+		Type:       "document",
+		Attributes: map[string]any{"hasApproval": "true"},
+	}
+	tenants, err := client.AllTenantsCheck(ctx, user, "read", document)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, tenant := range tenants {
+		fmt.Println(tenant.Key)
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+
+var user = new User("john@doe.com")
+{
+    Attributes = new Dictionary<string, object?>
+    {
+        ["location"] = "England",
+        ["department"] = "Engineering",
+    },
+};
+var document = new Resource("document")
+{
+    Attributes = new Dictionary<string, object?> { ["hasApproval"] = "true" },
+};
+var tenants = await permit.CheckInAllTenantsAsync(user, "read", document);
+foreach (var tenant in tenants)
+{
+    Console.WriteLine(tenant.Key);
+}
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+import io.permit.client.TenantDetails;
+import io.permit.client.User;
+import java.util.List;
+import java.util.Map;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+User user = User.of("john@doe.com")
+    .withAttributes(Map.of("location", "England", "department", "Engineering"));
+Resource document = Resource.of("document").withAttribute("hasApproval", "true");
+
+List<TenantDetails> allowedTenants = permit.checkInAllTenants(user, "read", document);
+
+for (TenantDetails tenant : allowedTenants) {
+    System.out.println(tenant.key());
+}
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    async with Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766") as permit:
+        allowed_tenants = await permit.check_all_tenants(
+            {
+                "key": "john@doe.com",
+                "attributes": {"location": "England", "department": "Engineering"},
+            },
+            "read",
+            {"type": "document", "attributes": {"hasApproval": "true"}},
+        )
+
+    print([tenant.key for tenant in allowed_tenants])
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>', pdp_url: 'http://localhost:7766')
+allowed_tenants = permit.check_in_all_tenants(
+  { key: 'john@doe.com', attributes: { location: 'England', department: 'Engineering' } },
+  'read',
+  { type: 'document', attributes: { hasApproval: 'true' } }
+)
+
+puts allowed_tenants.map(&:key)
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+use Permit\CheckUser;
+use Permit\Permit;
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>', pdpUrl: 'http://localhost:7766');
+$allowedTenants = $permit->checkInAllTenants(
+    new CheckUser(
+        'john@doe.com',
+        attributes: ['location' => 'England', 'department' => 'Engineering'],
+    ),
+    'read',
+    new CheckResource('document', attributes: ['hasApproval' => 'true']),
+);
+
+foreach ($allowedTenants as $tenant) {
+    echo $tenant->key, "\n";
+}
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+{ok, AllowedTenants} = permitio:check_in_all_tenants(
+    Permit,
+    #{
+        key => ~"john@doe.com",
+        attributes => #{location => ~"England", department => ~"Engineering"}
+    },
+    ~"read",
+    #{type => ~"document", attributes => #{hasApproval => ~"true"}}
+).
+[io:format("~ts~n", [Key]) || #{key := Key} <- AllowedTenants].
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  permit::User user("john@doe.com");
+  user.attributes = {{"location", "England"}, {"department", "Engineering"}};
+  permit::Resource document("document");
+  document.attributes = {{"hasApproval", "true"}};
+
+  for (const permit::TenantDetails& tenant :
+       client.check_in_all_tenants(user, "read", document)) {
+    std::cout << tenant.key << '\n';
+  }
+}
+```
+
+## Limitation: relationship-based checks
+
+The all-tenants check doesn't return useful results for relationship-based access control (ReBAC) policies. A ReBAC check targets a resource instance, and a resource instance belongs to exactly one tenant. Don't use the result to find that tenant. For ReBAC, call [`permit.check()`](/how-to/enforce-permissions/check/#relationships) with the resource instance and its tenant instead, and take the tenant from your own data.
+
+## Next steps
+
+- [Get all permissions of a user across tenants](/how-to/enforce-permissions/user-permissions/)
+- [Check many permissions with bulk check](/how-to/enforce-permissions/bulk-check/)
+- [Filter data by permission](/how-to/enforce-permissions/data-filtering/)

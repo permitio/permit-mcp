@@ -1,0 +1,413 @@
+path: /overview/setup-attribute-based-access-control/
+title: Create an ABAC Policy
+
+# Create an ABAC Policy
+
+Build an attribute-based access control (ABAC) policy in the Permit.io dashboard. This walkthrough is for developers who have built a role-based access control (RBAC) policy and need rules that roles alone can't express. You define attributes, group users and documents by those attributes, and grant permissions on the groups.
+
+ABAC decides access from attributes of the user, the resource, and the environment. Use ABAC when access depends on values such as a department, a training status, or a document's classification.
+
+## Prerequisites
+
+- A `Document` resource with a `read` action, and an `Employee` role ([Configure your first RBAC policy](/overview/configure-your-first-rbac-policy/)). Step 5 sets the role's `read` permission, so the role can start with no permissions on `Document`.
+- To test the policy from code: a container policy decision point (PDP). The Cloud PDP doesn't evaluate ABAC policies. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+
+## The scenario
+
+A company stores project documents. Only employees in the Engineering department who completed cybersecurity training can read high-priority classified documents. Every other employee can read public documents only.
+
+| Who | Public documents | High-priority classified documents |
+| --- | --- | --- |
+| Employee (role, granted `read` on the Public Document resource set) | `read` | No access |
+| R&D Certified Employee (user set: `department` is `Engineering` and `training_status` is `certified`) | `read` | `read` |
+| A user with no roles who doesn't match the user set | No access | No access |
+
+A role can't tell certified Engineering employees apart from other employees. ABAC conditions on user and resource attributes can.
+
+To build this policy you create two resource sets, Public Document and High Priority Classified Document, and grant the `Employee` role `read` on the Public Document set only.
+
+> **Warning: Granting an action on a resource also grants it on every resource set of that resource**
+>
+> Permit allows an action when any of the user's roles or user sets grants it. A role with `read` on `Document` can read every document, including the documents in the High Priority Classified Document resource set, which defeats the goal of this scenario. Grant the `Employee` role `read` on the Public Document resource set instead of on `Document`. If [Configure your first RBAC policy](/overview/configure-your-first-rbac-policy/) already gave the `Employee` role `read` on `Document`, clear that checkbox in step 5.
+
+## 1. Create user attributes
+
+User attributes describe the user. User set conditions test them. In production, the values usually come from your identity provider (for example Okta, Auth0, or Clerk) when the user signs in, and your application syncs them to Permit.
+
+| Attribute | Type | Example values |
+| --- | --- | --- |
+| `department` | String | `Engineering`, `Sales` |
+| `training_status` | String | `certified`, `pending` |
+
+1. Open **Directory** and click **Settings**.
+2. Select **User Attributes** and click **Add Attribute**.
+3. Enter the **Attribute Name** `department`, select the **Value Type** **String**, and save.
+4. Repeat for `training_status`.
+
+## 2. Create resource attributes
+
+Resource attributes describe the resources you control access to. Here, they record each document's priority and classification.
+
+| Attribute | Type | Example values |
+| --- | --- | --- |
+| `priority_level` | String | `high`, `medium`, `low` |
+| `document_type` | String | `classified`, `public` |
+
+1. Open **Policy** and select the **Resources** tab.
+2. Open the three-dot menu of the **Document** resource and select **Edit**.
+3. Under **ABAC Options** > **Attributes**, click **Add attribute**. Add `priority_level` and `document_type`, both of type **String**.
+4. Click **Save**.
+
+## 3. Create a user set
+
+A user set, also called a dynamic role, groups users by their attributes. A policy on the user set applies to every user who matches its conditions.
+
+1. Open **Policy** > **Policy Editor**, click **Create**, and select **User Set**.
+2. In the name field, enter `R&D Certified Employee`. Permit fills in the key `RD_Certified_Employee`.
+3. Add two conditions, joined with **and**:
+   - `user.department` **equals** `Engineering`
+   - `user.training_status` **equals** `certified`
+4. Click **Save**.
+
+The R&D Certified Employee user set appears as a row in the Policy Editor.
+
+## 4. Create two resource sets
+
+A resource set, also called a dynamic resource, groups resources by their attributes. This scenario needs two sets of documents: the classified ones that only certified Engineering employees read, and the public ones that every employee reads.
+
+Create the first resource set:
+
+1. In **Policy Editor**, click **Create** and select **Resource Set**.
+2. In the name field, enter `High Priority Classified Document`. Permit fills in the key `High_Priority_Classified_Document`.
+3. In **Resource Type**, select **Document**.
+4. Add two conditions, joined with **and**:
+   - `resource.document_type` **equals** `classified`
+   - `resource.priority_level` **equals** `high`
+5. Click **Save**.
+
+Repeat the same steps for the second resource set, with the name `Public Document` (key `Public_Document`), the resource type **Document**, and one condition:
+
+- `resource.document_type` **equals** `public`
+
+Both resource sets appear as columns next to Document in the Policy Editor.
+
+## 5. Grant permissions on the user set and resource sets
+
+Policy rules connect roles and user sets to resources and resource sets through actions.
+
+1. In **Policy Editor**, find the **Employee** role. Check `read` under **Public Document**. Leave `read` under **Document** and under **High Priority Classified Document** cleared, so the role can't reach classified documents.
+2. Find the **R&D Certified Employee** user set. Check `read` under **Public Document** and `read` under **High Priority Classified Document**.
+3. Click **Save Changes**.
+
+## Verify the policy
+
+Run permission checks against a container PDP. The Cloud PDP doesn't evaluate ABAC policies. Pass the user and resource attributes in the check, as shown in [Check permissions with attributes](/how-to/enforce-permissions/check/#attributes).
+
+The following checks use a test user, `alice@permit.io`, who matches the user set and holds no role. The resource type in the check is the key of the resource, `Document`. Run them against your container PDP. To create the client that the samples use, see [Point the SDK at the local PDP](/overview/perform-a-local-policy-check/#2-point-the-sdk-at-the-local-pdp).
+
+**Node.js**
+
+```js
+const classifiedDocument = {
+  type: "Document",
+  attributes: { priority_level: "high", document_type: "classified" },
+};
+
+// Certified Engineering employee, classified document: allowed by the user set
+const certified = await permit.check(
+  { key: "alice@permit.io", attributes: { department: "Engineering", training_status: "certified" } },
+  "read",
+  classifiedDocument,
+);
+console.log("certified engineer reads classified:", certified);
+
+// Same user, training not completed: no rule grants read
+const pending = await permit.check(
+  { key: "alice@permit.io", attributes: { department: "Engineering", training_status: "pending" } },
+  "read",
+  classifiedDocument,
+);
+console.log("pending engineer reads classified:", pending);
+```
+
+**Go**
+
+```go
+classifiedDocument := permit.Resource{
+	Type:       "Document",
+	Attributes: map[string]any{"priority_level": "high", "document_type": "classified"},
+}
+
+// Certified Engineering employee, classified document: allowed by the user set
+certified, err := client.Check(ctx,
+	permit.User{
+		Key:        "alice@permit.io",
+		Attributes: map[string]any{"department": "Engineering", "training_status": "certified"},
+	},
+	"read",
+	classifiedDocument,
+)
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println("certified engineer reads classified:", certified)
+
+// Same user, training not completed: no rule grants read
+pending, err := client.Check(ctx,
+	permit.User{
+		Key:        "alice@permit.io",
+		Attributes: map[string]any{"department": "Engineering", "training_status": "pending"},
+	},
+	"read",
+	classifiedDocument,
+)
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println("pending engineer reads classified:", pending)
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+var classifiedDocument = new Resource("Document")
+{
+    Attributes = new Dictionary<string, object?>
+    {
+        ["priority_level"] = "high",
+        ["document_type"] = "classified",
+    },
+};
+
+// Certified Engineering employee, classified document: allowed by the user set
+var certifiedEngineer = new User("alice@permit.io")
+{
+    Attributes = new Dictionary<string, object?>
+    {
+        ["department"] = "Engineering",
+        ["training_status"] = "certified",
+    },
+};
+bool certified = await permit.CheckAsync(certifiedEngineer, "read", classifiedDocument);
+Console.WriteLine($"certified engineer reads classified: {certified}");
+
+// Same user, training not completed: no rule grants read
+var pendingEngineer = new User("alice@permit.io")
+{
+    Attributes = new Dictionary<string, object?>
+    {
+        ["department"] = "Engineering",
+        ["training_status"] = "pending",
+    },
+};
+bool pending = await permit.CheckAsync(pendingEngineer, "read", classifiedDocument);
+Console.WriteLine($"pending engineer reads classified: {pending}");
+```
+
+**Java**
+
+```java
+import io.permit.client.Resource;
+import io.permit.client.User;
+import java.util.Map;
+
+Resource classifiedDocument = Resource.of("Document")
+    .withAttributes(Map.of("priority_level", "high", "document_type", "classified"));
+
+// Certified Engineering employee, classified document: allowed by the user set
+boolean certified = permit.check(
+    User.of("alice@permit.io")
+        .withAttributes(Map.of("department", "Engineering", "training_status", "certified")),
+    "read",
+    classifiedDocument);
+System.out.println("certified engineer reads classified: " + certified);
+
+// Same user, training not completed: no rule grants read
+boolean pending = permit.check(
+    User.of("alice@permit.io")
+        .withAttributes(Map.of("department", "Engineering", "training_status", "pending")),
+    "read",
+    classifiedDocument);
+System.out.println("pending engineer reads classified: " + pending);
+```
+
+**Python**
+
+```python
+classified_document = {
+    "type": "Document",
+    "attributes": {"priority_level": "high", "document_type": "classified"},
+}
+
+# Certified Engineering employee, classified document: allowed by the user set
+certified = await permit.check(
+    {
+        "key": "alice@permit.io",
+        "attributes": {"department": "Engineering", "training_status": "certified"},
+    },
+    "read",
+    classified_document,
+)
+print("certified engineer reads classified:", certified)
+
+# Same user, training not completed: no rule grants read
+pending = await permit.check(
+    {
+        "key": "alice@permit.io",
+        "attributes": {"department": "Engineering", "training_status": "pending"},
+    },
+    "read",
+    classified_document,
+)
+print("pending engineer reads classified:", pending)
+```
+
+**Ruby**
+
+```ruby
+classified_document = {
+  type: 'Document',
+  attributes: { priority_level: 'high', document_type: 'classified' }
+}
+
+# Certified Engineering employee, classified document: allowed by the user set
+certified = permit.check(
+  {
+    key: 'alice@permit.io',
+    attributes: { department: 'Engineering', training_status: 'certified' }
+  },
+  'read',
+  classified_document
+)
+puts "certified engineer reads classified: #{certified}"
+
+# Same user, training not completed: no rule grants read
+pending = permit.check(
+  {
+    key: 'alice@permit.io',
+    attributes: { department: 'Engineering', training_status: 'pending' }
+  },
+  'read',
+  classified_document
+)
+puts "pending engineer reads classified: #{pending}"
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+use Permit\CheckUser;
+
+$classifiedDocument = new CheckResource(
+    'Document',
+    attributes: ['priority_level' => 'high', 'document_type' => 'classified'],
+);
+
+// Certified Engineering employee, classified document: allowed by the user set
+$certified = $permit->check(
+    new CheckUser(
+        'alice@permit.io',
+        attributes: ['department' => 'Engineering', 'training_status' => 'certified'],
+    ),
+    'read',
+    $classifiedDocument,
+);
+echo 'certified engineer reads classified: ', json_encode($certified), "\n";
+
+// Same user, training not completed: no rule grants read
+$pending = $permit->check(
+    new CheckUser(
+        'alice@permit.io',
+        attributes: ['department' => 'Engineering', 'training_status' => 'pending'],
+    ),
+    'read',
+    $classifiedDocument,
+);
+echo 'pending engineer reads classified: ', json_encode($pending), "\n";
+```
+
+**Erlang**
+
+```erlang
+ClassifiedDocument = #{
+    type => ~"Document",
+    attributes => #{priority_level => ~"high", document_type => ~"classified"}
+}.
+
+%% Certified Engineering employee, classified document: allowed by the user set
+{ok, Certified} = permitio:check(
+    Permit,
+    #{
+        key => ~"alice@permit.io",
+        attributes => #{department => ~"Engineering", training_status => ~"certified"}
+    },
+    ~"read",
+    ClassifiedDocument
+).
+io:format("certified engineer reads classified: ~p~n", [Certified]).
+
+%% Same user, training not completed: no rule grants read
+{ok, Pending} = permitio:check(
+    Permit,
+    #{
+        key => ~"alice@permit.io",
+        attributes => #{department => ~"Engineering", training_status => ~"pending"}
+    },
+    ~"read",
+    ClassifiedDocument
+).
+io:format("pending engineer reads classified: ~p~n", [Pending]).
+```
+
+**C++**
+
+```cpp
+permit::Resource classified_document("Document");
+classified_document.attributes = {{"priority_level", "high"}, {"document_type", "classified"}};
+std::cout << std::boolalpha;
+
+// Certified Engineering employee, classified document: allowed by the user set
+permit::User alice("alice@permit.io");
+alice.attributes = {{"department", "Engineering"}, {"training_status", "certified"}};
+const bool certified = client.check(alice, "read", classified_document);
+std::cout << "certified engineer reads classified: " << certified << '\n';
+
+// Same user, training not completed: no rule grants read
+alice.attributes = {{"department", "Engineering"}, {"training_status", "pending"}};
+const bool pending = client.check(alice, "read", classified_document);
+std::cout << "pending engineer reads classified: " << pending << '\n';
+```
+
+The example prints this output. .NET and Python write the values as `True` and `False`.
+
+```text
+certified engineer reads classified: true
+pending engineer reads classified: false
+```
+
+The expected decisions for the whole scenario:
+
+| User | User attributes | Resource attributes | `permit.check(user, "read", resource)` |
+| --- | --- | --- | --- |
+| Matches the user set | `department: "Engineering"`, `training_status: "certified"` | `priority_level: "high"`, `document_type: "classified"` | `true` |
+| Matches the user set | `department: "Engineering"`, `training_status: "certified"` | `document_type: "public"` | `true` |
+| Holds the `Employee` role only | none | `document_type: "public"` | `true` |
+| Holds the `Employee` role only | none | `priority_level: "high"`, `document_type: "classified"` | `false` |
+| No role, doesn't match the user set | `department: "Sales"`, `training_status: "pending"` | `document_type: "public"` | `false` |
+
+If the fourth row returns `true`, the `Employee` role still has `read` on `Document` or on the High Priority Classified Document resource set. Clear those checkboxes in the Policy Editor and run the check again. Each decision also appears on the **Audit Log** screen of the Permit dashboard.
+
+## What you built
+
+You created an ABAC policy from attributes, a user set, two resource sets, and the permissions that connect them. Certified Engineering employees read high-priority classified documents, and every other employee reads public documents only. When a user's or a document's attributes change, access changes with them, without new role assignments.
+
+## What's next?
+
+- [Create a ReBAC policy](/overview/create-a-rebac-policy/)
+- [Sync user and resource attributes from your application](/overview/sync-applications-data/)
+- [Build ABAC policies: conditions, tenant attributes, and attribute comparisons](/how-to/build-policies/abac/building-abac-policy/)
+
+Next: model access through relationships between resources.

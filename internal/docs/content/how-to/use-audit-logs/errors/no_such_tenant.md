@@ -1,0 +1,63 @@
+path: /how-to/use-audit-logs/errors/no_such_tenant/
+title: Tenant not found (no_such_tenant)
+
+# Tenant not found (no_such_tenant)
+
+A denied decision with the code `no_such_tenant` means the tenant in the permission check doesn't exist in the environment. This page is for developers who find this code in a decision log and need to fix the tenant key in the check or create the tenant.
+
+## What the no_such_tenant reason means
+
+The policy decision point (PDP) writes this code in the role-based access control (RBAC) part of the decision log's debug details (`debug.rbac`). The debug details appear when [Debug Mode](/how-to/use-audit-logs/debug-mode/) is on.
+
+| Field | Value |
+| --- | --- |
+| `code` | `no_such_tenant` |
+| `reason` | `tenant '<tenant-key>' does not exist. existing tenants: <tenant-keys>` |
+| `support_link` | A link to `/errors/no_such_tenant` on docs.permit.io |
+
+The PDP runs this check after it confirms that the resource type and the action exist. The PDP compares tenant keys exactly, so `Acme` and `acme` are different tenants. The `reason` lists the tenant keys the environment has.
+
+## Causes of no_such_tenant
+
+| Cause | How to confirm | Fix |
+| --- | --- | --- |
+| The check sends a misspelled tenant key, or a key with different case. | A similar key appears in the `existing tenants` list of the `reason`. | Send the tenant key from the list in the resource of `permit.check()`. See [Check a permission in a tenant](/how-to/enforce-permissions/check/#tenants). |
+| The check sends the tenant name instead of the tenant key. | The tenant's key differs from its display name in the **Directory** screen. | Send the tenant key in `permit.check()`. |
+| The tenant isn't created in Permit yet. | The tenant is missing from the `existing tenants` list. | Create the tenant. |
+| The check runs against a different environment than the one where you created the tenant. | The tenant appears in the **Directory** screen of another environment. | Use the API key of the environment that has the tenant. See [Get your API key](/overview/get-api-key/). |
+
+## Fix no_such_tenant
+
+A new tenant has no users with roles. After you create the tenant, assign roles in it to the users who need access. Otherwise the next check returns [no_role_in_tenant](/how-to/use-audit-logs/errors/no_role_in_tenant/) or [no_user_roles](/how-to/use-audit-logs/errors/no_user_roles/).
+
+### Create the tenant in the Permit dashboard
+
+1. Open the [Tenants](https://app.permit.io/user-management/tenants) tab of the **Directory** screen in the Permit dashboard.
+2. Create a tenant with the key from the check.
+3. In the [Users](https://app.permit.io/user-management/users) tab, assign roles in the tenant to the users who need access.
+
+### Create the tenant with the API
+
+1. Call the [Create tenant](https://api.permit.io/v2/redoc#tag/Tenants/operation/create_tenant) endpoint with the tenant `key` and `name`. For a complete request, see [Create tenant](/api/examples/create-tenant/).
+2. If the user doesn't exist yet, call [Create user](https://api.permit.io/v2/redoc#tag/Users/operation/create_user).
+3. Call [Assign role](https://api.permit.io/v2/redoc#tag/Role-Assignments/operation/assign_role) with the `user`, `role`, and `tenant` keys.
+
+### Create the tenant with an SDK
+
+- [Create a tenant with the Node.js SDK](/sdk/nodejs/tenant/create-tenant/)
+- [Create a tenant with the Python SDK](/sdk/python/usage-example/#create-a-tenant)
+- [Assign a role with the Node.js SDK](/sdk/nodejs/role/assign-role/)
+- [All SDKs](/sdk/sdks-overview/)
+
+## Confirm the fix
+
+1. Run the same `permit.check()` call again with the same user, action, resource, and tenant. To run the check from a terminal, use [`permit pdp check`](/how-to/permit-cli/permit-cli-pdp/#permit-pdp-check) with `--tenant`.
+2. Open the [Audit Log](https://app.permit.io/audit-log) and select the new decision.
+
+The `debug.rbac.code` is no longer `no_such_tenant`.
+
+## Related pages
+
+- [Multi-tenant authorization](/concepts/multi-tenant-authorization/)
+- [No roles for the user in this tenant (no_role_in_tenant)](/how-to/use-audit-logs/errors/no_role_in_tenant/)
+- [Check a permission in a tenant](/how-to/enforce-permissions/check/#tenants)

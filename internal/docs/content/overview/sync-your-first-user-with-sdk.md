@@ -1,0 +1,678 @@
+path: /overview/sync-your-first-user-with-sdk/
+title: Sync your First User with the API
+
+# Sync your First User with the API
+
+Create your first user in Permit.io with the Permit REST API, assign the user a role, and then give the same user a different role in a second tenant. This walkthrough is for developers who are new to Permit and want to see how users, roles, and tenants fit together. For the full reference on syncing users from your sign-in flow, see [Sync users](/how-to/sync-users/).
+
+In Permit, a **user** is any identity you check permissions for, human or machine. Syncing a user copies the identity from your application or identity provider (IdP) into the Permit control plane, so the policy decision point (PDP) can evaluate permission checks for that user.
+
+## What you build
+
+1. A user, `John Smith`, created with the Create User endpoint.
+2. A role assignment for John in the `default` tenant.
+3. A second tenant, `Marketing`, where John has the `Manager` role.
+
+You can repeat the same calls for any number of users, roles, and tenants. To load many users at once, use the bulk endpoints.
+
+## Prerequisites
+
+- Your environment API key ([Get your API key](/overview/get-api-key/))
+- Your project ID and environment ID ([Use the Permit API and SDK](/overview/use-the-permit-api-and-sdk/)). To see how workspaces, projects, and environments relate, read [Projects and environments](/manage-your-account/projects-and-env/#managing-access-to-a-project).
+- Two roles to assign, with the keys `admin` and `manager` ([Configure your first RBAC policy](/overview/configure-your-first-rbac-policy/))
+- `cURL`, an HTTP client such as Postman, or one of the [Permit SDKs](/sdk/sdks-overview/)
+
+The code samples show each request as `cURL` and with each SDK. In the samples, replace these placeholders:
+
+| Placeholder | Replace with |
+| --- | --- |
+| `{proj_id}`, `{env_id}` | Your project and environment keys or IDs |
+| `YOUR_API_KEY` (cURL), `PERMIT_API_KEY` environment variable (SDKs) | Your environment API key |
+
+The SDK sample in step 1 creates the client, and the samples in later steps continue that program. In Go and C++, they continue its `main` function. The Erlang samples are written for the Erlang shell. The screenshots show the requests sent with `cURL` and Postman.
+
+## API endpoints used in this walkthrough
+
+| Task | Endpoint |
+| --- | --- |
+| Create a user | [`POST /v2/facts/{proj_id}/{env_id}/users`](https://api.permit.io/scalar#tag/users/POST/v2/facts/%7Bproj_id%7D/%7Benv_id%7D/users) |
+| Assign a role to a user | [`POST /v2/facts/{proj_id}/{env_id}/users/{user_id}/roles`](https://api.permit.io/scalar#tag/users/POST/v2/facts/%7Bproj_id%7D/%7Benv_id%7D/users/%7Buser_id%7D/roles) |
+| Create a tenant | `POST /v2/facts/{proj_id}/{env_id}/tenants` |
+
+Every request authenticates with your environment API key as a bearer token. Sync a user when your application signs the user up or signs the user in. For the reasons, see [When to sync users](/how-to/sync-users/#when-to-sync-your-users).
+
+## 1. Create a user with the API
+
+Send a `POST` request to the users endpoint. The request body holds the user's unique `key` and optional profile fields. Permit creates the user in that environment, ready for role assignments.
+
+The `POST` request fails with HTTP `409` if a user with the same key already exists. The SDK samples call the sync method, which creates the user, or updates the existing user with the same key.
+
+**cURL**
+
+```bash
+curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/users' \
+  --request POST \
+  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Content-Type: application/json' \
+  --data '{
+  "key": "user|123456789",
+  "email": "john@smith.com",
+  "first_name": "John",
+  "last_name": "Smith"
+}'
+```
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({
+  token: process.env.PERMIT_API_KEY,
+  pdp: "https://cloudpdp.api.permit.io",
+});
+
+const { user, created } = await permit.api.users.sync({
+  key: "user|123456789",
+  email: "john@smith.com",
+  first_name: "John",
+  last_name: "Smith",
+});
+console.log("User synced:", user.key, "created:", created);
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	// Reads the API key from the PERMIT_API_KEY environment variable
+	client, err := permit.New(permit.WithPDPURL("https://cloudpdp.api.permit.io"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+	ctx := context.Background()
+
+	synced, err := client.Users.Sync(ctx, models.UserCreate{
+		Key:       "user|123456789",
+		Email:     "john@smith.com",
+		FirstName: "John",
+		LastName:  "Smith",
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("User synced:", synced.User.Key, "created:", synced.Created)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+using PermitSDK.Api;
+
+// Reads the API key from the PERMIT_API_KEY environment variable
+using var permit = new Permit(
+    new PermitClientOptions { PdpUrl = new Uri("https://cloudpdp.api.permit.io") }
+);
+
+var synced = await permit.Users.SyncAsync(
+    new UserCreate
+    {
+        Key = "user|123456789",
+        Email = "john@smith.com",
+        FirstName = "John",
+        LastName = "Smith",
+    }
+);
+Console.WriteLine($"User synced: {synced.User.Key} created: {synced.Created}");
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.UserSyncResult;
+import io.permit.client.model.UserCreate;
+
+// Reads the API key from the PERMIT_API_KEY environment variable
+Permit permit = Permit.builder().pdpUrl("https://cloudpdp.api.permit.io").build();
+
+UserSyncResult synced = permit.users().sync(
+    UserCreate.builder("user|123456789")
+        .email("john@smith.com")
+        .firstName("John")
+        .lastName("Smith")
+        .build());
+System.out.println("User synced: " + synced.user().key() + " created: " + synced.created());
+```
+
+**Python**
+
+```python
+import os
+
+from permit.sync import Permit
+
+permit = Permit(
+    token=os.environ["PERMIT_API_KEY"],
+    pdp="https://cloudpdp.api.permit.io",
+)
+
+user = permit.api.users.sync(
+    {
+        "key": "user|123456789",
+        "email": "john@smith.com",
+        "first_name": "John",
+        "last_name": "Smith",
+    }
+)
+print("User synced:", user.key)
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+# reads the API key from the PERMIT_API_KEY environment variable
+permit = Permit::Client.new(pdp_url: 'https://cloudpdp.api.permit.io')
+
+synced = permit.users.sync(
+  key: 'user|123456789',
+  email: 'john@smith.com',
+  first_name: 'John',
+  last_name: 'Smith'
+)
+puts "User synced: #{synced.user.key} created: #{synced.created?}"
+```
+
+**PHP**
+
+```php
+use Permit\Model\UserCreate;
+use Permit\Permit;
+
+// reads the API key from the PERMIT_API_KEY environment variable
+$permit = new Permit(pdpUrl: 'https://cloudpdp.api.permit.io');
+
+$synced = $permit->users()->sync(new UserCreate(
+    'user|123456789',
+    email: 'john@smith.com',
+    firstName: 'John',
+    lastName: 'Smith',
+));
+$created = $synced->created ? 'true' : 'false';
+echo "User synced: {$synced->user->key} created: {$created}\n";
+```
+
+**Erlang**
+
+```erlang
+%% reads the API key from the PERMIT_API_KEY environment variable
+{ok, Permit} = permitio:start_link(#{pdp_url => ~"https://cloudpdp.api.permit.io"}).
+
+{ok, #{user := #{key := Key}, created := Created}} = permitio_users:sync(Permit, #{
+    key => ~"user|123456789",
+    email => ~"john@smith.com",
+    first_name => ~"John",
+    last_name => ~"Smith"
+}).
+io:format("User synced: ~ts created: ~p~n", [Key, Created]).
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;  // reads the API key from PERMIT_API_KEY
+  options.pdp_url = "https://cloudpdp.api.permit.io";
+  const permit::Client client(options);
+
+  permit::UserCreate user("user|123456789");
+  user.email = "john@smith.com";
+  user.first_name = "John";
+  user.last_name = "Smith";
+
+  const permit::UserSyncResult synced = client.users().sync(user);
+  std::cout << "User synced: " << synced.user.key << " created: " << std::boolalpha
+            << synced.created << '\n';
+}
+```
+
+The API returns the user object as JSON, with `"key": "user|123456789"`. The SDK samples print `User synced: user|123456789 created: true` the first time you run them. In .NET, the value is `True` or `False`. The Python SDK returns the user only, so the Python sample prints no `created` value.
+
+> **Tip: Sync users with SCIM**
+>
+> Permit also syncs users with System for Cross-domain Identity Management (SCIM). A SCIM connection to an identity provider such as [Microsoft Entra ID](/integrations/SCIM/EntraID/) or [Okta](/integrations/SCIM/OKTA/) provisions, updates, and deprovisions users in Permit.
+
+## 2. Verify the user in the Permit Directory
+
+In the Permit dashboard, open **Directory** and select **All Tenants**. John Smith appears with the key `user|123456789` and no roles yet.
+
+(Image: Permit Directory, All Tenants view, listing John Smith with key user|123456789 and an Add Roles link)
+
+> **Tip: Assign roles when you create the user**
+>
+> To create a user with a role in one request, add the `role_assignments` field to the create user request body. Each entry is a `role` key and the `tenant` key it applies in:
+>
+> ```json
+> {
+>   "key": "user|123456789",
+>   "role_assignments": [{ "role": "admin", "tenant": "default" }]
+> }
+> ```
+
+This Postman request creates a second user, Macy Smith, with the `Admin` role in the `default` tenant:
+
+(Image: Postman POST request to the Permit users endpoint with a role_assignments field, returning 200 OK)
+
+Macy Smith appears in the Directory with `default • Admin` under **Top Level Access**:
+
+(Image: Permit Directory listing John Smith and Macy Smith, with the Admin role shown for Macy Smith)
+
+## 3. Assign a role to the user (optional)
+
+If you created the user without `role_assignments`, assign a role in a separate request. Send a `POST` request to the user's `roles` endpoint with the `role` key and the `tenant` key. In the URL, the `|` in the user key is encoded as `%7C`. The SDKs encode the key for you.
+
+**cURL**
+
+```bash
+curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/users/user%7C123456789/roles' \
+  --request POST \
+  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Content-Type: application/json' \
+  --data '{
+  "role": "admin",
+  "tenant": "default"
+}'
+```
+
+**Node.js**
+
+```js
+const assignment = await permit.api.users.assignRole({
+  user: "user|123456789",
+  role: "admin",
+  tenant: "default",
+});
+console.log("Role assigned:", assignment.role, "in tenant:", assignment.tenant);
+```
+
+**Go**
+
+```go
+admin, err := client.Users.AssignRole(ctx, "user|123456789", models.UserRoleCreate{
+	Role:   "admin",
+	Tenant: "default",
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println("Role assigned:", admin.Role, "in tenant:", admin.Tenant)
+```
+
+**.NET**
+
+```csharp
+var admin = await permit.Users.AssignRoleAsync(
+    "user|123456789",
+    new UserRoleCreate { Role = "admin", Tenant = "default" }
+);
+Console.WriteLine($"Role assigned: {admin.Role} in tenant: {admin.Tenant}");
+```
+
+**Java**
+
+```java
+import io.permit.client.model.RoleAssignmentRead;
+import io.permit.client.model.UserRoleCreate;
+
+RoleAssignmentRead admin = permit.users().assignRole(
+    "user|123456789",
+    UserRoleCreate.builder("admin").tenant("default").build());
+System.out.println("Role assigned: " + admin.role() + " in tenant: " + admin.tenant());
+```
+
+**Python**
+
+```python
+admin = permit.api.users.assign_role(
+    {"user": "user|123456789", "role": "admin", "tenant": "default"}
+)
+print("Role assigned:", admin.role, "in tenant:", admin.tenant)
+```
+
+**Ruby**
+
+```ruby
+admin = permit.users.assign_role('user|123456789', role: 'admin', tenant: 'default')
+puts "Role assigned: #{admin.role} in tenant: #{admin.tenant}"
+```
+
+**PHP**
+
+```php
+use Permit\Model\UserRoleCreate;
+
+$admin = $permit->users()->assignRole(
+    'user|123456789',
+    new UserRoleCreate('admin', tenant: 'default'),
+);
+echo "Role assigned: {$admin->role} in tenant: {$admin->tenant}\n";
+```
+
+**Erlang**
+
+```erlang
+{ok, #{role := AdminRole, tenant := AdminTenant}} = permitio_users:assign_role(
+    Permit, ~"user|123456789", #{role => ~"admin", tenant => ~"default"}
+).
+io:format("Role assigned: ~ts in tenant: ~ts~n", [AdminRole, AdminTenant]).
+```
+
+**C++**
+
+```cpp
+permit::UserRoleCreate admin("admin");
+admin.tenant = "default";
+
+const permit::RoleAssignmentRead first = client.users().assign_role("user|123456789", admin);
+std::cout << "Role assigned: " << first.role << " in tenant: " << first.tenant.value_or("")
+          << '\n';
+```
+
+The SDK samples print `Role assigned: admin in tenant: default`. In the Directory, the `admin` role appears under **Top Level Access** for John Smith.
+
+## 4. Create a second tenant
+
+A tenant is an isolated space in your application, with its own role assignments and resource instances. Permit uses tenants for multitenancy: the same user can have a different role in each tenant, for example `admin` in one tenant and `manager` in another.
+
+Create a tenant with the key `marketing` and the name `Marketing`:
+
+**cURL**
+
+```bash
+curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/tenants' \
+  --request POST \
+  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Content-Type: application/json' \
+  --data '{
+  "key": "marketing",
+  "name": "Marketing"
+}'
+```
+
+**Node.js**
+
+```js
+const tenant = await permit.api.tenants.create({
+  key: "marketing", // The unique key for the tenant
+  name: "Marketing", // The display name for the tenant
+});
+console.log("Tenant created:", tenant.key);
+```
+
+**Go**
+
+```go
+tenant, err := client.Tenants.Create(ctx, models.TenantCreate{
+	Key:  "marketing", // The unique key for the tenant
+	Name: "Marketing", // The display name for the tenant
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println("Tenant created:", tenant.Key)
+```
+
+**.NET**
+
+```csharp
+var tenant = await permit.Tenants.CreateAsync(
+    new TenantCreate
+    {
+        Key = "marketing", // The unique key for the tenant
+        Name = "Marketing", // The display name for the tenant
+    }
+);
+Console.WriteLine($"Tenant created: {tenant.Key}");
+```
+
+**Java**
+
+```java
+import io.permit.client.model.TenantCreate;
+import io.permit.client.model.TenantRead;
+
+// The unique key and the display name for the tenant
+TenantRead tenant = permit.tenants().create(
+    TenantCreate.builder("marketing", "Marketing").build());
+System.out.println("Tenant created: " + tenant.key());
+```
+
+**Python**
+
+```python
+tenant = permit.api.tenants.create(
+    {
+        "key": "marketing",  # The unique key for the tenant
+        "name": "Marketing",  # The display name for the tenant
+    }
+)
+print("Tenant created:", tenant.key)
+```
+
+**Ruby**
+
+```ruby
+tenant = permit.tenants.create(
+  key: 'marketing', # The unique key for the tenant
+  name: 'Marketing' # The display name for the tenant
+)
+puts "Tenant created: #{tenant.key}"
+```
+
+**PHP**
+
+```php
+use Permit\Model\TenantCreate;
+
+// The unique key and the display name for the tenant
+$tenant = $permit->tenants()->create(new TenantCreate('marketing', 'Marketing'));
+echo "Tenant created: {$tenant->key}\n";
+```
+
+**Erlang**
+
+```erlang
+{ok, #{key := TenantKey}} = permitio_tenants:create(Permit, #{
+    key => ~"marketing", % The unique key for the tenant
+    name => ~"Marketing" % The display name for the tenant
+}).
+io:format("Tenant created: ~ts~n", [TenantKey]).
+```
+
+**C++**
+
+```cpp
+// The unique key and the display name for the tenant
+const permit::TenantRead tenant =
+    client.tenants().create(permit::TenantCreate("marketing", "Marketing"));
+std::cout << "Tenant created: " << tenant.key << '\n';
+```
+
+The SDK samples print `Tenant created: marketing`. The Marketing tenant appears in the tenant selector of the Directory:
+
+(Image: Directory tenant selector listing All Tenants, Default Tenant, and Marketing)
+
+## 5. Give the user a different role in the second tenant
+
+Give John Smith the `manager` role in the `marketing` tenant. As in step 3, send a `POST` request to the user's `roles` endpoint, this time with the `marketing` tenant key.
+
+Don't use the tenant's users endpoint (`POST /v2/facts/{proj_id}/{env_id}/tenants/{tenant_id}/users`) for John. That endpoint creates a new user, and returns HTTP `409` for a key that already exists.
+
+**cURL**
+
+```bash
+curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/users/user%7C123456789/roles' \
+  --request POST \
+  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Content-Type: application/json' \
+  --data '{
+  "role": "manager",
+  "tenant": "marketing"
+}'
+```
+
+**Node.js**
+
+```js
+const manager = await permit.api.users.assignRole({
+  user: "user|123456789",
+  role: "manager",
+  tenant: "marketing",
+});
+console.log("Role assigned:", manager.role, "in tenant:", manager.tenant);
+```
+
+**Go**
+
+```go
+manager, err := client.Users.AssignRole(ctx, "user|123456789", models.UserRoleCreate{
+	Role:   "manager",
+	Tenant: "marketing",
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println("Role assigned:", manager.Role, "in tenant:", manager.Tenant)
+```
+
+**.NET**
+
+```csharp
+var manager = await permit.Users.AssignRoleAsync(
+    "user|123456789",
+    new UserRoleCreate { Role = "manager", Tenant = "marketing" }
+);
+Console.WriteLine($"Role assigned: {manager.Role} in tenant: {manager.Tenant}");
+```
+
+**Java**
+
+```java
+import io.permit.client.model.RoleAssignmentRead;
+import io.permit.client.model.UserRoleCreate;
+
+RoleAssignmentRead manager = permit.users().assignRole(
+    "user|123456789",
+    UserRoleCreate.builder("manager").tenant("marketing").build());
+System.out.println("Role assigned: " + manager.role() + " in tenant: " + manager.tenant());
+```
+
+**Python**
+
+```python
+manager = permit.api.users.assign_role(
+    {"user": "user|123456789", "role": "manager", "tenant": "marketing"}
+)
+print("Role assigned:", manager.role, "in tenant:", manager.tenant)
+```
+
+**Ruby**
+
+```ruby
+manager = permit.users.assign_role('user|123456789', role: 'manager', tenant: 'marketing')
+puts "Role assigned: #{manager.role} in tenant: #{manager.tenant}"
+```
+
+**PHP**
+
+```php
+use Permit\Model\UserRoleCreate;
+
+$manager = $permit->users()->assignRole(
+    'user|123456789',
+    new UserRoleCreate('manager', tenant: 'marketing'),
+);
+echo "Role assigned: {$manager->role} in tenant: {$manager->tenant}\n";
+```
+
+**Erlang**
+
+```erlang
+{ok, #{role := ManagerRole, tenant := ManagerTenant}} = permitio_users:assign_role(
+    Permit, ~"user|123456789", #{role => ~"manager", tenant => ~"marketing"}
+).
+io:format("Role assigned: ~ts in tenant: ~ts~n", [ManagerRole, ManagerTenant]).
+```
+
+**C++**
+
+```cpp
+permit::UserRoleCreate manager("manager");
+manager.tenant = "marketing";
+
+const permit::RoleAssignmentRead second =
+    client.users().assign_role("user|123456789", manager);
+std::cout << "Role assigned: " << second.role << " in tenant: " << second.tenant.value_or("")
+          << '\n';
+```
+
+The SDK samples print `Role assigned: manager in tenant: marketing`. John Smith has the `manager` role in the `marketing` tenant, and his `admin` role in the `default` tenant doesn't change.
+
+### Check John Smith's roles in both tenants
+
+In the Directory, select the Marketing tenant. John Smith appears with the Manager role:
+
+(Image: Directory filtered to the Marketing tenant, showing John Smith with the Manager role)
+
+Select **Default Tenant**. John Smith appears with the `admin` role from step 3.
+
+## Sync users in bulk
+
+To create, update, or delete many users in one request, use the bulk endpoints:
+
+| Task | Endpoint |
+| --- | --- |
+| Create users | [`POST /v2/facts/{proj_id}/{env_id}/bulk/users`](https://api.permit.io/scalar#tag/bulk-operations/POST/v2/facts/%7Bproj_id%7D/%7Benv_id%7D/bulk/users) |
+| Replace users | [`PUT /v2/facts/{proj_id}/{env_id}/bulk/users`](https://api.permit.io/scalar#tag/bulk-operations/PUT/v2/facts/%7Bproj_id%7D/%7Benv_id%7D/bulk/users) |
+| Assign roles to users | [`POST /v2/facts/{proj_id}/{env_id}/role_assignments/bulk`](https://api.permit.io/scalar#tag/bulk-operations/POST/v2/facts/%7Bproj_id%7D/%7Benv_id%7D/role_assignments/bulk) |
+| Unassign roles from users | [`DELETE /v2/facts/{proj_id}/{env_id}/role_assignments/bulk`](https://api.permit.io/scalar#tag/bulk-operations/DELETE/v2/facts/%7Bproj_id%7D/%7Benv_id%7D/role_assignments/bulk) |
+| Delete users | [`DELETE /v2/facts/{proj_id}/{env_id}/bulk/users`](https://api.permit.io/scalar#tag/bulk-operations/DELETE/v2/facts/%7Bproj_id%7D/%7Benv_id%7D/bulk/users) |
+
+To decide between a one-time bulk import and syncing each user at sign-in, see [Plan your user sync](/overview/sync-application-data-into-permit/).
+
+## What you did
+
+- Created a user with the Permit API.
+- Assigned a role to the user, in the create request and in a separate request.
+- Gave the same user a different role in a second tenant.
+
+Everything you did with the API in this walkthrough, you can also do in the Permit dashboard.
+
+## What's next?
+
+- [Run your first policy check with the Cloud PDP](/overview/perform-policy-check-with-cloud-pdp/)
+- [Run a local PDP](/overview/local-authorization-microservice/)
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/)
+- [Sync users from your sign-in flow](/how-to/sync-users/)
+
+Next: check a permission for the user you synced.

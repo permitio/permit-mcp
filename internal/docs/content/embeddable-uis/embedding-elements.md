@@ -1,0 +1,162 @@
+path: /embeddable-uis/embedding-elements/
+title: Embed Permit Elements
+
+# Embed Permit Elements
+
+Embed a Permit element in your web application, from the Permit dashboard to a signed-in user who sees the element. This page is for frontend developers adding Permit Elements, the embeddable UI components, to an application. The example embeds a User Management element and logs users in with the `frontendOnly` method, which needs no backend route.
+
+For a working application, see the [elements-demo example](https://github.com/permitio/examples/tree/main/elements-demo) in the permitio/examples repository.
+
+(Image: The User Management element embedded in the elements-demo example app as an admin, listing three tenant members with their roles under the iframe code that embeds it)
+
+## How embedding works
+
+You create and configure the element in the Permit dashboard. In your frontend, `permit.elements.login()` logs the user in, and `permit.elements.mount()` shows the element in an iframe. The element shows the data and actions that the user's role allows.
+
+(Image: Login and load flow for Permit Elements: permit.elements.login() calls your backend login route or Permit's frontend-only login endpoint, the element iframe loads, and the element requests /me and /runtime from the Permit API)
+
+## Prerequisites
+
+- A Permit.io account with roles defined in your policy. See [Configure your first RBAC policy](/overview/configure-your-first-rbac-policy/).
+- Your users synced to Permit, each with a role in the tenant the element shows. See [Sync users](/how-to/sync-users/).
+- An identity provider that issues JSON Web Tokens (JWTs) for your users, and the JSON Web Key Set (JWKS) that verifies them. See [What are JWKS?](/how-to/enforce-permissions/url-mapping/fetching-jwks/#what-are-jwks).
+- A frontend project that installs packages with npm.
+
+## 1. Configure JWKS for your environment
+
+The `frontendOnly` login method sends the user's JWT to Permit, and Permit verifies the JWT with the JWKS of the environment.
+
+1. In the Permit dashboard, open **Settings** and click **JWKS Config**.
+2. Select the environment the element runs in.
+3. Paste your JWKS in the editor and click **Save**.
+
+(Image: JWKS Config tab in the Permit dashboard settings, with a JWKS pasted in the editor)
+
+Check that each user's key in Permit matches the `sub` claim of the user's JWT. The **Users** page in the Permit dashboard shows user keys. To read the `sub` claim, decode a JWT with a tool such as [jwt.io](https://jwt.io/). If the user key is in a different claim, [set that claim as the environment's user key claim](/how-to/enforce-permissions/url-mapping/configuring-jwks/#user-key-claim).
+
+For JWKS options, including a JWKS URL, see [Configure JWKS](/how-to/enforce-permissions/url-mapping/configuring-jwks/).
+
+## 2. Create the element
+
+1. Open the [Elements](https://app.permit.io/elements) screen in the Permit dashboard.
+2. Under **User Management**, click **Create Element**.
+
+   (Image: Elements screen with the Create Element button under User Management)
+3. Fill in the element details:
+
+   | Field | Description |
+   | --- | --- |
+   | **Name** | The name of the element. |
+   | **Permission Model** | RBAC (role-based access control) or ReBAC (relationship-based access control). |
+   | **Roles Levels** | Which of your roles belongs to each permission level. See [Permission levels](/embeddable-uis/permission-levels/). |
+
+   (Image: New User Management element form with the name, permission model, and role levels fields)
+
+## 3. Customize the element
+
+In the same form, set how the element looks and behaves:
+
+- **Colors:** set the background color and primary color to match your brand.
+- **Title:** give the element a title your end users recognize, or hide the title.
+- **Add User field:** show or hide the field. Hiding the field changes only the display, and doesn't change what users can do.
+- **User details:** show the user's email, full name, or both.
+- **Webhook:** send a request to your server when users act in the element. See [Configure webhooks](/embeddable-uis/webhooks/).
+
+(Image: Element settings panel with color, title, user detail, and webhook options)
+
+## 4. Preview the element
+
+The **End User Preview** on the right of the form shows the element as an end user sees it. To preview a specific permission level or tenant, see [Preview an element](/embeddable-uis/user-preview/).
+
+(Image: End User Preview panel next to the element form)
+
+Click **Save**. Permit creates the element and opens the element's page.
+
+## 5. Get the element key and the environment ID
+
+1. On the element's page, click **Generate Code**.
+2. In the **Element Embed Code** dialog, find the `src` of the iframe: `https://embed.permit.io/<ELEMENT_KEY>?envId=<YOUR_ENV_ID>`. You need these two values in step 7, and not the rest of the code.
+
+   (Image: Element Embed Code dialog with the iframe snippet and the Copy Code button)
+
+## 6. Install permit-js
+
+Install version 1.0 or later of the Elements SDK, `@permitio/permit-js`, in your frontend project. If your application uses an earlier version, see [Upgrade permit-js to version 1](/embeddable-uis/upgrade-from-v0/).
+
+```bash
+npm install @permitio/permit-js
+```
+
+## 7. Log the user in and show the element
+
+Add a container with a height to your page. The element fills the container.
+
+```html
+<div id="permissions" style="height: 600px"></div>
+```
+
+Run this code after your identity provider signs the user in. Replace `<YOUR_USER_JWT>` with the user's JWT, `<YOUR_TENANT_KEY>` with the key of the tenant the element shows, and `<ELEMENT_KEY>` and `<YOUR_ENV_ID>` with the values from step 5. The user must have a role in the tenant, and the environment must have the JWKS from step 1.
+
+```ts
+import permit from "@permitio/permit-js";
+
+const container = document.getElementById("permissions");
+if (!container) throw new Error('The page has no element with the id "permissions".');
+
+const envId = "<YOUR_ENV_ID>";
+try {
+  await permit.elements.login({
+    loginMethod: "frontendOnly",
+    userJwt: "<YOUR_USER_JWT>",
+    tenant: "<YOUR_TENANT_KEY>",
+    envId,
+  });
+  const { iframe } = permit.elements.mount(container, { element: "<ELEMENT_KEY>", envId });
+  iframe.title = "Manage permissions";
+} catch (error) {
+  console.error("Permit Elements login failed", error);
+  container.textContent = "Could not open permissions.";
+}
+```
+
+For the other login methods, which use a backend route, see [Log users in to Permit Elements](/embeddable-uis/element-login/). For a React, Vue, or Svelte component, see the [permit-js README](https://github.com/permitio/permit-js#react-vue-and-svelte).
+
+### Options of `mount()`
+
+| Option | Elements that use it | Value |
+| --- | --- | --- |
+| `element` | All | The key of the element. |
+| `envId` | All | The ID of the environment, not its key. |
+| `darkMode` | User Management, Audit Logs | `true` for dark colors. |
+| `tenantKey` | Access Request, Operation Approval | The key of the tenant of the login. |
+| `resourceKey` | Access Request for a resource instance | The key of the resource. |
+| `resourceInstanceKey` | User Management with ReBAC, Access Request for a resource instance, Operation Approval | The key of the resource instance. |
+
+`mount()` returns the `iframe` and an `unmount()` function that removes it. To change an option, call `unmount()`, and then mount the element again.
+
+## 8. Log the user out
+
+Call [`permit.elements.logout()`](/embeddable-uis/element-login/#client-side-logout-method) when the user signs out of your application. Signing out of your application alone leaves the session of the elements active.
+
+```ts
+await permit.elements.logout({ envId: "<YOUR_ENV_ID>" });
+```
+
+## Verify the element loads
+
+1. Sign in to your application as a user whose role is in a visible permission level.
+2. Open the page with the element. In the browser's developer tools, the **Network** tab shows a successful login request, and a cookie named `permit_session` is set.
+3. The element shows the users of the tenant you passed as `tenant`.
+
+   (Image: The User Management element as an editor: the editor can change the viewer’s role, and the admin’s and the editor’s own roles are locked)
+
+## Login errors
+
+If the login fails, `permit.elements.login()` rejects with an error whose `code` names the reason, such as `USER_NOT_FOUND` or `TENANT_NOT_FOUND`. For every code, its cause, and its fix, see [Login errors](/embeddable-uis/element-login/#login-errors). For network and cookie problems, see [Troubleshoot Permit Elements](/embeddable-uis/troubleshooting/).
+
+## Next steps
+
+- [Assign roles to permission levels](/embeddable-uis/permission-levels/) to control what each user can do in the element.
+- [Configure webhooks](/embeddable-uis/webhooks/) to get notified when users act in the element.
+- [Set up email invitations](/embeddable-uis/email-configuration-and-templates/) for the User Management element.
+- [Embed the Access Request element](/embeddable-uis/element/access-request/) so users can ask for access.

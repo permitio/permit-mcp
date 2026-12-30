@@ -1,0 +1,131 @@
+path: /sdk/java/role/update/
+title: Update a role with the Java SDK
+
+# Update a role with the Java SDK
+
+`permit.roles().update()` changes a tenant role in your Permit.io environment. Fields that you don't set keep their stored values, and each field that you set replaces the whole old value. This reference is for Java developers who manage roles from code. It describes version 3 of the SDK, `io.permit:permit-java`.
+
+To add or remove single permissions, use [`permit.roles().assignPermissions()` and `removePermissions()`](/sdk/java/role/assign-permissions/).
+
+## Signature
+
+`RoleRead update(String role, RoleUpdate update)`
+
+## Parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `role` | `String` | Yes | The key or the ID (UUID) of the role to update. |
+| `update` | `RoleUpdate` | Yes | The fields to change. They are listed in RoleUpdate fields. |
+
+## RoleUpdate fields
+
+`RoleUpdate.builder()` takes no arguments. Call the methods of the fields to change, then call `build()`. The class is in the package `io.permit.client.model`.
+
+| Field | Set it | Remove its value | Type | Description |
+| --- | --- | --- | --- | --- |
+| `name` | `name()` | A role always has a name | `String` | The name of the role. |
+| `description` | `description()` | `clearDescription()` | `String` | What the role is for. |
+| `permissions` | `permissions()` | `permissions(List.of())` | `List<String>` | All permissions of the role, each in `resource:action` format. The key of an action group works in place of an action. |
+| `extendedRoles` | `extendedRoles()` | `extendedRoles(List.of())` | `List<String>` | The keys of all tenant roles that this role extends. |
+| `attributes` | `attributes()` | `clearAttributes()` | `Map<String, ?>` | Your own data about the role. The map replaces all stored attributes. |
+| `grantedTo` | `grantedTo()` | `clearGrantedTo()` | `DerivedRoleBlockEdit` | Rules that give the role to users with a role on a related resource. The Permit API keeps the part of the block that you leave out. |
+
+You can't change the key of a role. The builder methods throw a `NullPointerException` for null.
+
+> **Warning**
+>
+> `permissions()` replaces the whole list. Every user with the role loses the permissions that you leave out, unless another role grants them.
+
+## Example
+
+The program changes the name and the description of the role `editor`, and keeps its permissions. Set the environment variable `PERMIT_API_KEY` to your [environment API key](/overview/get-api-key/):
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.model.RoleRead;
+import io.permit.client.model.RoleUpdate;
+
+public class UpdateRole {
+    public static void main(String[] args) {
+        try (Permit permit = Permit.fromEnv()) {
+            RoleRead role = permit.roles().update(
+                "editor",
+                RoleUpdate.builder()
+                    .name("Document editor")
+                    .description("Reads and edits documents")
+                    .build());
+
+            System.out.println(role.name() + ": " + role.description());
+            System.out.println("Permissions: " + role.permissions().size());
+        }
+    }
+}
+```
+
+For a role with two permissions, the program prints:
+
+```text
+Document editor: Reads and edits documents
+Permissions: 2
+```
+
+## Replace the permissions of a role
+
+This code leaves the role `editor` with one permission. The user `john@permit.io` has the role in `acme-corp`, and can edit before the change and not after it. The checks ask the policy decision point (PDP). With `permit` as in the first example:
+
+```java
+import io.permit.client.Resource;
+import io.permit.client.User;
+import io.permit.client.model.RoleUpdate;
+import java.util.List;
+
+User john = User.of("john@permit.io");
+Resource document = Resource.of("document").inTenant("acme-corp");
+System.out.println("Edit before: " + permit.check(john, "edit", document));
+
+permit.roles().update(
+    "editor", RoleUpdate.builder().permissions(List.of("document:read")).build());
+
+System.out.println("Edit after: " + permit.check(john, "edit", document));
+```
+
+```text
+Edit before: true
+Edit after: false
+```
+
+Permit sends the new policy to the PDP after the call returns. A check that runs right after the update can still use the old permissions. In a test, wait until the check gives the new answer.
+
+## Return value
+
+`update()` returns a `RoleRead` object (`io.permit.client.model.RoleRead`) with the role after the update. [RoleRead fields](/sdk/java/role/get/#roleread-fields) lists its methods.
+
+## Exceptions
+
+All exceptions are unchecked. Those of the SDK are in the package `io.permit.client`.
+
+| Exception | HTTP status | Thrown when |
+| --- | --- | --- |
+| `NotFoundException` | 404 | The role doesn't exist, or the update names a permission or a role that doesn't exist. |
+| `ValidationException` | 422 | A field isn't valid. `errors()` lists the fields. |
+| `IllegalArgumentException` | No request | The key is blank, or can't be part of a URL path, for example because it holds a slash. Or an attribute has a value that the client can't send. |
+| `NullPointerException` | No request | A builder method got null. |
+| `IllegalStateException` | No request | The client doesn't know the environment, for example because the API key belongs to a whole organization or project. Name the environment with [`scope()`](/sdk/java/configuration/#scope). |
+| `PermitException` | Any | The call failed in another way, for example because the API key isn't valid or the Permit API can't be reached. |
+
+The client sends an update again only after status 429. After a server error or a lost connection, the server may have changed the role, and `update()` throws. An update sets fixed values, so your code can call it again. [Handle errors and retries in the Java SDK](/sdk/java/errors-and-retries/) lists the exceptions that every call can throw.
+
+## What often goes wrong
+
+- **Permissions disappear.** An update with one permission removes the others. To add one, use [`permit.roles().assignPermissions()`](/sdk/java/role/assign-permissions/).
+- **Two people change the role at the same time.** Your code reads the permissions, adds one, and sends the whole list, so it removes what somebody added in between. `assignPermissions()` doesn't have this problem.
+- **`add()` throws an `UnsupportedOperationException`.** The list that `role.permissions()` returns can't be changed. Copy it into an `ArrayList` first.
+- **The settings of a derivation stay the same.** For a rule in `grantedTo()` that the role has already, the Permit API keeps the old settings of the rule. Remove the rule with one update, and add it with the changed settings in the next.
+
+## Related methods
+
+- [Assign permissions to a role with the Java SDK](/sdk/java/role/assign-permissions/)
+- [Fetch a role with the Java SDK](/sdk/java/role/get/)
+- [Create a role with the Java SDK](/sdk/java/role/create/)
+- [Delete a role with the Java SDK](/sdk/java/role/delete/)

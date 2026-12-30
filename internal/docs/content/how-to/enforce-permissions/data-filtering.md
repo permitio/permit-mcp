@@ -1,0 +1,395 @@
+path: /how-to/enforce-permissions/data-filtering/
+title: Filter data by permission
+
+# Filter data by permission
+
+Return only the data a user is allowed to see, instead of a single allow or deny decision. This page is for backend developers who query lists of records, such as documents or projects, and must drop the records a user can't access. The shortest path is `permit.FilterObjects()` in the Go SDK, `permit.FilterObjectsAsync()` in the .NET SDK, `filter_objects()` in the Python, Ruby, Erlang, and C++ SDKs, and `filterObjects()` in the Node.js, Java, and PHP SDKs: pass the records you fetched, get back the allowed subset.
+
+## Prerequisites
+
+- A Permit SDK client connected to a policy decision point (PDP) ([Run the PDP](/overview/run-pdp/), or [Deploy Nexus PDP](/concepts/pdp/nexus-pdp-deployment/) for [Permit Nexus PDP](/concepts/pdp/nexus-pdp/))
+- A policy with resource instances or attributes that decide which records a user can access
+- Your environment API key ([Get your API key](/overview/get-api-key/)). On Nexus PDP, use the environment's [Nexus PDP API key](/concepts/pdp/nexus-pdp-deployment/#prerequisites) instead.
+
+## Filter a list of objects with the SDK
+
+`filter_objects()` in Python takes a user, an action, a request context, and the resources to filter. `permit.FilterObjects(ctx, client, items, check, opts...)` in Go takes a slice of your own type, and a function that returns the `permit.CheckRequest` of one item. Both send one bulk check to the PDP and return the items the user can perform the action on, in the order you passed them. Items the policy denies are left out of the returned list, so the returned list is usually shorter than the list you passed.
+
+In Go, set the `Key` of the resource in each `permit.CheckRequest`. Without a `Key`, the PDP checks the resource type, and each item of that type gets the same decision. When the request fails, `permit.FilterObjects()` returns an error and no items. The option `permit.WithDecisionContext()` gives every check the same context.
+
+In .NET, version 2.0.0 or later, `permit.FilterObjectsAsync(user, action, objects, resourceOf, context, cancellationToken)` takes a list of your own type, and a function that returns the `Resource` of one item. The method sends one bulk check to the PDP and returns the items that the user can act on, in the order you passed them. Set the `Key` of each `Resource`, or the PDP checks the resource type. When the request fails, the method throws a `PermitException`.
+
+The Node.js SDK, `permitio` 3.0 or later, has `permit.filterObjects(user, action, objects, context?, config?)`. Each object needs a `type`, and can also have a `key`, `tenant`, `attributes`, and `context`. The method sends one bulk check to the PDP and returns the original objects that the user can act on, in their original order. When the request fails, the method throws. With `throwOnError: false`, it returns an empty array instead.
+
+The Java SDK, version 3.0.0 or later, has `permit.filterObjects(user, action, objects, resourceOf[, context])`. It takes a list of your own type, and a function that returns the `Resource` of one object. The method sends one bulk check to the PDP and returns the objects that the user can act on, in their original order. Give each `Resource` a key: without a key, the PDP checks the resource type, and each object of that type gets the same decision. When the request fails, the method throws a `PermitException`.
+
+The Ruby, PHP, Erlang, and C++ SDKs, version 1.0.0 or later, work in the same way: `permit.filter_objects` takes a block, and `$permit->filterObjects()`, `permitio:filter_objects/5`, and `client.filter_objects()` take a function that returns the resource of one object. Give each resource a key here too. A failed request raises an exception, or returns an error in Erlang. For the details, see the pages for [Ruby](/sdk/ruby/permission-checks/#filter-objects), [PHP](/sdk/php/permission-checks/#filter-objects), [Erlang](/sdk/erlang/permission-checks/#filter-objects), and [C++](/sdk/cpp/permission-checks/#filter-objects).
+
+In every SDK, give each resource its key and its tenant, and leave out a record that has no key or no tenant before you filter. A check without a key is a check of the resource type, and a check without a tenant is a check in the [default tenant](/how-to/enforce-permissions/check/#tenants) of the client.
+
+In each sample, replace `<YOUR_API_KEY>` with your environment API key (the Nexus PDP API key on Nexus PDP), and replace the `document` and `folder` resources with resources from your own policy.
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+// permitio 3.0 or later
+const permit = new Permit({ token: "<YOUR_API_KEY>", pdp: "http://localhost:7766" });
+
+const user = "john@permit.io";
+const resources = [
+  { type: "document", key: "document-1", tenant: "default" },
+  { type: "folder", key: "folder-1", tenant: "default" },
+  { type: "document", key: "document-2", tenant: "default" },
+  { type: "document", key: "document-3", tenant: "default" },
+];
+
+const allowed = await permit.filterObjects(user, "read", resources, { source: "docs" });
+
+console.log(`${allowed.length} of ${resources.length} resources allowed`);
+for (const [i, { type, key }] of allowed.entries()) {
+  console.log(`${i}. User '${user}' is PERMITTED to 'read' a '${type}' with key '${key}'`);
+}
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+// record is a row of your application's own data.
+type record struct {
+	Type, ID, Tenant string
+}
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	user := permit.User{Key: "john@permit.io"}
+	records := []record{
+		{Type: "document", ID: "document-1", Tenant: "default"},
+		{Type: "folder", ID: "folder-1", Tenant: "default"},
+		{Type: "document", ID: "document-2", Tenant: "default"},
+		{Type: "document", ID: "document-3", Tenant: "default"},
+	}
+	allowed, err := permit.FilterObjects(ctx, client, records,
+		func(r record) permit.CheckRequest {
+			return permit.CheckRequest{
+				User:     user,
+				Action:   "read",
+				Resource: permit.Resource{Type: r.Type, Key: r.ID, Tenant: r.Tenant},
+			}
+		},
+		permit.WithDecisionContext(map[string]any{"source": "docs"}),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	fmt.Printf("%d of %d resources allowed\n", len(allowed), len(records))
+	for i, r := range allowed {
+		fmt.Printf("%d. User '%s' is PERMITTED to 'read' a '%s' with key '%s'\n",
+			i, user.Key, r.Type, r.ID)
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+
+Record[] records =
+[
+    new("document", "document-1", "default"),
+    new("folder", "folder-1", "default"),
+    new("document", "document-2", "default"),
+    new("document", "document-3", "default"),
+];
+var user = "john@permit.io";
+var allowed = await permit.FilterObjectsAsync(
+    user,
+    "read",
+    records,
+    item => new Resource(item.Type) { Key = item.Id, Tenant = item.Tenant },
+    new Dictionary<string, object?> { ["source"] = "docs" }
+);
+
+Console.WriteLine($"{allowed.Count} of {records.Length} resources allowed");
+foreach (var (i, item) in allowed.Index())
+{
+    var name = $"'{item.Type}' with key '{item.Id}'";
+    Console.WriteLine($"{i}. User '{user}' is PERMITTED to 'read' a {name}");
+}
+
+// A row of your application's own data
+record Record(string Type, string Id, string Tenant);
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+import io.permit.client.User;
+import java.util.List;
+import java.util.Map;
+
+public class FilterRecords {
+    // a row of your application's own data
+    record Row(String type, String id, String tenant) {}
+
+    public static void main(String[] args) {
+        String userKey = "john@permit.io";
+        List<Row> rows = List.of(
+            new Row("document", "document-1", "default"),
+            new Row("folder", "folder-1", "default"),
+            new Row("document", "document-2", "default"),
+            new Row("document", "document-3", "default"));
+
+        try (Permit permit = Permit.builder()
+                .apiKey("<YOUR_API_KEY>")
+                .pdpUrl("http://localhost:7766")
+                .build()) {
+            List<Row> allowed = permit.filterObjects(
+                User.of(userKey),
+                "read",
+                rows,
+                row -> Resource.of(row.type(), row.id()).inTenant(row.tenant()),
+                Map.of("source", "docs"));
+
+            System.out.printf("%d of %d resources allowed%n", allowed.size(), rows.size());
+            for (int i = 0; i < allowed.size(); i++) {
+                System.out.printf(
+                    "%d. User '%s' is PERMITTED to 'read' a '%s' with key '%s'%n",
+                    i, userKey, allowed.get(i).type(), allowed.get(i).id());
+            }
+        }
+    }
+}
+```
+
+**Python**
+
+```python
+import asyncio
+from permit import Permit
+
+
+async def main():
+    user = {"key": "john@permit.io"}
+    resources = [
+        {"type": "document", "key": "document-1", "tenant": "default"},
+        {"type": "folder", "key": "folder-1", "tenant": "default"},
+        {"type": "document", "key": "document-2", "tenant": "default"},
+        {"type": "document", "key": "document-3", "tenant": "default"},
+    ]
+
+    # permit 3.1 or later
+    async with Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766") as permit:
+        allowed = await permit.filter_objects(
+            user=user,
+            action="read",
+            context={"source": "docs"},
+            resources=resources,
+        )
+
+    print(f"{len(allowed)} of {len(resources)} resources allowed")
+    for i, resource in enumerate(allowed):
+        print(f"{i}. User '{user['key']}' is PERMITTED to 'read' a '{resource['type']}' with key '{resource['key']}'")
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>', pdp_url: 'http://localhost:7766')
+
+user = 'john@permit.io'
+rows = [ # rows of your application's own data
+  { type: 'document', id: 'document-1', tenant: 'default' },
+  { type: 'folder', id: 'folder-1', tenant: 'default' },
+  { type: 'document', id: 'document-2', tenant: 'default' },
+  { type: 'document', id: 'document-3', tenant: 'default' }
+]
+
+allowed = permit.filter_objects(user, 'read', rows, context: { source: 'docs' }) do |row|
+  { type: row[:type], key: row[:id], tenant: row[:tenant] }
+end
+
+puts "#{allowed.size} of #{rows.size} resources allowed"
+allowed.each_with_index do |row, i|
+  puts "#{i}. User '#{user}' is PERMITTED to 'read' a '#{row[:type]}' with key '#{row[:id]}'"
+end
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+use Permit\Permit;
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>', pdpUrl: 'http://localhost:7766');
+
+$user = 'john@permit.io';
+$rows = [ // rows of your application's own data
+    ['type' => 'document', 'id' => 'document-1', 'tenant' => 'default'],
+    ['type' => 'folder', 'id' => 'folder-1', 'tenant' => 'default'],
+    ['type' => 'document', 'id' => 'document-2', 'tenant' => 'default'],
+    ['type' => 'document', 'id' => 'document-3', 'tenant' => 'default'],
+];
+
+$allowed = $permit->filterObjects(
+    $user,
+    'read',
+    $rows,
+    static fn(array $row): CheckResource
+        => new CheckResource($row['type'], $row['id'], tenant: $row['tenant']),
+    context: ['source' => 'docs'],
+);
+
+echo count($allowed), ' of ', count($rows), " resources allowed\n";
+foreach ($allowed as $i => $row) {
+    echo "{$i}. User '{$user}' is PERMITTED to 'read' a '{$row['type']}' with key '{$row['id']}'\n";
+}
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+User = ~"john@permit.io".
+%% rows of your application's own data
+Rows = [
+    #{type => ~"document", id => ~"document-1", tenant => ~"default"},
+    #{type => ~"folder", id => ~"folder-1", tenant => ~"default"},
+    #{type => ~"document", id => ~"document-2", tenant => ~"default"},
+    #{type => ~"document", id => ~"document-3", tenant => ~"default"}
+].
+ResourceOf = fun(#{type := Type, id := Id, tenant := Tenant}) ->
+    #{type => Type, key => Id, tenant => Tenant}
+end.
+
+{ok, Allowed} = permitio:filter_objects(
+    Permit, User, ~"read", Rows, #{resource => ResourceOf, context => #{source => ~"docs"}}
+).
+
+io:format("~b of ~b resources allowed~n", [length(Allowed), length(Rows)]).
+[
+    io:format(
+        "~b. User '~ts' is PERMITTED to 'read' a '~ts' with key '~ts'~n",
+        [Index, User, Type, Id]
+    )
+ || {Index, #{type := Type, id := Id}} <- lists:enumerate(0, Allowed)
+].
+```
+
+**C++**
+
+```cpp
+#include <cstddef>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include <permit/permit.h>
+
+struct Row {  // a row of your application's own data
+  std::string type;
+  std::string id;
+  std::string tenant;
+};
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  const std::string user = "john@permit.io";
+  const std::vector<Row> rows = {{"document", "document-1", "default"},
+                                 {"folder", "folder-1", "default"},
+                                 {"document", "document-2", "default"},
+                                 {"document", "document-3", "default"}};
+
+  const auto resource_of = [](const Row& row) {
+    permit::Resource resource(row.type, row.id);
+    resource.tenant = row.tenant;
+    return resource;
+  };
+  const permit::JsonObject context = {{"source", "docs"}};
+  const std::vector<Row> allowed =
+      client.filter_objects(user, "read", rows, resource_of, context);
+
+  std::cout << allowed.size() << " of " << rows.size() << " resources allowed\n";
+  for (std::size_t i = 0; i < allowed.size(); ++i) {
+    std::cout << i << ". User '" << user << "' is PERMITTED to 'read' a '" << allowed[i].type
+              << "' with key '" << allowed[i].id << "'\n";
+  }
+}
+```
+
+## Verify the filter result
+
+Each sample first prints how many of the four resources the policy allows, then one line per allowed resource. With a policy that gives John `read` on `document-1` and `document-3` only, each sample prints this output:
+
+```text
+2 of 4 resources allowed
+0. User 'john@permit.io' is PERMITTED to 'read' a 'document' with key 'document-1'
+1. User 'john@permit.io' is PERMITTED to 'read' a 'document' with key 'document-3'
+```
+
+`0 of 4 resources allowed` means the policy denies `read` on all four resources for John. Check that the user, the resource keys, and the tenant in the sample match facts that exist in your environment, and that the policy grants `read` on those instances.
+
+## Other data filtering approaches
+
+`permit.FilterObjects()`, `permit.FilterObjectsAsync()`, `filter_objects()`, and `filterObjects()` send one check per record that your query already returned, so they suit result sets you page or limit. When the result set is too large to check record by record, keep unauthorized records out of the query itself with one of the following approaches.
+
+| Approach | Where filtering happens | How it works | Permit functions |
+| --- | --- | --- | --- |
+| Application-level filtering | Your application, after the query | Fetch the records, send one bulk check for all of them, and keep the records whose result is `true`. | [`permit.bulkCheck()`](/how-to/enforce-permissions/bulk-check/#data-filtering) |
+| Pre-filtering from the permissions graph | Your application, before the query | Ask the PDP which objects the user can access, and add the allowed keys to the query's `WHERE` clause. | [`getUserPermissions()`](/how-to/enforce-permissions/user-permissions/), [`authorized_users()`, `getAuthorizedUsers()`, or `AuthorizedUsers()`](/how-to/enforce-permissions/authorized-users/) |
+| Source-level filtering (partial evaluation) | The database | Ask Open Policy Agent (OPA) for the conditions a record must meet, translate the conditions into a query filter, and run the filtered query. | OPA's [Compile API](https://www.openpolicyagent.org/docs/latest/rest-api/#compile-api), through the PDP's [exposed OPA port](/how-to/deploy/deploy-to-production/#exposing-opa-within-the-pdp) |
+
+If you filter before the query with `getUserPermissions()`, read the entry of the tenant too. The PDP lists what a tenant role allows under the tenant, and not under each object. See [Get all permissions of a user](/how-to/enforce-permissions/user-permissions/).
+
+If the answer of the PDP allows the user nothing, return no records and don't run the query. Without the condition in the `WHERE` clause, the query returns every record.
+
+> **Note: Partial evaluation needs a container PDP**
+>
+> On Nexus PDP, OPA listens on loopback only, so nothing outside the container can call its Compile API ([Ports used by Nexus PDP](/concepts/pdp/nexus-pdp-architecture/#ports)). On Nexus PDP, use application-level filtering with bulk check, or pre-filtering with the [permissions of a user](/how-to/enforce-permissions/user-permissions/) or the [authorized users of a resource](/how-to/enforce-permissions/authorized-users/). Nexus PDP serves all three.
+
+Data filtering answers which records a user may act on. A different question is whether a query may run at all: map the query to a resource and an action, then run a single [`permit.check()`](/how-to/enforce-permissions/check/). For an example that parses a Couchbase N1QL query into resources and actions, see the [Permit.io and Couchbase access control post](https://www.couchbase.com/blog/permit-io-couchbase-access-control/).
+
+## Next steps
+
+- [Check many permissions with bulk check](/how-to/enforce-permissions/bulk-check/)
+- [Get all permissions of a user](/how-to/enforce-permissions/user-permissions/)
+- [List the users authorized on a resource](/how-to/enforce-permissions/authorized-users/)

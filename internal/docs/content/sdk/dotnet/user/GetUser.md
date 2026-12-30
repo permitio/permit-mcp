@@ -1,0 +1,69 @@
+path: /sdk/dotnet/user/GetUser/
+title: Get a user with the .NET SDK
+
+# Get a user with the .NET SDK
+
+`permit.Users.GetAsync()` fetches one user from a Permit.io environment, with the roles that the user has in tenants. This reference is for .NET developers who read users from backend code.
+
+## `Users.GetAsync` signature
+
+`Task<UserRead> GetAsync(string user, CancellationToken cancellationToken = default)`
+
+## `Users.GetAsync` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `user` | `string` | Yes | The key of the user. The user ID also works. |
+| `cancellationToken` | `CancellationToken` | No | Ends the call. |
+
+## Example: get a user
+
+The example prints the email and the roles of a user. It uses a client named `permit`. See [Check permissions with the .NET SDK](/sdk/dotnet/quickstart-dotnet/).
+
+```csharp
+var user = await permit.Users.GetAsync("john@permit.io");
+Console.WriteLine(user.Email);
+foreach (var role in user.Roles)
+{
+    Console.WriteLine($"{role.Role} in {role.Tenant}");
+}
+```
+
+## `UserRead` properties
+
+On success, `Users.GetAsync` returns a `UserRead`:
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `Key` | `string` | The key of the user, which you pass to `permit.CheckAsync()`. |
+| `Id` | `string` | The ID that Permit assigned to the user, a UUID. |
+| `Email`, `FirstName`, `LastName` | `string?` | The email and the names of the user. `null` for a value that isn't set. |
+| `Attributes` | `IReadOnlyDictionary<string, JsonElement>?` | The attributes of the user. `null` for a user without attributes. |
+| `Roles` | `IReadOnlyList<UserRole>` | The roles that the user has in tenants, each with `Role` and `Tenant`. For roles on resource instances, see [List the roles assigned to a user](/sdk/dotnet/role/ListAssignedRoles/). |
+| `AssociatedTenants` | `IReadOnlyList<UserInTenant>` | The tenants that the user belongs to. |
+| `CreatedAt`, `UpdatedAt` | `DateTimeOffset` | The times of creation and of the last change. |
+
+A `UserRead` that you write to a log prints the email, the names, and the attribute values as `[REDACTED]`.
+
+## List users
+
+`permit.Users.ListAllAsync()` returns all users of the environment, and `permit.Users.ListAsync()` returns one page. Both can search for a text and filter by role. See [List users](/sdk/dotnet/user/ListUsers/).
+
+## `Users.GetAsync` errors
+
+A call that fails throws one of these exceptions:
+
+| Exception | Cause |
+| --- | --- |
+| `PermitNotFoundException` | HTTP 404: the environment has no user with that key or ID. |
+| `ArgumentException` | `user` is blank or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+
+[Errors and retries](/sdk/dotnet/errors-and-retries/) describes the other exceptions and the retry rules.
+
+## Related user methods
+
+- [List the roles assigned to a user with the .NET SDK](/sdk/dotnet/role/ListAssignedRoles/)
+- [List users with the .NET SDK](/sdk/dotnet/user/ListUsers/)
+- [Update a user with the .NET SDK](/sdk/dotnet/user/UpdateUser/)
+- [Sync a user with the .NET SDK](/sdk/dotnet/user/SyncUser/)
+- [Delete a user with the .NET SDK](/sdk/dotnet/user/DeleteUser/)

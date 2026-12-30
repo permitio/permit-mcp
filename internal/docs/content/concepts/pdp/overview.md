@@ -1,0 +1,782 @@
+path: /concepts/pdp/overview/
+title: PDP overview
+
+# PDP overview
+
+**Short answer:** A policy decision point (PDP) is the Permit.io service that answers each permission check from your policy and data. Use the managed Cloud PDP to start with RBAC and ReBAC and no infrastructure, and an Edge PDP or Nexus PDP when you need ABAC or decisions inside your network. Don't use a PDP when you want checks in-process, with no separate service.
+
+| Fact | Cloud PDP | Edge PDP | Nexus PDP |
+| --- | --- | --- | --- |
+| Where it runs | Hosted by Permit at `https://cloudpdp.api.permit.io` | Your VPC, Kubernetes cluster, or VMs, from the `permitio/pdp-v2` image | Your network, one `permitio/nexus-pdp` container per Permit environment. Generally available. |
+| Policy models | RBAC, ReBAC | RBAC, ReBAC, ABAC, custom policy as code | RBAC, ReBAC with role derivation, multi-tenancy |
+
+| Fact that applies to every PDP type | Value |
+| --- | --- |
+| SDK languages | Node.js, Go, .NET, Java, [Kotlin](/sdk/kotlin/quickstart-kotlin/) (with the Java SDK), Python, Ruby, PHP, Erlang, and C++ support permission checks. See [SDK feature parity](/sdk/sdks-overview/). |
+| Deployment modes | The default hybrid model, light on-premise, and full on-premise. See [Deployment options](/concepts/deployment-options/). |
+| Free tier | Community plan, labeled "Free Forever" on the [Permit.io pricing](https://www.permit.io/pricing) page: MAU 1000, Tenants 20, Authorization Queries No Limit, Environments 3, PDP Instances No Limit. |
+| Audit | Decision logs from PDPs appear on the **Audit Log** screen. |
+| Open-source components | The Edge PDP ([permitio/PDP](https://github.com/permitio/PDP)), [OPAL](https://github.com/permitio/opal), [cedar-agent](https://github.com/permitio/cedar-agent), the Permit SDKs, and the [Permit CLI](https://github.com/permitio/permit-cli) are open source. See [Open-source fallback](/concepts/oss-fallback/). |
+
+A policy decision point (PDP) is the Permit.io service that answers authorization queries from your application, using your policies and data. This page is for developers who choose a PDP type, connect an SDK to it, and look up PDP caching and AuthZen API behavior.
+
+The page has three parts: a comparison of the PDP deployment types and the SDK setup for each, the production deployment models for self-hosted PDPs, and reference sections for decision caching and AuthZen compatibility.
+
+Every permission check your application makes goes to a PDP, so a PDP needs to be available and close to the services that query it. When a self-hosted PDP runs as a sidecar on the same host as your service, checks travel over the loopback interface, so they carry no network latency and stay in the sub-millisecond range. The self-hosted [Edge PDP is open source](https://github.com/permitio/PDP) and available on [Docker Hub](https://hub.docker.com/r/permitio/pdp-v2).
+
+## PDP deployment types: Cloud, Edge, and Nexus
+
+Permit offers three PDP types. All three answer the same permission checks for the policies you define in Permit.
+
+| PDP type | Where it runs | Choose it when you need |
+| --- | --- | --- |
+| **Managed Cloud PDP** | Hosted by Permit at `https://cloudpdp.api.permit.io` | Fast onboarding and production role-based access control (RBAC) or relationship-based access control (ReBAC) without running infrastructure |
+| **Edge PDP** (container PDP, `permitio/pdp-v2`) | Your VPC, Kubernetes cluster, or VMs, as a sidecar, a centralized service, or a cluster | Attribute-based access control (ABAC), custom data sources, read-your-own-writes, PDP-level callbacks and health checks, or low latency inside your own network |
+| **Permit Nexus PDP** (`permitio/nexus-pdp`) | Your network, one container per Permit environment | Large data sets, relationship-heavy ReBAC, and decisions that never depend on reaching Permit |
+
+Most teams start with the managed Cloud PDP, then add Edge PDPs for latency-sensitive workloads or for capabilities the Cloud PDP does not support.
+
+The Edge PDP bundles three components in one container: Open Policy Agent (OPA), the Open Policy Administration Layer (OPAL) client, and an API server.
+
+## Nexus PDP
+
+[Permit Nexus PDP](/concepts/pdp/nexus-pdp/) is a self-hosted PDP with an embedded on-disk database. It is an additional deployment option, not a replacement for the Edge PDP. You run one Nexus PDP container per Permit environment in your own network. Nexus PDP keeps a local copy of that environment's policy and data on disk and answers checks with no network call in the decision path. See the [Nexus PDP product overview](https://www.permit.io/nexus-pdp).
+
+Nexus PDP differs from the Edge PDP in four ways:
+
+- **Data on disk, not in memory.** The Edge PDP holds your data in OPA's in-memory JSON document, so a large environment needs a large PDP. Nexus PDP stores the data in an embedded database on disk and keeps a cache in memory, sized from the container's memory limit. Nexus PDP memory still grows with your data set, and peaks while Nexus PDP loads a snapshot. See [Nexus PDP resource footprint](/concepts/pdp/nexus-pdp-how-it-works/#resource-footprint).
+- **A store built for relationship queries.** Nexus PDP keeps relationship data in a database built for graph traversal, which OPA queries over loopback while it evaluates policy.
+- **Sync that resumes after disconnection.** Each update contains the changed data, and the control plane keeps each Nexus PDP's unacknowledged changes until that PDP applies them. A reconnecting Nexus PDP does not fetch its data again.
+- **Decisions during control-plane outages.** If the control plane is unreachable, Nexus PDP keeps answering from its local copy and reports how stale the copy is.
+
+Nexus PDP supports RBAC, ReBAC with role derivation, and multi-tenancy through the same check, bulk check, user permissions, authorized users, and AuthZen endpoints as the Edge PDP. Apart from forwarding `/cloud` and `/facts` requests to the Permit API, with read-your-own-writes in Nexus PDP 0.8.4 and later, Nexus PDP's capabilities match the managed Cloud PDP, running in your network. ABAC, policy as code, URL-based enforcement, and custom data sources require the Edge PDP. Both PDP types connect to the same Permit environment, so you can run them side by side. For the full comparison, see [Nexus PDP feature parity](/concepts/pdp/nexus-pdp-feature-parity/).
+
+To connect an SDK to Nexus PDP, set the PDP URL to the address of its authorization API (`http://localhost:7766` with the Docker example in [Deploy Nexus PDP](/concepts/pdp/nexus-pdp-deployment/)) and the SDK's `token` to the environment's [Nexus PDP API key](/concepts/pdp/nexus-pdp-deployment/#prerequisites). Nexus PDP does not accept the environment API key.
+
+> **Info: Nexus PDP availability**
+>
+> Nexus PDP is generally available.
+
+Read more about Nexus PDP: [architecture](/concepts/pdp/nexus-pdp-architecture/), [how Nexus PDP syncs data](/concepts/pdp/nexus-pdp-how-it-works/), [deployment](/concepts/pdp/nexus-pdp-deployment/), [configuration](/concepts/pdp/nexus-pdp-configuration/), and [benchmarks](/concepts/pdp/nexus-pdp-benchmarks/).
+
+## Managed Cloud PDP
+
+Permit runs a managed Cloud PDP at `https://cloudpdp.api.permit.io`. You can use the Cloud PDP to try Permit, and you can keep using it in production for RBAC and ReBAC workloads.
+
+To connect an SDK to the Cloud PDP, set the PDP URL to `https://cloudpdp.api.permit.io` and replace `[your-api-key]` with your environment API key ([Get your API key](/overview/get-api-key/)):
+
+**Node.js**
+
+```typescript
+import { Permit } from "permitio";
+
+const permit = new Permit({
+  token: "[your-api-key]",
+  pdp: "https://cloudpdp.api.permit.io",
+});
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	client, err := permit.New(
+		permit.WithAPIKey("[your-api-key]"),
+		permit.WithPDPURL("https://cloudpdp.api.permit.io"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "[your-api-key]",
+        PdpUrl = new Uri("https://cloudpdp.api.permit.io"),
+    }
+);
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+
+Permit permit = Permit.builder()
+    .apiKey("[your-api-key]")
+    .pdpUrl("https://cloudpdp.api.permit.io")
+    .build();
+```
+
+**Python**
+
+```python
+from permit import Permit
+
+permit = Permit(
+    token="[your-api-key]",
+    pdp="https://cloudpdp.api.permit.io",
+)
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(
+  api_key: '[your-api-key]',
+  pdp_url: 'https://cloudpdp.api.permit.io'
+)
+```
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+$permit = new Permit(
+    apiKey: '[your-api-key]',
+    pdpUrl: 'https://cloudpdp.api.permit.io',
+);
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"[your-api-key]",
+    pdp_url => ~"https://cloudpdp.api.permit.io"
+}).
+```
+
+**C++**
+
+```cpp
+permit::ClientOptions options;
+options.api_key = "[your-api-key]";
+options.pdp_url = "https://cloudpdp.api.permit.io";
+const permit::Client client(options);
+```
+
+> **Note: Cloud PDP supports RBAC and ReBAC, not ABAC**
+>
+> The Cloud PDP evaluates RBAC and ReBAC policies. The Cloud PDP does not evaluate ABAC policies. For capabilities and limits, see [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+>
+> For ABAC policies, read-your-own-writes, or latency-sensitive production deployments, deploy an Edge PDP inside your network.
+
+## Run an Edge PDP with Docker
+
+Run an Edge PDP as a container on your machine when you need ABAC policies, custom data sources, or read-your-own-writes with [Send Consistent Updates](/how-to/manage-data/local-facts-uploader/).
+
+Prerequisites:
+
+- [Docker Desktop](https://docs.docker.com/get-docker/) or another Docker runtime
+- Your environment API key ([Get your API key](/overview/get-api-key/))
+
+1. Start the Edge PDP. Replace `<your-permit-api-key>` with your environment API key. The command maps the PDP's port `7000` to port `7766` on your machine:
+
+   ```bash
+   docker run -it \
+     -p 7766:7000 \
+     --env PDP_API_KEY=<your-permit-api-key> \
+     --env PDP_DEBUG=True \
+     permitio/pdp-v2:latest
+   ```
+
+   The `:latest` tag resolves to whichever image Permit published last, so a container restart can pull a different PDP version than the one you tested. For a production deployment, replace `:latest` with a released tag from [PDP releases on GitHub](https://github.com/permitio/PDP/releases), and change that tag as a deliberate upgrade.
+2. Confirm the Edge PDP is running: run `curl -i http://localhost:7766/healthy`. A healthy PDP returns HTTP `200` and a body whose top-level `status` field is `ok`, with a per-component status for the PDP's Horizon and OPA processes. A PDP with a component that is not up returns HTTP `503` and `status` set to `error`.
+3. In your application code, set the PDP URL of the `Permit` client to `http://localhost:7766`, and replace `[your-api-key]` with your environment API key:
+
+**Node.js**
+
+```typescript
+import { Permit } from "permitio";
+
+const permit = new Permit({
+  token: "[your-api-key]",
+  pdp: "http://localhost:7766",
+});
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	client, err := permit.New(
+		permit.WithAPIKey("[your-api-key]"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "[your-api-key]",
+        PdpUrl = new Uri("http://localhost:7766"),
+    }
+);
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+
+Permit permit = Permit.builder()
+    .apiKey("[your-api-key]")
+    .pdpUrl("http://localhost:7766")
+    .build();
+```
+
+**Python**
+
+```python
+from permit import Permit
+
+permit = Permit(
+    token="[your-api-key]",
+    pdp="http://localhost:7766",
+)
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(
+  api_key: '[your-api-key]',
+  pdp_url: 'http://localhost:7766'
+)
+```
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+$permit = new Permit(
+    apiKey: '[your-api-key]',
+    pdpUrl: 'http://localhost:7766',
+);
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"[your-api-key]",
+    pdp_url => ~"http://localhost:7766"
+}).
+```
+
+**C++**
+
+```cpp
+permit::ClientOptions options;
+options.api_key = "[your-api-key]";
+options.pdp_url = "http://localhost:7766";
+const permit::Client client(options);
+```
+
+For health checks, ports, and decision-log settings of a local Edge PDP, see [Run a local authorization microservice](/overview/local-authorization-microservice/).
+
+## Send a first check to your PDP
+
+After the SDK client connects to a PDP, run a check to confirm that the PDP returns a decision. This example asks whether `john@permit.io` can `create` a `document` in the `default` tenant. Replace `[your-api-key]` with your environment API key, and set the PDP URL to the URL of your PDP:
+
+**Node.js**
+
+```javascript
+import { Permit } from "permitio";
+
+const permit = new Permit({
+  token: "[your-api-key]",
+  pdp: "http://localhost:7766",
+});
+
+const permitted = await permit.check("john@permit.io", "create", {
+  type: "document",
+  tenant: "default",
+});
+console.log(permitted); // true when a role of John grants create on document
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	client, err := permit.New(
+		permit.WithAPIKey("[your-api-key]"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	permitted, err := client.Check(context.Background(), permit.User{Key: "john@permit.io"}, "create",
+		permit.Resource{Type: "document", Tenant: "default"})
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	fmt.Println(permitted) // true when a role of John grants create on document
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "[your-api-key]",
+        PdpUrl = new Uri("http://localhost:7766"),
+    }
+);
+
+bool permitted = await permit.CheckAsync(
+    "john@permit.io",
+    "create",
+    new Resource("document") { Tenant = "default" }
+);
+Console.WriteLine(permitted); // True when a role of John grants create on document
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+import io.permit.client.User;
+
+Permit permit = Permit.builder()
+    .apiKey("[your-api-key]")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+boolean permitted = permit.check(
+    User.of("john@permit.io"), "create", Resource.of("document").inTenant("default"));
+System.out.println(permitted); // true when a role of John grants create on document
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    async with Permit(token="[your-api-key]", pdp="http://localhost:7766") as permit:
+        permitted = await permit.check(
+            "john@permit.io", "create", {"type": "document", "tenant": "default"}
+        )
+        print(permitted)  # True when a role of John grants create on document
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(
+  api_key: '[your-api-key]',
+  pdp_url: 'http://localhost:7766'
+)
+
+permitted = permit.check('john@permit.io', 'create', { type: 'document', tenant: 'default' })
+puts permitted # true when a role of John grants create on document
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+use Permit\Permit;
+
+$permit = new Permit(
+    apiKey: '[your-api-key]',
+    pdpUrl: 'http://localhost:7766',
+);
+
+$permitted = $permit->check('john@permit.io', 'create', new CheckResource('document', tenant: 'default'));
+echo json_encode($permitted), "\n"; // true when a role of John grants create on document
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"[your-api-key]",
+    pdp_url => ~"http://localhost:7766"
+}),
+
+Document = #{type => ~"document", tenant => ~"default"},
+{ok, Permitted} = permitio:check(Permit, ~"john@permit.io", ~"create", Document),
+io:format("~p~n", [Permitted]). %% true when a role of John grants create on document
+```
+
+**C++**
+
+```cpp
+#include <exception>
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  try {
+    permit::ClientOptions options;
+    options.api_key = "[your-api-key]";
+    options.pdp_url = "http://localhost:7766";
+    const permit::Client client(options);
+
+    permit::Resource document("document");
+    document.tenant = "default";
+    const bool permitted = client.check("john@permit.io", "create", document);
+    // true when a role of John grants create on document
+    std::cout << std::boolalpha << permitted << '\n';
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}
+```
+
+In Node.js, and in Python with `asyncio`, `await` the check. Without `await`, `permitted` holds a promise or a coroutine instead of the decision, and both are always truthy.
+
+The same check over HTTP goes to the PDP's `POST /allowed` endpoint. The response body has an `allow` field, and `"allow": true` means the user is permitted:
+
+```bash
+curl -X POST http://localhost:7766/allowed \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <your-permit-api-key>" \
+  -d '{"user": "john@permit.io", "action": "create", "resource": {"type": "document", "tenant": "default"}}'
+```
+
+For tenants, attributes, and relationships in a check, see [Check permissions with permit.check()](/how-to/enforce-permissions/check/).
+
+## Production deployment models for Edge PDPs
+
+Edge PDPs run inside your own infrastructure. Permit adds the layers that open-source PDPs such as Open Policy Agent lack: policy delivery and updates, data collection, application SDKs, and application instrumentation. To compare layouts and pick one for production, see [Choose a PDP deployment model](/how-to/deploy/overview/).
+
+> **Info: New to PDPs?**
+>
+> Follow this path:
+>
+> 1. [Run your first policy check with the managed Cloud PDP](/overview/perform-policy-check-with-cloud-pdp/).
+> 2. [Run a local authorization microservice](/overview/local-authorization-microservice/) to deploy an Edge PDP in your own environment.
+
+> **Warning: When to use an Edge PDP instead of the Cloud PDP**
+>
+> The managed Cloud PDP serves many RBAC and ReBAC production workloads. Use an Edge PDP instead when you need any of these:
+>
+> - ABAC policies or custom external data sources
+> - Read-your-own-writes guarantees using [Send Consistent Updates](/how-to/manage-data/local-facts-uploader/)
+> - PDP-level callbacks or health-based consistency hooks into your infrastructure
+> - Latency targets that you must meet inside your own VPC or on-premises network
+>
+> For these cases, deploy an Edge PDP as a sidecar, a centralized service, or a cluster close to your applications.
+
+> **Info: Custom Cloud PDP deployments**
+>
+> To discuss a Cloud PDP deployment in a different region or cloud provider, or with a custom TLS configuration, [book a call with Permit](https://www.permit.io/demo) or write to [support@permit.io](mailto:support@permit.io).
+
+### Hosted as an Edge PDP sidecar
+
+In a sidecar layout, each microservice has its own PDP container next to it and sends policy queries to that PDP. For setup, see the [sidecar deployment guide](/how-to/deploy/overview/#sidecar-edge-pdp).
+
+### Centralized Edge PDP
+
+A centralized Edge PDP answers authorization queries from multiple services. A centralized PDP is quick to set up and manage. As the number of services grows, the single PDP can become a bottleneck.
+
+### Cluster of Edge PDPs
+
+For high availability and scale, run several Edge PDPs behind a load balancer. The PDP Helm chart creates a Kubernetes deployment with multiple PDPs. See [Deploy the PDP with Helm](/how-to/deploy/cloud-hosts/helm/).
+
+### Sharded Edge PDPs
+
+When one Edge PDP cannot hold all the data it needs, split the data between multiple PDPs in the same cluster with sharding. See [Split data across PDPs with sharding or chaining](/how-to/deploy/overview/#deploy-as-a-cluster-with-sharding--chaining).
+
+## PDP caching mechanism
+
+The Edge PDP can cache policy decisions for a configurable time to live (TTL), so repeated checks skip policy evaluation. Caching is off by default.
+
+| Cache store | Use it for |
+| --- | --- |
+| In-memory | A single PDP instance |
+| Redis | Sharing cached decisions across multiple PDP instances |
+
+The cache applies to these endpoints:
+
+| Endpoint | Cache behavior |
+| --- | --- |
+| `/allowed` | Caches each check |
+| `/allowed/bulk` | Caches each check in the bulk request, and shares cache entries with `/allowed` |
+| `/user-permissions` | Caches each query |
+| `/authorized_users` | Caches each query |
+
+> **Warning: Cached decisions can be stale**
+>
+> If a permission changes while a decision for it is cached, the PDP returns the old decision until the cache entry's TTL expires.
+
+To turn on caching and set the TTL, see [Cache configuration](/concepts/pdp/configuration/#pdp_cache_store).
+
+## AuthZen compatibility
+
+The PDP implements the [OpenID AuthZen Authorization API 1.0](https://openid.github.io/authzen/), a standard API between policy enforcement points (PEPs) and PDPs. Any AuthZen client can send authorization requests to a Permit PDP. These SDKs have methods that send them: [Go](/sdk/golang/authzen/) and [.NET](/sdk/dotnet/authzen/), version 2.0.0 or later, [Java](/sdk/java/authzen/), version 3.0.0 or later, with the methods of `permit.authZen()`, and [Ruby](/sdk/ruby/authzen/), [PHP](/sdk/php/authzen/), [Erlang](/sdk/erlang/authzen/), and [C++](/sdk/cpp/authzen/), version 1.0.0 or later.
+
+The container PDP requires the header `Authorization: Bearer <API key>` on every AuthZen endpoint. Nexus PDP and the Cloud PDP require it on every AuthZen endpoint except discovery (`GET /.well-known/authzen-configuration`), which answers without a token. Each AuthZen example uses two placeholders: replace `YOUR_API_KEY` with your environment API key, and `http://localhost:7766` with your PDP URL. On Nexus PDP, the bearer token is the Nexus PDP API key.
+
+AuthZen error responses carry an HTTP status and a description, not an AuthZen error code. The status depends on the PDP type:
+
+| Request | Container PDP | Nexus PDP | Cloud PDP |
+| --- | --- | --- | --- |
+| No `Authorization` header | `401`, plain text | `401`, JSON body `{"message":"Unauthorized"}` | `401`, JSON body `{"message":"Unauthorized"}` |
+| A header without the `Bearer` scheme | `403`, plain text | `401`, JSON body `{"message":"Unauthorized"}` | `401`, JSON body `{"message":"Unauthorized"}` |
+| Wrong API key | `403`, plain text | `401`, JSON body `{"message":"Unauthorized"}` | `403`, JSON body `{"message":"Forbidden"}` |
+| Body that is not valid JSON | `400`, plain text | `400`, plain text | `400`, plain text |
+| Body that omits a required field or gives a field the wrong type | `422`, plain text | `422`, plain text | `422`, plain text |
+| No `Content-Type: application/json` header | `415`, plain text | `415`, plain text | `415`, plain text |
+| Body larger than 2 MB | `413`, plain text | `413`, plain text | `413`, plain text |
+| `/access/v1/evaluations` item without `subject`, `action`, or `resource`, and no top-level value for it | `400`, plain text | `400`, plain text | `400`, plain text |
+| `/access/v1/evaluations` with an empty `evaluations` array | `400`, plain text | `400`, JSON body `{"evaluations":[]}` | `400`, JSON body `{"evaluations":[]}` |
+
+Nexus PDP and the Cloud PDP accept the scheme only as `Bearer` or `bearer`. Any other capitalization, such as `BEARER`, gets `401` even with the right API key. The container PDP accepts any capitalization. The Cloud PDP also answers requests over its rate limit with `429`; see [Cloud PDP rate limits](/concepts/pdp/cloud-pdp-capabilities/#rate-limits).
+
+The container PDP checks the bearer token before it reads the body, so a request with a missing or wrong token gets `401` or `403` whatever its body. Nexus PDP and the Cloud PDP parse the request body before they check the bearer token, so a body that is not valid JSON, lacks a required field, has no JSON `Content-Type`, or is larger than 2 MB gets `400`, `422`, `415`, or `413` even when the token is missing or wrong. On every PDP type, the `/access/v1/evaluations` checks for an empty `evaluations` array and for items without `subject`, `action`, or `resource` run after the token check, so those requests get the token error when the token is missing or wrong.
+
+| AuthZen operation | Method and path | Required body fields | Answered like |
+| --- | --- | --- | --- |
+| Access evaluation | `POST /access/v1/evaluation` | `subject`, `action`, `resource` | A check, `POST /allowed` |
+| Access evaluations | `POST /access/v1/evaluations` | `evaluations`, with `subject`, `action`, and `resource` set at the top level or in each item | A bulk check, `POST /allowed/bulk` |
+| Subject search | `POST /access/v1/search/subject` | `subject` (with `type`), `action`, `resource` | Authorized users, `POST /authorized_users` |
+| Resource search | `POST /access/v1/search/resource` | `subject`, `action`, `resource` (with `type`) | User permissions, `POST /user-permissions` |
+| Action search | `POST /access/v1/search/action` | `subject`, `resource` | User permissions, `POST /user-permissions` |
+| Discovery | `GET /.well-known/authzen-configuration` | None | Lists the endpoints above |
+
+### AuthZen endpoint URLs
+
+Each PDP serves the AuthZen endpoints at its own base URL, next to its other APIs:
+
+| PDP | AuthZen base URL | Discovery document |
+| --- | --- | --- |
+| Cloud PDP | `https://cloudpdp.api.permit.io` | `https://cloudpdp.api.permit.io/.well-known/authzen-configuration` |
+| Edge PDP (`permitio/pdp-v2`) | Your PDP's address, `http://localhost:7766` by default | `<PDP URL>/.well-known/authzen-configuration` |
+| Nexus PDP | Your Nexus PDP's address | `<Nexus PDP URL>/.well-known/authzen-configuration` |
+
+An AuthZen client that reads the discovery document finds the URL of each endpoint there, so you configure only the base URL.
+
+### AuthZen access evaluation
+
+Check whether a subject can perform an action on a resource:
+
+```bash
+curl -X POST http://localhost:7766/access/v1/evaluation \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <YOUR_API_KEY>" \
+  -d '{
+    "subject": { "type": "user", "id": "alice@example.com" },
+    "action": { "name": "read" },
+    "resource": {
+      "type": "document",
+      "id": "doc123",
+      "properties": { "tenant": "default", "is_public": true }
+    }
+  }'
+```
+
+Response: `{"decision": true}`
+
+> **Info: Tenant and attributes in AuthZen requests**
+>
+> The PDP reads the `tenant` key from `resource.properties` as the tenant of the check. The PDP passes the other keys in `properties` to the policy as resource attributes for ABAC.
+
+### AuthZen bulk access evaluations
+
+Evaluate several access requests in one call. Fields set at the top level, such as `subject`, apply to every item in `evaluations`:
+
+```bash
+curl -X POST http://localhost:7766/access/v1/evaluations \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <YOUR_API_KEY>" \
+  -d '{
+    "subject": {
+      "type": "user",
+      "id": "alice@example.com",
+      "properties": { "department": "engineering" }
+    },
+    "evaluations": [
+      {
+        "action": {"name": "read"},
+        "resource": {"type": "document", "id": "doc123", "properties": {"tenant": "default"}}
+      },
+      {
+        "action": {"name": "write"},
+        "resource": {"type": "document", "id": "doc456", "properties": {"tenant": "default"}}
+      }
+    ]
+  }'
+```
+
+Response: `{"evaluations": [{"decision": true}, {"decision": false}]}`
+
+### AuthZen subject search
+
+Find the subjects that can perform an action on a resource:
+
+```bash
+curl -X POST http://localhost:7766/access/v1/search/subject \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <YOUR_API_KEY>" \
+  -d '{
+    "subject": {"type": "user"},
+    "action": {"name": "read"},
+    "resource": {
+      "type": "document",
+      "id": "doc123",
+      "properties": {"tenant": "default"}
+    }
+  }'
+```
+
+The PDP returns the matching subjects in a `results` array, for example `{"results": [{"type": "user", "id": "alice@example.com"}], "page": {}}`.
+
+### AuthZen resource search
+
+Find the resources a subject can access with a given action:
+
+```bash
+curl -X POST http://localhost:7766/access/v1/search/resource \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <YOUR_API_KEY>" \
+  -d '{
+    "subject": { "type": "user", "id": "alice@example.com" },
+    "action": {"name": "read"},
+    "resource": {"type": "document"}
+  }'
+```
+
+The PDP returns the matching resources in a `results` array, for example `{"results": [{"type": "document", "id": "doc123"}], "page": {}}`.
+
+### AuthZen action search
+
+Find the actions a subject can perform on a resource:
+
+```bash
+curl -X POST http://localhost:7766/access/v1/search/action \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <YOUR_API_KEY>" \
+  -d '{
+    "subject": {"type": "user", "id": "alice@example.com"},
+    "resource": {
+      "type": "document",
+      "id": "doc123",
+      "properties": {"tenant": "default"}
+    }
+  }'
+```
+
+The PDP returns the permitted actions in a `results` array, for example `{"results": [{"name": "read"}, {"name": "write"}], "page": {}}`.
+
+AuthZen endpoints evaluate the same policies as the PDP endpoints in the **Answered like** column of the AuthZen operations table. A policy change you make in the Permit dashboard or API applies to AuthZen requests after the change reaches the PDP. Custom `allow` rules that you add to the top-level `root.rego` with [custom policy through GitOps](/integrations/gitops/custom_policy/) apply to the access evaluation endpoints. They don't apply to the search endpoints, because user permissions and authorized users don't evaluate the root policy. To filter a list by such a rule, send an access evaluations request for the candidate resources instead.
+
+### AuthZen standard and interop resources
+
+- **The standard.** The [Authorization API 1.0 specification](https://openid.github.io/authzen/) is written by the [OpenID Foundation AuthZen Working Group](https://openid.net/wg/authzen/).
+- **Interop testing.** The working group tests PDPs against shared scenarios on the [AuthZen interop site](https://authzen-interop.net/). Permit's results: [Todo, API 1.0 draft 2](https://authzen-interop.net/docs/scenarios/todo-1.1/results/permit), [Todo, API 1.0 draft 1](https://authzen-interop.net/docs/scenarios/todo-1.0-id/results/permit), and [identity provider](https://authzen-interop.net/docs/scenarios/idp/results/permit). Permit was one of the vendors in the [first AuthZen interop announcement](https://openid.net/authorization-interop-results/) in May 2024.
+- **Permit's interop deployment.** The interop suite's Todo app sends its requests for Permit to `https://permit-authzen-interop.up.railway.app`, listed in the suite's [PDP list](https://github.com/openid/authzen/blob/main/interop/authzen-todo-backend/src/pdps.json). That endpoint runs [permitio/permit-authzen-interop](https://github.com/permitio/permit-authzen-interop), a gateway in front of Permit PDPs that also accepts the request fields of earlier AuthZen drafts, such as `subject.identity`. Its `setup.js` creates the interop scenario's policy in a Permit environment, and its `test.sh` runs the interop tests against a running gateway.
+- **An example app.** The [Fleet Ops example](/modeling/fleet-ops/) adds custom tenant rules to `root.rego`. Its [README](https://github.com/permitio/examples/tree/main/fleet-ops-demo#questions-you-may-get) lists which PDP endpoints, AuthZen access evaluation included, apply those rules.
+
+## OPA and OPAL in the Edge PDP
+
+The Edge PDP receives policy and data updates through [OPAL](https://opal.ac), an open-source project that Permit develops with its community. In the talk below, the primary authors of OPAL explain its real-time update architecture.
+
+OPAL separates the [control plane from the data plane](/concepts/control-plane-and-data-plane/). The control plane runs in Permit's cloud, and your PDPs run in your network. Your PDPs answer authorization queries from their local policy and data, so decisions don't depend on reaching Permit's cloud at request time.
+
+## Frequently asked questions
+
+### What is a PDP in Permit.io?
+
+A policy decision point (PDP) is the Permit service that answers each permission check. Your application sends a user, an action, and a resource to the PDP through an SDK or the HTTP API, and the PDP returns an allow or deny decision based on your policy and data.
+
+### Should I use the Cloud PDP or an Edge PDP?
+
+Use the managed Cloud PDP when you want no containers to operate and your policies use RBAC and ReBAC. Use an Edge PDP when you need ABAC, custom data sources, read-your-own-writes, or decisions next to your services. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/) for the full comparison.
+
+### Is the Permit PDP open source?
+
+The Edge PDP is open source and its code is in the [permitio/PDP](https://github.com/permitio/PDP) repository. The image is `permitio/pdp-v2` on Docker Hub. The Cloud PDP is a managed service that Permit runs.
+
+### Does a permission check make a network round trip to Permit?
+
+Not with an Edge PDP. The Edge PDP evaluates checks in your network, and policy and data updates reach it in the background. When the PDP runs as a sidecar on the same host as your service, checks travel over the loopback interface and carry no network latency.
+
+### What happens when the Permit cloud is unreachable?
+
+An Edge PDP keeps working from its local copy of the policy. Nexus PDP also keeps answering from its local copy and reports how stale that copy is. See [Deploy the PDP to production](/how-to/deploy/deploy-to-production/).
+
+### Which PDP type evaluates ABAC policies?
+
+An Edge PDP. The Cloud PDP and Nexus PDP don't evaluate ABAC policies.
+
+## Next steps
+
+- [Run your first policy check with the managed Cloud PDP](/overview/perform-policy-check-with-cloud-pdp/)
+- [Choose a PDP deployment model](/how-to/deploy/overview/)
+- [Container PDP configuration reference](/concepts/pdp/configuration/)
+- [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/)
+- [Permit Nexus PDP](/concepts/pdp/nexus-pdp/)

@@ -1,0 +1,155 @@
+path: /permit-mcp-gateway/enterprise-deployment/
+title: Permit MCP Gateway enterprise deployment
+
+# Permit MCP Gateway enterprise deployment
+
+Compare the three deployment models for Permit MCP Gateway and choose where the gateway, the policy decision point (PDP), and the control plane run. This page is for security, platform, and compliance leads who decide whether Model Context Protocol (MCP) traffic can pass through Permit's hosted infrastructure or must stay inside their own network.
+
+Permit MCP Gateway runs in three deployment models:
+
+- **Hosted (SaaS):** Permit runs the whole stack on `*.agent.security`.
+- **Customer-controlled:** the gateway and a local PDP run in your network. Permit.io in the cloud stays the control plane.
+- **Fully on-premises:** the whole stack, including the control plane, runs in your environment, with no dependency on Permit's cloud.
+
+> **Info: Plans**
+>
+> The customer-controlled and fully on-premises models are available on **Enterprise plans**. Start your evaluation with the [hosted gateway](/permit-mcp-gateway/overview/#hosted-gateway-saas). Permit can help you move to a customer-controlled or fully on-premises deployment later.
+
+## Deployment models
+
+| Aspect | Hosted (SaaS) | Customer-controlled | Fully on-premises |
+| --- | --- | --- | --- |
+| **Gateway location** | Managed by Permit at `*.agent.security` | Your virtual private cloud (VPC), data center, or private cloud | Your environment |
+| **MCP traffic path** | Through Permit's managed infrastructure | Stays in your network | Stays in your network |
+| **Authorization decisions** | Permit.io Cloud PDP | Local PDP in your environment | Local PDP in your environment |
+| **Policy management (control plane)** | Permit.io cloud | Permit.io cloud | Control plane in your environment |
+| **Audit logs** | Permit.io cloud | Your infrastructure and Permit.io (configurable) | Your environment only |
+| **TLS certificates** | Managed by Permit | Your certificates and PKI | Your certificates and PKI |
+| **Private MCP servers** | Must be reachable from the internet | Reachable over your private network | Reachable over your private network |
+| **Internet connectivity** | Required | Required for control plane sync | Not required: supports air-gapped environments, without the Guardian (see Air-gapped environments) |
+| **Uptime depends on** | Permit infrastructure | Your infrastructure, plus Permit.io for policy updates | Your infrastructure only |
+| **Best for** | Fast adoption, SaaS workloads, evaluation | Data residency, private MCP servers, local PDP | Air-gapped, classified, and zero-trust environments |
+
+### How to choose a deployment model
+
+| If your requirement is | Choose |
+| --- | --- |
+| Evaluate the gateway, or your MCP servers are SaaS services on the internet | Hosted |
+| Tool call parameters and upstream responses must not pass through a third party | Customer-controlled or fully on-premises |
+| The gateway must reach internal MCP servers that aren't exposed to the internet | Customer-controlled or fully on-premises |
+| Authorization must keep working during an internet outage | Customer-controlled (with cached policy) or fully on-premises |
+| No component may connect outside your network, including policy management | Fully on-premises, with the Guardian off |
+
+### What stays the same across all models
+
+All three models run the same gateway software, the same policy engine, and the same authorization logic. The models differ only in where components run and where traffic flows.
+
+- The same relationship-based access control (ReBAC) policy model, with trust levels, consent, and the [trust ceiling](/permit-mcp-gateway/architecture/#authorization-trust-ceiling-min-logic).
+- The same MCP client setup. Users point their MCP client at your gateway URL instead of a `*.agent.security` URL.
+- The same admin dashboard for managing hosts, MCP servers, humans, and agents.
+- The same policy inspection and audit log features.
+
+To move policies and users between deployment models, contact your Permit team.
+
+## Data residency and compliance
+
+In the hosted deployment, MCP traffic, including tool call parameters and upstream server responses, passes through Permit's managed infrastructure. A self-hosted model fits when you have requirements such as:
+
+- **Regulated industries:** healthcare, financial services, and government environments where data must not leave approved network boundaries.
+- **Data residency laws:** GDPR, data sovereignty regulations, or contracts that restrict where data is processed.
+- **Internal policy:** a requirement that production traffic stays inside corporate infrastructure.
+
+In the customer-controlled and fully on-premises models, the gateway runs inside your VPC or data center and proxies tool calls directly to upstream MCP servers. MCP traffic doesn't pass through infrastructure outside your network.
+
+The Guardian and the agent task check are the exception. When the Guardian is on for a host, the gateway sends each graded tool call to a model on Amazon Bedrock: the tool name, a sanitized copy of its arguments, the server, the intent the call is graded against, the person's task when the person set one, and the agent's own task sentence, which a second check grades the call against and only records. At each registration on a grant whose task the person set, the task check also sends the agent's task sentence and the person's task to Bedrock. In the hosted gateway, Permit runs that connection. In the on-premises values template, the Guardian is off, and turning it on needs a Bedrock endpoint that the gateway can reach. See [Architecture: where data lives](/permit-mcp-gateway/architecture/#data-flow).
+
+Permit.io is HIPAA compliant and SOC 2 Type II attested. The deployment model you choose decides where MCP traffic and audit data live, so review the model with your compliance team against your own requirements.
+
+## Network control in self-hosted deployments
+
+When you run the gateway in your own environment, you control the network layer:
+
+- **Private MCP servers:** proxy tool calls to internal MCP servers that aren't exposed to the internet.
+- **Network segmentation:** place the gateway in a dedicated security zone with controlled ingress and egress.
+- **VPC peering:** reach upstream services over private links instead of the public internet.
+- **Custom TLS:** use your own certificates and public key infrastructure (PKI).
+- **IP allow-listing:** limit which networks can reach the gateway, in addition to application-level authentication.
+
+## Local PDP for authorization
+
+The hosted gateway sends each authorization check to the Permit.io Cloud PDP. In customer-controlled and fully on-premises deployments, a PDP runs next to the gateway:
+
+- **No round trip to the cloud:** the local PDP evaluates each `permit.check()` call inside your network.
+- **Resilience:** the local PDP keeps its last synced policy, so authorization continues if the connection to Permit.io is interrupted. Policy changes made during the interruption apply after the connection returns.
+- **Predictable latency:** decision latency depends on your local compute, not on calls across regions.
+
+In the customer-controlled model, Permit.io stays the control plane. Open Policy Administration Layer (OPAL) pushes policy changes to your local PDP, so you don't sync policies by hand. In the fully on-premises model, the control plane also runs in your environment. For PDP deployment options, see [Deploy a PDP in an on-premises cluster](/how-to/deploy/on-prem/pdp-deployment/).
+
+## Fully on-premises deployment
+
+The fully on-premises deployment runs the entire Permit MCP Gateway stack, including the control plane, in your environment. No component needs to connect to Permit's cloud.
+
+### Components in the on-premises package
+
+| Component | What it does |
+| --- | --- |
+| **Gateway** | MCP proxy that enforces authentication and authorization |
+| **Consent service** | OAuth 2.1 authorization server and consent screens for users |
+| **Policy decision point (PDP)** | Evaluates `permit.check()` calls locally |
+| **Control plane** | Policy management, resource schemas, role assignments, and audit log storage, provided by your self-hosted Permit Platform |
+| **Admin dashboard** | The gateway management UI, served from your infrastructure. Admins sign in through the Keycloak in your Permit Platform. |
+| **Edge router** | The bundled OpenResty reverse proxy that routes requests to the gateway and the consent service |
+| **PostgreSQL and Redis** | Bundled in the Helm chart, or your own instances |
+| **Policy dashboard** | Policy inspection, audit logs, and configuration in your self-hosted Permit Platform |
+
+To install the gateway on Kubernetes next to your Permit Platform, follow [On-prem installation](/permit-mcp-gateway/on-prem-installation/). The installation guide lists each outbound connection the gateway makes.
+
+### Air-gapped environments
+
+The fully on-premises deployment runs in air-gapped environments without internet access:
+
+- **No required outbound connections:** the gateway, consent service, admin dashboard, PDP, control plane, and supporting services run inside your network boundary. The upstream MCP servers you configure must be reachable from the gateway.
+- **Guardian not available offline:** the Guardian and the agent task check call a model on Amazon Bedrock, so they don't run without a Bedrock endpoint that the gateway can reach. They're off in the on-premises values template. Agent identity (the agent's 12-word registration and drift detection), Permit checks, approval rules, and human-in-the-loop approvals don't need Bedrock.
+- **Offline policy management:** you create, change, and evaluate policies locally. The on-premises control plane sends changes to the local PDP.
+- **Offline updates:** Permit delivers updates as versioned artifacts, such as container images, that you move into the air-gapped environment through your secure media process. The installer package includes the container images, so the cluster doesn't pull images from the internet.
+- **Local storage:** audit logs, consent records, and grants stay in your infrastructure.
+
+For the full network dependency list for your deployment, see [Network egress requirements](/permit-mcp-gateway/on-prem-installation/#egress-requirements), or contact your Permit team.
+
+### When to choose fully on-premises
+
+- **Defense and intelligence:** classified environments where systems run in secure enclaves without internet access.
+- **Critical infrastructure:** energy, utilities, and industrial control environments with strict network isolation.
+- **Government and public sector:** agencies that require all components to run inside approved boundaries.
+- **Healthcare with strict data isolation:** environments where policy metadata must also stay inside the compliance boundary.
+- **Financial institutions with zero-trust mandates:** organizations that require every component, including policy management, to run inside their security perimeter.
+
+## Enterprise security controls
+
+Enterprise plans add security controls on top of the core gateway features. Availability differs by control, so check the [feature availability table](/permit-mcp-gateway/advanced-features/#feature-maturity-summary) before you plan around one.
+
+| Control | What it does | Details |
+| --- | --- | --- |
+| **Agent identity** | Before it uses tools, the agent calls the gateway's `gateway_register_session` tool with 12 words and a one-line task. The gateway compares each registration with the agent's earlier ones. Drift past the host's block threshold blocks that MCP session, and the third blocked session within 24 hours pauses the grant until the person approves the agent again. Admins turn it on with **Require Agent Identity** under **Settings** > **Agent Identity**. | [Layer 1: Semantic identity](/permit-mcp-gateway/advanced-features/#agent-verification) |
+| **Agent intent** | When the person set the agent's task on the consent screen, compares the task the agent states at registration with the person's task. Needs agent identity on. | [Layer 2: Agent intent](/permit-mcp-gateway/advanced-features/#intent-based-access-control) |
+| **Guardian** | Grades each tool call with an LLM on Amazon Bedrock against the server's intent. When the server has no intent, it grades against the person's task when the person set one, and otherwise against the agent's 12 registered words. The Guardian allows the call, refuses it, or, when unsure, denies it or holds it for a human, as the host is set. | [Layer 3: Guardian](/permit-mcp-gateway/advanced-features/#guardian) |
+| **Human-in-the-loop approvals** | Pauses a tool call until an admin approves or rejects it in **Approvals**. A person can also ask to approve their agent's changes and deletions on the consent screen. | [Human-in-the-loop approvals](/permit-mcp-gateway/human-in-the-loop/) |
+| **Consent Grants** | Lists every approval a person gave an agent on a server, with the trust level, task, and end date, and the history of each change, pause, expiry, and revoke. | [Consent grants and expiry](/permit-mcp-gateway/advanced-features/#permission-receipts) |
+
+Access that ends on a date isn't a separate control. On the consent screen, the person picks when the agent's access ends: 1 hour, 1 day, 7 days, a custom time, or never. When the end date passes, the gateway refuses the agent's requests on that server until the person approves it again. See [Consent service](/permit-mcp-gateway/consent-service/).
+
+## Get started
+
+Permit scopes each enterprise deployment with your team to match your compliance, network, and operations requirements.
+
+- [Book a demo](https://www.permit.io/demo) to see an enterprise deployment and discuss your architecture.
+- Email [support@permit.io](mailto:support@permit.io) with compliance or deployment questions.
+- Ask questions in the [Permit Slack community](https://io.permit.io/slack).
+
+To evaluate before you decide, follow the [Permit MCP Gateway quickstart](/permit-mcp-gateway/quickstart/) to create a hosted gateway host and connect an MCP client.
+
+## Next steps
+
+- [Architecture](/permit-mcp-gateway/architecture/): components, data flows, and authorization sequences.
+- [On-prem installation](/permit-mcp-gateway/on-prem-installation/): install the gateway in your Kubernetes cluster.
+- [Check agent identity and intent](/permit-mcp-gateway/advanced-features/): what each security control does and how to turn it on.

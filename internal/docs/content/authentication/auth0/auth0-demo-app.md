@@ -1,0 +1,186 @@
+path: /authentication/auth0/auth0-demo-app/
+title: Auth0 Demo Application
+
+# Auth0 Demo Application
+
+Clone and run a Next.js to-do app that signs users in with Auth0 and checks every task request with Permit.io. This page is for developers who want a working example before they add Permit to their own Auth0 app. The app is based on the [Auth0 Next.js quickstart](https://auth0.com/docs/quickstart/webapp/nextjs/interactive). You don't need Next.js experience to run it.
+
+(Image: The demo to-do app signed in with Auth0 as a user with the admin role: five tasks with checkboxes and delete buttons, a field to add a task, and a Log out button)
+
+To add the same integration to your own application, follow [Auth0 and Permit integration](/authentication/auth0/permit-integration/).
+
+## Prerequisites
+
+- An Auth0 account with a **Regular Web Application**. In its **Settings**, set **Allowed Callback URLs** to `http://localhost:3000/auth/callback` and **Allowed Logout URLs** to `http://localhost:3000`.
+- A [Permit.io account](https://app.permit.io/) and your environment API key. See [Get your API key](/overview/get-api-key/). Use an environment made for this example.
+- Docker with Compose. For dev mode instead, Node.js 24 and pnpm (`corepack enable`).
+- Git.
+
+## 1. Create the policy in Permit
+
+The demo app checks the `task` resource and passes the lowercase HTTP method of each request as the action. The task list sends `GET` to load the tasks, `POST` to add one, `PUT` to save an edited task, `PATCH` to tick the completed checkbox, and `DELETE` to remove a task, so the `task` resource needs all five actions.
+
+The demo's setup step (`pnpm run setup`, or the `setup` service when you run it with Docker Compose) creates this policy for you, and is safe to run again. To create it yourself, use the [Permit dashboard](https://app.permit.io/policy-editor), with the [Permit API](https://api.permit.io/v2/redoc#tag/Roles/operation/create_role), or with an SDK ([Python](/sdk/python/usage-example/#create-a-role), [Node.js](/sdk/nodejs/quickstart-nodejs/#creating-a-new-role-with-permissions), or [another SDK](/sdk/sdks-overview/)):
+
+1. Create a resource with the key `task` and the actions `get`, `post`, `put`, `patch`, and `delete`.
+2. Create the roles `admin`, `manager`, and `viewer`. Use lowercase keys. Role keys are case-sensitive and must match the role names in Auth0.
+3. Assign the permissions this page uses:
+
+| Role | `get` | `post` | `put` | `patch` | `delete` |
+| --- | --- | --- | --- | --- | --- |
+| `admin` | Allowed | Allowed | Allowed | Allowed | Allowed |
+| `manager` | Allowed | Allowed | Allowed | Allowed | Denied |
+| `viewer` | Allowed | Denied | Denied | Denied | Denied |
+
+You can also assign permissions with the [assign permissions API](https://api.permit.io/v2/redoc#tag/Roles/operation/assign_permissions_to_role).
+
+Leaving an action out of the `task` resource means no role allows it, so the matching request in the demo returns HTTP 403. Without the `put` and `patch` actions, editing a task and ticking its checkbox fail for every role.
+
+## 2. Add the Auth0 roles claim
+
+Auth0 leaves roles out of the ID token by default, and the demo reads them from the `my_app_name/roles` claim of the Auth0 session. Add the Auth0 Action that puts them there before the first sign-in: follow [Add Auth0 roles to the user's tokens](/authentication/auth0/permit-integration/#31-sync-auth0-with-permit) and use `my_app_name/roles` as the claim name.
+
+Add the Action before you start the app. The demo assigns roles only on a user's first sign-in, so a user who signs in while the claim is missing lands in Permit with no roles, and every task request returns HTTP 403 until you assign a role in the Permit dashboard.
+
+## 3. Run the demo application
+
+1. Clone the examples repository and open the demo's folder:
+
+```bash
+git clone https://github.com/permitio/examples
+cd examples/next-todo-auth0
+```
+
+2. Copy `.env.example` to `.env`:
+
+```bash
+cp .env.example .env
+```
+
+3. Add your Auth0 values to `.env`. Copy the domain, client ID, and client secret from your application's settings in the [Auth0 dashboard](https://manage.auth0.com/). The domain has no `https://` in front. `AUTH0_SECRET` encrypts the session cookie: create one with `openssl rand -hex 32`. These are the names that `@auth0/nextjs-auth0` v4 reads, the same as the [Auth0 Next.js quickstart](https://auth0.com/docs/quickstart/webapp/nextjs/interactive).
+
+```bash
+AUTH0_DOMAIN=<your-tenant>.us.auth0.com
+AUTH0_CLIENT_ID=<auth0_client_id>
+AUTH0_CLIENT_SECRET=<auth0_client_secret>
+AUTH0_SECRET=<output of openssl rand -hex 32>
+```
+
+4. Add your Permit environment API key to the same file. Copy the key from the [Projects page](https://app.permit.io/projects): click the three dots on your environment and select **Copy API Key**.
+
+(Image: Permit Projects page with the Copy API Key option in the environment menu)
+
+```bash
+PERMIT_API_KEY=<permit_api_key>
+```
+
+5. Start the demo:
+
+```bash
+docker compose up --build
+```
+
+Compose starts a local policy decision point (PDP), runs `setup` (the policy), then starts the app at `http://localhost:3000`. The app sends its checks to the PDP at `PERMIT_PDP_URL`, which Compose sets to the local PDP.
+
+To run the app in dev mode instead, run `pnpm install`, `pnpm run setup`, `docker compose up -d pdp`, then `pnpm dev`. The app then asks the PDP at `http://localhost:7766`. This policy is RBAC only, so you can also set `PERMIT_PDP_URL=https://cloudpdp.api.permit.io` to use the Cloud PDP instead of a local one.
+
+## 4. Verify the demo
+
+1. In Auth0, create a user and assign the `manager` role.
+2. Open `http://localhost:3000` and sign in with that user. Auth0 sends the user to `/postLogin`, which syncs the user, then to the task list.
+
+   (Image: The demo to-do app before sign-in, with a Log in button that starts the Auth0 login)
+3. In the Permit dashboard, open **Directory**. The user appears with the Auth0 user ID (`auth0|...`) as its key and the `manager` role in the `default` tenant.
+4. Add a task. The task appears in the list.
+5. Delete a task. The request fails, because `manager` can't `delete` tasks. `DELETE /api/tasks` returns HTTP 403 with this body:
+
+```json
+{ "message": "forbidden" }
+```
+
+The task list shows `forbidden` in a red alert at the top of the page, and the task stays in the list.
+
+(Image: The task list of a user with the manager role after a delete: a red alert reads forbidden because Permit denied delete on task, and every task is still in the list)
+
+6. In **Directory**, assign the `admin` role to the user, and delete the task again. The delete succeeds and the task disappears from the list.
+
+If step 3 shows the user with no role, the `my_app_name/roles` claim was missing at sign-in. Add the Auth0 Action from 2. Add the Auth0 roles claim, then assign the role in **Directory** for the user who already signed in.
+
+## How the demo app connects Auth0 to Permit
+
+Auth0 answers who the user is, and Permit answers what the user can do. In the demo, `proxy.ts` mounts the Auth0 routes (`/auth/login`, `/auth/callback`, `/auth/logout`, and `/auth/profile`), and `pages/api/tasks.ts` reads the Auth0 session with `getAuth0().getSession(req)`, then calls `permit.check()` with the Auth0 user ID as the user key, the lowercase HTTP method as the action, and `task` as the resource. The route returns HTTP 401 when there is no Auth0 session, HTTP 403 when Permit denies the action, and HTTP 502 when the PDP can't be reached.
+
+For the code to write in your own app, see [Confirm the Auth0 session in your app](/authentication/auth0/permit-integration/#21-auth0) and [Check permissions in your API routes](/authentication/auth0/permit-integration/#22-permit). The rest of this page covers the one part that is specific to the demo: how it syncs users and roles after login.
+
+## How the demo app syncs users and roles
+
+Permit can only match a user to roles after the user exists in Permit. The demo app syncs users right after login.
+
+### Sync Auth0 with Permit
+
+The Auth0 client in `lib/auth0.ts` sends every user to the `/postLogin` page after login:
+
+```ts
+// lib/auth0.ts
+import { Auth0Client } from "@auth0/nextjs-auth0/server";
+
+let client: Auth0Client | undefined;
+
+export function getAuth0(): Auth0Client {
+  client ??= new Auth0Client({
+    signInReturnToPath: "/postLogin",
+    beforeSessionSaved: keepRolesClaim,
+  });
+  return client;
+}
+```
+
+`@auth0/nextjs-auth0` v4 keeps only the standard ID token claims (`sub`, `name`, `email`, and so on) in the session and drops custom ones. The `beforeSessionSaved` hook, `keepRolesClaim` in the same file, copies the `my_app_name/roles` claim into the session so the sync can read it.
+
+The `/postLogin` page syncs the user to Permit in `getServerSideProps`, then redirects to the task list:
+
+```tsx
+// pages/postLogin/index.tsx
+export const getServerSideProps: GetServerSideProps = async ({ req }) => {
+  const session = await getAuth0().getSession(req);
+  if (session === null) {
+    return { redirect: { destination: "/auth/login", permanent: false } };
+  }
+  await syncUserToPermit(getPermit(), session.user);
+  return { redirect: { destination: "/", permanent: false } };
+};
+```
+
+`syncUserToPermit` in `lib/sync.ts` does the work, with the Auth0 user ID as the user key:
+
+```ts
+// lib/sync.ts
+export async function syncUserToPermit(permit: Permit, user: User) {
+  try {
+    // A user who exists answers 200; a new one answers 404.
+    await permit.api.users.get(user.sub);
+    return { status: "exists" };
+  } catch (error) {
+    if (permitStatus(error) !== 404) throw error;
+  }
+
+  await permit.api.users.sync({ key: user.sub, email: user.email, first_name: user.name });
+
+  // The Auth0 Action adds the my_app_name/roles claim. Role keys are case-sensitive.
+  const roles = rolesOf(user);
+  for (const role of roles) {
+    await permit.api.users.assignRole({ user: user.sub, role, tenant: "default" });
+  }
+  return { status: "created", roles };
+}
+```
+
+The function returns early when the user already exists in Permit, so role changes made in Permit after the first login stay. For a new user, it syncs the user with the Auth0 user ID (`sub`) as the user key, then assigns every role in the `my_app_name/roles` claim in the `default` tenant, awaiting each assignment.
+
+Role keys must match exactly in Auth0 and Permit, because keys are case-sensitive. Read [pages/postLogin/index.tsx on GitHub](https://github.com/permitio/examples/blob/main/next-todo-auth0/pages/postLogin/index.tsx) and [lib/sync.ts](https://github.com/permitio/examples/blob/main/next-todo-auth0/lib/sync.ts) for the complete code.
+
+## Next steps
+
+- [Auth0 and Permit integration](/authentication/auth0/permit-integration/): add the same integration to your own application.
+- [Sync existing Auth0 users and roles](/authentication/auth0/auth0-sync-script/): import users who signed up before the integration.
+- [Check permissions](/how-to/enforce-permissions/check/): learn the full `permit.check()` signature.

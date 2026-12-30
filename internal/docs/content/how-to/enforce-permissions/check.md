@@ -1,0 +1,1022 @@
+path: /how-to/enforce-permissions/check/
+title: Check permissions with permit.check()
+
+# Check permissions with permit.check()
+
+Call `permit.check()` from your backend to decide whether a user can perform an action on a resource. This page is for developers adding enforcement to an application. It covers the arguments, then shows checks for role-based access control (RBAC), tenants, attribute-based access control (ABAC), relationship-based access control (ReBAC), custom policy context, and the policy decision point (PDP) HTTP API.
+
+## Prerequisites
+
+- A Permit.io policy with at least one resource, action, and role ([Configure your first RBAC policy](/overview/configure-your-first-rbac-policy/))
+- Your environment API key ([Get your API key](/overview/get-api-key/)). On [Permit Nexus PDP](/concepts/pdp/nexus-pdp/), use the environment's [Nexus PDP API key](/concepts/pdp/nexus-pdp-deployment/#prerequisites) instead.
+- A Permit SDK client connected to a PDP ([Run the PDP](/overview/run-pdp/), or [Deploy Nexus PDP](/concepts/pdp/nexus-pdp-deployment/) for Nexus PDP)
+
+Each example has a sample for every SDK. The first sample creates the client, and the other samples on this page use that client.
+
+## permit.check() arguments and result
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `user` | `string` or object | Yes | The user key (for example, the `sub` claim of the user's JWT), or an object with `key` and optional `attributes`. |
+| `action` | `string` | Yes | The action the user attempts, for example `create`. |
+| `resource` | `string` or object | Yes | A resource type (`document`), a resource instance (`document:123`), or an object with `type`, optional `key`, optional `tenant`, and optional `attributes`. |
+| `context` | object | No | Extra data for the policy evaluation, used by [custom policy code](/integrations/gitops/custom_policy/). |
+
+The result is a boolean. Only `true` allows the action. When the check fails, for example because the PDP can't be reached, there is no decision, so deny the action:
+
+| SDK | Check in a tenant | When the check fails |
+| --- | --- | --- |
+| [Node.js](/sdk/nodejs/quickstart-nodejs/) | `await permit.check(user, "create", { type: "document", tenant: "companyA" })` | [Throws a `PermitConnectionError`](/sdk/nodejs/configuration/#errors) |
+| [Go](/sdk/golang/quickstart-golang/) | `client.Check(ctx, user, "create", permit.Resource{Type: "document", Tenant: "companyA"})` | [Returns `false` and an error](/sdk/golang/errors-and-retries/) |
+| [.NET](/sdk/dotnet/quickstart-dotnet/) | `await permit.CheckAsync(user, "create", new Resource("document") { Tenant = "companyA" })` | [Throws a `PermitException`](/sdk/dotnet/errors-and-retries/) |
+| [Java](/sdk/java/quickstart-java/) | `permit.check(user, "create", Resource.of("document").inTenant("companyA"))` | [Throws a `PermitException`](/sdk/java/errors-and-retries/#deny-on-failure) |
+| [Python](/sdk/python/quickstart-python/) | `await permit.check(user, "create", {"type": "document", "tenant": "companyA"})` | [Raises a `PermitConnectionError`](/sdk/python/errors-and-retries/#deny-on-failure) |
+| [Ruby](/sdk/ruby/permission-checks/#check) | `permit.check(user, 'create', { type: 'document', tenant: 'companyA' })` | [Raises a `Permit::Error`](/sdk/ruby/errors-and-retries/#deny-on-failure) |
+| [PHP](/sdk/php/permission-checks/#check) | `$permit->check($user, 'create', new CheckResource('document', tenant: 'companyA'))` | [Throws a `PermitException`](/sdk/php/errors-and-retries/#deny-on-failure) |
+| [Erlang](/sdk/erlang/permission-checks/#check) | `permitio:check(Client, User, ~"create", #{type => ~"document", tenant => ~"companyA"})` | [Returns `{error, Error}`](/sdk/erlang/errors-and-retries/#deny-on-failure) |
+| [C++](/sdk/cpp/permission-checks/#check) | `client.check(user, "create", document)`, after `document.tenant = "companyA"` | [Throws a `permit::Error`](/sdk/cpp/errors-and-retries/#deny-on-failure) |
+
+A result of `false` without an error means that the PDP denies the action. The one exception is a Node.js client with `throwOnError: false`, which returns `false` when a check fails.
+
+In Node.js, and in Python with the asyncio client, write `await` before the check. Without `await`, the value is a promise or a coroutine, not a decision, and an `if` treats it as `true`.
+
+When a request has no signed-in user, refuse it and don't send a check.
+
+The Node.js SDK also takes an optional fifth argument, `config`, with options for one check: `timeout` in milliseconds, `throwOnError`, and `useOpa`. When the PDP answers with an error status, the SDK throws a `PermitPDPStatusError`, a subclass of `PermitConnectionError`. See [Node.js SDK errors](/sdk/nodejs/configuration/#errors).
+
+The Go SDK has the signature `client.Check(ctx, user, action, resource, opts...)`. `user` is a `permit.User` with a `Key` and optional `Attributes`. `resource` is a `permit.Resource` with a `Type` and optional `Key`, `Tenant`, and `Attributes`. The option `permit.WithDecisionContext()` passes the context. `client.Check()` returns a `bool` and an `error`, so read `err` before the decision.
+
+The .NET SDK has the signature `permit.CheckAsync(user, action, resource, context, cancellationToken)`, and the last two arguments are optional. `user` is a user key, or a `User` with `Attributes`. `resource` is text such as `document` or `document:123`, or a `Resource` with optional `Key`, `Tenant`, and `Attributes`. Permit uses the names `roles` and `tenants` itself. Don't use them for attributes of a user, and pass on only those claims of a login that your rules need. Permit uses the name `type` itself. Don't use it for an attribute of a resource.
+
+In Java, `user` is a `User` and `resource` is a `Resource`. The optional context is a `Map`. In Python, call the [sync client](/sdk/python/quickstart_python_sync/) without `await`. The Ruby, PHP, Erlang, and C++ SDKs take the user as a key, or as a value with the key and attributes. The resource is a text such as `document` or `document:123`, or a value with the type, key, tenant, and attributes.
+
+> **Tip: Pick the narrowest check that fits**
+>
+> Pass only the data your policy needs. A check on a resource type is enough for RBAC. Add attributes or an instance key only when the policy depends on them. In an application with several tenants, always pass the tenant.
+
+## Check an RBAC permission
+
+An RBAC check needs three arguments: the user key, the action, and the resource type. This check names no tenant, so the PDP uses the user's roles in the tenant `default`. It returns `true` when one of these roles grants the action on the resource type.
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "<YOUR_API_KEY>", pdp: "http://localhost:7766" });
+
+const permitted = await permit.check("john@permit.io", "create", "document");
+
+if (permitted) {
+  console.log("John is PERMITTED to create a document");
+} else {
+  console.log("John is NOT PERMITTED to create a document");
+}
+```
+
+The other Node.js samples on this page use the `permit` client of this program.
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	permitted, err := client.Check(ctx,
+		permit.User{Key: "john@permit.io"}, "create", permit.Resource{Type: "document"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	if permitted {
+		fmt.Println("John is PERMITTED to create a document")
+	} else {
+		fmt.Println("John is NOT PERMITTED to create a document")
+	}
+}
+```
+
+Replace `<YOUR_API_KEY>` with your environment API key. The other Go samples on this page use the `client` and the `ctx` of this program, inside a function that returns an `error`.
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = Permit.FromEnvironment();
+
+bool permitted = await permit.CheckAsync("john@permit.io", "create", "document");
+if (permitted)
+{
+    Console.WriteLine("John is PERMITTED to create a document");
+}
+else
+{
+    Console.WriteLine("John is NOT PERMITTED to create a document");
+}
+```
+
+`Permit.FromEnvironment()` reads your environment API key from the `PERMIT_API_KEY` environment variable. The other .NET samples on this page use the `permit` client of this program.
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+import io.permit.client.User;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+boolean permitted = permit.check(
+    User.of("john@permit.io"), "create", Resource.of("document"));
+
+if (permitted) {
+    System.out.println("John is PERMITTED to create a document");
+} else {
+    System.out.println("John is NOT PERMITTED to create a document");
+}
+```
+
+The other Java samples on this page use the `permit` client of this program.
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    async with Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766") as permit:
+        permitted = await permit.check("john@permit.io", "create", "document")
+
+    if permitted:
+        print("John is PERMITTED to create a document")
+    else:
+        print("John is NOT PERMITTED to create a document")
+
+
+asyncio.run(main())
+```
+
+The other Python samples on this page use the `permit` client of this program, inside an `async` function. With the blocking client (`from permit.sync import Permit`), leave out `await`.
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>', pdp_url: 'http://localhost:7766')
+
+if permit.check('john@permit.io', 'create', 'document')
+  puts 'John is PERMITTED to create a document'
+else
+  puts 'John is NOT PERMITTED to create a document'
+end
+```
+
+The other Ruby samples on this page use the `permit` client of this program.
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>', pdpUrl: 'http://localhost:7766');
+
+if ($permit->check('john@permit.io', 'create', 'document')) {
+    echo "John is PERMITTED to create a document\n";
+} else {
+    echo "John is NOT PERMITTED to create a document\n";
+}
+```
+
+The other PHP samples on this page use the `$permit` client of this program.
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+case permitio:check(Permit, ~"john@permit.io", ~"create", ~"document") of
+    {ok, true} -> io:format("John is PERMITTED to create a document~n");
+    {ok, false} -> io:format("John is NOT PERMITTED to create a document~n")
+end.
+```
+
+The other Erlang samples on this page use the `Permit` client of this program. A check that fails returns `{error, Error}`, which matches neither case, so the sample ends with an error.
+
+**C++**
+
+```cpp
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  if (client.check("john@permit.io", "create", "document")) {
+    std::cout << "John is PERMITTED to create a document\n";
+  } else {
+    std::cout << "John is NOT PERMITTED to create a document\n";
+  }
+}
+```
+
+The other C++ samples on this page use the `client` of this program.
+
+When John has a role in the tenant `default` that grants `create` on `document`, the example prints `John is PERMITTED to create a document`.
+
+## Check a permission in a tenant
+
+A [tenant](/overview/glossary/#tenant) is an isolated group of users and resources. The same user can hold a different role in each tenant, for example `admin` in `companyA` and `editor` in `companyB`.
+
+To check a permission in one tenant, pass the tenant key in the `resource` object:
+
+**Node.js**
+
+```js
+const permitted = await permit.check("john@permit.io", "create", {
+  type: "document",
+  tenant: "companyA",
+});
+```
+
+**Go**
+
+```go
+permitted, err := client.Check(ctx,
+	permit.User{Key: "john@permit.io"},
+	"create",
+	permit.Resource{Type: "document", Tenant: "companyA"},
+)
+if err != nil {
+	return err
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+bool permitted = await permit.CheckAsync(
+    "john@permit.io",
+    "create",
+    new Resource("document") { Tenant = "companyA" }
+);
+```
+
+**Java**
+
+```java
+boolean permitted = permit.check(
+    User.of("john@permit.io"),
+    "create",
+    Resource.of("document").inTenant("companyA"));
+```
+
+**Python**
+
+```python
+permitted = await permit.check(
+    "john@permit.io",
+    "create",
+    {"type": "document", "tenant": "companyA"},
+)
+```
+
+**Ruby**
+
+```ruby
+permitted = permit.check('john@permit.io', 'create', { type: 'document', tenant: 'companyA' })
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+
+$permitted = $permit->check(
+    'john@permit.io',
+    'create',
+    new CheckResource('document', tenant: 'companyA'),
+);
+```
+
+**Erlang**
+
+```erlang
+{ok, Permitted} = permitio:check(
+    Permit,
+    ~"john@permit.io",
+    ~"create",
+    #{type => ~"document", tenant => ~"companyA"}
+).
+```
+
+**C++**
+
+```cpp
+permit::Resource document("document");
+document.tenant = "companyA";
+
+const bool permitted = client.check("john@permit.io", "create", document);
+```
+
+The PDP evaluates only John's role assignments in `companyA`. Take the tenant key from your own data, such as the stored document, not from the user's request. If the stored document has no tenant, deny the action.
+
+When you leave out the tenant, each SDK sends the tenant `default`. To send another tenant for such a resource, change the default tenant of the client:
+
+- **Node.js:** set `defaultTenant` in the option [`multiTenancy`](/sdk/nodejs/configuration/#options).
+- **Go:** create the client with [`permit.WithDefaultTenant()`](/sdk/golang/configuration/#default-tenant).
+- **Python:** set `default_tenant` in the option [`multi_tenancy`](/sdk/python/configuration/#default-tenant).
+- **.NET, Java, Ruby, PHP, Erlang, and C++:** see Default tenant in the configuration of the [.NET](/sdk/dotnet/configuration/#default-tenant), [Java](/sdk/java/configuration/#default-tenant), [Ruby](/sdk/ruby/configuration/#default-tenant), [PHP](/sdk/php/configuration/#default-tenant), [Erlang](/sdk/erlang/configuration/#default-tenant), or [C++](/sdk/cpp/configuration/#default-tenant) SDK. These clients can also refuse a check that names no tenant. Use that in an application with several tenants, to find a check without a tenant.
+
+## Check an ABAC permission with attributes
+
+ABAC policies decide access by comparing user, resource, or tenant attributes to the conditions in your user sets and resource sets. The check passes when the attributes meet the conditions of a rule that grants the action.
+
+Pass attributes in the `user` object and the `resource` object:
+
+**Node.js**
+
+```js
+const permitted = await permit.check(
+  // the user object
+  {
+    // the user key
+    key: "john@permit.io",
+    // just-in-time user attributes
+    attributes: {
+      location: "England",
+      department: "Engineering",
+    },
+  },
+  // the action the user is trying to do
+  "create",
+  // Resource
+  {
+    // the type of the resource (the resource key)
+    type: "document",
+    // just-in-time resource attributes
+    attributes: {
+      hasApproval: "true",
+    },
+    // the tenant the resource belongs to
+    tenant: "companyB",
+  }
+);
+```
+
+**Go**
+
+```go
+permitted, err := client.Check(ctx,
+	permit.User{
+		Key: "john@permit.io",
+		// just-in-time user attributes
+		Attributes: map[string]any{
+			"location":   "England",
+			"department": "Engineering",
+		},
+	},
+	// the action the user is trying to do
+	"create",
+	permit.Resource{
+		// the type of the resource (the resource key)
+		Type: "document",
+		// just-in-time resource attributes
+		Attributes: map[string]any{"hasApproval": "true"},
+		// the tenant the resource belongs to
+		Tenant: "companyB",
+	},
+)
+if err != nil {
+	return err
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+bool permitted = await permit.CheckAsync(
+    new User("john@permit.io")
+    {
+        // just-in-time user attributes
+        Attributes = new Dictionary<string, object?>
+        {
+            ["location"] = "England",
+            ["department"] = "Engineering",
+        },
+    },
+    // the action the user is trying to do
+    "create",
+    // the type of the resource (the resource key)
+    new Resource("document")
+    {
+        // just-in-time resource attributes
+        Attributes = new Dictionary<string, object?> { ["hasApproval"] = "true" },
+        // the tenant the resource belongs to
+        Tenant = "companyB",
+    }
+);
+```
+
+**Java**
+
+```java
+import java.util.Map;
+
+boolean permitted = permit.check(
+    User.of("john@permit.io")
+        // just-in-time user attributes
+        .withAttributes(Map.of("location", "England", "department", "Engineering")),
+    // the action the user is trying to do
+    "create",
+    // the type of the resource (the resource key)
+    Resource.of("document")
+        // just-in-time resource attributes
+        .withAttributes(Map.of("hasApproval", "true"))
+        // the tenant the resource belongs to
+        .inTenant("companyB"));
+```
+
+**Python**
+
+```python
+permitted = await permit.check(
+    {
+        "key": "john@permit.io",
+        # just-in-time user attributes
+        "attributes": {"location": "England", "department": "Engineering"},
+    },
+    # the action the user is trying to do
+    "create",
+    {
+        # the type of the resource (the resource key)
+        "type": "document",
+        # just-in-time resource attributes
+        "attributes": {"hasApproval": "true"},
+        # the tenant the resource belongs to
+        "tenant": "companyB",
+    },
+)
+```
+
+**Ruby**
+
+```ruby
+permitted = permit.check(
+  {
+    key: 'john@permit.io',
+    # just-in-time user attributes
+    attributes: { location: 'England', department: 'Engineering' }
+  },
+  # the action the user is trying to do
+  'create',
+  {
+    # the type of the resource (the resource key)
+    type: 'document',
+    # just-in-time resource attributes
+    attributes: { hasApproval: 'true' },
+    # the tenant the resource belongs to
+    tenant: 'companyB'
+  }
+)
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+use Permit\CheckUser;
+
+$permitted = $permit->check(
+    new CheckUser(
+        'john@permit.io',
+        // just-in-time user attributes
+        attributes: ['location' => 'England', 'department' => 'Engineering'],
+    ),
+    // the action the user is trying to do
+    'create',
+    new CheckResource(
+        // the type of the resource (the resource key)
+        'document',
+        // the tenant the resource belongs to
+        tenant: 'companyB',
+        // just-in-time resource attributes
+        attributes: ['hasApproval' => 'true'],
+    ),
+);
+```
+
+**Erlang**
+
+```erlang
+{ok, Permitted} = permitio:check(
+    Permit,
+    #{
+        key => ~"john@permit.io",
+        %% just-in-time user attributes
+        attributes => #{location => ~"England", department => ~"Engineering"}
+    },
+    %% the action the user is trying to do
+    ~"create",
+    #{
+        %% the type of the resource (the resource key)
+        type => ~"document",
+        %% just-in-time resource attributes
+        attributes => #{hasApproval => ~"true"},
+        %% the tenant the resource belongs to
+        tenant => ~"companyB"
+    }
+).
+```
+
+**C++**
+
+```cpp
+permit::User user("john@permit.io");
+// just-in-time user attributes
+user.attributes = {{"location", "England"}, {"department", "Engineering"}};
+
+// the type of the resource (the resource key)
+permit::Resource document("document");
+// just-in-time resource attributes
+document.attributes = {{"hasApproval", "true"}};
+// the tenant the resource belongs to
+document.tenant = "companyB";
+
+// "create" is the action the user is trying to do
+const bool permitted = client.check(user, "create", document);
+```
+
+> **Note: ABAC needs a container PDP**
+>
+> The Cloud PDP and Nexus PDP don't evaluate ABAC policies. On Nexus PDP, a check against a policy that uses condition sets, user sets, or resource sets returns a deny, not an error. Run a container PDP for attribute-based checks. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/) and [Nexus PDP feature parity](/concepts/pdp/nexus-pdp-feature-parity/#abac).
+
+To store attributes in Permit instead of passing them on every check, see [Load custom data](/how-to/manage-data/loading-data/).
+
+## Pass just-in-time (JIT) attributes
+
+Just-in-time (JIT) attributes are attribute values you pass in `permit.check()` at request time. Use JIT attributes when a value changes per request, such as the location the user signs in from. The attribute must already be defined in your policy.
+
+For a policy such as the following:
+
+```text
+A document can only be accessed by users from EU and UK
+```
+
+Pass the user's current location as a JIT attribute:
+
+**Node.js**
+
+```js
+const location = "France"; // the location that your application read from the signed-in user
+const permitted = await permit.check(
+  { key: "john@smith.com", attributes: { location } },
+  "access",
+  "document",
+);
+```
+
+**Go**
+
+```go
+location := "France" // the location that your application read from the signed-in user
+permitted, err := client.Check(ctx,
+	permit.User{
+		Key:        "john@smith.com",
+		Attributes: map[string]any{"location": location},
+	},
+	"access",
+	permit.Resource{Type: "document"},
+)
+if err != nil {
+	return err
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+string location = "France"; // the location that your application read from the signed-in user
+var user = new User("john@smith.com")
+{
+    Attributes = new Dictionary<string, object?> { ["location"] = location },
+};
+bool permitted = await permit.CheckAsync(user, "access", "document");
+```
+
+**Java**
+
+```java
+String location = "France"; // the location that your application read from the signed-in user
+boolean permitted = permit.check(
+    User.of("john@smith.com").withAttribute("location", location),
+    "access",
+    Resource.of("document"));
+```
+
+**Python**
+
+```python
+location = "France"  # the location that your application read from the signed-in user
+permitted = await permit.check(
+    {"key": "john@smith.com", "attributes": {"location": location}},
+    "access",
+    "document",
+)
+```
+
+**Ruby**
+
+```ruby
+location = 'France' # the location that your application read from the signed-in user
+permitted = permit.check(
+  { key: 'john@smith.com', attributes: { location: location } },
+  'access',
+  'document'
+)
+```
+
+**PHP**
+
+```php
+use Permit\CheckUser;
+
+$location = 'France'; // the location that your application read from the signed-in user
+$permitted = $permit->check(
+    new CheckUser('john@smith.com', attributes: ['location' => $location]),
+    'access',
+    'document',
+);
+```
+
+**Erlang**
+
+```erlang
+Location = ~"France". % the location that your application read from the signed-in user
+{ok, Permitted} = permitio:check(
+    Permit,
+    #{key => ~"john@smith.com", attributes => #{location => Location}},
+    ~"access",
+    ~"document"
+).
+```
+
+**C++**
+
+```cpp
+const std::string location = "France";  // your application read it from the signed-in user
+permit::User user("john@smith.com");
+user.attributes = {{"location", location}};
+
+const bool permitted = client.check(user, "access", "document");
+```
+
+For other ways to load attributes, see [Load custom data](/how-to/manage-data/loading-data/).
+
+## Check a ReBAC permission on a resource instance
+
+ReBAC policies grant access through relationships between users and resource instances, such as a user's role on a specific group or folder. Define the resource roles and relations in the [ReBAC policy editor](/how-to/build-policies/rebac/building-rebac-policies/) or through the [ReBAC API](/api/rebac/rebac-api-calls/).
+
+To check a ReBAC permission, pass a resource instance. Go and Java take the type and the key as two values. The other SDKs also take one text in the `type:key` format. Pass a key that can contain a colon as its own value. In an application with several tenants, pass the tenant of the instance too, next to its type and key, as in Check a permission in a tenant. This check asks whether the user can perform `assign` on one `member_group` instance:
+
+**Node.js**
+
+```js
+const userKey = "john@permit.io";
+const group = "engineering";
+const permitted = await permit.check(userKey, "assign", `member_group:${group}`);
+```
+
+**Go**
+
+```go
+userKey, group := "john@permit.io", "engineering"
+permitted, err := client.Check(ctx,
+	permit.User{Key: userKey},
+	"assign",
+	permit.Resource{Type: "member_group", Key: group},
+)
+if err != nil {
+	return err
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+var (userKey, group) = ("john@permit.io", "engineering");
+var memberGroup = new Resource("member_group") { Key = group };
+bool permitted = await permit.CheckAsync(userKey, "assign", memberGroup);
+```
+
+**Java**
+
+```java
+String userKey = "john@permit.io";
+String group = "engineering";
+boolean permitted = permit.check(
+    User.of(userKey), "assign", Resource.of("member_group", group));
+```
+
+**Python**
+
+```python
+user_key, group = "john@permit.io", "engineering"
+permitted = await permit.check(
+    user_key,
+    "assign",
+    {"type": "member_group", "key": group},
+)
+```
+
+**Ruby**
+
+```ruby
+user_key = 'john@permit.io'
+group = 'engineering'
+permitted = permit.check(user_key, 'assign', { type: 'member_group', key: group })
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+
+$userKey = 'john@permit.io';
+$group = 'engineering';
+$permitted = $permit->check($userKey, 'assign', new CheckResource('member_group', $group));
+```
+
+**Erlang**
+
+```erlang
+UserKey = ~"john@permit.io".
+Group = ~"engineering".
+{ok, Permitted} = permitio:check(
+    Permit, UserKey, ~"assign", #{type => ~"member_group", key => Group}
+).
+```
+
+**C++**
+
+```cpp
+const std::string user_key = "john@permit.io";
+const std::string group = "engineering";
+const bool permitted =
+    client.check(user_key, "assign", permit::Resource("member_group", group));
+```
+
+This check asks whether the user can perform `assign` on the `document` instance `doc1.txt`:
+
+**Node.js**
+
+```js
+const permitted = await permit.check("john@permit.io", "assign", "document:doc1.txt");
+```
+
+**Go**
+
+```go
+userKey := "john@permit.io"
+permitted, err := client.Check(ctx,
+	permit.User{Key: userKey},
+	"assign",
+	permit.Resource{Type: "document", Key: "doc1.txt"},
+)
+if err != nil {
+	return err
+}
+```
+
+**.NET**
+
+```csharp
+string userKey = "john@permit.io";
+bool permitted = await permit.CheckAsync(userKey, "assign", "document:doc1.txt");
+```
+
+**Java**
+
+```java
+boolean permitted = permit.check(
+    User.of("john@permit.io"), "assign", Resource.of("document", "doc1.txt"));
+```
+
+**Python**
+
+```python
+permitted = await permit.check("john@permit.io", "assign", "document:doc1.txt")
+```
+
+**Ruby**
+
+```ruby
+permitted = permit.check('john@permit.io', 'assign', 'document:doc1.txt')
+```
+
+**PHP**
+
+```php
+$permitted = $permit->check('john@permit.io', 'assign', 'document:doc1.txt');
+```
+
+**Erlang**
+
+```erlang
+{ok, Permitted} = permitio:check(
+    Permit, ~"john@permit.io", ~"assign", ~"document:doc1.txt"
+).
+```
+
+**C++**
+
+```cpp
+const bool permitted = client.check("john@permit.io", "assign", "document:doc1.txt");
+```
+
+The PDP returns `true` when the user has a role on the instance, or a role derived through a relation, that grants the action.
+
+## Pass a context object
+
+The `context` argument passes extra data to [custom policy code](/integrations/gitops/custom_policy/). The PDP includes the context in the policy input, so your Rego rules can read the values.
+
+**Node.js**
+
+```js
+const permitted = await permit.check("john@permit.io", "create", "document", {
+  // additional data to be passed to the policy evaluation
+  totalDocuments: 100,
+});
+```
+
+**Go**
+
+```go
+permitted, err := client.Check(ctx,
+	permit.User{Key: "john@permit.io"},
+	"create",
+	permit.Resource{Type: "document"},
+	// additional data to be passed to the policy evaluation
+	permit.WithDecisionContext(map[string]any{"totalDocuments": 100}),
+)
+if err != nil {
+	return err
+}
+```
+
+**.NET**
+
+```csharp
+bool permitted = await permit.CheckAsync(
+    "john@permit.io",
+    "create",
+    "document",
+    // additional data to be passed to the policy evaluation
+    new Dictionary<string, object?> { ["totalDocuments"] = 100 }
+);
+```
+
+**Java**
+
+```java
+import java.util.Map;
+
+boolean permitted = permit.check(
+    User.of("john@permit.io"),
+    "create",
+    Resource.of("document"),
+    // additional data to be passed to the policy evaluation
+    Map.of("totalDocuments", 100));
+```
+
+**Python**
+
+```python
+permitted = await permit.check(
+    "john@permit.io",
+    "create",
+    "document",
+    # additional data to be passed to the policy evaluation
+    {"totalDocuments": 100},
+)
+```
+
+**Ruby**
+
+```ruby
+permitted = permit.check(
+  'john@permit.io',
+  'create',
+  'document',
+  # additional data to be passed to the policy evaluation
+  context: { totalDocuments: 100 }
+)
+```
+
+**PHP**
+
+```php
+$permitted = $permit->check(
+    'john@permit.io',
+    'create',
+    'document',
+    // additional data to be passed to the policy evaluation
+    context: ['totalDocuments' => 100],
+);
+```
+
+**Erlang**
+
+```erlang
+{ok, Permitted} = permitio:check(
+    Permit,
+    ~"john@permit.io",
+    ~"create",
+    ~"document",
+    %% additional data to be passed to the policy evaluation
+    #{context => #{totalDocuments => 100}}
+).
+```
+
+**C++**
+
+```cpp
+// additional data to be passed to the policy evaluation
+const permit::JsonObject context = {{"totalDocuments", 100}};
+const bool permitted = client.check("john@permit.io", "create", "document", context);
+```
+
+The values of the context can be any JSON type. Ruby and PHP take the context as the argument `context:`, Erlang takes it as an option of the check, and Go takes it with `permit.WithDecisionContext()`. In the other SDKs, it is the fourth argument.
+
+## Call the PDP API directly
+
+Without an SDK, send the check to the PDP's `POST /allowed` endpoint. Pass your environment API key in the `Authorization: Bearer` header and the check in the JSON body. On Nexus PDP, pass the Nexus PDP API key instead.
+
+```bash
+curl -X POST <your-permit-pdp-url>/allowed \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer <your-permit-api-key>" \
+  -d '{
+    "user": "john@doe.me",
+    "action": "create",
+    "resource": {
+      "type": "document",
+      "tenant": "companyA"
+    },
+    "context": {}
+  }'
+```
+
+Replace `<your-permit-pdp-url>` with the address of your container PDP (for example, `http://localhost:7766`) or the Cloud PDP (`https://cloudpdp.api.permit.io`). For Nexus PDP, use the address of its authorization API ([Deploy Nexus PDP](/concepts/pdp/nexus-pdp-deployment/)).
+
+The response body contains an `allow` field. `"allow": true` means the user is permitted.
+
+> **Warning: Send checks to a PDP, not to api.permit.io**
+>
+> The `/allowed` endpoint exists only on a PDP. A request to `https://api.permit.io/allowed` doesn't return a decision.
+
+## Next steps
+
+- [Check many permissions in one call with bulk check](/how-to/enforce-permissions/bulk-check/)
+- [Check a permission across all tenants](/how-to/enforce-permissions/all-tenants-check/)
+- [Get all permissions of a user](/how-to/enforce-permissions/user-permissions/)
+- [Filter data by permission](/how-to/enforce-permissions/data-filtering/)

@@ -1,0 +1,115 @@
+path: /sdk/golang/user/Create/
+title: Create a user with the Go SDK
+
+# Create a user with the Go SDK
+
+`client.Users.Create()` creates a user in a Permit.io environment, with its attributes and roles, so you can run permission checks on that user. This reference is for Go developers who add users from backend code. `Users.Create` fails when the environment already has a user with the key. To create a user or update the user that exists, use [`Users.Sync`](/sdk/golang/user/SyncUser/) instead.
+
+## `Users.Create` signature
+
+`func (s *UsersService) Create(ctx context.Context, user models.UserCreate) (*models.UserRead, error)`
+
+## `Users.Create` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `user` | `models.UserCreate` | Yes | The user to create. |
+
+## `UserCreate` fields
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Key` | `string` | Yes | A unique ID by which Permit identifies the user, such as the user ID from your identity provider. You pass the same key as the user in `client.Check()`. A key holds letters, digits, and the characters `\|`, `@`, `+`, `-`, `.`, and `_`. You can't change the key later. |
+| `Email` | `string` | No | The email of the user. |
+| `FirstName` | `string` | No | The first name of the user. |
+| `LastName` | `string` | No | The last name of the user. |
+| `Attributes` | `models.Attributes` | No | User attributes that attribute-based access control (ABAC) policies evaluate. `models.Attributes` is a `map[string]any`. |
+| `RoleAssignments` | `[]models.UserRoleCreate` | No | The roles to assign to the user in the same request. |
+
+The SDK leaves an empty string and nil `Attributes` out of the request.
+
+### `UserRoleCreate` fields
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Role` | `string` | Yes | The key of the role. |
+| `Tenant` | `string` | For a role in a tenant | The key of the tenant in which the role applies. |
+| `ResourceInstance` | `string` | For a resource role | The resource instance on which the role applies, such as `document:doc-1`. Leave it empty for a role in a tenant. |
+
+The role and the tenant must exist in the environment before you create the user.
+
+## Example: create a user with `Users.Create`
+
+The example creates the user `john@permit.io` with one attribute and the role `viewer` in the `default` tenant. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	user, err := client.Users.Create(ctx, models.UserCreate{
+		Key:             "john@permit.io",
+		Email:           "john@permit.io",
+		FirstName:       "John",
+		Attributes:      models.Attributes{"department": "sales"},
+		RoleAssignments: []models.UserRoleCreate{{Role: "viewer", Tenant: "default"}},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(user.Key, user.ID)
+}
+```
+
+The program prints the key of the user and the ID that Permit assigned to it.
+
+## `Users.Create` return value and errors
+
+On success, `Users.Create` returns a `*models.UserRead` with the user as Permit stores it. [Get a user](/sdk/golang/user/Get/#userread-fields) lists its fields.
+
+If the call fails, `err` holds a `*permit.Error` with the HTTP status and the details of the reply. Check for a cause with `errors.Is`:
+
+| Sentinel error | Cause |
+| --- | --- |
+| `permit.ErrConflict` | HTTP 409: for example, a user with the same key already exists in the environment. |
+| `permit.ErrNotFound` | HTTP 404: for example, the environment doesn't have the role or the tenant of a role assignment. |
+| `permit.ErrValidation` | HTTP 422: a field failed validation, such as an email address that isn't valid. The `Validation` field of the `*permit.Error` lists the fields. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | HTTP 401 or 403: the API key is invalid or has no access to the environment. |
+
+The SDK retries `Users.Create` only after HTTP 429. After an HTTP 5xx reply or a failed connection, the user may exist already: check with [`Users.Get`](/sdk/golang/user/Get/) before you call `Users.Create` again, or use `Users.Sync`, which is safe to repeat. [Errors and retries](/sdk/golang/errors-and-retries/) describes the error type and the retry rules.
+
+This example tells an existing user from other failures:
+
+```go
+_, err := client.Users.Create(ctx, models.UserCreate{Key: "john@permit.io"})
+switch {
+case errors.Is(err, permit.ErrConflict):
+	fmt.Println("the user exists already")
+case err != nil:
+	return err
+}
+```
+
+## Related user methods
+
+- [Sync a user with the Go SDK](/sdk/golang/user/SyncUser/)
+- [Update a user with the Go SDK](/sdk/golang/user/Update/)
+- [Assign a role to a user with the Go SDK](/sdk/golang/user/AssignRole/)
+- [Create many users in one request](/sdk/golang/bulk-operations/)
+- [Sync users and assign roles](/how-to/sync-users/)

@@ -1,4 +1,11 @@
 # Add a word only when it is spelled as intended, with a comment that says why.
 [files]
-# The specifications are kept as they were published, and the catalogs are generated from them.
-extend-exclude = ["go.sum", "pnpm-lock.yaml", "internal/catalog/spec/", "internal/catalog/*.json"]
+# The specifications are kept as they were published, and the catalogs are generated from them. So is
+# the text of the docs, whose spelling is checked where they are written.
+extend-exclude = [
+  "go.sum",
+  "pnpm-lock.yaml",
+  "internal/catalog/spec/",
+  "internal/catalog/*.json",
+  "internal/docs/content/",
+]

@@ -1,0 +1,135 @@
+path: /api/api-with-cli/
+title: Call the Permit API
+
+# Call the Permit API
+
+Call the Permit.io REST API directly from curl, Postman, or any HTTP client. This page is for developers who automate Permit, for example to sync users or tenants from a script. Every action in the Permit dashboard calls the same API, so anything you do in the dashboard you can also do through the API.
+
+## Prerequisites
+
+- A Permit.io account with a project and an environment. See [Projects and environments](/manage-your-account/projects-and-env/).
+- The keys or IDs of the project and environment you call. See [Get the project and environment](/api/examples/get-project-and-env/).
+
+## Get your API key
+
+Every Permit API request needs an API key in the `Authorization` header.
+
+1. In the Permit dashboard, go to [Settings > API Keys](https://app.permit.io/settings/api-keys).
+
+   (Image: API Keys tab in the Permit dashboard Settings screen, listing existing API keys)
+2. Reveal and copy an existing API key, or click **Create Key** to create one.
+
+   (Image: Create Key dialog on the API Keys tab of the Permit dashboard)
+
+A key is scoped to one organization (your whole workspace), one project, or one environment, and a call fails when the key's scope doesn't cover the path it targets. Use an environment API key for the calls on this page, which all target one environment. For each level and when to use it, see [API key levels](/manage-your-account/workspace-settings/#organization-vs-project-vs-environment-keys). To copy the environment API key from the Projects screen instead, see [Get your API key](/overview/get-api-key/).
+
+> **Warning: Anyone with the key can change the environment**
+>
+> An environment API key can change that environment's policy, users, and tenants through the Permit API. Load the key from an environment variable, and don't commit it to source control.
+
+## Call the API with curl
+
+Pass the API key as a bearer token in the `Authorization` header. In every command on this page, replace `<YOUR_API_KEY>` with your API key, `{proj_id}` with your project key or ID, and `{env_id}` with your environment key or ID.
+
+### List the users in an environment
+
+This [curl](https://curl.se/) command lists the users in one environment:
+
+```bash
+curl -H "Authorization: Bearer <YOUR_API_KEY>" https://api.permit.io/v2/facts/{proj_id}/{env_id}/users
+```
+
+The API returns HTTP 200 and a JSON object with the users in `data`, the number of users in the environment in `total_count`, and the number of pages in `page_count`:
+
+```json
+{
+  "data": [
+    {
+      "key": "john@permit.io",
+      "id": "ac9d4c0d-b5d0-4b0e-9d0f-8b2f1c5ae6f2",
+      "organization_id": "1b5f0e5c-7a0a-4d0e-b2a6-8b1e2a9c7d31",
+      "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+      "environment_id": "8d6b4b1b-9a5d-4f0e-9b0f-2c9a1d8e3f47",
+      "first_name": "John",
+      "last_name": "Doe",
+      "email": "john@permit.io",
+      "attributes": {},
+      "associated_tenants": [],
+      "created_at": "2026-01-14T09:12:44+00:00",
+      "updated_at": "2026-01-14T09:12:44+00:00"
+    }
+  ],
+  "total_count": 1,
+  "page_count": 1
+}
+```
+
+An HTTP 200 response with your users in `data` confirms that the API key works and that its scope covers the environment in the path.
+
+An HTTP 401 response means the `Authorization` header is missing or the API key is invalid. An HTTP 403 response means the key is valid but its scope doesn't cover the project or environment in the path.
+
+Add the `page` and `per_page` query parameters to page through a larger directory: `per_page` defaults to 30 and accepts up to 100.
+
+### List the tenants in an environment
+
+This command lists the tenants in one environment:
+
+```bash
+curl -H "Authorization: Bearer <YOUR_API_KEY>" https://api.permit.io/v2/facts/{proj_id}/{env_id}/tenants
+```
+
+The tenants endpoint returns a plain JSON array of tenant objects. To get the paginated shape instead, with the tenants in `data` and the counts next to them, add `include_total_count=true` to the query string.
+
+### Read a list page by page
+
+In a paginated response, `page_count` is the number of pages at the `per_page` you request, so fetch pages 1 to `page_count` to read the list. `page_count` is 0 when there are no results, and on a page past the last one. The [audit log](/how-to/use-audit-logs/types-and-filtering/#list-audit-logs-with-the-api), [activity log](/manage-your-account/permit-logs/#read-the-activity-log-with-the-api), and [API log](/manage-your-account/permit-logs/#read-the-api-log-with-the-api) endpoints serve only pages that end within the first 10,000 results, and their `page_count` counts only those pages. Before November 16, 2026, `page_count` was the number of items on the returned page.
+
+## Call the API with Postman
+
+1. Install [Postman](https://www.postman.com/downloads/).
+2. Create a request to a Permit API endpoint, for example `https://api.permit.io/v2/facts/{proj_id}/{env_id}/users`.
+3. On the **Authorization** tab, select **Bearer Token** as the auth type, and paste your API key.
+
+   (Image: Postman Authorization tab with Bearer Token selected and a Permit API key in the Token field)
+4. Send the request. Postman shows `200 OK` and the same JSON body as the curl command in Call the API with curl.
+
+To import every Permit endpoint into Postman at once, import the [OpenAPI spec](https://api.permit.io/v2/openapi.json).
+
+## API endpoint
+
+Every workspace in Permit's cloud uses the `https://api.permit.io` endpoint, which is the one the examples in the Permit docs use.
+
+Permit retired its EU region in September 2026. The EU hosts no longer resolve, so a request from your code, SDK client, PDP, or identity provider to an EU host fails. Replace each EU host with its US counterpart:
+
+| Retired EU host | Replace with | Where it is set |
+| --- | --- | --- |
+| `api.eu.permit.io`, `api.eu-central-1.permit.io` | `api.permit.io` | The API URL of the SDK client, for example `apiUrl` in the Node.js SDK, and `PDP_CONTROL_PLANE` on the PDP |
+| `cloudpdp.api.eu-central-1.permit.io` | `cloudpdp.api.permit.io` | The PDP URL of the SDK client (`pdp`) |
+| `scim.eu-central-1.permit.io` | `scim.permit.io` | The SCIM base URL in your identity provider, such as Okta or Entra ID |
+
+## Handle an HTTP 429 response
+
+The Permit API rate-limits requests. When a client exceeds a rate limit, the API returns **HTTP 429 Too Many Requests** and rejects the call: the request has no effect, so a script that ignores the 429 skips the change it tried to make. Permit sets the limit values and can change them, so this page doesn't list them.
+
+Handle a 429 in your client:
+
+1. Treat the 429 as a signal to slow down, not as a failure of the request itself. The same request succeeds once the client is back under the limit.
+2. Retry the same request after a delay, and double the delay on each further 429 response.
+3. Send many changes in fewer requests instead of one request per change. See [Bulk operations](/how-to/bulk-operations/).
+
+## Debug a failed call in the API log
+
+Permit records every external API call, with its request payload and its response, in the API log of your organization. When a call fails and the error message isn't enough, open the API log to read what the endpoint received and returned. Filter the log by status code to find the failed call. For the steps, the filters, and the `GET /v2/history` endpoint that reads the same records, see [API logs](/manage-your-account/permit-logs/#api-logs).
+
+The API log covers calls to `api.permit.io` only. A permission check goes to a policy decision point (PDP) and appears in the audit log instead. See [Audit log types and filtering](/how-to/use-audit-logs/types-and-filtering/#types-of-audit-logs).
+
+## API reference
+
+For every endpoint, parameter, and response schema, see the [Permit API reference](https://api.permit.io/v2/redoc). For the base URL, authentication, and object hierarchy on one page, see [Cloud API reference](/api/api-reference/).
+
+## Next steps
+
+- [Get the project and environment keys through the API](/api/examples/get-project-and-env/)
+- [Create a tenant through the API](/api/examples/create-tenant/)
+- [Run bulk operations](/how-to/bulk-operations/)
+- [Run background API tasks](/api/background-tasks/)

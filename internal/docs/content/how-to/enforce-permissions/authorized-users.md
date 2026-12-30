@@ -1,0 +1,721 @@
+path: /how-to/enforce-permissions/authorized-users/
+title: List the users authorized on a resource
+
+# List the users authorized on a resource
+
+List the users who can perform an action on a resource type or a resource instance, together with the role assignments that grant each user access. This page is for developers who need to answer "who can do X on Y?", for example to show the people with access to a document.
+
+## Prerequisites
+
+- The Python SDK, the Node.js SDK, `permitio` 3.0 or later, the Go SDK, v2.0.0 or later, the .NET SDK, 2.0.0 or later, the Java SDK, version 3.0.0 or later, or the Ruby, PHP, Erlang, or C++ SDK, version 1.0.0 or later, connected to a policy decision point (PDP) version 0.4.0 or later ([Run the PDP](/overview/run-pdp/), or [Deploy Nexus PDP](/concepts/pdp/nexus-pdp-deployment/) for [Permit Nexus PDP](/concepts/pdp/nexus-pdp/))
+- Your environment API key ([Get your API key](/overview/get-api-key/)). On Nexus PDP, use the environment's [Nexus PDP API key](/concepts/pdp/nexus-pdp-deployment/#prerequisites) instead.
+- Users with role assignments in Permit ([Sync users](/how-to/sync-users/))
+
+## Authorized users function by SDK
+
+| SDK | Function |
+| --- | --- |
+| Node.js | `permit.getAuthorizedUsers(action, resource, context?, config?)` |
+| Go | `client.AuthorizedUsers(ctx, action, resource, opts...)` |
+| .NET | `permit.GetAuthorizedUsersAsync(action, resource, context, cancellationToken)` |
+| Java | `permit.getAuthorizedUsers(action, resource[, context])` |
+| Python | `permit.authorized_users(action, resource, context=None)` |
+| [Ruby](/sdk/ruby/permission-checks/#authorized-users) | `permit.get_authorized_users(action, resource, context: {})` |
+| [PHP](/sdk/php/permission-checks/#authorized-users) | `$permit->getAuthorizedUsers($action, $resource, $context = [])` |
+| [Erlang](/sdk/erlang/permission-checks/#authorized-users) | `permitio:get_authorized_users(Client, Action, Resource, Options)` |
+| [C++](/sdk/cpp/permission-checks/#authorized-users) | `client.get_authorized_users(action, resource, context = {})` |
+| PDP API | `POST /authorized_users` |
+
+In Python, `permit.authorized_users()` is an asynchronous function of the SDK client (`from permit import Permit`). Call it with `await`. The blocking client (`from permit.sync import Permit`) returns the result directly, so call its `authorized_users()` without `await`. In Go, the function returns a `permit.AuthorizedUsersResult` and an `error`. In Erlang, you can leave out `Options`.
+
+## Function arguments
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `action` | `str` | Yes | The action to check, for example `read`. |
+| `resource` | `str` or `dict` | Yes | A resource type (`repo`), a resource instance (`repo:OPAL`), or a dict with `type`, optional `key`, optional `tenant`, and optional `attributes`. |
+| `context` | `dict` | No | Extra data for the policy evaluation, such as the ABAC flag described in Include ABAC rules. |
+
+The types in the table are the Python types. In Node.js, `action` is a `string`, `resource` is a `string` or an object with the same fields, and `context` is an object. The optional fourth argument in Node.js, `config`, sets `timeout` and `throwOnError` for one call. In Go, `action` is a `string`, `resource` is a `permit.Resource` with a `Type` and optional `Key`, `Tenant`, and `Attributes`, and the option `permit.WithDecisionContext()` passes the context. In .NET, `resource` is a `Resource` or a `string`, and `context` is a dictionary with text keys. In Java, `action` is a `String`, `resource` is a `Resource`, created with `Resource.of(type)` or `Resource.of(type, key)`, and `context` is a `Map`. In Ruby, PHP, Erlang, and C++, `resource` is a text such as `repo:OPAL`, or a value with the same fields: a hash in Ruby, a `CheckResource` in PHP, a map in Erlang, and a `permit::Resource` in C++. Erlang takes the context as the option `context`.
+
+## List the users authorized on a resource type
+
+This example lists the users who can `read` any `repo` in the tenant `default`. For another tenant, pass a resource with a type and a tenant:
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "<YOUR_API_KEY>", pdp: "http://localhost:7766" });
+const result = await permit.getAuthorizedUsers("read", "repo");
+
+for (const [user, assignments] of Object.entries(result.users)) {
+  for (const { role, resource } of assignments) {
+    console.log(`${user} has the role ${role} on ${resource}`);
+  }
+}
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	result, err := client.AuthorizedUsers(ctx, "read", permit.Resource{Type: "repo"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	for user, assignments := range result.Users {
+		for _, a := range assignments {
+			fmt.Println(user, "has the role", a.Role, "on", a.Resource)
+		}
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+
+var result = await permit.GetAuthorizedUsersAsync("read", "repo");
+foreach (var (user, assignments) in result.Users)
+{
+    foreach (var assignment in assignments)
+    {
+        Console.WriteLine($"{user} has the role {assignment.Role} on {assignment.Resource}");
+    }
+}
+```
+
+**Java**
+
+```java
+import io.permit.client.AuthorizedUserAssignment;
+import io.permit.client.AuthorizedUsers;
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+AuthorizedUsers result = permit.getAuthorizedUsers("read", Resource.of("repo"));
+
+result.users().forEach((user, assignments) -> {
+    for (AuthorizedUserAssignment assignment : assignments) {
+        System.out.println(user + " has the role " + assignment.role()
+            + " on " + assignment.resource());
+    }
+});
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    async with Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766") as permit:
+        result = await permit.authorized_users("read", "repo")
+
+    for user, assignments in result.users.items():
+        for assignment in assignments:
+            print(f"{user} has the role {assignment.role} on {assignment.resource}")
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>', pdp_url: 'http://localhost:7766')
+result = permit.get_authorized_users('read', 'repo')
+
+result.users.each do |user, assignments|
+  assignments.each do |assignment|
+    puts "#{user} has the role #{assignment.role} on #{assignment.resource}"
+  end
+end
+```
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>', pdpUrl: 'http://localhost:7766');
+$result = $permit->getAuthorizedUsers('read', 'repo');
+
+foreach ($result->users as $user) {
+    foreach ($user->assignments as $assignment) {
+        echo "{$user->key} has the role {$assignment->role} on {$assignment->resource}\n";
+    }
+}
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+{ok, #{users := Users}} = permitio:get_authorized_users(Permit, ~"read", ~"repo").
+[
+    io:format("~ts has the role ~ts on ~ts~n", [User, Role, Resource])
+ || User := Assignments <- Users,
+    #{role := Role, resource := Resource} <- Assignments
+].
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  const permit::AuthorizedUsers result = client.get_authorized_users("read", "repo");
+  for (const auto& [user, assignments] : result.users) {
+    for (const permit::AuthorizedUserAssignment& assignment : assignments) {
+      std::cout << user << " has the role " << assignment.role << " on " << assignment.resource
+                << '\n';
+    }
+  }
+}
+```
+
+The result has this shape:
+
+```json
+{
+  "resource": "repo:*",
+  "tenant": "default",
+  "users": {
+    "user1": [
+      {
+        "user": "user1",
+        "tenant": "default",
+        "resource": "__tenant:default",
+        "role": "admin"
+      }
+    ]
+  }
+}
+```
+
+## Read the authorized users result
+
+| Field | Description |
+| --- | --- |
+| `resource` | The resource the result is about: `type:*` for a resource type, or `type:key` for a resource instance. |
+| `tenant` | The tenant the result is about. |
+| `users` | An object keyed by user key. Each value is the list of role assignments that grant the user the action. |
+
+Each role assignment has `user`, `tenant`, `resource`, and `role`. A `resource` value of `__tenant:<tenant_key>` means a tenant-level role grants the access. In Go and .NET, the fields are `User`, `Tenant`, `Resource`, and `Role`. In Java, the methods are `user()`, `tenant()`, `resource()`, and `role()`. In PHP, `users` is a list: each entry has the `key` of a user and the `assignments`.
+
+The `role` of a role on a resource instance has the format `<resource_type>#<role>`, such as `repo#admin`. For a tenant-level role, a container PDP returns the role key, such as `admin`, and the Cloud PDP returns `__tenant#<role>`, such as `__tenant#admin`.
+
+In Node.js, a failed request throws. With `throwOnError: false`, the method returns a result with an empty `users` object instead, so an empty `users` object can also mean that the request failed. In Go, a failed request returns an error, so an empty `Users` map with a `nil` error means that no user can perform the action. In .NET, a failed request throws a `PermitException`, so an empty `Users` dictionary means that no user can perform the action. In Java, a failed request throws a `PermitException`, so an empty `users()` map means that no user can perform the action. In Python, Ruby, PHP, and C++, a failed request also raises an exception, and in Erlang it returns an error.
+
+## List the users authorized on a resource instance
+
+Pass a resource instance in `type:key` format, the same format as in [`permit.check()`](/how-to/enforce-permissions/check/#relationships). In Go, set the `Type` and the `Key` of the `permit.Resource`. In Java, pass both to `Resource.of()`. The result lists the users who can perform the action on that instance.
+
+When the instance isn't in the tenant `default`, pass a resource with a type, a key, and a tenant. Take the tenant from your own data, such as the stored repository. The PDP doesn't compare it with the tenant of the stored instance, and the tenant-level roles in the result are those of the tenant that you pass.
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "<YOUR_API_KEY>", pdp: "http://localhost:7766" });
+const result = await permit.getAuthorizedUsers("read", "repo:OPAL");
+
+for (const [user, assignments] of Object.entries(result.users)) {
+  for (const { role, resource } of assignments) {
+    console.log(`${user} has the role ${role} on ${resource}`);
+  }
+}
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	result, err := client.AuthorizedUsers(ctx, "read",
+		permit.Resource{Type: "repo", Key: "OPAL"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	for user, assignments := range result.Users {
+		for _, a := range assignments {
+			fmt.Println(user, "has the role", a.Role, "on", a.Resource)
+		}
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+
+var result = await permit.GetAuthorizedUsersAsync("read", "repo:OPAL");
+foreach (var (user, assignments) in result.Users)
+{
+    foreach (var assignment in assignments)
+    {
+        Console.WriteLine($"{user} has the role {assignment.Role} on {assignment.Resource}");
+    }
+}
+```
+
+**Java**
+
+```java
+import io.permit.client.AuthorizedUserAssignment;
+import io.permit.client.AuthorizedUsers;
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+AuthorizedUsers result = permit.getAuthorizedUsers("read", Resource.of("repo", "OPAL"));
+
+result.users().forEach((user, assignments) -> {
+    for (AuthorizedUserAssignment assignment : assignments) {
+        System.out.println(user + " has the role " + assignment.role()
+            + " on " + assignment.resource());
+    }
+});
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    async with Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766") as permit:
+        result = await permit.authorized_users("read", "repo:OPAL")
+
+    for user, assignments in result.users.items():
+        for assignment in assignments:
+            print(f"{user} has the role {assignment.role} on {assignment.resource}")
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>', pdp_url: 'http://localhost:7766')
+result = permit.get_authorized_users('read', 'repo:OPAL')
+
+result.users.each do |user, assignments|
+  assignments.each do |assignment|
+    puts "#{user} has the role #{assignment.role} on #{assignment.resource}"
+  end
+end
+```
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>', pdpUrl: 'http://localhost:7766');
+$result = $permit->getAuthorizedUsers('read', 'repo:OPAL');
+
+foreach ($result->users as $user) {
+    foreach ($user->assignments as $assignment) {
+        echo "{$user->key} has the role {$assignment->role} on {$assignment->resource}\n";
+    }
+}
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+{ok, #{users := Users}} = permitio:get_authorized_users(Permit, ~"read", ~"repo:OPAL").
+[
+    io:format("~ts has the role ~ts on ~ts~n", [User, Role, Resource])
+ || User := Assignments <- Users,
+    #{role := Role, resource := Resource} <- Assignments
+].
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  const permit::AuthorizedUsers result = client.get_authorized_users("read", "repo:OPAL");
+  for (const auto& [user, assignments] : result.users) {
+    for (const permit::AuthorizedUserAssignment& assignment : assignments) {
+      std::cout << user << " has the role " << assignment.role << " on " << assignment.resource
+                << '\n';
+    }
+  }
+}
+```
+
+The result has this shape:
+
+```json
+{
+  "resource": "repo:OPAL",
+  "tenant": "default",
+  "users": {
+    "user1": [
+      {
+        "user": "user1",
+        "tenant": "default",
+        "resource": "repo:OPAL",
+        "role": "repo#admin"
+      }
+    ]
+  }
+}
+```
+
+When a user also has access through a tenant-level role, the user's list contains both role assignments:
+
+```json
+{
+  "resource": "repo:OPAL",
+  "tenant": "default",
+  "users": {
+    "user1": [
+      {
+        "user": "user1",
+        "tenant": "default",
+        "resource": "repo:OPAL",
+        "role": "repo#admin"
+      },
+      {
+        "user": "user1",
+        "tenant": "default",
+        "resource": "__tenant:default",
+        "role": "admin"
+      }
+    ]
+  }
+}
+```
+
+## Include ABAC rules in the result
+
+By default, the result includes only users with role assignments that grant the action. To also include users granted access by attribute-based access control (ABAC) rules, set `enable_abac_authorized_users` to `true` in the request context.
+
+> **Warning: ABAC evaluation is slower**
+>
+> ABAC evaluation in authorized users queries is performance-intensive, so it is off by default. Set `enable_abac_authorized_users` only on the requests that need ABAC results. ABAC also needs a container PDP, because the Cloud PDP and Nexus PDP don't evaluate ABAC policies ([Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/), [Nexus PDP feature parity](/concepts/pdp/nexus-pdp-feature-parity/#abac)).
+
+Put `context` at the top level of the request body, next to `action` and `resource`.
+
+**cURL**
+
+Replace `localhost:7766` with the PDP address as seen from the caller, and `<api key>` with your environment API key.
+
+```text
+curl --location 'http://localhost:7766/authorized_users' \
+--header 'Content-Type: application/json' \
+--header 'Authorization: Bearer <api key>' \
+--data '{
+    "action": "read",
+    "resource": {
+        "type": "Document",
+        "tenant": "default",
+        "attributes": {
+            "cost": 500,
+            "create_at": 2026
+        }
+    },
+    "context": {
+        "enable_abac_authorized_users": true
+    }
+}'
+```
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "<YOUR_API_KEY>", pdp: "http://localhost:7766" });
+const result = await permit.getAuthorizedUsers(
+  "read",
+  { type: "Document", attributes: { cost: 500, create_at: 2026 } },
+  { enable_abac_authorized_users: true },
+);
+
+for (const user of Object.keys(result.users)) {
+  console.log(user);
+}
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	result, err := client.AuthorizedUsers(ctx, "read",
+		permit.Resource{
+			Type:       "Document",
+			Attributes: map[string]any{"cost": 500, "create_at": 2026},
+		},
+		permit.WithDecisionContext(map[string]any{"enable_abac_authorized_users": true}),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for user := range result.Users {
+		fmt.Println(user)
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+
+var document = new Resource("Document")
+{
+    Attributes = new Dictionary<string, object?> { ["cost"] = 500, ["create_at"] = 2026 },
+};
+var context = new Dictionary<string, object?> { ["enable_abac_authorized_users"] = true };
+var result = await permit.GetAuthorizedUsersAsync("read", document, context);
+foreach (var user in result.Users.Keys)
+{
+    Console.WriteLine(user);
+}
+```
+
+**Java**
+
+```java
+import io.permit.client.AuthorizedUsers;
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+import java.util.Map;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+AuthorizedUsers result = permit.getAuthorizedUsers(
+    "read",
+    Resource.of("Document").withAttributes(Map.of("cost", 500, "create_at", 2026)),
+    Map.of("enable_abac_authorized_users", true));
+
+result.users().keySet().forEach(System.out::println);
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    async with Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766") as permit:
+        result = await permit.authorized_users(
+            "read",
+            {"type": "Document", "attributes": {"cost": 500, "create_at": 2026}},
+            {"enable_abac_authorized_users": True},
+        )
+
+    for user in result.users:
+        print(user)
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>', pdp_url: 'http://localhost:7766')
+result = permit.get_authorized_users(
+  'read',
+  { type: 'Document', attributes: { cost: 500, create_at: 2026 } },
+  context: { enable_abac_authorized_users: true }
+)
+
+puts result.users.keys
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+use Permit\Permit;
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>', pdpUrl: 'http://localhost:7766');
+$result = $permit->getAuthorizedUsers(
+    'read',
+    new CheckResource('Document', attributes: ['cost' => 500, 'create_at' => 2026]),
+    context: ['enable_abac_authorized_users' => true],
+);
+
+foreach ($result->users as $user) {
+    echo $user->key, "\n";
+}
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+{ok, #{users := Users}} = permitio:get_authorized_users(
+    Permit,
+    ~"read",
+    #{type => ~"Document", attributes => #{cost => 500, create_at => 2026}},
+    #{context => #{enable_abac_authorized_users => true}}
+).
+[io:format("~ts~n", [User]) || User <- maps:keys(Users)].
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  permit::Resource document("Document");
+  document.attributes = {{"cost", 500}, {"create_at", 2026}};
+  const permit::JsonObject context = {{"enable_abac_authorized_users", true}};
+
+  const permit::AuthorizedUsers result = client.get_authorized_users("read", document, context);
+  for (const auto& [user, assignments] : result.users) {
+    std::cout << user << '\n';
+  }
+}
+```
+
+## Next steps
+
+- [Get all permissions of a user](/how-to/enforce-permissions/user-permissions/)
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/)
+- [Filter data by permission](/how-to/enforce-permissions/data-filtering/)

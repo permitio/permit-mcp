@@ -1,0 +1,78 @@
+path: /sdk/golang/role/Delete/
+title: Delete a role with the Go SDK
+
+# Delete a role with the Go SDK
+
+`client.Roles.Delete()` deletes a role and all its related data, including the permissions granted to the role, from a Permit.io environment. This reference is for Go developers who manage role-based access control (RBAC) roles from backend code.
+
+> **Warning**
+>
+> `Roles.Delete` removes the role and all its related data in one call. The Go SDK has no method to restore a deleted role.
+
+## `Roles.Delete` signature
+
+`func (s *RolesService) Delete(ctx context.Context, roleKey string) error`
+
+## `Roles.Delete` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `roleKey` | `string` | Yes | The key of the role to delete. The role ID also works. |
+
+## Example: delete a role with `Roles.Delete`
+
+The example deletes the role `editor`. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	if err := client.Roles.Delete(ctx, "editor"); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("the environment no longer has the role")
+}
+```
+
+The program prints `the environment no longer has the role`.
+
+## Delete a role that doesn't exist
+
+`Roles.Delete` returns `nil` when the environment has no role with that key, so you can repeat a delete without handling a "not found" error. A mistyped key also returns `nil` and deletes nothing. If your code must know whether the role existed, call [`Roles.Get`](/sdk/golang/role/Get/) first and check for `permit.ErrNotFound`.
+
+The policy decision point (PDP) gets the change a moment after the call returns. Until then, a check can still use the old policy.
+
+## `Roles.Delete` return value and errors
+
+`Roles.Delete` returns only an `error`, which is `nil` when the environment no longer has the role.
+
+If the call fails, `err` holds a `*permit.Error` with the HTTP status and the details of the reply. Check for a cause with `errors.Is`:
+
+| Sentinel error | Cause |
+| --- | --- |
+| `permit.ErrInvalidConfig` | `roleKey` is empty or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | HTTP 401 or 403: the API key is invalid or has no access to the environment. |
+
+The SDK retries `Roles.Delete` after HTTP 429, 500, 502, 503, or 504 and after a failed connection. [Errors and retries](/sdk/golang/errors-and-retries/) describes the error type and the retry rules.
+
+## Related role methods
+
+- [Get a role with the Go SDK](/sdk/golang/role/Get/)
+- [Create a role with the Go SDK](/sdk/golang/role/Create/)
+- [Unassign a role from a user with the Go SDK](/sdk/golang/user/UnassignRole/)

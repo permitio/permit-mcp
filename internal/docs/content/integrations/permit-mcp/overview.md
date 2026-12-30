@@ -1,0 +1,141 @@
+path: /integrations/permit-mcp/overview/
+title: Install and run the Access Request MCP server
+
+# Install and run the Access Request MCP server
+
+Install the open-source Permit.io Access Request MCP server, set its environment variables, and run the server in Claude Desktop. This page is for AI agent builders who want users to create, review, approve, and deny access requests in natural language.
+
+> **Note: Access request MCP server or Permit MCP Gateway**
+>
+> This page covers the Access Request MCP server from the [permitio/permit-mcp repository](https://github.com/permitio/permit-mcp): a Model Context Protocol (MCP) server that you run and extend yourself, with tools that call Permit's access request and approval APIs.
+>
+> It is not [Permit MCP Gateway](/permit-mcp-gateway/), the product that sits in front of your existing MCP servers and authorizes every tool call. For how the Access Request MCP server fits human-in-the-loop agent workflows, see the [Access Request MCP overview](/ai-security/access-request-mcp/overview/).
+
+## What the Access Request MCP server does
+
+The Access Request MCP server gives an AI assistant tools to:
+
+| Tool | What it does |
+| --- | --- |
+| `create_access_request` | Requests a role on a resource instance for the user that the server acts as. |
+| `list_access_requests` | Lists access requests. |
+| `approve_access_request`, `deny_access_request` | Approves or denies an access request. |
+| `create_operation_approval` | Requests one-time approval for an operation on a resource instance. |
+| `list_operation_approvals` | Lists operation approval requests. |
+| `approve_operation_approval`, `deny_operation_approval` | Approves or denies an operation approval request. |
+| `list_resource_instances` | Lists instances of the resource the server manages. |
+
+The tools call the Permit API behind Permit Elements, Permit's embeddable UI components for access requests and approvals.
+
+## Ways to run the server
+
+| Setup | Who uses it | How it works |
+| --- | --- | --- |
+| **Local** | Reviewers who hold the Permit credentials | Run the server on your machine and connect an AI assistant, such as Claude Desktop, to view, approve, or deny the access requests your users submit. |
+| **Hosted in your application** | Your application's end users | Run the server and the large language model (LLM) in your backend. Users send requests through your application, and the backend calls the tools. The [food ordering demo](/ai-security/access-request-mcp/food-ordering-demo-example/) runs this setup. |
+
+## Prerequisites
+
+- Python 3.11 to 3.15.
+- [uv](https://github.com/astral-sh/uv) 0.13.4 or later. See the [uv installation instructions](https://github.com/astral-sh/uv#installation).
+- A Permit.io account. See [Create a Permit.io account](/quickstart/).
+
+## Install the Access Request MCP server
+
+The server is the [`permit-mcp` package](https://pypi.org/project/permit-mcp/) on PyPI. This page covers version 1, whose source is on the [`release/v1` branch](https://github.com/permitio/permit-mcp/tree/release/v1) of the repository.
+
+`uvx`, which comes with uv, downloads the package and runs the server in one command:
+
+```shell
+uvx permit-mcp
+```
+
+Without any settings, the command exits with an error that starts with `permit-mcp: configuration error: PERMIT_API_KEY is not set.` The error means that the package is installed, and that the server needs its environment variables.
+
+## Set the environment variables
+
+The server reads these environment variables. The server doesn't load a `.env` file: set the variables in the configuration of the MCP client that starts the server.
+
+| Variable | Value |
+| --- | --- |
+| `PERMIT_API_KEY` | Required. Your environment API key. See [Get your environment API key](/overview/use-the-permit-api-and-sdk/#obtain-your-api-key). |
+| `PERMIT_RESOURCE` | Required. The key of the resource you manage access for. |
+| `PERMIT_MCP_USER` | Required. The key of the Permit user that every tool call acts as, such as the reviewer who runs the server. |
+| `PERMIT_ACCESS_REQUEST_ELEMENT` | The config ID of your [User Management element](/embeddable-uis/element/user-management/). Adds the access request tools. |
+| `PERMIT_OPERATION_APPROVAL_ELEMENT` | The config ID of your [Approval Management element](/embeddable-uis/element/approval-management/). Adds the operation approval tools. |
+| `PERMIT_TENANT` | The tenant key of your resource instances. Without a value, the server uses `default`. |
+| `PERMIT_PDP_URL` | The URL of your policy decision point (PDP). Without a value, the server uses the Cloud PDP at `https://cloudpdp.api.permit.io`. See [Run the PDP container](/how-to/deploy/deploy-to-production/#installing-the-pdp). |
+
+Set at least one of the two element variables. To find a config ID, open the element in the Permit dashboard and click **Get Code**.
+
+## Run the Access Request MCP server in Claude Desktop
+
+1. Install [Claude Desktop](https://claude.ai/download).
+2. Add the server to the Claude Desktop MCP configuration. Replace each placeholder in `env` with your own value:
+
+   ```json
+   {
+       "mcpServers": {
+           "permit": {
+               "command": "uvx",
+               "args": ["permit-mcp"],
+               "env": {
+                   "PERMIT_API_KEY": "<YOUR_API_KEY>",
+                   "PERMIT_RESOURCE": "<RESOURCE_KEY>",
+                   "PERMIT_ACCESS_REQUEST_ELEMENT": "<USER_MANAGEMENT_CONFIG_ID>",
+                   "PERMIT_OPERATION_APPROVAL_ELEMENT": "<APPROVAL_MANAGEMENT_CONFIG_ID>",
+                   "PERMIT_MCP_USER": "<USER_KEY>"
+               }
+           }
+       }
+   }
+   ```
+3. Restart Claude Desktop. The Permit tools appear in Claude's tool list, and you can ask Claude to list or approve access requests.
+
+For every configuration option, see the [Access Request MCP implementation guide](/ai-security/access-request-mcp/implementation-guide/).
+
+## Try the server in a family food-ordering app
+
+The [food ordering demo](/ai-security/access-request-mcp/food-ordering-demo-example/) is a chat app in which an AI agent orders food for a family. The app adds two tools, `list_dishes` and `order_dish`, to the Access Request MCP server:
+
+- A child who wants to see a restricted restaurant sends an access request, and a parent approves or denies it.
+- A child who wants a dish that costs more than $10 requests one-time approval, and a parent approves or denies it.
+
+The demo runs with Docker Compose. Its page walks through the Permit policy, the MCP server, the FastAPI backend, and the command-line client.
+
+## Best practices
+
+### Sync users with their names
+
+Set each user's name when you sync or create users in Permit. Reviewers then see who submitted each access or approval request.
+
+```python
+await permit.api.users.sync({
+    "key": user_id,
+    "first_name": firstname
+})
+```
+
+### Store resource instance names as attributes
+
+With a ReBAC model, if a resource instance key isn't the instance's name, add the name, and any other identifying details, as attributes when you create the instance. You and the LLM can then identify the instance by name.
+
+```python
+await permit.api.resource_instances.create({
+    "resource": "restaurants",
+    "key": restaurant_id,
+    "tenant": TENANT,
+    "attributes": {
+        "name": restaurant_name,
+        "allowed_for_children": bool(allowed_for_children)
+    }
+})
+```
+
+## Next steps
+
+- [Access Request MCP overview: human-in-the-loop workflows for AI agents](/ai-security/access-request-mcp/overview/)
+- [Access Request MCP implementation guide](/ai-security/access-request-mcp/implementation-guide/)
+- [Food ordering demo: run an agent in which children request access and parents approve](/ai-security/access-request-mcp/food-ordering-demo-example/)
+- [Access Request element](/embeddable-uis/element/access-request/) and [Operation Approval element](/embeddable-uis/element/operation-approval/)
+- [Permit MCP Gateway: authorize every MCP tool call](/permit-mcp-gateway/)

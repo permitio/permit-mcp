@@ -1,0 +1,116 @@
+path: /sdk/java/tenant/get/
+title: Fetch a tenant with the Java SDK
+
+# Fetch a tenant with the Java SDK
+
+`permit.tenants().get()` fetches one tenant from your Permit.io environment, with its name, description, and attributes. This reference is for Java developers who read tenant data from backend code. It describes version 3 of the SDK, `io.permit:permit-java`.
+
+To find tenants by name or by attribute, use [`permit.tenants().list()`](/sdk/java/tenant/list/).
+
+## Signature
+
+`TenantRead get(String tenant)`
+
+## Parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `tenant` | `String` | Yes | The key or the ID (UUID) of the tenant. The Permit API accepts either value. |
+
+## Example
+
+The program fetches the tenant `acme-corp` and prints its name and its plan. `attributes()` can be null for a tenant without attributes. Set the environment variable `PERMIT_API_KEY` to your [environment API key](/overview/get-api-key/):
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.model.TenantRead;
+
+public class FetchTenant {
+    public static void main(String[] args) {
+        try (Permit permit = Permit.fromEnv()) {
+            TenantRead tenant = permit.tenants().get("acme-corp");
+            System.out.println("Name: " + tenant.name());
+
+            if (tenant.attributes() != null && tenant.attributes().containsKey("plan")) {
+                System.out.println("Plan: " + tenant.attributes().get("plan"));
+            } else {
+                System.out.println("Plan: none");
+            }
+        }
+    }
+}
+```
+
+For a tenant with the attribute `plan`, the program prints:
+
+```text
+Name: Acme Corp
+Plan: enterprise
+```
+
+## Create a tenant only if it is missing
+
+`get()` never returns null. It throws a `NotFoundException` when no tenant has the key. With `permit` as in the first example:
+
+```java
+import io.permit.client.NotFoundException;
+import io.permit.client.model.TenantCreate;
+
+try {
+    System.out.println("Found " + permit.tenants().get("globex").name());
+} catch (NotFoundException e) {
+    permit.tenants().create(TenantCreate.builder("globex", "Globex").build());
+    System.out.println("Created Globex");
+}
+```
+
+```text
+Created Globex
+```
+
+Catch `NotFoundException` and not `PermitException`. Otherwise a lost connection looks like a missing tenant. If two processes run this code at the same time, `create()` throws a `ConflictException` in one of them, because the other process created the tenant.
+
+## Return value
+
+`get()` returns a `TenantRead` object (`io.permit.client.model.TenantRead`), which can't be changed.
+
+### TenantRead fields
+
+| Method | Type | Description |
+| --- | --- | --- |
+| `key()` | `String` | The key of the tenant, which you pass to permission checks and role assignments. |
+| `id()` | `String` | The ID that Permit assigned to the tenant, a UUID. |
+| `name()` | `String` | The name of the tenant. |
+| `description()` | `String` | The description, or null when the tenant has none. |
+| `attributes()` | `Map<String, Object>` | The attributes of the tenant. The value can be null when the tenant has none. |
+| `createdAt()`, `updatedAt()` | `Instant` | The times of the creation and of the last change. |
+| `lastActionAt()` | `Instant` | The time when the tenant was created. A permission check doesn't change it. |
+| `organizationId()`, `projectId()`, `environmentId()` | `String` | The IDs of the organization, the project, and the environment of the tenant. |
+
+A whole number in `attributes()` is a `Long`, or a `BigInteger` if it is larger, and a number with a decimal point is a `BigDecimal`. The map can't be changed.
+
+## Exceptions
+
+All exceptions are unchecked. Those of the SDK are in the package `io.permit.client`.
+
+| Exception | HTTP status | Thrown when |
+| --- | --- | --- |
+| `NotFoundException` | 404 | No tenant has this key or ID. |
+| `IllegalArgumentException` | No request | The key is blank, or can't be part of a URL path, for example because it holds a slash. |
+| `IllegalStateException` | No request | The client doesn't know the environment, for example because the API key belongs to a whole organization or project. Name the environment with [`scope()`](/sdk/java/configuration/#scope). |
+| `PermitException` | Any | The call failed in another way, for example because the API key isn't valid or the Permit API can't be reached. |
+
+The client sends the request again after status 429, 500, 502, 503, or 504 and after a lost connection. [Handle errors and retries in the Java SDK](/sdk/java/errors-and-retries/) lists the exceptions that every call can throw.
+
+## What often goes wrong
+
+- **The name is used as the key.** `Acme Corp` is a name, and `acme-corp` is a key. Search by name with [`permit.tenants().list()`](/sdk/java/tenant/list/).
+- **The users aren't in the result.** A `TenantRead` has no users. Use [`permit.tenants().listTenantUsers()`](/sdk/java/tenant/list-users/).
+- **The API key belongs to another environment.** Each environment has its own tenants. Check that `PERMIT_API_KEY` is the key of the environment that you see in the dashboard.
+
+## Related methods
+
+- [List tenants with the Java SDK](/sdk/java/tenant/list/)
+- [Create a tenant with the Java SDK](/sdk/java/tenant/create/)
+- [Update a tenant with the Java SDK](/sdk/java/tenant/update/)
+- [List the users of a tenant with the Java SDK](/sdk/java/tenant/list-users/)

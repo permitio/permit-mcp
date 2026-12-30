@@ -1,0 +1,561 @@
+path: /how-to/enforce-permissions/url-mapping/regex-url-mapping-check/
+title: Check permissions by URL with regex URL mapping
+
+# Check permissions by URL with regex URL mapping
+
+Check whether a user can call an HTTP URL by matching the URL against a regular expression (regex) mapping rule. This page is for developers who enforce permissions at the API layer and have URLs that a [simple URL template](/how-to/enforce-permissions/url-mapping/url-mapping-check/) can't describe, such as optional segments, varying subdomains, or query parameters in any order.
+
+## How regex URL mapping works
+
+A regex mapping rule links an HTTP method and a regex URL pattern to a Permit resource and action. When the policy decision point (PDP) receives a URL check:
+
+1. The PDP finds the rules with the same HTTP method (case-insensitive) whose pattern matches the request URL, starting from the first character.
+2. When several rules match, the PDP uses the rule with the highest priority.
+3. The PDP passes the values of the pattern's named capture groups to the check as resource attributes.
+4. The PDP checks whether the user can perform the rule's action on the rule's resource in the given tenant, and returns the decision.
+
+The PDP checks the resource type of the mapping rule and not the object. The values from the URL become attributes, and not the key of a resource instance. A role on one object, such as `document:report-7`, therefore doesn't count, and a role in the tenant counts for every document. To decide about one object, call [`permit.check()`](/how-to/enforce-permissions/check/) with its key and the tenant of its record.
+
+Use regex rules to extract several values from paths and query strings, to match optional components, subdomains, or both `http` and `https`, and to cover many URL shapes with one rule.
+
+## Named capture groups pass URL values to your policy
+
+The PDP evaluates patterns with Python regex syntax. A named capture group, `(?P<param_name>pattern)`, captures part of the URL. The PDP passes each captured value as a resource attribute named `param_name`, so attribute-based access control (ABAC) rules in your policy can use the value.
+
+## Prerequisites
+
+- A Permit.io policy with the resources and actions your URLs map to
+- Your environment API key, and your project and environment IDs or keys ([Get your API key](/overview/get-api-key/))
+- Docker, to run a container PDP version 0.8.0 or later
+
+## 1. Create a regex mapping rule with the API
+
+Create regex mapping rules with the proxy configs endpoint of the Permit API, or with a Permit SDK. This request creates a rule that maps `POST` requests for a user profile URL to the `update` action on the `users` resource. In the request, replace `{project_id}` and `{env_id}` with your project and environment, and `YOUR_PERMIT_KEY` with your API key. The SDKs read the project and environment from the API key:
+
+**cURL**
+
+```bash
+curl --location 'https://api.permit.io/v2/facts/{project_id}/{env_id}/proxy_configs' \
+--header 'Content-Type: application/json' \
+--header 'Accept: application/json' \
+--header 'Authorization: Bearer <YOUR_PERMIT_KEY>' \
+--data '{
+  "name": "Users API",
+  "key": "users_api",
+  "mapping_rules": [
+    {
+      "url": "^https://api\\.example\\.com/api/v1/users/(?P<user_id>[0-9]+)/profile$",
+      "http_method": "post",
+      "resource": "users",
+      "action": "update",
+      "url_type": "regex"
+    }
+  ],
+  "secret":"abc123notUsed"
+}'
+```
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "YOUR_PERMIT_KEY", pdp: "http://localhost:7766" });
+
+const config = await permit.api.proxyConfigs.create({
+  key: "users_api",
+  name: "Users API",
+  secret: "abc123notUsed",
+  mapping_rules: [
+    {
+      url: "^https://api\\.example\\.com/api/v1/users/(?P<user_id>[0-9]+)/profile$",
+      http_method: "post",
+      resource: "users",
+      action: "update",
+      url_type: "regex",
+    },
+  ],
+});
+console.log("created", config.key);
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("YOUR_PERMIT_KEY"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	config, err := client.ProxyConfigs.Create(ctx, models.ProxyConfigCreate{
+		Key:    "users_api",
+		Name:   "Users API",
+		Secret: models.ProxySecret{Bearer: new(models.NewSecret("abc123notUsed"))},
+		MappingRules: []models.MappingRule{{
+			URL:        `^https://api\.example\.com/api/v1/users/(?P<user_id>[0-9]+)/profile$`,
+			URLType:    models.URLTypeRegex,
+			HTTPMethod: models.MethodsPost,
+			Resource:   "users",
+			Action:     "update",
+		}},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("created", config.Key)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+using PermitSDK.Api;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "YOUR_PERMIT_KEY" });
+
+var config = await permit.ProxyConfigs.CreateAsync(
+    new ProxyConfigCreate
+    {
+        Key = "users_api",
+        Name = "Users API",
+        Secret = ProxyConfigSecret.Bearer("abc123notUsed"),
+        MappingRules =
+        [
+            new MappingRule
+            {
+                Url = @"^https://api\.example\.com/api/v1/users/(?P<user_id>[0-9]+)/profile$",
+                UrlType = MappingRuleUrlType.Regex,
+                HttpMethod = MappingRuleHttpMethod.Post,
+                Resource = "users",
+                Action = "update",
+            },
+        ],
+    }
+);
+Console.WriteLine($"created {config.Key}");
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.model.MappingRule;
+import io.permit.client.model.MappingRuleHttpMethod;
+import io.permit.client.model.MappingRuleUrlType;
+import io.permit.client.model.ProxyConfigCreate;
+import io.permit.client.model.ProxyConfigRead;
+import io.permit.client.model.ProxyConfigSecret;
+import java.util.List;
+
+Permit permit = Permit.builder().apiKey("YOUR_PERMIT_KEY").build();
+
+String url = "^https://api\\.example\\.com/api/v1/users/(?P<user_id>[0-9]+)/profile$";
+MappingRule rule = MappingRule.builder(MappingRuleHttpMethod.POST, url, "users")
+    .action("update")
+    .urlType(MappingRuleUrlType.REGEX)
+    .build();
+
+ProxyConfigRead config = permit.proxyConfigs().create(
+    ProxyConfigCreate.builder("users_api", "Users API")
+        .secret(ProxyConfigSecret.bearer("abc123notUsed"))
+        .mappingRules(List.of(rule))
+        .build());
+System.out.println("created " + config.key());
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: 'YOUR_PERMIT_KEY')
+
+config = permit.proxy_configs.create(
+  key: 'users_api',
+  name: 'Users API',
+  secret: Permit::ProxyConfigSecret.bearer('abc123notUsed'),
+  mapping_rules: [
+    {
+      url: '^https://api\.example\.com/api/v1/users/(?P<user_id>[0-9]+)/profile$',
+      url_type: 'regex',
+      http_method: 'post',
+      resource: 'users',
+      action: 'update'
+    }
+  ]
+)
+puts "created #{config.key}"
+```
+
+**PHP**
+
+```php
+use Permit\Model\MappingRule;
+use Permit\Model\MappingRuleHttpMethod;
+use Permit\Model\MappingRuleUrlType;
+use Permit\Model\ProxyConfigCreate;
+use Permit\Permit;
+use Permit\ProxyConfigSecret;
+
+$permit = new Permit(apiKey: 'YOUR_PERMIT_KEY');
+
+$config = $permit->proxyConfigs()->create(new ProxyConfigCreate(
+    'users_api',
+    'Users API',
+    secret: ProxyConfigSecret::bearer('abc123notUsed'),
+    mappingRules: [
+        new MappingRule(
+            MappingRuleHttpMethod::Post,
+            '^https://api\.example\.com/api/v1/users/(?P<user_id>[0-9]+)/profile$',
+            'users',
+            action: 'update',
+            urlType: MappingRuleUrlType::Regex,
+        ),
+    ],
+));
+echo "created {$config->key}\n";
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{api_key => ~"YOUR_PERMIT_KEY"}).
+
+{ok, #{key := Key}} = permitio_proxy_configs:create(Permit, #{
+    key => ~"users_api",
+    name => ~"Users API",
+    secret => {bearer, ~"abc123notUsed"},
+    mapping_rules => [
+        #{
+            url => ~B"^https://api\.example\.com/api/v1/users/(?P<user_id>[0-9]+)/profile$",
+            url_type => ~"regex",
+            http_method => ~"post",
+            resource => ~"users",
+            action => ~"update"
+        }
+    ]
+}).
+io:format("created ~ts~n", [Key]).
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+#include <string>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "YOUR_PERMIT_KEY";
+  const permit::Client client(options);
+
+  const std::string url =
+      R"(^https://api\.example\.com/api/v1/users/(?P<user_id>[0-9]+)/profile$)";
+  permit::MappingRule rule(permit::MappingRuleHttpMethod::post, url, "users");
+  rule.url_type = permit::MappingRuleUrlType::regex;
+  rule.action = "update";
+
+  permit::ProxyConfigCreate users_api("users_api", "Users API");
+  users_api.secret = permit::ProxyConfigSecret::bearer("abc123notUsed");
+  users_api.mapping_rules = {rule};
+
+  const permit::ProxyConfigRead config = client.proxy_configs().create(users_api);
+  std::cout << "created " << config.key << '\n';
+}
+```
+
+These functions need `permitio` 3.0 or later in Node.js, version 2.0.0 or later in Go and .NET, and version 3.0.0 or later in Java. In Python, send the request of the cURL tab with an HTTP client.
+
+In this rule:
+
+- `url_type` is `"regex"`. Without `url_type`, the PDP treats `url` as a simple URL template.
+- `(?P<user_id>[0-9]+)` captures a numeric user ID from the path. The PDP passes the value as the `user_id` resource attribute.
+- `secret` is required by the proxy configs API. The PDP's URL check doesn't use the `secret` value.
+
+> **Warning: Escape backslashes in the JSON body**
+>
+> The pattern is a JSON string in the request, and an ordinary string in the Node.js and Java samples, so every regex backslash needs a second backslash: `\.` becomes `\\.`. A single backslash before `.` is an invalid JSON escape, and the API rejects the request body. JavaScript drops the single backslash without an error, so the `.` in the pattern matches any character. The other samples write the pattern as a kind of string that keeps each backslash as it is, such as a raw string in Go, so they need no second backslash.
+
+> **Note: Environments a Policy Guard protects**
+>
+> In an environment that a Policy Guard protects, creating, updating, or deleting a proxy config fails with a `403 Forbidden` error and the error code `POLICY_GUARD_PROTECTED`. To change the mapping rules, remove the environment's project from the Policy Guard scope, make the change, then add the project back. See [How Permit applies a Policy Guard](/how-to/policy-guard/policy_guard/#how-permit-applies-a-policy-guard).
+
+## 2. Run the PDP
+
+URL checks run on a container PDP. Start one with your environment API key:
+
+```bash
+docker run -it \
+  -p 7766:7000 \
+  --env PDP_API_KEY=permit_key_{your_permit_env_key} \
+  --env PDP_DEBUG=True \
+  permitio/pdp-v2:latest
+```
+
+Regex URL mapping requires PDP version 0.8.0 or later.
+
+## 3. Check a URL
+
+Send the user, the HTTP method, the full request URL, and the tenant to the PDP's `POST /allowed_url` endpoint. This example assumes the PDP runs locally on port `7766`. The `url` must match the rule's pattern. For the rule in step 1, a matching URL is `https://api.example.com/api/v1/users/123/profile`.
+
+```bash
+curl --location 'http://localhost:7766/allowed_url' \
+--header 'Content-Type: application/json' \
+--header 'Accept: application/json' \
+--header 'Authorization: Bearer permit_key_{your_key}' \
+--data '{
+  "user": {
+    "key": "raz@permit.io"
+  },
+  "url": "https://api.example.com/api/v1/users/123/profile",
+  "http_method": "post",
+  "tenant": "default"
+}'
+```
+
+To check the URL with a Permit SDK, use the function of your language in [Check a URL](/how-to/enforce-permissions/url-mapping/url-mapping-check/#3-check-a-url). The call is the same for simple rules and for regex rules.
+
+## Verify the URL check result
+
+The response contains an `allow` field:
+
+- `"allow": true` means a rule matched and the user can perform the mapped action on the mapped resource.
+- `"allow": false` with a `debug.reason` of `Matched mapping rule not found for the requested URL and HTTP method` means no pattern matches the URL and method. Test the pattern against the full URL, including scheme and host, and compare the HTTP method.
+- `"allow": false` without that reason means a rule matched, and the policy denies the action.
+
+## Common regex patterns
+
+Each of the following patterns is JSON-escaped, ready for the `url` field of a mapping rule. The tables explain the unescaped pattern.
+
+### 1. Match a numeric path parameter
+
+```json
+//JSON Escaped Regex URL
+"url": "^https://api\\.example\\.com/users/(?P<user_id>[0-9]+)/profile$"
+```
+
+> **Tip: Matches**
+>
+> This pattern matches URLs with a numeric user ID in the path:
+>
+> `https://api.example.com/users/123/profile`
+>
+> `https://api.example.com/users/456/profile`
+
+| Pattern Part | Description |
+| --- | --- |
+| `^` | Matches the start of the string |
+| `https://` | Matches the protocol literally |
+| `api\.example\.com` | Matches the domain (dots are escaped with backslashes) |
+| `/users/` | Matches the literal path segment |
+| `(?P<user_id>[0-9]+)` | Named capture group: - `?P<user_id>`: Names the captured value "user_id" - `[0-9]+`: Matches one or more digits |
+| `/profile` | Matches the literal path segment |
+| `$` | Matches the end of the string |
+
+Use this pattern for REST endpoints with a numeric ID in a fixed path.
+
+### 2. Match an optional path segment
+
+```json
+//JSON Escaped Regex URL
+"url": "^https://api\\.example\\.com/api/users(?:/(?P<user_id>[0-9]+))?$"
+```
+
+> **Tip: Matches**
+>
+> This pattern matches URLs with or without a user ID:
+>
+> `https://api.example.com/api/users`
+>
+> `https://api.example.com/api/users/123`
+
+| Pattern Part | Description |
+| --- | --- |
+| `^` | Matches the start of the string |
+| `https://` | Matches the protocol literally |
+| `api\.example\.com` | Matches the domain (dots are escaped with backslashes) |
+| `/api/users` | Matches the literal path segments |
+| `(?:...)` | Non-capturing group (used for grouping without capturing) |
+| `(?P<user_id>[0-9]+)` | Named capture group: - `?P<user_id>`: Names the captured value "user_id" - `[0-9]+`: Matches one or more digits |
+| `?` | Makes the entire group optional |
+| `$` | Matches the end of the string |
+
+Use this pattern when one rule covers a list endpoint and its detail endpoint.
+
+### 3. Match query parameters in any order
+
+```json
+//JSON Escaped Regex URL
+"url": "^https://api\\.example\\.com/search\\?(?=.*q=(?P<query>[^&]+))(?=.*page=(?P<page>[0-9]+)).*$"
+```
+
+> **Tip: Matches**
+>
+> This pattern matches URLs with both query parameters, in any order:
+>
+> `https://api.example.com/search?q=test&page=1`
+>
+> `https://api.example.com/search?page=2&q=example`
+
+| Pattern Part | Description |
+| --- | --- |
+| `^` | Matches the start of the string |
+| `https://` | Matches the protocol literally |
+| `api\.example\.com` | Matches the domain (dots are escaped with backslashes) |
+| `/search` | Matches the literal path segment |
+| `\?` | Matches the literal question mark (escaped) |
+| `(?=...)` | Positive lookahead (ensures something exists without consuming it) |
+| `.*` | Matches any characters |
+| `[^&]+` | Matches one or more characters that aren't ampersands (for query values) |
+| `$` | Matches the end of the string |
+
+Use this pattern for search endpoints where clients send parameters in any order. Each lookahead captures one parameter as an attribute: `query` and `page`.
+
+### 4. Match any subdomain
+
+```json
+//JSON Escaped Regex URL
+"url": "^https://[\\w-]+\\.example\\.com/api/v1/users/(?P<user_id>[0-9]+)$"
+```
+
+> **Tip: Matches**
+>
+> This pattern matches URLs on any subdomain:
+>
+> `https://api.example.com/api/v1/users/123`
+>
+> `https://staging.example.com/api/v1/users/456`
+>
+> `https://dev-api.example.com/api/v1/users/789`
+
+| Pattern Part | Description |
+| --- | --- |
+| `^` | Matches the start of the string |
+| `https://` | Matches the protocol literally |
+| `[\w-]+` | Matches one or more word characters or hyphens: - `\w`: matches letters, numbers, and underscores - `-`: allows hyphens in subdomains |
+| `\.example\.com` | Matches the domain (dots are escaped with backslashes) |
+| `/api/v1/users/` | Matches the literal path segments |
+| `(?P<user_id>[0-9]+)` | Named capture group: - `?P<user_id>`: Names the captured value "user_id" - `[0-9]+`: Matches one or more digits |
+| `$` | Matches the end of the string |
+
+Use this pattern when the same API runs on several subdomains, such as `staging` and `dev`.
+
+### 5. Match a user ID anywhere in the path
+
+```json
+//JSON Escaped Regex URL
+"url": "^https?:\\/\\/[^\\/]+(?:.*?\\/users(?:\\/(?P<user_id>[^\\/]+))?(?:\\/.*)?)?$"
+```
+
+> **Tip: Matches**
+>
+> This pattern matches any URL with a `users` segment, and captures the segment after `users` as `user_id` when present. It matches:
+>
+> `https://api.example.com/users/123`
+>
+> `https://api.example.com/v1/users/123`
+>
+> `https://api.example.com/v1/users/123/profile`
+>
+> `https://api.example.com/v1/users/123/settings/notifications`
+
+| Pattern Part | Description |
+| --- | --- |
+| `^` | Matches the start of the string |
+| `https?` | Matches "http" or "https" (the 's' is optional) |
+| `:\/\/` | Matches the literal "://" (forward slashes are escaped) |
+| `[^\/]+` | Matches the domain (any characters except forward slashes) |
+| `.*?` | Non-greedy match of any characters |
+| `(?:\/.*)?` | Optional trailing path segments |
+| `$` | Matches the end of the string |
+
+A broad pattern like this one can match URLs you didn't intend. Give narrower rules a higher `priority` so the PDP picks them first.
+
+### 6. Match HTTP and HTTPS
+
+```json
+//JSON Escaped Regex URL
+"url": "^https?:\\/\\/api\\.example\\.com\\/users\\/(?P<user_id>[0-9]+)\\/profile$"
+```
+
+> **Tip: Matches**
+>
+> This pattern matches both HTTP and HTTPS URLs:
+>
+> `http://api.example.com/users/123/profile`
+>
+> `https://api.example.com/users/123/profile`
+
+| Pattern Part | Description |
+| --- | --- |
+| `^` | Matches the start of the string |
+| `https?` | Matches "http" or "https" (the 's' is optional) |
+| `:\/\/` | Matches the literal "://" (forward slashes are escaped) |
+| `api\.example\.com` | Matches the domain (dots are escaped) |
+| `/users/` | Matches the literal path segment |
+| `(?P<user_id>[0-9]+)` | Named capture group: - `?P<user_id>`: Names the captured value "user_id" - `[0-9]+`: Matches one or more digits |
+| `/profile` | Matches the literal path segment |
+| `$` | Matches the end of the string |
+
+Use this pattern when your API accepts both `http` and `https`, for example in development.
+
+### 7. Match any domain
+
+```json
+//JSON Escaped Regex URL
+"url": "^https:\\/\\/[^\\/]+\\/api\\/v1\\/users\\/(?P<user_id>[0-9]+)\\/profile$"
+```
+
+> **Tip: Matches**
+>
+> This pattern matches any domain name:
+>
+> `https://api.example.com/api/v1/users/123/profile`
+>
+> `https://api.staging.example.com/api/v1/users/123/profile`
+>
+> `https://api.production.example.com/api/v1/users/123/profile`
+
+| Pattern Part | Description |
+| --- | --- |
+| `^` | Matches the start of the string |
+| `https:\/\/` | Matches the literal "https://" (forward slashes are escaped) |
+| `[^\/]+` | Matches the domain (any characters except forward slashes) |
+| `/api/v1/` | Matches the literal API version path |
+| `/users/` | Matches the literal path segment |
+| `(?P<user_id>[0-9]+)` | Named capture group: - `?P<user_id>`: Names the captured value "user_id" - `[0-9]+`: Matches one or more digits |
+| `/profile` | Matches the literal path segment |
+| `$` | Matches the end of the string |
+
+Use this pattern when the same API runs on several domains, so one rule applies on every domain.
+
+## Best practices for regex patterns
+
+1. **Escape special characters.** Escape dots in domains (`\.`), and escape each backslash again in the JSON body.
+2. **Anchor patterns.** Start with `^` and end with `$`. The PDP matches from the start of the URL, and without `$` a pattern also matches longer URLs.
+3. **Use named groups.** Only named capture groups become resource attributes.
+4. **Test patterns before production.** Test each pattern against real request URLs, including URLs that must not match.
+5. **Keep patterns narrow.** Narrow patterns are easier to read and less likely to match unintended URLs.
+
+## Next steps
+
+- [Check permissions by URL with simple URL mapping](/how-to/enforce-permissions/url-mapping/url-mapping-check/)
+- [Build an ABAC policy that uses the captured attributes](/how-to/build-policies/abac/building-abac-policy/)
+- [Deploy the PDP to production](/how-to/deploy/deploy-to-production/)

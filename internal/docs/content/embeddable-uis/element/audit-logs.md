@@ -1,0 +1,35 @@
+path: /embeddable-uis/element/audit-logs/
+title: Audit Logs
+
+# Audit Logs
+
+Show the users of your application a history of who did what, and when, with the Audit Logs element. This page is for developers who add Permit Elements, the embeddable UI components, to an application.
+
+## What the element shows
+
+The Audit Logs element lists events as a table with these columns:
+
+| Column | Content |
+| --- | --- |
+| **Time** | The date and time of the event, and how long ago it happened |
+| **User** | The name and email of the user who acted |
+| **Resource** | The resource the user acted on, such as `Document` |
+| **Action** | The action the user performed, such as `Create` or `Delete` |
+
+(Image: Audit Logs element embedded in an application, listing events with time, user, resource, and action columns)
+
+## Embed the element
+
+1. Create an Audit Logs element in the [Elements](https://app.permit.io/elements) screen.
+2. Assign your roles to the element's permission levels. See [Permission levels](/embeddable-uis/permission-levels/).
+3. Log each user in and mount the element with the `@permitio/permit-js` package. See [Log the user in and show the element](/embeddable-uis/embedding-elements/#client-side-login-method-using-frontendonly).
+
+## Verify the element
+
+Sign in to your application as a user whose role is in a visible permission level, and open the page with the element. The element lists events with their time, user, resource, and action.
+
+## Next steps
+
+- [Log users in to Permit Elements](/embeddable-uis/element-login/)
+- [Troubleshoot Permit Elements](/embeddable-uis/troubleshooting/)
+- For the audit logs of permission decisions in the Permit dashboard, see [Audit log types and filtering](/how-to/use-audit-logs/types-and-filtering/).

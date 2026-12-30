@@ -1,0 +1,65 @@
+path: /authentication/fusionauth/
+title: FusionAuth and Permit Example
+
+# FusionAuth and Permit Example
+
+Use the FusionAuth example in permitio/examples to see one way to sync [FusionAuth](https://fusionauth.io) users into Permit and check their permissions. This page is for developers who use FusionAuth and want a reference implementation before they write their own handoff code. It describes what the example contains. It is not a step-by-step integration guide.
+
+For the general integration steps that apply to any provider, see [Connect your authentication](/authentication/your-authentication/).
+
+## What the example repository contains
+
+The [fusionauth folder of permitio/examples](https://github.com/permitio/examples/tree/main/fusionauth) contains:
+
+| Path | What it runs | Role in the integration |
+| --- | --- | --- |
+| `src/` | The Express server | `src/app.ts` has the routes, `src/fusionauth.ts` the OAuth flow with PKCE (Proof Key for Code Exchange), `src/permit.ts` the user sync and the permission check, and `src/policy.ts` and `src/setup.ts` the policy and its setup |
+| `client/` | A React app built with Vite | Signs the user in through the server and asks the server about the actions on the card |
+| `kickstart/kickstart.json` | FusionAuth Kickstart | Creates FusionAuth's API key, the OAuth application, the `user.create` webhook, and the two demo users on FusionAuth's first start |
+| `docker-compose.yml` | The stack | The policy decision point (PDP), FusionAuth with Postgres, the `setup` service, and the app |
+
+## How the example connects FusionAuth to Permit
+
+1. **Sign-in.** The server's `login` and `oauth-callback` routes run the FusionAuth OAuth flow with PKCE. The callback also checks the OAuth `state` value, then keeps the user's ID and email from FusionAuth's user info endpoint in the session, not the token.
+
+   (Image: FusionAuth’s hosted login page, with the demo.friend@permit.io account entered and a Create an account link)
+2. **User sync.** FusionAuth calls the server's `/sync-user` route through a webhook when a user is created. The route checks a shared secret in the `Authorization` header, then syncs the user to Permit with the FusionAuth user ID as the user key. It assigns the `friend` role to `@fusionauth.io` and `@permit.io` email addresses, and the `stranger` role to every other address, in a tenant with the key `FusionAuth`. Setup also syncs the users FusionAuth already has.
+3. **Permission check.** The server's `/permit` route takes `{ "action", "resource": "card" }` and calls `permit.check()` with the user key from the server session, the action, and the `card` resource in the `FusionAuth` tenant. The route answers HTTP 200 with `{ "permitted": true }` or `{ "permitted": false }`. The `/gpg-key` route answers HTTP 403 when Permit denies `view-gpg-key`.
+
+The React app shows the result of both checks on the card. A `friend` sees the profile and a **Copy GPG key** button:
+
+(Image: The example app signed in as demo.friend@permit.io: Permit granted view-personal-info and view-gpg-key, so the card shows the profile and a Copy GPG key button)
+
+A `stranger` sees the profile without the button:
+
+(Image: The same card signed in as demo.stranger@example.com: view-personal-info is granted and view-gpg-key is denied, so the Copy GPG key button is missing)
+
+When a role loses `view-personal-info` too, the card shows a 403 notice instead of the profile:
+
+(Image: The stranger’s card after view-personal-info was removed from the stranger role: the app shows a 403 notice and the decision log shows DENIED)
+
+Setup creates the `FusionAuth` tenant, the `friend` and `stranger` roles, and a `card` resource with the `view-personal-info` and `view-gpg-key` actions. FusionAuth runs locally in Docker Compose, so you don't need a FusionAuth account. The [folder README](https://github.com/permitio/examples/tree/main/fusionauth) has the run steps:
+
+1. Copy `.env.example` to `.env` and set `PERMIT_API_KEY`.
+2. Run `docker compose up --build`.
+3. Open `http://localhost:3000` and sign in as `demo.friend@permit.io` or `demo.stranger@example.com`, with the password `fusionauth-demo`.
+
+## Adapt the example to your application
+
+The example pins `permitio` 3.1.0, which needs Node.js 22.13.0 or later. In your own application, install the latest release with `npm install permitio`. If your application already uses version 2, see [Upgrading from 2.x](/sdk/nodejs/quickstart-nodejs/#upgrading-from-2x).
+
+The example already follows the points below. When you copy the pattern into your application:
+
+- Sync the user with `permit.api.users.sync()`, as shown in [Sync users](/how-to/sync-users/).
+- Assign the role in a separate call, as shown in the [Node.js `assignRole` reference](/sdk/nodejs/role/assign-role/).
+- Check permissions with `permit.check()`, as shown in [Check permissions](/how-to/enforce-permissions/check/). Read the user key from the verified session on the server, not from the request body. A client can put any user key in a request body.
+
+## Watch the example in a webinar
+
+The webinar recording below walks through the example application.
+
+## Next steps
+
+- [How authentication connects to Permit.io](/authentication/permit-and-authentication/): the handoff point and the user key.
+- [Sync users](/how-to/sync-users/): sync users with the current SDKs.
+- [Check permissions](/how-to/enforce-permissions/check/): enforce your policy in the backend.

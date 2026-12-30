@@ -1,0 +1,120 @@
+path: /api/rebac/groups-ui/
+title: Groups UI
+
+# Groups UI
+
+Create and edit relationship-based access control (ReBAC) groups in the Permit.io dashboard, without API calls. This page is for developers and administrators who manage groups in the Permit dashboard. A group gives all its users the same roles on resource instances: you grant a role to the group once, and every user in the group derives it. For how groups, member roles, and role derivations work, see [How groups work](/api/rebac/groups/#key-features). To manage groups from code, see the [Groups API](/api/rebac/groups/).
+
+## Prerequisites
+
+- A Permit.io account with a ReBAC policy that has the resource types, resource instances, and resource roles you want to grant. See [What is ReBAC?](/how-to/build-policies/rebac/overview/).
+- The users you want to add, synced to Permit. See [Sync your first user](/overview/sync-your-first-user-with-sdk/).
+
+## Open the Groups tab
+
+In the Permit dashboard, go to **User Management** and select the **Groups** tab.
+
+(Image: Groups tab in User Management, listing groups with their group instance key, tenant, and resource type)
+
+The Groups tab lists every group with these columns:
+
+| Column | Description |
+| --- | --- |
+| **Group Instance Key** | The unique key of the group instance |
+| **Group Tenant** | The tenant the group belongs to |
+| **Resource Type** | The resource type of the group |
+
+## Create a group
+
+1. On the Groups tab, click **+ Create Group**.
+2. Fill in the fields, then click **Create Group**.
+
+(Image: Create Group form with the Group Instance Key, Tenant, and Resource Type Key fields)
+
+| Field | Required | Description |
+| --- | --- | --- |
+| **Group Instance Key** | Yes | The unique key of the group instance, for example `marketing`, `support`, or `eng-team`. Use a key that follows your naming conventions. |
+| **Tenant** | Yes | The tenant the group belongs to. The default is `Default Tenant`. |
+| **Resource Type Key** | No | The key of the resource type the group belongs to in your policy. |
+
+The new group appears on the Groups tab.
+
+## Edit a group
+
+Click the three-dot menu (⋮) next to a group to open the Edit Group screen.
+
+(Image: Three-dot menu next to a group on the Groups tab)
+
+(Image: Edit Group screen with the group information, Users, Instance Access, and Child Groups sections)
+
+The top of the Edit Group screen shows the group instance key and tenant. You can't change either after you create the group.
+
+### Add and remove users
+
+(Image: Users section of the Edit Group screen with user emails added to the group)
+
+- To add users, type their email addresses in the **Users** field. You can add several users at once.
+- To remove a user, click the × next to the user's email.
+
+Every user in the group derives the roles granted to the group. When you remove a user from the group, the user stops deriving those roles.
+
+### Grant the group a role on a resource instance
+
+(Image: Instance Access section of the Edit Group screen with resource type, resource instance, and role fields)
+
+In the **Instance Access** section, click **Add Instance Access** and set these fields:
+
+| Field | Description | Example |
+| --- | --- | --- |
+| **Resource Type** | The resource type of the instance | `document`, `social_media` |
+| **Resource Instance** | The key of the resource instance | `marketing_plan`, `training_video` |
+| **Role** | The role the group gets on the instance | `editor`, `viewer` |
+
+The role applies within the tenant of the group. Every user in the group derives the role on the instance, including users you add later. To grant roles on more instances, click **Add Instance Access** again.
+
+### Add child groups
+
+(Image: Child Groups section of the Edit Group screen with child group keys added)
+
+In the **Child Groups** section, type the keys of existing groups to add them as children of this group. A child group must be in the same tenant as the parent group, and must have the same resource type. For example, a `company` group can have the department groups `marketing`, `engineering`, and `support` as children.
+
+For the objects Permit creates when you link two groups, see [Assign a group to another group](/api/rebac/groups/#example-usage-for-resource-groups).
+
+## Example: give the marketing team editor access to a video
+
+This example gives every user in the `marketing` group the `editor` role on the `training_video` instance of the `social_media` resource type.
+
+### 1. Create the marketing group
+
+1. On the Groups tab, click **+ Create Group**.
+2. Set **Group Instance Key** to `marketing`.
+3. Select the `default` tenant.
+4. Optionally, set **Resource Type Key** to `teams`.
+5. Click **Create Group**.
+
+### 2. Add the team members
+
+1. Click the three-dot menu (⋮) next to the `marketing` group.
+2. In the **Users** field, add the team members, for example `john@permit.io` and `sam@permit.io`.
+
+### 3. Grant editor access to the video
+
+1. In the **Instance Access** section, click **Add Instance Access**.
+2. Set **Resource Type** to `social_media`, **Resource Instance** to `training_video`, and **Role** to `editor`.
+
+Every user in the `marketing` group has the `editor` role on `training_video`.
+
+### 4. Add child groups (optional)
+
+If the marketing team has subteams, add their groups in the **Child Groups** section, for example `content-team` and `design-team`.
+
+### 5. Verify the group access
+
+1. Reopen the Edit Group screen of the `marketing` group. The **Users** field lists the team members, and **Instance Access** lists `social_media`, `training_video`, and `editor`.
+2. Run `permit.check()` for a team member, an action the `editor` role grants on `social_media`, and the `social_media:training_video` instance. The check returns `true`. See [Check permissions](/how-to/enforce-permissions/check/).
+
+## Next steps
+
+- [Manage groups with the Groups API](/api/rebac/groups/)
+- [Learn how ReBAC role derivation works](/how-to/build-policies/rebac/overview/#role-derivation)
+- [Create ReBAC objects with the API](/api/rebac/rebac-api-calls/)

@@ -1,0 +1,83 @@
+path: /authentication/your-authentication/
+title: Connect Your Authentication
+
+# Connect Your Authentication
+
+Connect your authentication provider to Permit.io so every signed-in user exists in Permit and gets the right roles. This page is for developers who add Permit to an application that already has sign-in. Find your provider below, or follow the steps for any other provider or a custom authentication system.
+
+For the concepts behind this page (the handoff point, the user key, and where to manage roles), read [How authentication connects to Permit.io](/authentication/permit-and-authentication/).
+
+## Prerequisites
+
+- A Permit.io account with a policy: roles, resources, and permissions. The [Quickstart](/quickstart/) sets one up.
+- Your environment API key. See [Get your API key](/overview/get-api-key/).
+- An application where users already sign in with your authentication provider.
+
+## Find the guide for your provider
+
+| Provider | Guide | What the guide covers |
+| --- | --- | --- |
+| Auth0 | [Auth0 and Permit integration](/authentication/auth0/permit-integration/) | Sync users and Auth0 roles at login in a Next.js app |
+| Auth0 | [Auth0 demo application](/authentication/auth0/auth0-demo-app/) | Run the Next.js to-do demo that combines Auth0 and Permit |
+| Auth0 | [Sync Auth0 users and roles](/authentication/auth0/auth0-sync-script/) | Export existing Auth0 users and import them with a Python script |
+| AWS Cognito | [Cognito and Permit integration](/authentication/cognito/permit-integration/) | Verify Cognito tokens, sync users, and check permissions in a Node.js backend |
+| AWS Cognito | [Cognito demo application](/authentication/cognito/cognito-demo-app/) | Run the vanilla JavaScript and Express demo |
+| Stytch | [Stytch and Permit integration](/authentication/stytch/permit-integration/) | Add Stytch sign-in to Next.js, then create a tenant, sync the user, and assign a role |
+| Hanko | [Hanko and Permit](/authentication/hankopermit/) | Passkey sign-in with role-based and attribute-based checks in a Next.js notes app |
+| Logto | [Logto and Permit](/authentication/logto/) | Sync users with a Logto webhook and show UI based on permissions |
+| SuperTokens | [SuperTokens example](/authentication/supertokens/) | Run an example Next.js app that syncs SuperTokens users at sign-up |
+| FusionAuth | [FusionAuth example](/authentication/fusionauth/) | Explore an example Express app that syncs FusionAuth users |
+| Okta | [SCIM integration with Okta](/integrations/SCIM/OKTA/) | Provision users and groups from Okta through SCIM |
+| Microsoft Entra ID | [SCIM integration with Entra ID](/integrations/SCIM/EntraID/) | Provision users and groups from Entra ID through SCIM |
+| Keycloak | [Keycloak RBAC with Permit.io (blog)](https://www.permit.io/blog/implementing-dynamic-keycloak-rbac-with-permitio) | Map Keycloak users to Permit roles |
+
+## Connect any other authentication provider
+
+If your provider isn't listed, or you run your own authentication, build a **handoff point**: middleware that runs right after authentication succeeds and before your application serves the user.
+
+### 1. Verify the user's token
+
+After sign-in, your authentication provider creates a session and issues a token, usually a JSON Web Token (JWT). In your backend, validate the token with the provider's SDK or its public keys. Don't trust a user ID that the browser sends without a verified token.
+
+> **Tip: Fun fact**
+>
+> The JWT format was standardized by the IETF in May 2015 as [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519), authored by Michael Jones, John Bradley, and Nat Sakimura.
+
+### 2. Pick the user key
+
+Read a stable, unique identifier from the verified token, such as the `sub` claim. Permit uses this value as the **user key**. Pass the same key to every sync call, role assignment, and permission check for that user.
+
+### 3. Sync the user to Permit
+
+At the handoff point, call `users.sync()` with the user key, and optionally the email, first name, last name, and attributes from the token. `users.sync()` creates the user if the key is new and updates the user if the key exists.
+
+- SDK usage and parameters: [Sync users](/how-to/sync-users/) and the [Node.js `users.sync` reference](/sdk/nodejs/user/sync-user/).
+- API: [Create user](https://api.permit.io/v2/redoc#tag/Users/operation/create_user).
+
+### 4. Assign a role
+
+A synced user with no role assignment gets a deny from every role-based check. Assign a role in a tenant (use the `default` tenant if you don't use multi-tenancy):
+
+- SDK: [Node.js `assignRole` reference](/sdk/nodejs/role/assign-role/).
+- API: [Assign role to user](https://api.permit.io/v2/redoc#tag/Users/operation/assign_role_to_user).
+
+If your provider already stores roles, map each provider role to a Permit role with the same key. Role keys are case-sensitive.
+
+### 5. Verify the user in Permit
+
+Sign in to your application with a test user. Then open **Directory** in the [Permit dashboard](https://app.permit.io). The user appears with the key from step 2 and the role from step 4. Call `permit.check()` for an action that role allows. The check returns `true`.
+
+## Import existing users in bulk
+
+The handoff point syncs users when they sign in. Users who don't sign in after you add the integration stay missing from Permit. Import them in one operation:
+
+1. Export the users from your authentication provider, with the same identifier you use as the user key.
+2. Send them to the bulk create users endpoint, `POST https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/users`, or call the bulk methods in an SDK. See [Bulk user operations](/how-to/bulk-operations/#bulk-user-operations) for the request format and limits.
+3. Assign roles to the imported users. See [Bulk role assignment](/how-to/bulk-operations/#bulk-role-assignment).
+4. Open **Directory** in the Permit dashboard and confirm the imported users appear with their roles.
+
+## Next steps
+
+- [How authentication connects to Permit.io](/authentication/permit-and-authentication/): compare sync methods and role ownership models.
+- [Check permissions](/how-to/enforce-permissions/check/): enforce the policy with `permit.check()`.
+- [SCIM overview](/integrations/SCIM/SCIM_overview/): provision users from an identity provider without handoff code.

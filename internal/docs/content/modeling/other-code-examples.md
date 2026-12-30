@@ -1,0 +1,109 @@
+path: /modeling/other-code-examples/
+title: Other Code Examples
+
+# Other Code Examples
+
+Find an open-source example repository that shows Permit.io authorization in the framework, language, or stack you use. This page is for developers who want working code to read or copy before they add permission checks to their own app. For guided walkthroughs of full demo apps, see the other pages in this section, such as [Food Delivery System Example](/modeling/food-delivery-system-example-using-nuxt/).
+
+## What the examples cover
+
+Each example is a runnable app or integration in its own folder of the [permitio/examples](https://github.com/permitio/examples) repository, with a README that explains how to run it. The examples show how to:
+
+- Call `permit.check()` from a backend framework or middleware.
+- Model role-based access control (RBAC), attribute-based access control (ABAC), and relationship-based access control (ReBAC) policies, and sync users, resources, and relationships to Permit.
+- Show or hide frontend features with the `permit-fe-sdk` and CASL.
+- Assign Permit roles to users who sign in with an identity provider.
+- Run the policy decision point (PDP) on different platforms.
+- Read the Open Policy Agent (OPA) Rego that Permit generates, and add custom Rego through GitOps.
+- Add permission checks to AI agents and retrieval pipelines.
+
+Topics in the list:
+
+| Topic | Examples of what you find |
+| --- | --- |
+| Backend frameworks | Express, Fastify, FastAPI, Flask, Spring Boot, and Go apps that call `permit.check()` |
+| Frontend frameworks | Next.js, React, Astro, Nuxt, and Vue apps, some of which toggle UI with `permit-fe-sdk` and CASL |
+| Full demo apps | Galactic Health Corporation, Pink Mobile, the Nuxt food delivery app, the Mesa Verde banking demo, Fleet Ops, the Great Eagle Logistics portal, and fine-grained bot protection |
+| Sign-in providers | Auth0, Amazon Cognito, FusionAuth, Hanko, Stytch, Supabase, SuperTokens, Firebase, and Hasura actions |
+| Deployment | PDP deployment examples for different platforms |
+| Policy as code | Generated policy code tested with OPA, and custom Rego loaded through GitOps |
+| AI agents | LangChain, Langflow, PydanticAI, OpenAI, and MCP integrations |
+
+## Full demo apps in the examples repository
+
+The [permitio/examples](https://github.com/permitio/examples) repository holds full demo apps, one per folder, including the seven below. Each of these folders runs with Docker Compose and a local PDP, needs only a Permit environment API key, and has a README with the steps:
+
+| Folder | What it shows | Walkthrough |
+| --- | --- | --- |
+| [galactic-health-corporation](https://github.com/permitio/examples/tree/main/galactic-health-corporation) | A healthcare portal with caregiver delegation, member groups, and pilot groups | [Healthcare Demo Application](/modeling/rebac-GHC/) |
+| [pink-mobile](https://github.com/permitio/examples/tree/main/pink-mobile) | A mobile plan app with manager, representative, and customer personas | [Teleco Demo Application](/modeling/pink-mobile/) |
+| [nuxt-food-delivery](https://github.com/permitio/examples/tree/main/nuxt-food-delivery) | A multi-city food delivery app with RBAC, ABAC, and ReBAC on the same actions | [Food Delivery System Example](/modeling/food-delivery-system-example-using-nuxt/) |
+| [mesa-verde-banking](https://github.com/permitio/examples/tree/main/mesa-verde-banking) | A banking app with multi-tenant RBAC, wire transfer rules, and approval flows | [Banking app example: Mesa Verde](/modeling/mesa-verde/) |
+| [fleet-ops-demo](https://github.com/permitio/examples/tree/main/fleet-ops-demo) | A multi-tenant fleet app on the Go SDK with nested organizations, partner access, attribute-based sets, custom Rego rules loaded through GitOps, and Terraform for the schema | [Multi-tenant fleet example: Fleet Ops](/modeling/fleet-ops/) |
+| [permit-portal-demo](https://github.com/permitio/examples/tree/main/permit-portal-demo) | A logistics business portal with onboarding approvals, time-boxed collaborator access, and a panel that shows each Permit check and write | [Logistics portal example: Great Eagle](/modeling/logistics-portal/) |
+| [fine-grained-bot-protection](https://github.com/permitio/examples/tree/main/fine-grained-bot-protection) | An Express app that gives humans and bots different access, with ABAC on a `botType` user attribute | [Bot protection example: humans and AI bots](/modeling/bot-protection/) |
+
+## All examples
+
+Every folder in [permitio/examples](https://github.com/permitio/examples), in alphabetical order. Each link opens the folder, whose README has the steps to run it.
+
+| Example | What it shows | Stack |
+| --- | --- | --- |
+| [ai-access-request-mcp](https://github.com/permitio/examples/tree/main/ai-access-request-mcp) | A food-ordering chat agent: through Permit's MCP server, children ask parents for access and approvals | Python, MCP, FastAPI, Gemini or Ollama, Docker, local PDP |
+| [ai-langchain-masked-rag](https://github.com/permitio/examples/tree/main/ai-langchain-masked-rag) | Records at three access levels (full, masked, name only) from ABAC and ReBAC, and a LangChain RAG chat that only receives what the user may see | Python, FastAPI, LangChain, langchain-permit, Next.js, Terraform, Ollama, Docker, local PDP |
+| [ai-langflow-rag-demo](https://github.com/permitio/examples/tree/main/ai-langflow-rag-demo) | A Langflow RAG chat whose retrieved diagnoses Permit (ReBAC) filters per user before they reach the model | Python, Langflow, pgvector, Ollama, Docker, local PDP |
+| [ai-langflow-tutorial](https://github.com/permitio/examples/tree/main/ai-langflow-tutorial) | The flight booking app of the Langflow tutorial: three flows that ask Permit (ABAC) before they search, answer or book | Python, Langflow, permit-langflow, Docker, local PDP |
+| [ai-mongodb-secure-rag](https://github.com/permitio/examples/tree/main/ai-mongodb-secure-rag) | A RAG API whose vector search only covers the documents Permit (ReBAC) lets the user read | Python, FastAPI, LangChain, MongoDB vector search, Docker, local PDP |
+| [ai-prompt-filtering](https://github.com/permitio/examples/tree/main/ai-prompt-filtering) | An LLM classifies chat prompts, and an ABAC policy decides which of them each user may ask | TypeScript, OpenAI, Docker, local PDP |
+| [ai-pydantic-ai](https://github.com/permitio/examples/tree/main/ai-pydantic-ai) | A PydanticAI advisor agent: Permit checks prompts, documents, portfolio actions and answers | Python, PydanticAI, Claude (optional), Docker, local PDP |
+| [astro-rbac](https://github.com/permitio/examples/tree/main/astro-rbac) | An Astro blog where Permit checks each page (read) and each edit and delete by role (RBAC) | Astro, React, Docker, local PDP |
+| [auth0-user-sync](https://github.com/permitio/examples/tree/main/auth0-user-sync) | A script that imports existing Auth0 users and their Auth0 roles into a Permit tenant | Python, Auth0 Management API |
+| [cognito-integration](https://github.com/permitio/examples/tree/main/cognito-integration) | Amazon Cognito sign-in, with Permit roles deciding which actions each signed-in user may take | TypeScript, Express, aws-jwt-verify, Docker, local PDP |
+| [elements-demo](https://github.com/permitio/examples/tree/main/elements-demo) | Permit Elements, all five kinds, embedded with each login method | Next.js, permit-js, JWKS, Docker, local PDP |
+| [express-rbac](https://github.com/permitio/examples/tree/main/express-rbac) | The blog post's Express middleware: RBAC roles and ABAC sets on a blog API | TypeScript, Express, jsonwebtoken, Docker, local PDP |
+| [fastapi-middleware](https://github.com/permitio/examples/tree/main/fastapi-middleware) | A to-do API whose endpoints share one dependency that asks Permit: RBAC roles and an ABAC delete rule | Python, FastAPI, Docker, local PDP |
+| [fastify-middleware](https://github.com/permitio/examples/tree/main/fastify-middleware) | The blog post's Fastify hook: Permit decides each write by role (RBAC) and a published-post rule (ABAC) | TypeScript, Fastify, Docker, local PDP |
+| [fga-tradeoffs](https://github.com/permitio/examples/tree/main/fga-tradeoffs) | One rule with conditions and relationships, modelled four ways, with the cost of each side by side | TypeScript, custom Rego, Terraform, Docker, local PDP |
+| [fine-grained-bot-protection](https://github.com/permitio/examples/tree/main/fine-grained-bot-protection) | Different access for humans, good bots and bad bots, classified by Arcjet | TypeScript, Express, Arcjet, Docker, local PDP |
+| [fleet-ops-demo](https://github.com/permitio/examples/tree/main/fleet-ops-demo) | A multi-tenant fleet app: roles down a 5-level tree, partner grants, attribute rules and tenant isolation | Go, Permit Go SDK, custom Rego, local PDP |
+| [fusionauth](https://github.com/permitio/examples/tree/main/fusionauth) | FusionAuth sign-in, with a webhook that adds each new user to Permit with a role by email domain | TypeScript, Express, React, FusionAuth, Docker, local PDP |
+| [galactic-health-corporation](https://github.com/permitio/examples/tree/main/galactic-health-corporation) | A healthcare portal with RBAC pilot groups, ReBAC caregivers and member groups, and ABAC date bounds | Next.js, MUI, permitio, permit-fe-sdk + CASL, Better Auth, local PDP |
+| [generated-policy](https://github.com/permitio/examples/tree/main/generated-policy) | Permit's generated Rego for RBAC roles and ABAC sets and rules, exported from a PDP and tested with OPA | TypeScript, Rego, OPA, Docker, local PDP |
+| [go-quickstart](https://github.com/permitio/examples/tree/main/go-quickstart) | A blog API whose routes ask Permit: RBAC roles, an ABAC author rule, user sync, the policy in Terraform | Go, Permit Go SDK, Terraform, Docker, local PDP |
+| [hanko-notes](https://github.com/permitio/examples/tree/main/hanko-notes) | Passkey sign-in with Hanko, then Permit RBAC roles and an ABAC owner rule on every note action | TypeScript, Next.js, MUI, Hanko, Docker, local PDP |
+| [hasura-python](https://github.com/permitio/examples/tree/main/hasura-python) | Home-brewed sign-up and sign-in through Hasura actions, and a Permit check before data is read | Python, Flask, Hasura, Postgres, Docker, local PDP |
+| [java-quickstart](https://github.com/permitio/examples/tree/main/java-quickstart) | A blog API whose roles, author attributes and blog-to-comment relations decide who may do what | Java, Spring Boot, Permit Java SDK, Terraform, Docker, local PDP |
+| [mesa-verde-banking](https://github.com/permitio/examples/tree/main/mesa-verde-banking) | A bank whose wire transfers combine RBAC, ABAC, ReBAC, a one-time code and approvals | Next.js, Better Auth, Permit Elements, Terraform, Docker, local PDP |
+| [mongodb-multitenant-rbac](https://github.com/permitio/examples/tree/main/mongodb-multitenant-rbac) | A support desk where each company is a tenant, and a customer reads only the tickets it created | TypeScript, Express, Mongoose, MongoDB, Docker, local PDP |
+| [multitenant-todos](https://github.com/permitio/examples/tree/main/multitenant-todos) | Shared to-do lists where each list is a tenant, and a user's role differs from one list to the next | TypeScript, Express, React, MUI, Auth0, SQLite, Docker, local PDP |
+| [next-todo-auth0](https://github.com/permitio/examples/tree/main/next-todo-auth0) | A to-do list where Auth0 signs users in and Permit checks every task action by role | TypeScript, Next.js, MUI, Auth0, Docker, local PDP |
+| [next-todo-rbac](https://github.com/permitio/examples/tree/main/next-todo-rbac) | A to-do list where you pick a user and Permit checks each task action by role, tested with Playwright | TypeScript, Next.js, MUI, Playwright, Docker, local PDP |
+| [nuxt-food-delivery](https://github.com/permitio/examples/tree/main/nuxt-food-delivery) | A multi-city food delivery app that combines RBAC, ABAC and ReBAC on the same actions | Nuxt, Vue, PrimeVue, Docker, local PDP |
+| [nuxt-rbac-multitenancy](https://github.com/permitio/examples/tree/main/nuxt-rbac-multitenancy) | The blog post's Nuxt middleware: each city is a tenant, and roles per city decide every meal and order | Nuxt, Vue, PrimeVue, Docker, local PDP |
+| [opal-cedar-blog-api](https://github.com/permitio/examples/tree/main/opal-cedar-blog-api) | A blog API in Node.js and Python whose Cedar policy OPAL syncs from git: change a rule, no restart | Node.js, Express, Python, Flask, Cedar Agent, OPAL, Docker |
+| [opal-cedar-tinytodo](https://github.com/permitio/examples/tree/main/opal-cedar-tinytodo) | Cedar's TinyTodo task-list app, with a Cedar agent that OPAL keeps in sync: policies from git, list data | Rust, warp, Python, Cedar Agent, OPAL, Docker |
+| [pdp-deployments](https://github.com/permitio/examples/tree/main/pdp-deployments) | Ways to run the PDP: Docker Compose, Kubernetes manifests, Helm, Terraform, Pulumi, AWS ECS, Cloud Run | Kubernetes, Helm, Terraform, Pulumi (Python), Docker, ECS, Cloud Run |
+| [permit-portal-demo](https://github.com/permitio/examples/tree/main/permit-portal-demo) | A business portal whose every protected action asks Permit first, with five scenarios | TypeScript, Express, React, Docker, local PDP |
+| [pink-mobile](https://github.com/permitio/examples/tree/main/pink-mobile) | Phone plans where RBAC, ReBAC and ABAC decide what managers, representatives and customers may do | TypeScript, Next.js, Chakra UI, Docker, local PDP |
+| [prisma-data-filtering](https://github.com/permitio/examples/tree/main/prisma-data-filtering) | Prisma queries return only the deals a user may read, and mask prices and discounts it may not (ReBAC) | TypeScript, Prisma, permit-prisma, Express, Postgres, Docker, local PDP |
+| [python-quickstart](https://github.com/permitio/examples/tree/main/python-quickstart) | A design-sharing API: roles (RBAC), ownership attributes (ABAC) and comment relations (ReBAC) | Python, FastAPI, SQLAlchemy, Postgres, Terraform, Docker, local PDP |
+| [react-feature-flags-rebac](https://github.com/permitio/examples/tree/main/react-feature-flags-rebac) | A document manager whose buttons are feature flags: category roles derive document roles (ReBAC) | React, Vite, permit-fe-sdk + CASL, Express, Docker, local PDP |
+| [react-rbac](https://github.com/permitio/examples/tree/main/react-rbac) | A React dashboard that shows each card and button only when Permit allows the user | React Router, React, Express, Docker, local PDP |
+| [rebac-rego](https://github.com/permitio/examples/tree/main/rebac-rego) | ReBAC in plain Rego: roles inherited down an organization, team and file graph | Rego, OPA 1.x, Docker |
+| [serverless-framework-rbac](https://github.com/permitio/examples/tree/main/serverless-framework-rbac) | A Lambda document API where ABAC attributes and folder relations (ReBAC) decide who may create and read | JavaScript, Serverless Framework, DynamoDB Local, local PDP |
+| [stytch-integration](https://github.com/permitio/examples/tree/main/stytch-integration) | Stytch B2B webhooks sync organizations, members and roles to Permit tenants, users and role assignments | TypeScript, Express, Stytch (mock included), Docker, local PDP |
+| [supabase-nextjs](https://github.com/permitio/examples/tree/main/supabase-nextjs) | Supabase Auth and Edge Functions that ask Permit: a creator role per poll (ReBAC), a vote rule (ABAC) | Next.js, Tailwind, Supabase CLI, Edge Functions, Docker, local PDP |
+| [supabase-rbac](https://github.com/permitio/examples/tree/main/supabase-rbac) | A to-do app with Admin and Employee roles, where Edge Functions ask Permit before every write | React, Vite, Supabase CLI, Edge Functions, Docker, local PDP |
+| [supertokens](https://github.com/permitio/examples/tree/main/supertokens) | SuperTokens sign-up adds each user to Permit with a role, and Permit decides what the demo page shows | TypeScript, Next.js, SuperTokens, Docker, local PDP |
+| [trino-authz](https://github.com/permitio/examples/tree/main/trino-authz) | Trino asks the Permit PDP before every query: allow or deny, row filters and column masks | Trino, PostgreSQL, Next.js, local PDP |
+| [vue-firebase-abac-rebac](https://github.com/permitio/examples/tree/main/vue-firebase-abac-rebac) | Food delivery with Firebase sign-in: Permit decides by role, cost and rides (ABAC), and vendor (ReBAC) | Vue, PrimeVue, Express, Firebase, Docker, local PDP |
+| [vue-food-delivery](https://github.com/permitio/examples/tree/main/vue-food-delivery) | A food delivery UI that shows or hides each control from Permit decisions, with permit-fe-sdk and CASL | Vue, PrimeVue, permit-fe-sdk + CASL, Express, Docker, local PDP |
+| [vue-rbac](https://github.com/permitio/examples/tree/main/vue-rbac) | A food delivery app with a page per role, where Express asks Permit before every API request (RBAC) | Vue, PrimeVue, Express, Docker, local PDP |
+
+[permitio/integrations](https://github.com/permitio/integrations) holds packages that add Permit.io to frameworks and platforms, one per folder. For example, [permit-fastmcp](https://github.com/permitio/integrations/tree/main/permit-fastmcp) is FastMCP middleware that asks Permit which MCP tools, resources, and prompts a user may use.
+
+## Next steps
+
+- [Healthcare Demo Application](/modeling/rebac-GHC/) walks through RBAC, ABAC, and ReBAC in one Next.js app.
+- [Teleco Demo Application](/modeling/pink-mobile/) shows a policy model built with the Node.js SDK.
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/) covers the check call most of the examples use.

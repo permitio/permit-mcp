@@ -1,0 +1,183 @@
+path: /how-to/manage-data/loading-data/
+title: Load custom data for policy decisions
+
+# Load custom data for policy decisions
+
+Load the attributes and other data that your policies evaluate, such as a user's department or a resource's owner. This page is for developers who build attribute-based access control (ABAC) policies and need to decide where the data comes from. It compares four ways to load data and links to the page that covers each one.
+
+## Choose how to load data
+
+| Method | Where the data is stored | When to use it |
+| --- | --- | --- |
+| Dashboard | Permit stores the attributes with the user or resource record | Set or test attributes by hand |
+| Permit API | Permit stores the attributes with the user or resource record | Sync attributes from your application code |
+| `permit.check()` input | Not stored. You pass the attributes in each check | Pass attributes that change per request, such as the current location |
+| External data source with OPAL | The PDP loads the data from your data source, and the data doesn't go to the Permit control plane | Use data you keep in your own systems |
+
+Attributes from the stored record, the external data source, and the check input are combined at decision time. When the same attribute comes from more than one source, the check input takes precedence over external data, and external data takes precedence over stored attributes. If the values are objects, they are merged key by key: a key that the check input leaves out keeps its value from the other sources. A list is replaced as a whole. See [Use an external data source](/how-to/manage-data/use-external-data-source/#how-to-use-external-data-sources-in-permit).
+
+## Set attributes in the dashboard
+
+Edit the attributes of each user on the **Directory** screen of the Permit dashboard. Permit stores the attributes with the user record. When you run `permit.check()` for the user, the policy decision point (PDP) evaluates the policy with the stored user attributes.
+
+Before you set an attribute on a user, define the attribute in the policy. See [Define attributes](/how-to/build-policies/abac/defining-attributes/).
+
+## Pass attributes in permit.check()
+
+`permit.check()` takes a user, an action, and a resource. Instead of a user key and a resource type, pass objects that include attributes. The PDP evaluates the attributes in that check only, so you can pass dynamic, just-in-time attributes that you don't store in Permit.
+
+The following check passes the `location` and `department` attributes of the user and the `isPaying` attribute of the `file` resource:
+
+**Node.js**
+
+```javascript
+const permitted = await permit.check(
+	{
+		key: "john@smith.com",
+		attributes: {
+			location: "England",
+			department: "Engineering",
+		},
+	},
+	"read",
+	{
+		type: "file",
+		attributes: {
+			isPaying: "true",
+		},
+	}
+);
+```
+
+**Go**
+
+```go
+permitted, err := client.Check(ctx,
+	permit.User{
+		Key:        "john@smith.com",
+		Attributes: map[string]any{"location": "England", "department": "Engineering"},
+	},
+	"read",
+	permit.Resource{Type: "file", Attributes: map[string]any{"isPaying": "true"}},
+)
+if err != nil {
+	log.Fatal(err)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+var user = new User("john@smith.com")
+{
+    Attributes = new Dictionary<string, object?>
+    {
+        ["location"] = "England",
+        ["department"] = "Engineering",
+    },
+};
+var file = new Resource("file")
+{
+    Attributes = new Dictionary<string, object?> { ["isPaying"] = "true" },
+};
+bool permitted = await permit.CheckAsync(user, "read", file);
+```
+
+**Java**
+
+```java
+import io.permit.client.Resource;
+import io.permit.client.User;
+import java.util.Map;
+
+User user = User.of("john@smith.com")
+    .withAttributes(Map.of("location", "England", "department", "Engineering"));
+Resource file = Resource.of("file").withAttributes(Map.of("isPaying", "true"));
+boolean permitted = permit.check(user, "read", file);
+```
+
+**Python**
+
+```python
+user = {
+    "key": "john@smith.com",
+    "attributes": {"location": "England", "department": "Engineering"},
+}
+file = {"type": "file", "attributes": {"isPaying": "true"}}
+permitted = await permit.check(user, "read", file)
+```
+
+**Ruby**
+
+```ruby
+user = { key: 'john@smith.com', attributes: { location: 'England', department: 'Engineering' } }
+file = { type: 'file', attributes: { isPaying: 'true' } }
+permitted = permit.check(user, 'read', file)
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+use Permit\CheckUser;
+
+$user = new CheckUser(
+    'john@smith.com',
+    attributes: ['location' => 'England', 'department' => 'Engineering'],
+);
+$file = new CheckResource('file', attributes: ['isPaying' => 'true']);
+$permitted = $permit->check($user, 'read', $file);
+```
+
+**Erlang**
+
+```erlang
+User = #{
+    key => ~"john@smith.com",
+    attributes => #{location => ~"England", department => ~"Engineering"}
+}.
+File = #{type => ~"file", attributes => #{isPaying => ~"true"}}.
+{ok, Permitted} = permitio:check(Permit, User, ~"read", File).
+```
+
+**C++**
+
+```cpp
+permit::User user("john@smith.com");
+user.attributes = {{"location", "England"}, {"department", "Engineering"}};
+
+permit::Resource file("file");
+file.attributes = {{"isPaying", "true"}};
+
+const bool permitted = client.check(user, "read", file);
+```
+
+A user and a resource can each have multiple attributes. For the full check syntax, see [Check permissions with permit.check()](/how-to/enforce-permissions/check/).
+
+> **Info: Large data sets**
+>
+> A single PDP loads all the data of its environment. For very large data sets, you can split the data between multiple PDPs with [Sharded Edge PDPs](/concepts/pdp/overview/#sharded-edge-pdps).
+
+## Set attributes with the Permit API
+
+Every action in the Permit dashboard is also available in the [Permit API](https://api.permit.io/v2/redoc), so you can automate data loading from your application or scripts.
+
+1. Define the attributes of a resource type or of users with the [Resource Attributes API](https://api.permit.io/v2/redoc#tag/Resource-Attributes) and the [User Attributes API](https://api.permit.io/v2/redoc#tag/User-Attributes).
+2. Set attribute values when you create or update users, tenants, and resource instances. See [Sync users](/how-to/sync-users/).
+
+## Load data from an external source with OPAL
+
+Use the [Scope Configurations API](https://api.permit.io/v2/redoc#tag/Scope-Configurations) to add your own data sources to the PDPs of an environment. The Open Policy Administration Layer (OPAL) in each PDP fetches the data from your source. The data isn't sent to the Permit control plane.
+
+By default, the PDP also loads the users, roles, tenants, and other data you store in Permit.
+
+For the setup steps and an example, see [Use an external data source](/how-to/manage-data/use-external-data-source/#how-to-use-external-data-sources-in-permit).
+
+## Next steps
+
+- [Build an ABAC policy](/how-to/build-policies/abac/building-abac-policy/)
+- [Use an external data source](/how-to/manage-data/use-external-data-source/)
+- [Send consistent updates through the PDP](/how-to/manage-data/local-facts-uploader/)
+- [Sync users](/how-to/sync-users/)

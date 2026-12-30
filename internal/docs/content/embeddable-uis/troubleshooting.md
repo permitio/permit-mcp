@@ -1,0 +1,140 @@
+path: /embeddable-uis/troubleshooting/
+title: Troubleshoot Permit Elements
+
+# Troubleshoot Permit Elements
+
+Find the cause and fix of common errors when you embed Permit Elements, the embeddable UI components, in your application. This reference is for developers whose element doesn't load or whose login fails. Errors are grouped by the request that fails: the login, the `/me` request, or the `/runtime` request.
+
+> **Tip: Inspect the requests**
+>
+> Open your browser's developer tools and select the **Network** tab. Most element problems show up there as a failed login, `/me`, or `/runtime` request.
+>
+> (Image: Browser developer tools with the Network tab selected)
+
+## Check the basics first
+
+- **Element key and environment ID:** compare the `element` and `envId` that you pass to `mount()` with the iframe `src` that **Generate Code** on the element's page shows.
+- **Container:** give the container that you pass to `mount()` a height. The element fills the container.
+- **Login code:** check that your frontend and backend implement the same login method. See [Log users in to Permit Elements](/embeddable-uis/element-login/).
+- **Backend reachability:** check that the backend login route is running and that your frontend can reach it. The server logs and the **Network** tab show whether the request arrives.
+- **API key:** check that the backend initializes the Permit SDK with the API key of the environment the element belongs to, and that the key has write or admin access.
+
+## Login errors
+
+Every login method runs `permit.elements.login()` in your frontend. When the login fails, the element has no session and doesn't load.
+
+### No `/login_elements` request after login
+
+(Image: Network tab showing a request to login_elements)
+
+Check the request for your login method. Cookie login loads your `loginUrl` in a hidden iframe with a `GET` request. Bearer, header, and private browsing logins send a `POST` to `loginUrl`. Frontend-only login posts to `/v2/auth/<ENV_ID>/elements_fe_login_as` and follows the returned `redirect_url`. Compare your frontend and backend code with [Log users in to Permit Elements](/embeddable-uis/element-login/).
+
+### The login page doesn't answer
+
+`permit.elements.login()` rejects with the code `INVALID_RESPONSE` when a page loads in its hidden iframe and gives no answer for 3 seconds, and with `TIMEOUT` when no answer arrives within 10 seconds. Find the last request of the login in the **Network** tab:
+
+| Last request | Cause | Fix |
+| --- | --- | --- |
+| Your `loginUrl`, without a redirect | The cookie login route returned an error or a page of its own. | Redirect to `ticket.redirect_url`. See [backend login routes](/embeddable-uis/element-login/#use-the-loginas-function). |
+| `login_elements` with status 401 | The login link was already used or expired, or the user is no longer a member of the tenant. | Call `loginAs` for every login, and don't cache the ticket. |
+| `login_elements` with status 200, or `embed_error.html` | The element runs on a deployment other than Permit's cloud, and `permitApiUrl` and `embedUrl` don't name it. | Pass [`permitApiUrl` and `embedUrl`](/embeddable-uis/element-login/#setup-the-client-side-login). |
+| A canceled request | The login took longer than 10 seconds, and the SDK removed the iframe. | Check how long your login route takes to respond, and log in again. |
+| No request from the iframe | The Content-Security-Policy of your page blocks the iframe. The browser console shows the blocked address. | [Allow Permit in the policy](/embeddable-uis/element-login/#content-security-policy). |
+
+### Error 404 or 422 from the login endpoint
+
+(Image: Network tab showing a 404 response from the login endpoint)
+
+A 404 or 422 response means the login endpoint doesn't exist or received the wrong value. A common cause is a backend route that returns the wrong field of the `loginAs` result:
+
+- **Cookie method:** the route must redirect to `ticket.redirect_url`.
+- **Bearer and header methods:** the route must return `ticket.content`.
+
+Use a `GET` route for cookies and a `POST` route for bearer tokens or custom headers. For [private browsing](/embeddable-uis/element-login/#support-for-private-browsing-mode), the `POST` route returns the element bearer token in the `url` field. See [backend login routes](/embeddable-uis/element-login/#use-the-loginas-function) for complete Express examples.
+
+### Error `ERR_CONNECTION_REFUSED`
+
+(Image: Browser console showing ERR_CONNECTION_REFUSED for the login request)
+
+The frontend can't connect to the backend login route. Start the backend server, and check that the `loginUrl` host and port match the server.
+
+### CORS errors
+
+(Image: Browser console showing a CORS error for the login request)
+
+The backend login route doesn't allow cross-origin requests from your frontend. Configure the backend to allow the frontend's origin and credentials.
+
+This Express middleware allows requests from `http://localhost:3001`. Replace the origin with the domain your frontend runs on:
+
+```javascript
+app.use(function(req, res, next) {
+    res.header("Access-Control-Allow-Origin", "http://localhost:3001"); // update to match the domain you will make the request from
+    res.header("Access-Control-Allow-Credentials", "true");
+    res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Permit-User-Key");
+    next();
+});
+```
+
+### Error `ERR_EMPTY_RESPONSE`
+
+(Image: Browser console showing ERR_EMPTY_RESPONSE for the login request)
+
+The backend closed the connection without a response, usually because of a server error or a network problem. Check the server logs for the failing request.
+
+### Set-Cookie blocked
+
+(Image: Network tab showing a Set-Cookie header blocked by the browser)
+
+The browser blocked the `permit_session` cookie from Permit. This happens when the browser blocks third-party cookies, or when the cookie's `SameSite` attribute is `Strict` or `Lax`. Without the cookie, the element has no session.
+
+To fix it for all your users, use the private browsing login method, which doesn't depend on the cookie. See [Support private browsing](/embeddable-uis/element-login/#support-for-private-browsing-mode). To confirm the cause while you debug, allow third-party cookies in your own browser settings:
+
+(Image: Browser settings page with the option to allow third-party cookies)
+
+### Error page `embed_error.html`
+
+(Image: Network tab showing a request to embed_error.html)
+
+If Permit refuses the login, the **Network** tab shows a request to `embed_error.html` with an error message. The message names the cause, such as `User not found. user_id=<USER_KEY>`, and `permit.elements.login()` rejects with a `code` for it, such as `USER_NOT_FOUND`. For each code and its fix, see [Login errors](/embeddable-uis/element-login/#login-errors).
+
+## Errors from the `/me` request
+
+After the login, the element iframe loads and requests `/me` from the Permit API to get the signed-in user's data.
+
+### Error 401 Unauthorized
+
+(Image: Network tab showing a 401 Unauthorized response for the /me request)
+
+A 401 response to `/me` has one of these causes:
+
+| Cause | Fix |
+| --- | --- |
+| The user is not logged in to the element. | Wait for `permit.elements.login()`, and then call `mount()`. |
+| The element session expired. | Call `permit.elements.login()` again, and then mount the element again. |
+| The `permit_session` cookie is missing or invalid. | Check the cookie as described below. |
+| After a private browsing login, the page shows the element in an iframe of its own. | Use `mount()`, which passes the token to the element. |
+| The environment ID is wrong. | Compare `envId` with the iframe `src` that **Generate Code** shows. |
+
+To check the cookie, select the `/me` request in the **Network** tab and look for `permit_session` in the **Request Headers**:
+
+(Image: Request Headers of the /me request with the permit_session cookie highlighted)
+
+If `permit_session` is missing, the user is not logged in or the session expired. Log the user in again to get a new cookie. If the login looks successful but `/me` still returns 401, compare your frontend and backend login code with [Log users in to Permit Elements](/embeddable-uis/element-login/).
+
+## Errors from the `/runtime` request
+
+After `/me`, the element requests `/runtime` from the Permit API to get the element's configuration.
+
+### Error 404 Page Not Found
+
+(Image: Network tab showing a 404 response for the /runtime request)
+
+A 404 response to `/runtime` means the element key is wrong. Click **Generate Code** on the element's page, and pass the last part of the path in the iframe `src` to `mount()` as `element`:
+
+(Image: Generate Code button on the element page)
+
+## Related pages
+
+- [Log users in to Permit Elements](/embeddable-uis/element-login/)
+- [Embed Permit Elements](/embeddable-uis/embedding-elements/)
+- [Get help in the Permit Slack community](https://io.permit.io/slack)

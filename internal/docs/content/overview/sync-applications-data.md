@@ -1,0 +1,1244 @@
+path: /overview/sync-applications-data/
+title: Sync Attributes, Tenants, Roles, and Relationships
+
+# Sync Attributes, Tenants, Roles, and Relationships
+
+Sync the application data your Permit.io policies evaluate: user attributes, tenants, role assignments, resource instances, and relationship tuples. This page is for developers who have a policy and a first synced user, and need their real data in Permit. It shows the SDK call for each kind of data and where to edit the same data in the Permit dashboard.
+
+For creating users and the sign-in sync flow, see [Sync users](/how-to/sync-users/). This page covers the data you add around those users.
+
+## Prerequisites
+
+- A policy with roles and resources ([Configure your first RBAC policy](/overview/configure-your-first-rbac-policy/))
+- An initialized Permit SDK and your environment API key ([Use the Permit API and SDK](/overview/use-the-permit-api-and-sdk/))
+- A synced user ([Sync your first user with the API](/overview/sync-your-first-user-with-sdk/))
+
+## Data you can sync to Permit
+
+A permission check can pass some data in its arguments. Most data that a policy evaluates is synced to Permit before the check runs. The policy models are role-based access control (RBAC), attribute-based access control (ABAC), and relationship-based access control (ReBAC).
+
+| Data | Used by | SDK and API samples |
+| --- | --- | --- |
+| Users and user attributes | RBAC, ABAC, ReBAC | Sync user attributes |
+| Tenants and tenant attributes | RBAC, ABAC, ReBAC | Sync tenants and tenant attributes |
+| Role assignments | RBAC, ReBAC | Sync role assignments |
+| Resource instances and their attributes | ABAC, ReBAC | Sync resource instances |
+| Relationship tuples | ReBAC | Sync relationship tuples |
+
+The code samples show each SDK and the equivalent REST API request. The Python samples use the blocking client (`from permit.sync import Permit`). The asyncio client (`from permit import Permit`) takes the same calls, and there you `await` each one.
+
+The samples use these placeholders and example values:
+
+| Value | Meaning |
+| --- | --- |
+| `PERMIT_API_KEY` environment variable, `YOUR_API_KEY` | Your environment API key. |
+| `{proj_id}`, `{env_id}` | The key or ID of your project and environment. |
+| `john@permit.io` | The user key. |
+| `acme-corp` | The tenant key. |
+| `dashboard`, `repository`, `organization` | Resource keys. Replace them with resources from your policy. |
+
+The first sample of each SDK creates the client, and the other samples on this page continue that program. In Go and C++, they continue its `main` function. The Erlang samples are written for the Erlang shell.
+
+> **Info: Event-driven data sync**
+>
+> To load data from your own service as it changes, instead of calling the SDK, use Open Policy Administration Layer (OPAL) data sources. See [Use an external data source](/how-to/manage-data/use-external-data-source/).
+
+## 1. Sync user attributes (ABAC)
+
+User attributes describe a user, for example a subscription tier or a department. ABAC policies use them in user set conditions.
+
+For example, a SaaS platform has Free, Pro, and Enterprise tiers. When a user upgrades, your backend syncs the new attribute value, for example `tier: "pro"`, to Permit. The next permission check for that user evaluates the new value, so the user gets the Pro features without a manual step.
+
+To set attributes, pass an `attributes` object to `users.sync`. The call creates the user if the key doesn't exist. If the user exists, `users.sync` changes the fields that you pass and keeps the fields that you leave out. The `attributes` object that you pass replaces all the user's stored attributes. The REST equivalent is `PUT` on the user's URL.
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({
+  token: process.env.PERMIT_API_KEY,
+  pdp: "https://cloudpdp.api.permit.io",
+});
+
+const { user, created } = await permit.api.users.sync({
+  key: "john@permit.io",
+  email: "john@permit.io",
+  first_name: "John",
+  last_name: "Smith",
+  attributes: {
+    department: "marketing",
+    age: 30,
+    subscription: {
+      tier: "pro",
+      expired: false,
+    },
+  },
+});
+console.log(user.key, created);
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	// Reads the API key from the PERMIT_API_KEY environment variable
+	client, err := permit.New(permit.WithPDPURL("https://cloudpdp.api.permit.io"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+	ctx := context.Background()
+
+	synced, err := client.Users.Sync(ctx, models.UserCreate{
+		Key:       "john@permit.io",
+		Email:     "john@permit.io",
+		FirstName: "John",
+		LastName:  "Smith",
+		Attributes: models.Attributes{
+			"department":   "marketing",
+			"age":          30,
+			"subscription": map[string]any{"tier": "pro", "expired": false},
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(synced.User.Key, synced.Created)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+using PermitSDK.Api;
+
+// Reads the API key from the PERMIT_API_KEY environment variable
+using var permit = new Permit(
+    new PermitClientOptions { PdpUrl = new Uri("https://cloudpdp.api.permit.io") }
+);
+
+var synced = await permit.Users.SyncAsync(
+    new UserCreate
+    {
+        Key = "john@permit.io",
+        Email = "john@permit.io",
+        FirstName = "John",
+        LastName = "Smith",
+        Attributes = new Dictionary<string, object?>
+        {
+            ["department"] = "marketing",
+            ["age"] = 30,
+            ["subscription"] = new Dictionary<string, object?>
+            {
+                ["tier"] = "pro",
+                ["expired"] = false,
+            },
+        },
+    }
+);
+Console.WriteLine($"{synced.User.Key} {synced.Created}");
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.UserSyncResult;
+import io.permit.client.model.UserCreate;
+import java.util.Map;
+
+// Reads the API key from the PERMIT_API_KEY environment variable
+Permit permit = Permit.builder().pdpUrl("https://cloudpdp.api.permit.io").build();
+
+UserSyncResult synced = permit.users().sync(
+    UserCreate.builder("john@permit.io")
+        .email("john@permit.io")
+        .firstName("John")
+        .lastName("Smith")
+        .attributes(Map.of(
+            "department", "marketing",
+            "age", 30,
+            "subscription", Map.of("tier", "pro", "expired", false)))
+        .build());
+System.out.println(synced.user().key() + " " + synced.created());
+```
+
+**Python**
+
+```python
+import os
+
+from permit.sync import Permit
+
+permit = Permit(
+    token=os.environ["PERMIT_API_KEY"],
+    pdp="https://cloudpdp.api.permit.io",
+)
+
+user = permit.api.users.sync(
+    {
+        "key": "john@permit.io",
+        "email": "john@permit.io",
+        "first_name": "John",
+        "last_name": "Smith",
+        "attributes": {
+            "department": "marketing",
+            "age": 30,
+            "subscription": {"tier": "pro", "expired": False},
+        },
+    }
+)
+print(user.key)
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+# reads the API key from the PERMIT_API_KEY environment variable
+permit = Permit::Client.new(pdp_url: 'https://cloudpdp.api.permit.io')
+
+synced = permit.users.sync(
+  key: 'john@permit.io',
+  email: 'john@permit.io',
+  first_name: 'John',
+  last_name: 'Smith',
+  attributes: {
+    department: 'marketing',
+    age: 30,
+    subscription: { tier: 'pro', expired: false }
+  }
+)
+puts "#{synced.user.key} #{synced.created?}"
+```
+
+**PHP**
+
+```php
+use Permit\Model\UserCreate;
+use Permit\Permit;
+
+// reads the API key from the PERMIT_API_KEY environment variable
+$permit = new Permit(pdpUrl: 'https://cloudpdp.api.permit.io');
+
+$synced = $permit->users()->sync(new UserCreate(
+    'john@permit.io',
+    email: 'john@permit.io',
+    firstName: 'John',
+    lastName: 'Smith',
+    attributes: [
+        'department' => 'marketing',
+        'age' => 30,
+        'subscription' => ['tier' => 'pro', 'expired' => false],
+    ],
+));
+echo $synced->user->key, ' ', $synced->created ? 'true' : 'false', "\n";
+```
+
+**Erlang**
+
+```erlang
+%% reads the API key from the PERMIT_API_KEY environment variable
+{ok, Permit} = permitio:start_link(#{pdp_url => ~"https://cloudpdp.api.permit.io"}).
+
+{ok, #{user := #{key := UserKey}, created := Created}} = permitio_users:sync(Permit, #{
+    key => ~"john@permit.io",
+    email => ~"john@permit.io",
+    first_name => ~"John",
+    last_name => ~"Smith",
+    attributes => #{
+        department => ~"marketing",
+        age => 30,
+        subscription => #{tier => ~"pro", expired => false}
+    }
+}).
+io:format("~ts ~p~n", [UserKey, Created]).
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;  // reads the API key from PERMIT_API_KEY
+  options.pdp_url = "https://cloudpdp.api.permit.io";
+  const permit::Client client(options);
+
+  permit::UserCreate user("john@permit.io");
+  user.email = "john@permit.io";
+  user.first_name = "John";
+  user.last_name = "Smith";
+  user.attributes = {
+      {"department", "marketing"},
+      {"age", 30},
+      {"subscription", permit::JsonObject{{"tier", "pro"}, {"expired", false}}}};
+
+  const permit::UserSyncResult synced = client.users().sync(user);
+  std::cout << synced.user.key << ' ' << std::boolalpha << synced.created << '\n';
+}
+```
+
+**cURL**
+
+```bash
+curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/users/john@permit.io' \
+  --request PUT \
+  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Content-Type: application/json' \
+  --data '{
+  "key": "john@permit.io",
+  "email": "john@permit.io",
+  "first_name": "John",
+  "last_name": "Smith",
+  "attributes": {
+    "department": "marketing",
+    "age": 30,
+    "subscription": {
+      "tier": "pro",
+      "expired": false
+    }
+  }
+}'
+```
+
+The samples print `john@permit.io true` when the call creates the user, and `john@permit.io false` when the user already exists. In .NET, the value is `True` or `False`. The Python SDK returns the user only, so the Python sample prints the user key. The REST API returns HTTP `201` for a created user and `200` for a user that already exists.
+
+> **Tip: Edit user attributes in the dashboard**
+>
+> Go to **Directory**, find the user, click the three-dot menu, and select **Edit Attributes**.
+>
+> (Image: User row menu in the Permit Directory with the Edit Attributes option)
+
+## 2. Sync tenants and tenant attributes
+
+A tenant usually represents one customer organization or account in a multi-tenant application. Tenant attributes describe that organization, so policies can treat tenants differently.
+
+For example, in a multi-tenant e-commerce application, each merchant is a tenant. When a merchant signs up and picks an industry and a region, your backend syncs those values as tenant attributes. Policies then show the merchant's users only the features allowed for that region and industry.
+
+Common tenant attributes:
+
+| Attribute | Example values |
+| --- | --- |
+| Region | North America, Europe, Asia |
+| Subscription level | Basic, Pro, Enterprise |
+| Industry | Healthcare, Finance, Retail |
+
+A policy on tenant attributes can say: "Allow access to advanced analytics only for tenants with a Pro or Enterprise subscription."
+
+To create a tenant with attributes, call `tenants.create` with the tenant `key`, `name`, and `attributes`:
+
+**Node.js**
+
+```js
+await permit.api.tenants.create({
+  key: "acme-corp",
+  name: "Acme Corp",
+  attributes: {
+    allowed_locations: ["US", "CA"],
+  },
+});
+```
+
+**Go**
+
+```go
+tenant, err := client.Tenants.Create(ctx, models.TenantCreate{
+	Key:        "acme-corp",
+	Name:       "Acme Corp",
+	Attributes: models.Attributes{"allowed_locations": []string{"US", "CA"}},
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(tenant.Key) // acme-corp
+```
+
+**.NET**
+
+```csharp
+var tenant = await permit.Tenants.CreateAsync(
+    new TenantCreate
+    {
+        Key = "acme-corp",
+        Name = "Acme Corp",
+        Attributes = new Dictionary<string, object?>
+        {
+            ["allowed_locations"] = new[] { "US", "CA" },
+        },
+    }
+);
+Console.WriteLine(tenant.Key); // acme-corp
+```
+
+**Java**
+
+```java
+import io.permit.client.model.TenantCreate;
+import io.permit.client.model.TenantRead;
+import java.util.List;
+import java.util.Map;
+
+TenantRead tenant = permit.tenants().create(
+    TenantCreate.builder("acme-corp", "Acme Corp")
+        .attributes(Map.of("allowed_locations", List.of("US", "CA")))
+        .build());
+System.out.println(tenant.key()); // acme-corp
+```
+
+**Python**
+
+```python
+tenant = permit.api.tenants.create(
+    {
+        "key": "acme-corp",
+        "name": "Acme Corp",
+        "attributes": {"allowed_locations": ["US", "CA"]},
+    }
+)
+print(tenant.key)  # acme-corp
+```
+
+**Ruby**
+
+```ruby
+tenant = permit.tenants.create(
+  key: 'acme-corp',
+  name: 'Acme Corp',
+  attributes: { allowed_locations: %w[US CA] }
+)
+puts tenant.key # acme-corp
+```
+
+**PHP**
+
+```php
+use Permit\Model\TenantCreate;
+
+$tenant = $permit->tenants()->create(new TenantCreate(
+    'acme-corp',
+    'Acme Corp',
+    attributes: ['allowed_locations' => ['US', 'CA']],
+));
+echo $tenant->key, "\n"; // acme-corp
+```
+
+**Erlang**
+
+```erlang
+{ok, #{key := TenantKey}} = permitio_tenants:create(Permit, #{
+    key => ~"acme-corp",
+    name => ~"Acme Corp",
+    attributes => #{allowed_locations => [~"US", ~"CA"]}
+}).
+io:format("~ts~n", [TenantKey]). % acme-corp
+```
+
+**C++**
+
+```cpp
+permit::TenantCreate acme("acme-corp", "Acme Corp");
+acme.attributes = {{"allowed_locations", permit::JsonArray{"US", "CA"}}};
+
+const permit::TenantRead tenant = client.tenants().create(acme);
+std::cout << tenant.key << '\n';  // acme-corp
+```
+
+**cURL**
+
+```bash
+curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/tenants' \
+  --request POST \
+  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Content-Type: application/json' \
+  --data '{
+  "key": "acme-corp",
+  "name": "Acme Corp",
+  "attributes": {
+    "allowed_locations": ["US", "CA"]
+  }
+}'
+```
+
+> **Tip: Edit tenant attributes in the dashboard**
+>
+> Go to **Directory**, click **Settings**, and select **Manage Tenants**. Find the tenant, click the three-dot menu, and select **Edit Attributes**. Enter the attributes as a JSON object of names and values.
+>
+> (Image: Manage Tenants screen in the Permit dashboard with the Edit Attributes option for a tenant)
+
+## 3. Sync role assignments (RBAC and ReBAC)
+
+A role assignment gives a user a role. A top-level role applies across one tenant (RBAC). An instance role applies to one resource instance (ReBAC).
+
+For example, a project management tool has Admin, Manager, and Contributor roles. When a user becomes Manager of one project, your backend syncs that instance role assignment. The user can assign tasks and view reports in that project, and the user's roles in other projects don't change.
+
+To assign a role, call `roleAssignments.assign` with the `user`, `role`, and `tenant`. Add `resource_instance`, in the format `resource_key:instance_key`, to assign an instance role. You can also assign roles when you create the user, with the `role_assignments` field of `users.sync`. A user can have several roles, in several tenants.
+
+**Node.js**
+
+```js
+await permit.api.roleAssignments.assign({
+  user: "john@permit.io",
+  role: "admin",
+  tenant: "acme-corp",
+});
+```
+
+**Go**
+
+```go
+assignment, err := client.RoleAssignments.Assign(ctx, models.RoleAssignmentCreate{
+	User:   "john@permit.io",
+	Role:   "admin",
+	Tenant: "acme-corp",
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(assignment.Role, assignment.Tenant) // admin acme-corp
+```
+
+**.NET**
+
+```csharp
+var assignment = await permit.RoleAssignments.AssignAsync(
+    new RoleAssignmentCreate
+    {
+        User = "john@permit.io",
+        Role = "admin",
+        Tenant = "acme-corp",
+    }
+);
+Console.WriteLine($"{assignment.Role} {assignment.Tenant}"); // admin acme-corp
+```
+
+**Java**
+
+```java
+import io.permit.client.model.RoleAssignmentCreate;
+import io.permit.client.model.RoleAssignmentRead;
+
+RoleAssignmentRead assignment = permit.roleAssignments().assign(
+    RoleAssignmentCreate.builder("admin", "john@permit.io")
+        .tenant("acme-corp")
+        .build());
+System.out.println(assignment.role() + " " + assignment.tenant()); // admin acme-corp
+```
+
+**Python**
+
+```python
+assignment = permit.api.role_assignments.assign(
+    {
+        "user": "john@permit.io",
+        "role": "admin",
+        "tenant": "acme-corp",
+    }
+)
+print(assignment.role, assignment.tenant)  # admin acme-corp
+```
+
+**Ruby**
+
+```ruby
+assignment = permit.role_assignments.assign(
+  user: 'john@permit.io',
+  role: 'admin',
+  tenant: 'acme-corp'
+)
+puts "#{assignment.role} #{assignment.tenant}" # admin acme-corp
+```
+
+**PHP**
+
+```php
+use Permit\Model\RoleAssignmentCreate;
+
+$assignment = $permit->roleAssignments()->assign(
+    new RoleAssignmentCreate('admin', 'john@permit.io', tenant: 'acme-corp'),
+);
+echo "{$assignment->role} {$assignment->tenant}\n"; // admin acme-corp
+```
+
+**Erlang**
+
+```erlang
+{ok, #{role := Role, tenant := Tenant}} = permitio_role_assignments:assign(Permit, #{
+    user => ~"john@permit.io",
+    role => ~"admin",
+    tenant => ~"acme-corp"
+}).
+io:format("~ts ~ts~n", [Role, Tenant]). % admin acme-corp
+```
+
+**C++**
+
+```cpp
+permit::RoleAssignmentCreate admin("admin", "john@permit.io");
+admin.tenant = "acme-corp";
+
+const permit::RoleAssignmentRead assignment = client.role_assignments().assign(admin);
+std::cout << assignment.role << ' ' << assignment.tenant.value_or("") << '\n';  // admin acme-corp
+```
+
+**cURL**
+
+```bash
+curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/role_assignments' \
+  --request POST \
+  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Content-Type: application/json' \
+  --data '{
+  "user": "john@permit.io",
+  "role": "admin",
+  "tenant": "acme-corp"
+}'
+```
+
+With instance roles, one user can have different roles on different instances of the same resource. For example, with a `dashboard` resource that has `admin` and `viewer` instance roles, `john@permit.io` can be admin of `dashboard:dashboard-a` and viewer of `dashboard:dashboard-b`. The following SDK samples make both assignments. The cURL sample shows the first one. To create the `dashboard` instances with their own keys and attributes, see Sync resource instances and their attributes.
+
+**Node.js**
+
+```js
+// admin of dashboard-a
+await permit.api.roleAssignments.assign({
+  user: "john@permit.io",
+  role: "admin",
+  tenant: "acme-corp",
+  resource_instance: "dashboard:dashboard-a",
+});
+
+// viewer of dashboard-b
+await permit.api.roleAssignments.assign({
+  user: "john@permit.io",
+  role: "viewer",
+  tenant: "acme-corp",
+  resource_instance: "dashboard:dashboard-b",
+});
+```
+
+**Go**
+
+```go
+// admin of dashboard-a, viewer of dashboard-b
+for instance, role := range map[string]string{
+	"dashboard:dashboard-a": "admin",
+	"dashboard:dashboard-b": "viewer",
+} {
+	_, err := client.RoleAssignments.Assign(ctx, models.RoleAssignmentCreate{
+		User:             "john@permit.io",
+		Role:             role,
+		Tenant:           "acme-corp",
+		ResourceInstance: instance,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+**.NET**
+
+```csharp
+// admin of dashboard-a
+await permit.RoleAssignments.AssignAsync(
+    new RoleAssignmentCreate
+    {
+        User = "john@permit.io",
+        Role = "admin",
+        Tenant = "acme-corp",
+        ResourceInstance = "dashboard:dashboard-a",
+    }
+);
+
+// viewer of dashboard-b
+await permit.RoleAssignments.AssignAsync(
+    new RoleAssignmentCreate
+    {
+        User = "john@permit.io",
+        Role = "viewer",
+        Tenant = "acme-corp",
+        ResourceInstance = "dashboard:dashboard-b",
+    }
+);
+```
+
+**Java**
+
+```java
+import io.permit.client.model.RoleAssignmentCreate;
+
+// admin of dashboard-a
+permit.roleAssignments().assign(
+    RoleAssignmentCreate.builder("admin", "john@permit.io")
+        .tenant("acme-corp")
+        .resourceInstance("dashboard:dashboard-a")
+        .build());
+
+// viewer of dashboard-b
+permit.roleAssignments().assign(
+    RoleAssignmentCreate.builder("viewer", "john@permit.io")
+        .tenant("acme-corp")
+        .resourceInstance("dashboard:dashboard-b")
+        .build());
+```
+
+**Python**
+
+```python
+# admin of dashboard-a
+permit.api.role_assignments.assign(
+    {
+        "user": "john@permit.io",
+        "role": "admin",
+        "tenant": "acme-corp",
+        "resource_instance": "dashboard:dashboard-a",
+    }
+)
+
+# viewer of dashboard-b
+permit.api.role_assignments.assign(
+    {
+        "user": "john@permit.io",
+        "role": "viewer",
+        "tenant": "acme-corp",
+        "resource_instance": "dashboard:dashboard-b",
+    }
+)
+```
+
+**Ruby**
+
+```ruby
+# admin of dashboard-a
+permit.role_assignments.assign(
+  user: 'john@permit.io',
+  role: 'admin',
+  tenant: 'acme-corp',
+  resource_instance: 'dashboard:dashboard-a'
+)
+
+# viewer of dashboard-b
+permit.role_assignments.assign(
+  user: 'john@permit.io',
+  role: 'viewer',
+  tenant: 'acme-corp',
+  resource_instance: 'dashboard:dashboard-b'
+)
+```
+
+**PHP**
+
+```php
+use Permit\Model\RoleAssignmentCreate;
+
+// admin of dashboard-a
+$permit->roleAssignments()->assign(new RoleAssignmentCreate(
+    'admin',
+    'john@permit.io',
+    resourceInstance: 'dashboard:dashboard-a',
+    tenant: 'acme-corp',
+));
+
+// viewer of dashboard-b
+$permit->roleAssignments()->assign(new RoleAssignmentCreate(
+    'viewer',
+    'john@permit.io',
+    resourceInstance: 'dashboard:dashboard-b',
+    tenant: 'acme-corp',
+));
+```
+
+**Erlang**
+
+```erlang
+%% admin of dashboard-a
+{ok, _} = permitio_role_assignments:assign(Permit, #{
+    user => ~"john@permit.io",
+    role => ~"admin",
+    tenant => ~"acme-corp",
+    resource_instance => ~"dashboard:dashboard-a"
+}).
+
+%% viewer of dashboard-b
+{ok, _} = permitio_role_assignments:assign(Permit, #{
+    user => ~"john@permit.io",
+    role => ~"viewer",
+    tenant => ~"acme-corp",
+    resource_instance => ~"dashboard:dashboard-b"
+}).
+```
+
+**C++**
+
+```cpp
+permit::RoleAssignmentCreate dashboard_admin("admin", "john@permit.io");
+dashboard_admin.tenant = "acme-corp";
+dashboard_admin.resource_instance = "dashboard:dashboard-a";
+client.role_assignments().assign(dashboard_admin);
+
+permit::RoleAssignmentCreate dashboard_viewer("viewer", "john@permit.io");
+dashboard_viewer.tenant = "acme-corp";
+dashboard_viewer.resource_instance = "dashboard:dashboard-b";
+client.role_assignments().assign(dashboard_viewer);
+```
+
+**cURL**
+
+```bash
+curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/role_assignments' \
+  --request POST \
+  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Content-Type: application/json' \
+  --data '{
+  "user": "john@permit.io",
+  "role": "admin",
+  "tenant": "acme-corp",
+  "resource_instance": "dashboard:dashboard-a"
+}'
+```
+
+## 4. Sync resource instances and their attributes
+
+A resource instance is one object of a resource type, for example one repository of the `repository` resource. You define attributes on the resource type in the Policy Editor. Each instance then stores its own values for those attributes, and policies use the values.
+
+For example, a learning management system has a `course` resource with a `difficulty_level` attribute (Beginner, Intermediate, Advanced) and a `category` attribute (Math, Science). When a course is created, your backend syncs the course instance with its attribute values. A policy can then give some users access only to Advanced Math courses.
+
+To create a resource instance, call `resourceInstances.create` with the instance `key`, the `resource` type, the `tenant`, and the `attributes`:
+
+**Node.js**
+
+```js
+await permit.api.resourceInstances.create({
+  key: "react",
+  resource: "repository",
+  tenant: "acme-corp",
+  attributes: {
+    private: "false",
+    owner: "acme-corp",
+  },
+});
+```
+
+**Go**
+
+```go
+instance, err := client.ResourceInstances.Create(ctx, models.ResourceInstanceCreate{
+	Key:        "react",
+	Resource:   "repository",
+	Tenant:     "acme-corp",
+	Attributes: models.Attributes{"private": "false", "owner": "acme-corp"},
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(instance.Resource, instance.Key) // repository react
+```
+
+**.NET**
+
+```csharp
+var instance = await permit.ResourceInstances.CreateAsync(
+    new ResourceInstanceCreate
+    {
+        Key = "react",
+        Resource = "repository",
+        Tenant = "acme-corp",
+        Attributes = new Dictionary<string, object?>
+        {
+            ["private"] = "false",
+            ["owner"] = "acme-corp",
+        },
+    }
+);
+Console.WriteLine($"{instance.Resource} {instance.Key}"); // repository react
+```
+
+**Java**
+
+```java
+import io.permit.client.model.ResourceInstanceCreate;
+import io.permit.client.model.ResourceInstanceRead;
+import java.util.Map;
+
+ResourceInstanceRead instance = permit.resourceInstances().create(
+    ResourceInstanceCreate.builder("react", "repository", "acme-corp")
+        .attributes(Map.of("private", "false", "owner", "acme-corp"))
+        .build());
+System.out.println(instance.resource() + " " + instance.key()); // repository react
+```
+
+**Python**
+
+```python
+instance = permit.api.resource_instances.create(
+    {
+        "key": "react",
+        "resource": "repository",
+        "tenant": "acme-corp",
+        "attributes": {"private": "false", "owner": "acme-corp"},
+    }
+)
+print(instance.resource, instance.key)  # repository react
+```
+
+**Ruby**
+
+```ruby
+instance = permit.resource_instances.create(
+  key: 'react',
+  resource: 'repository',
+  tenant: 'acme-corp',
+  attributes: { private: 'false', owner: 'acme-corp' }
+)
+puts "#{instance.resource} #{instance.key}" # repository react
+```
+
+**PHP**
+
+```php
+use Permit\Model\ResourceInstanceCreate;
+
+$instance = $permit->resourceInstances()->create(new ResourceInstanceCreate(
+    'react',
+    'repository',
+    'acme-corp',
+    attributes: ['private' => 'false', 'owner' => 'acme-corp'],
+));
+echo "{$instance->resource} {$instance->key}\n"; // repository react
+```
+
+**Erlang**
+
+```erlang
+{ok, #{resource := Resource, key := InstanceKey}} =
+    permitio_resource_instances:create(Permit, #{
+        key => ~"react",
+        resource => ~"repository",
+        tenant => ~"acme-corp",
+        attributes => #{private => ~"false", owner => ~"acme-corp"}
+    }).
+io:format("~ts ~ts~n", [Resource, InstanceKey]). % repository react
+```
+
+**C++**
+
+```cpp
+permit::ResourceInstanceCreate react("react", "repository", "acme-corp");
+react.attributes = {{"private", "false"}, {"owner", "acme-corp"}};
+
+const permit::ResourceInstanceRead instance = client.resource_instances().create(react);
+std::cout << instance.resource << ' ' << instance.key << '\n';  // repository react
+```
+
+**cURL**
+
+```bash
+curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/resource_instances' \
+  --request POST \
+  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Content-Type: application/json' \
+  --data '{
+  "key": "react",
+  "resource": "repository",
+  "tenant": "acme-corp",
+  "attributes": {
+    "private": "false",
+    "owner": "acme-corp"
+  }
+}'
+```
+
+> **Tip: Edit resource instance attributes in the dashboard**
+>
+> Go to **Directory** and open the **Instances** tab. Find the resource instance, click the three-dot menu, and select **Edit Attributes**.
+>
+> (Image: Instances tab of the Permit Directory with the Edit Attributes option for a resource instance)
+
+## 5. Sync relationship tuples (ReBAC)
+
+A relationship tuple says how two resource instances relate, for example that a document belongs to a project. Users get instance roles through role assignments. Relationship tuples, with the role derivations in your policy, extend those roles to related instances.
+
+For example, a collaboration platform has projects and documents. A tuple says that a document belongs to a project. When a user becomes Project Manager of that project, the user gets access to every document in the project. You sync one tuple per document, instead of assigning roles on every document.
+
+Each tuple has the format `subject : relation : object`. To create one, call `relationshipTuples.create` with these fields:
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `subject` | Yes | The resource instance that gets the relation, as `resource_key:instance_key`. |
+| `relation` | Yes | The relation between the subject and the object, as defined on the resource in the Policy Editor. |
+| `object` | Yes | The resource instance the relation points to, as `resource_key:instance_key`. |
+| `tenant` | When neither instance exists | The tenant of both instances. Permit creates missing instances in this tenant. When both instances exist, Permit uses their stored tenant. When only one exists, leave out the tenant, or pass the tenant of that instance. |
+
+**Node.js**
+
+```js
+await permit.api.relationshipTuples.create({
+  subject: "organization:acme-corp",
+  relation: "owner",
+  object: "repository:react",
+  tenant: "acme-corp",
+});
+```
+
+**Go**
+
+```go
+tuple, err := client.RelationshipTuples.Create(ctx, models.RelationshipTupleCreate{
+	Subject:  "organization:acme-corp",
+	Relation: "owner",
+	Object:   "repository:react",
+	Tenant:   "acme-corp",
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(tuple.Subject, tuple.Relation, tuple.Object)
+```
+
+**.NET**
+
+```csharp
+var tuple = await permit.RelationshipTuples.CreateAsync(
+    new RelationshipTupleCreate
+    {
+        Subject = "organization:acme-corp",
+        Relation = "owner",
+        ObjectKey = "repository:react",
+        Tenant = "acme-corp",
+    }
+);
+Console.WriteLine($"{tuple.Subject} {tuple.Relation} {tuple.ObjectKey}");
+```
+
+**Java**
+
+```java
+import io.permit.client.model.RelationshipTupleCreate;
+import io.permit.client.model.RelationshipTupleRead;
+
+RelationshipTupleRead tuple = permit.relationshipTuples().create(
+    RelationshipTupleCreate.builder("organization:acme-corp", "owner", "repository:react")
+        .tenant("acme-corp")
+        .build());
+System.out.println(tuple.subject() + " " + tuple.relation() + " " + tuple.objectKey());
+```
+
+**Python**
+
+```python
+relationship = permit.api.relationship_tuples.create(
+    {
+        "subject": "organization:acme-corp",
+        "relation": "owner",
+        "object": "repository:react",
+        "tenant": "acme-corp",
+    }
+)
+print(relationship.subject, relationship.relation, relationship.object)
+```
+
+**Ruby**
+
+```ruby
+tuple = permit.relationship_tuples.create(
+  subject: 'organization:acme-corp',
+  relation: 'owner',
+  object_key: 'repository:react',
+  tenant: 'acme-corp'
+)
+puts "#{tuple.subject} #{tuple.relation} #{tuple.object_key}"
+```
+
+**PHP**
+
+```php
+use Permit\Model\RelationshipTupleCreate;
+
+$tuple = $permit->relationshipTuples()->create(new RelationshipTupleCreate(
+    'organization:acme-corp',
+    'owner',
+    'repository:react',
+    tenant: 'acme-corp',
+));
+echo "{$tuple->subject} {$tuple->relation} {$tuple->objectKey}\n";
+```
+
+**Erlang**
+
+```erlang
+{ok, #{subject := Subject, relation := Relation, object_key := Object}} =
+    permitio_relationship_tuples:create(Permit, #{
+        subject => ~"organization:acme-corp",
+        relation => ~"owner",
+        object_key => ~"repository:react",
+        tenant => ~"acme-corp"
+    }).
+io:format("~ts ~ts ~ts~n", [Subject, Relation, Object]).
+```
+
+**C++**
+
+```cpp
+permit::RelationshipTupleCreate owner("organization:acme-corp", "owner", "repository:react");
+owner.tenant = "acme-corp";
+
+const permit::RelationshipTupleRead tuple = client.relationship_tuples().create(owner);
+std::cout << tuple.subject << ' ' << tuple.relation << ' ' << tuple.object_key << '\n';
+```
+
+**cURL**
+
+```bash
+curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/relationship_tuples' \
+  --request POST \
+  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Content-Type: application/json' \
+  --data '{
+  "subject": "organization:acme-corp",
+  "relation": "owner",
+  "object": "repository:react",
+  "tenant": "acme-corp"
+}'
+```
+
+> **Tip: Create relationship tuples in the dashboard**
+>
+> Go to **Directory** and open the **Instances** tab. Find the resource instance, click the three-dot menu, and select **Edit Resource Instance**. Under **Relationships**, choose the relation and the related instance, then save.
+
+## Verify the synced data
+
+List the role assignments of `john@permit.io` with the same client:
+
+**Node.js**
+
+```js
+const assignments = await permit.api.roleAssignments.list({ user: "john@permit.io" });
+for (const a of assignments) {
+  console.log(a.role, a.tenant, a.resource_instance ?? "(top-level)");
+}
+```
+
+**Go**
+
+```go
+filter := &permit.RoleAssignmentsListOptions{Users: []string{"john@permit.io"}}
+for a, err := range client.RoleAssignments.All(ctx, filter) {
+	if err != nil {
+		log.Fatal(err)
+	}
+	// ResourceInstance is empty for a top-level role
+	fmt.Println(a.Role, a.Tenant, a.ResourceInstance)
+}
+```
+
+**.NET**
+
+```csharp
+var filter = new RoleAssignmentListOptions { Users = ["john@permit.io"] };
+await foreach (var held in permit.RoleAssignments.ListAllAsync(filter))
+{
+    Console.WriteLine($"{held.Role} {held.Tenant} {held.ResourceInstance ?? "(top-level)"}");
+}
+```
+
+**Java**
+
+```java
+import io.permit.client.RoleAssignmentListOptions;
+import io.permit.client.model.RoleAssignmentRead;
+import java.util.List;
+import java.util.Objects;
+
+RoleAssignmentListOptions filter =
+    RoleAssignmentListOptions.builder().users(List.of("john@permit.io")).build();
+for (RoleAssignmentRead held : permit.roleAssignments().all(filter)) {
+    String instance = Objects.requireNonNullElse(held.resourceInstance(), "(top-level)");
+    System.out.println(held.role() + " " + held.tenant() + " " + instance);
+}
+```
+
+**Python**
+
+```python
+for held in permit.api.role_assignments.list(user_key="john@permit.io"):
+    print(held.role, held.tenant, held.resource_instance or "(top-level)")
+```
+
+**Ruby**
+
+```ruby
+permit.role_assignments.all(user: 'john@permit.io').each do |held|
+  puts "#{held.role} #{held.tenant} #{held.resource_instance || '(top-level)'}"
+end
+```
+
+**PHP**
+
+```php
+use Permit\Filter\RoleAssignmentFilter;
+
+$filter = new RoleAssignmentFilter(users: ['john@permit.io']);
+foreach ($permit->roleAssignments()->all($filter) as $held) {
+    echo $held->role, ' ', $held->tenant, ' ', $held->resourceInstance ?? '(top-level)', "\n";
+}
+```
+
+**Erlang**
+
+```erlang
+{ok, Held} = permitio_pages:to_list(
+    permitio_role_assignments:all(Permit, #{user => ~"john@permit.io"})
+).
+%% the instance is null for a top-level role
+[
+    io:format("~ts ~ts ~ts~n", [HeldRole, HeldTenant, Instance])
+ || #{role := HeldRole, tenant := HeldTenant, resource_instance := Instance} <- Held
+].
+```
+
+**C++**
+
+```cpp
+permit::RoleAssignmentListOptions filter;
+filter.users = {"john@permit.io"};
+for (const permit::RoleAssignmentRead& held : client.role_assignments().all(filter)) {
+  std::cout << held.role << ' ' << held.tenant.value_or("") << ' '
+            << held.resource_instance.value_or("(top-level)") << '\n';
+}
+```
+
+After you run the role assignment samples on this page, the output lists the `admin` role in `acme-corp` as top-level (in Go, the last column is empty, and in Erlang, it is `null`), and the `admin` and `viewer` instance roles with their `dashboard` instances.
+
+You can also check the data in **Directory** in the Permit dashboard:
+
+- The **Users** tab lists each user with its top-level roles and instance roles.
+- The **Instances** tab lists each resource instance with its tenant and the number of relationships.
+- **Settings** > **Manage Tenants** lists each tenant.
+
+Then run a [`permit.check()`](/how-to/enforce-permissions/check/) that depends on the synced data, for example a check on a resource instance, and confirm the result matches your policy.
+
+## What's next?
+
+- [Run bulk checks and other advanced authorization queries](/overview/advanced-authorization-queries/)
+- [Pass attributes, tenants, and relationships to permit.check()](/how-to/enforce-permissions/check/)
+- [Define user and tenant attributes](/how-to/build-policies/abac/defining-attributes/)
+- [Build ReBAC policies with relations and role derivations](/how-to/build-policies/rebac/building-rebac-policies/)
+
+Next: query permissions across many resources and users.

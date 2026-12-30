@@ -1,0 +1,354 @@
+path: /how-to/bulk-operations/
+title: Perform Bulk Operations
+
+# Perform Bulk Operations
+
+Use the Permit API bulk endpoints to sync many users, tenants, resource instances, role assignments, relationship tuples, or roles in one request. This reference is for developers who sync application data into Permit, for example during an initial user import or a policy graph update. It lists each bulk endpoint, its item limit, and a sample request.
+
+> **Tip: Bulk operations in the Permit SDKs**
+>
+> Most samples on this page are plain HTTP requests. Each Permit SDK has calls for these endpoints. See Bulk calls of the Permit SDKs. In the Node.js samples, `permit` is a [Permit client](/sdk/nodejs/quickstart-nodejs/#3-create-a-permit-client). To request a missing SDK operation, ask in the [Permit Slack community](https://io.permit.io/docs-to-slack).
+
+## Before you call a bulk endpoint
+
+Every sample on this page uses these placeholders. Replace them before you run a request:
+
+| Placeholder | Replace with |
+| --- | --- |
+| `{proj_id}` | Your project ID or key. See [Get the project ID and environment ID](/api/examples/get-project-and-env/). |
+| `{env_id}` | Your environment ID or key. |
+| `{your_permit_token}` | A Permit API key with access to the environment. See [Get your API key](/overview/get-api-key/). |
+| `...` | More items of the same shape. Remove `...` from the JSON body before you send the request. |
+
+## Bulk limits
+
+Each bulk call accepts a limited number of items. The following limits apply per call:
+
+| Bulk call | Maximum items per call |
+| --- | --- |
+| Users | 3,000 |
+| Tenants | 2,000 |
+| Resource instances | 3,000 |
+| Role assignments | 2,000 |
+| Roles | 2,000 |
+| Relationship tuples | 1,000 |
+
+If a request contains more items than the limit, the Permit API rejects the whole request with HTTP `403` and the message `Number of requested operations (<count>) exceeds maximum allowed (<limit>)`. A request with too many relationship tuples gets HTTP `422` instead, with a validation error that names the limit. One request that replaces users has a second limit: with more than 2,000 role assignments in all its items together, it fails with `403` and changes nothing. A request with no items returns HTTP `400`. Split large data sets into several requests.
+
+Bulk calls also count toward the [Permit API rate limits](/api/api-with-cli/#rate-limiting). Bulk endpoints are not designed for full or large-volume data migrations. Before a large-scale migration, contact Permit support at [support@permit.io](mailto:support@permit.io).
+
+## Bulk operations glossary
+
+Each bulk endpoint replaces many calls to a single-item endpoint:
+
+| Single-item operation | Bulk operation | Bulk endpoint |
+| --- | --- | --- |
+| [Create User](https://api.permit.io/v2/redoc#tag/Users/operation/create_user) | [Bulk Create Users](https://api.permit.io/v2/redoc#tag/Bulk-Operations/operation/bulk_create_users) | `POST /v2/facts/{proj_id}/{env_id}/bulk/users` |
+| [Replace User](https://api.permit.io/v2/redoc#tag/Users/operation/replace_user) | [Bulk Replace Users](https://api.permit.io/v2/redoc#tag/Bulk-Operations/operation/bulk_replace_users) | `PUT /v2/facts/{proj_id}/{env_id}/bulk/users` |
+| [Delete User](https://api.permit.io/v2/redoc#tag/Users/operation/delete_user) | [Bulk Delete Users](https://api.permit.io/v2/redoc#tag/Bulk-Operations/operation/bulk_delete_users) | `DELETE /v2/facts/{proj_id}/{env_id}/bulk/users` |
+| [Create Tenant](https://api.permit.io/v2/redoc#tag/Tenants/operation/create_tenant) | [Bulk Create Tenants](https://api.permit.io/v2/redoc#tag/Bulk-Operations/operation/bulk_create_tenants) | `POST /v2/facts/{proj_id}/{env_id}/bulk/tenants` |
+| [Delete Tenant](https://api.permit.io/v2/redoc#tag/Tenants/operation/delete_tenant) | [Bulk Delete Tenants](https://api.permit.io/v2/redoc#tag/Bulk-Operations/operation/bulk_delete_tenants) | `DELETE /v2/facts/{proj_id}/{env_id}/bulk/tenants` |
+| [Create Resource Instance](https://api.permit.io/v2/redoc#tag/Resource-Instances/operation/create_resource_instance) | [Bulk Replace Resource Instances](https://api.permit.io/v2/redoc#tag/Bulk-Operations/operation/bulk_replace_resource_instances) | `PUT /v2/facts/{proj_id}/{env_id}/bulk/resource_instances` |
+| [Delete Resource Instance](https://api.permit.io/v2/redoc#tag/Resource-Instances/operation/delete_resource_instance) | [Bulk Delete Resource Instances](https://api.permit.io/v2/redoc#tag/Bulk-Operations/operation/bulk_delete_resource_instances) | `DELETE /v2/facts/{proj_id}/{env_id}/bulk/resource_instances` |
+| [Assign Role](https://api.permit.io/v2/redoc#tag/Role-Assignments/operation/assign_role) | [Bulk Assign Roles](https://api.permit.io/v2/redoc#tag/Role-Assignments/operation/bulk_assign_role) | `POST /v2/facts/{proj_id}/{env_id}/role_assignments/bulk` |
+| [Unassign Role](https://api.permit.io/v2/redoc#tag/Role-Assignments/operation/unassign_role) | [Bulk Unassign Roles](https://api.permit.io/v2/redoc#tag/Role-Assignments/operation/bulk_unassign_role) | `DELETE /v2/facts/{proj_id}/{env_id}/role_assignments/bulk` |
+| [Create Relationship Tuple](https://api.permit.io/v2/redoc#tag/Relationship-tuples/operation/create_relationship_tuple) | [Bulk Create Relationship Tuples](https://api.permit.io/v2/redoc#tag/Relationship-tuples/operation/bulk_create_relationship_tuples) | `POST /v2/facts/{proj_id}/{env_id}/relationship_tuples/bulk` |
+| [Delete Relationship Tuple](https://api.permit.io/v2/redoc#tag/Relationship-tuples/operation/delete_relationship_tuple) | [Bulk Delete Relationship Tuples](https://api.permit.io/v2/redoc#tag/Relationship-tuples/operation/bulk_delete_relationship_tuples) | `DELETE /v2/facts/{proj_id}/{env_id}/relationship_tuples/bulk` |
+| [Create Role](https://api.permit.io/v2/redoc#tag/Roles/operation/create_role) | [Bulk Create or Replace Roles](https://api.permit.io/v2/redoc#tag/Bulk-Operations/operation/bulk_create_or_replace_roles) | `PUT /v2/schema/{proj_id}/{env_id}/bulk/roles` |
+
+## Bulk calls of the Permit SDKs
+
+Each SDK has bulk calls for users, tenants, resource instances, role assignments, relationship tuples, and roles. This table shows two of them:
+
+| SDK | Create users | Assign roles |
+| --- | --- | --- |
+| [Node.js](/sdk/nodejs/bulk-requests-examples/) | `permit.api.users.bulkUserCreate()` | `permit.api.roleAssignments.bulkAssign()` |
+| [Go](/sdk/golang/bulk-operations/) | `client.Users.BulkCreate()` | `client.RoleAssignments.BulkAssign()` |
+| [.NET](/sdk/dotnet/bulk-operations/) | `permit.Users.BulkCreateAsync()` | `permit.RoleAssignments.BulkAssignAsync()` |
+| [Java](/sdk/java/bulk-operations/) | `permit.users().bulkCreate()` | `permit.roleAssignments().bulkAssign()` |
+| [Python](/sdk/python/bulk-operations/) | `permit.api.users.bulk_create()` | `permit.api.role_assignments.bulk_assign()` |
+| [Ruby](/sdk/ruby/bulk-operations/) | `permit.users.bulk_create` | `permit.role_assignments.bulk_assign` |
+| [PHP](/sdk/php/bulk-operations/) | `$permit->users()->bulkCreate()` | `$permit->roleAssignments()->bulkAssign()` |
+| [Erlang](/sdk/erlang/bulk-operations/) | `permitio_users:bulk_create/2` | `permitio_role_assignments:bulk_assign/2` |
+| [C++](/sdk/cpp/bulk-operations/) | `client.users().bulk_create()` | `client.role_assignments().bulk_assign()` |
+
+The version of an SDK that added a call is in [SDK feature parity](/sdk/sdks-overview/).
+
+## Bulk user operations
+
+Permit handles authorization, not identity management, so your user data usually lives in an identity provider or your application database and is synced into Permit. Use the bulk user endpoints for the initial user sync or to update many users at once. For a walkthrough of syncing one user, see [Sync your first user](/overview/sync-your-first-user-with-sdk/).
+
+| Operation | Method and path | Body |
+| --- | --- | --- |
+| Create users | `POST /v2/facts/{proj_id}/{env_id}/bulk/users` | `operations`: a list of users. Each user requires `key`, and accepts `email`, `first_name`, `last_name`, `attributes`, and `role_assignments`. |
+| Replace users | `PUT /v2/facts/{proj_id}/{env_id}/bulk/users` | `operations`: a list of users with the same fields as create. |
+| Delete users | `DELETE /v2/facts/{proj_id}/{env_id}/bulk/users` | `idents`: a list of user keys. |
+
+The following sample creates, replaces, and deletes users:
+
+```bash
+# Create new users
+curl -X POST https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/users \
+    -H "Authorization: Bearer {your_permit_token}" \
+    -H "Content-Type: application/json" \
+    -d '{
+            "operations": [{
+            "key": "jane_doe",
+            "email": "jane@coolcompany.com",
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "attributes": {}
+            }, ...]
+        }'
+
+
+# Update existing users
+curl -X PUT https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/users \
+    -H "Authorization: Bearer {your_permit_token}" \
+    -H "Content-Type: application/json" \
+    -d '{
+            "operations": [{
+            "key": "jane_doe",
+            "email": "test@permit.io",
+            "first_name": "Jane",
+            "last_name": "Doe",
+            "attributes": {}
+            }, ...]
+        }'
+
+# Delete existing users
+curl -X DELETE https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/users \
+    -H "Authorization: Bearer {your_permit_token}" \
+    -H "Content-Type: application/json" \
+    -d '{
+            "idents": ["jane_doe", ...]
+        }'
+```
+
+A successful request returns HTTP `200`. To confirm the result, open the **Directory** screen in the Permit dashboard and check that the users appear, or list users with the [List Users API](https://api.permit.io/v2/redoc#tag/Users/operation/list_users).
+
+## Bulk tenant operations
+
+Tenants group users in the same way your application groups users under customer accounts (`account -> user`). When you sync users in bulk, you usually sync their tenants in bulk too.
+
+| Operation | Method and path | Body |
+| --- | --- | --- |
+| Create tenants | `POST /v2/facts/{proj_id}/{env_id}/bulk/tenants` | `operations`: a list of tenants. Each tenant requires `key` and `name`, and accepts `description` and `attributes`. |
+| Delete tenants | `DELETE /v2/facts/{proj_id}/{env_id}/bulk/tenants` | `idents`: a list of tenant keys. |
+
+The following sample creates and deletes tenants:
+
+```bash
+# Create new tenants
+curl -X POST https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/tenants \
+    -H "Authorization: Bearer {your_permit_token}" \
+    -H "Content-Type: application/json" \
+    -d '{
+            "operations": [{
+                "key": "cool_company",
+                "name": "Cool Company",
+                "attributes": {}
+            }, ...]
+        }'
+
+# Delete existing tenants
+curl -X DELETE https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/tenants \
+    -H "Authorization: Bearer {your_permit_token}" \
+    -H "Content-Type: application/json" \
+    -d '{
+            "idents": ["stripeince", ...]
+        }'
+```
+
+With the Node.js SDK, `permitio` 3.1.0 or later:
+
+```js
+// Create new tenants
+await permit.api.tenants.bulkCreate([
+  { key: "cool_company", name: "Cool Company", attributes: {} },
+]);
+
+// Delete existing tenants
+await permit.api.tenants.bulkDelete(["cool_company"]);
+```
+
+## Bulk role assignment
+
+After you sync users, you assign them roles. Bulk role assignment also fits two other cases:
+
+- You add a role to your policy and assign the role to many existing users.
+- You update the resource roles of many users to keep relationship-based access control (ReBAC) relationships in sync.
+
+| Operation | Method and path | Body |
+| --- | --- | --- |
+| Assign roles | `POST /v2/facts/{proj_id}/{env_id}/role_assignments/bulk` | A JSON list of role assignments. Each assignment requires `user` and `role`, and accepts `tenant` and `resource_instance`. |
+| Unassign roles | `DELETE /v2/facts/{proj_id}/{env_id}/role_assignments/bulk` | A JSON list of role assignments to remove. Each assignment requires `user`, `role`, and `tenant`, and accepts `resource_instance`. |
+
+The response to a bulk assign request contains `assignments_created`, the number of role assignments created. The response to a bulk unassign request contains `assignments_removed`. Compare it with the number of assignments that you sent.
+
+By default, the Permit API rejects a bulk assign request when one of its users doesn't exist. To change this, add the `missing_user_policy` query parameter:
+
+| `missing_user_policy` | What the Permit API does when a user doesn't exist |
+| --- | --- |
+| `fail` | Rejects the whole request. This is the default. |
+| `ignore` | Skips the assignments of that user. |
+| `create` | Creates the user, then assigns the role. |
+
+The following sample assigns and unassigns roles:
+
+```bash
+curl -X POST https://api.permit.io/v2/facts/{proj_id}/{env_id}/role_assignments/bulk \
+    -H "Authorization: Bearer {your_permit_token}" \
+    -H "Content-Type: application/json" \
+    -d '[{
+                "user": "892179821739812389327",
+                "role": "admin",
+                "tenant": "default"
+            }, ...]'
+
+curl -X DELETE https://api.permit.io/v2/facts/{proj_id}/{env_id}/role_assignments/bulk \
+    -H "Authorization: Bearer {your_permit_token}" \
+    -H "Content-Type: application/json" \
+    -d '[{
+                "user": "892179821739812389327",
+                "role": "owner:892179821739812389327",
+                "tenant": "stripeince"
+            }, ...]'
+```
+
+With the Node.js SDK, where `missingUserPolicy` needs `permitio` 3.1.0 or later:
+
+```js
+const report = await permit.api.roleAssignments.bulkAssign(
+  [{ user: "jane_doe", role: "admin", tenant: "default" }],
+  { missingUserPolicy: "create" },
+);
+console.log(report.assignments_created);
+
+await permit.api.roleAssignments.bulkUnassign([
+  { user: "jane_doe", role: "admin", tenant: "default" },
+]);
+```
+
+## Bulk resource operations
+
+A ReBAC policy evaluates resource instances, so the resource instances in Permit must match the resources in your application. Use the single-item resource instance endpoints for event-driven updates. Use the bulk resource instance endpoints when you sync many resource instances at once.
+
+| Operation | Method and path | Body |
+| --- | --- | --- |
+| Create or replace resource instances | `PUT /v2/facts/{proj_id}/{env_id}/bulk/resource_instances` | `operations`: a list of resource instances. Each instance requires `key`, `resource`, and `tenant`, and accepts `attributes`. An instance with the same `key` and `resource` as an existing instance replaces the attributes of the existing instance, which keeps its tenant. |
+| Delete resource instances | `DELETE /v2/facts/{proj_id}/{env_id}/bulk/resource_instances` | `idents`: a list of resource instance identifiers in `resource:key` format, for example `repository:react`. |
+
+The following sample replaces and deletes resource instances:
+
+```bash
+# Update existing resource instances
+curl -X PUT https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/resource_instances \
+    -H "Authorization: Bearer {your_permit_token}" \
+    -H "Content-Type: application/json" \
+    -d '{
+            "operations": [{
+                "key": "react",
+                "resource": "repository",
+                "tenant": "default",
+                "attributes": {}
+            }, ...]
+        }'
+
+# Delete existing resource instances
+curl -X DELETE https://api.permit.io/v2/facts/{proj_id}/{env_id}/bulk/resource_instances \
+    -H "Authorization: Bearer {your_permit_token}" \
+    -H "Content-Type: application/json" \
+    -d '{
+            "idents": ["repository:react", ...]
+        }'
+```
+
+With the Node.js SDK, `permitio` 3.1.0 or later:
+
+```js
+// Create or replace resource instances
+await permit.api.resourceInstances.bulkReplace([
+  { key: "react", resource: "repository", tenant: "default", attributes: {} },
+]);
+
+// Delete existing resource instances
+await permit.api.resourceInstances.bulkDelete(["repository:react"]);
+```
+
+## Bulk relationship operations
+
+Relationship tuples connect resource instances in a ReBAC policy graph, for example `organization:permitio` is the `owner` of `repo:opal`. Create or delete one relationship tuple at a time for event-driven updates. Use the bulk relationship tuple endpoints when you change many relationships at once.
+
+| Operation | Method and path | Body |
+| --- | --- | --- |
+| Create relationship tuples | `POST /v2/facts/{proj_id}/{env_id}/relationship_tuples/bulk` | `operations`: a list of tuples. Each tuple requires `subject`, `relation`, and `object`, and accepts `tenant`. |
+| Delete relationship tuples | `DELETE /v2/facts/{proj_id}/{env_id}/relationship_tuples/bulk` | `idents`: a list of tuples, each with `subject`, `relation`, and `object`. |
+
+The following sample creates and deletes relationship tuples:
+
+```bash
+# Create new relationships
+curl -X POST https://api.permit.io/v2/facts/{proj_id}/{env_id}/relationship_tuples/bulk \
+    -H "Authorization: Bearer {your_permit_token}" \
+    -H "Content-Type: application/json" \
+    -d '{
+            "operations": [{
+                "subject": "organization:permitio",
+                "relation": "owner",
+                "object": "repo:opal",
+                "tenant": "public"
+            }, ...]
+        }'
+
+# Delete an existing relationships
+curl -X DELETE https://api.permit.io/v2/facts/{proj_id}/{env_id}/relationship_tuples/bulk \
+    -H "Authorization: Bearer {your_permit_token}" \
+    -H "Content-Type: application/json" \
+    -d '{
+            "idents": [{
+                "subject": "organization:permitio",
+                "relation": "owner",
+                "object": "repo:removed_repo"
+            }, ...]
+        }'
+```
+
+## Bulk role operations
+
+### Create or replace roles in bulk
+
+`PUT /v2/schema/{proj_id}/{env_id}/bulk/roles` creates or replaces many roles in one request. One request can contain both top-level role-based access control (RBAC) roles and ReBAC resource roles for several resources:
+
+- Each role requires `key` and `name`, and accepts `permissions`, `attributes`, and `extends`.
+- Add the optional `resource` field to create a resource role for that resource. A role without `resource` is a top-level RBAC role.
+- If a role with the same key exists, the request replaces the existing role.
+
+The response lists the roles the request created in `created` and the roles it replaced in `updated`.
+
+```bash
+curl -X PUT https://api.permit.io/v2/schema/{proj_id}/{env_id}/bulk/roles \
+    -H "Authorization: Bearer {your_permit_token}" \
+    -H "Content-Type: application/json" \
+    -d '{
+            "operations": [
+                {
+                    "key": "admin",
+                    "name": "Administrator",
+                    "permissions": ["document:create", "document:delete"]
+                },
+                {
+                    "key": "editor",
+                    "name": "Editor",
+                    "resource": "document",
+                    "permissions": ["read", "write"]
+                }]
+        }'
+```
+
+## Next steps
+
+- [Sync your first user with the Permit API](/overview/sync-your-first-user-with-sdk/)
+- [Connect your authentication provider](/authentication/your-authentication/)
+- [Build a ReBAC policy](/how-to/build-policies/rebac/overview/)
+- [Call the Permit API and check rate limits](/api/api-with-cli/)

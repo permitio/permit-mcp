@@ -1,0 +1,276 @@
+path: /overview/perform-policy-check-with-cloud-pdp/
+title: Run your First Policy Check (Managed Cloud PDP)
+
+# Run your First Policy Check (Managed Cloud PDP)
+
+Run your first permission check with `permit.check()` against the managed Cloud PDP, then change the policy in the Permit dashboard and see the same check return a different decision. This tutorial is for developers new to Permit.io who have configured a role-based access control (RBAC) policy.
+
+The check goes to a policy decision point (PDP), the service that decides whether a user can perform an action on a resource. This tutorial uses the Cloud PDP, which Permit hosts at `https://cloudpdp.api.permit.io`, so you don't run any infrastructure.
+
+> **Info: When to use a container PDP instead**
+>
+> The Cloud PDP does not support attribute-based access control (ABAC) policies. If you need ABAC, or you want checks to run inside your own network, follow [Run Local Authorization Microservice](/overview/local-authorization-microservice/). For the full comparison, see [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+
+## Prerequisites
+
+- An RBAC policy with an `Admin` role and a `Document` resource, and a user with the `Admin` role in the `default` tenant. See [Configure your first RBAC policy](/overview/configure-your-first-rbac-policy/).
+- The Permit SDK for your language, installed, imported, and initialized with your environment API key and the Cloud PDP URL. See [Use the Permit API and SDK](/overview/use-the-permit-api-and-sdk/).
+
+## Set up the starting state
+
+The tutorial starts from a policy that denies the check, so you can watch the decision change. In **Policy** > **Policy Editor**, make sure the `Admin` role's row for `Document` has the `update` action cleared. The other `Document` actions can stay as [Configure your first RBAC policy](/overview/configure-your-first-rbac-policy/) left them.
+
+Then open **Directory** and copy the key of the user who has the `Admin` role in the `default` tenant. The samples below use `<USER_KEY>` for that key. The screenshots come from an environment where that user is Macy Smith, with the key `user|987654321`, and where the `Admin` role also has `read` on `Document`. Your own user key and action list differ, and the decisions the tutorial describes still hold as long as `update` starts out cleared.
+
+## 1. Review the policy in the Policy Editor
+
+In the Permit dashboard, open **Policy** > **Policy Editor**. In the example environment, the `Admin` role can `create`, `delete`, `publish`, and `read` a `Document`. The `Admin` role cannot `update` a `Document`.
+
+(Image: Policy Editor with the Admin role allowed to create, delete, publish, and read Document, and the update checkbox cleared)
+
+## 2. Review the user role assignments
+
+Open **Directory**. In the example environment there are two users. Macy Smith, with the user key `user|987654321`, has the `Admin` role in the `default` tenant. John Smith has no role. The checks in this tutorial use the key of the user who has the `Admin` role.
+
+(Image: Directory screen listing John Smith with no role and Macy Smith with the Admin role in the default tenant)
+
+## 3. Add the permission check to your code
+
+Add a check that asks whether the Admin user can `update` a `Document`. Replace `<USER_KEY>` with the user key you copied from **Directory**:
+
+**Node.js**
+
+```js
+const permitted = await permit.check("<USER_KEY>", "update", "Document");
+console.log("update allowed:", permitted);
+```
+
+**Go**
+
+```go
+permitted, err := client.Check(ctx,
+	permit.User{Key: "<USER_KEY>"}, "update", permit.Resource{Type: "Document"})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println("update allowed:", permitted)
+```
+
+Here, `ctx` is a `context.Context`, such as `context.Background()`.
+
+**.NET**
+
+```csharp
+bool permitted = await permit.CheckAsync("<USER_KEY>", "update", "Document");
+Console.WriteLine($"update allowed: {permitted}");
+```
+
+**Java**
+
+```java
+import io.permit.client.Resource;
+import io.permit.client.User;
+
+boolean permitted = permit.check(
+    User.of("<USER_KEY>"), "update", Resource.of("Document"));
+System.out.println("update allowed: " + permitted);
+```
+
+**Python**
+
+```python
+permitted = await permit.check("<USER_KEY>", "update", "Document")
+print("update allowed:", permitted)
+```
+
+**Ruby**
+
+```ruby
+permitted = permit.check('<USER_KEY>', 'update', 'Document')
+puts "update allowed: #{permitted}"
+```
+
+**PHP**
+
+```php
+$permitted = $permit->check('<USER_KEY>', 'update', 'Document');
+echo 'update allowed: ', json_encode($permitted), "\n";
+```
+
+**Erlang**
+
+```erlang
+{ok, Permitted} = permitio:check(Permit, ~"<USER_KEY>", ~"update", ~"Document").
+io:format("update allowed: ~p~n", [Permitted]).
+```
+
+**C++**
+
+```cpp
+const bool permitted = client.check("<USER_KEY>", "update", "Document");
+std::cout << std::boolalpha << "update allowed: " << permitted << '\n';
+```
+
+The check passes three values to the Cloud PDP:
+
+- The user key, for example `user|987654321`
+- The action, `update`
+- The resource type, `Document`. This is the key that Permit filled in when you created the resource. Write it in the same case.
+
+In Node.js, and in Python with `asyncio`, `await` the check. Without `await`, `permitted` holds a promise or a coroutine instead of the decision, and both are always truthy.
+
+The PDP returns `true` if the policy allows the action and `false` if it does not.
+
+## 4. Run the check and see it denied
+
+Run your code. It prints `update allowed: false`, because the `Admin` role doesn't have the `update` permission on `Document`. .NET and Python write the values as `False` and `True`.
+
+Open **Audit Log** in the Permit dashboard. The entry for your user key, action `update`, and resource `Document` shows the decision **DENIED**.
+
+(Image: Audit Log entry for user|987654321 performing update on Document in the default tenant, with the decision DENIED)
+
+## 5. Allow the update action in the Policy Editor
+
+In the **Policy Editor**, select the `update` checkbox for `Document` in the `Admin` row, and save the change. Every user with the `Admin` role can update a `Document`.
+
+(Image: Policy Editor with the Admin role allowed to create, delete, publish, read, and update Document)
+
+## 6. Run the check again and see it allowed
+
+Run the same check again, without changing your code. It prints `update allowed: true`. In **Audit Log**, the latest entry for the same user, action, and resource shows the decision **PERMITTED**.
+
+(Image: Audit Log entry for user|987654321 performing update on Document, with the decision PERMITTED)
+
+The decision changed because the policy changed. Your application code stayed the same.
+
+If the second run still prints `false`, confirm that the `update` checkbox is saved in the Policy Editor, that the user key in your check matches the user who holds the `Admin` role, and that the resource type in your check is the key of your resource, in the same case.
+
+## permit.check() arguments
+
+`permit.check()` asks the PDP whether a user can perform an action on a resource, and returns `true` or `false`. Your code proceeds only when the result is `true`. If the PDP can't be reached, there is no result, and the SDK reports an error. See [permit.check() arguments and result](/how-to/enforce-permissions/check/#permitcheck-arguments-and-result). Place the check at each point in your application that enforces the policy.
+
+| Argument | Type | Description |
+| --- | --- | --- |
+| `user` | string or object | The key of the user performing the action, or an object with the key and user attributes. |
+| `action` | string | The action the user performs, such as `read` or `update`. |
+| `resource` | string or object | The resource type key, such as `Document`, or an object with the resource type, instance key, tenant, and attributes. |
+
+This example checks whether the user `john@permit.io` can `read` a `Document`:
+
+**Node.js**
+
+```js
+const permitted = await permit.check("john@permit.io", "read", "Document");
+
+if (permitted) {
+  console.log("John is PERMITTED to read a document");
+} else {
+  console.log("John is NOT PERMITTED to read a document");
+}
+```
+
+**Go**
+
+```go
+permitted, err := client.Check(ctx,
+	permit.User{Key: "john@permit.io"}, "read", permit.Resource{Type: "Document"})
+if err != nil {
+	log.Fatal(err)
+}
+if permitted {
+	fmt.Println("John is PERMITTED to read a document")
+} else {
+	fmt.Println("John is NOT PERMITTED to read a document")
+}
+```
+
+**.NET**
+
+```csharp
+bool permitted = await permit.CheckAsync("john@permit.io", "read", "Document");
+if (permitted)
+{
+    Console.WriteLine("John is PERMITTED to read a document");
+}
+else
+{
+    Console.WriteLine("John is NOT PERMITTED to read a document");
+}
+```
+
+**Java**
+
+```java
+import io.permit.client.Resource;
+import io.permit.client.User;
+
+boolean permitted = permit.check(
+    User.of("john@permit.io"), "read", Resource.of("Document"));
+
+if (permitted) {
+    System.out.println("John is PERMITTED to read a document");
+} else {
+    System.out.println("John is NOT PERMITTED to read a document");
+}
+```
+
+**Python**
+
+```python
+permitted = await permit.check("john@permit.io", "read", "Document")
+
+if permitted:
+    print("John is PERMITTED to read a document")
+else:
+    print("John is NOT PERMITTED to read a document")
+```
+
+**Ruby**
+
+```ruby
+if permit.check('john@permit.io', 'read', 'Document')
+  puts 'John is PERMITTED to read a document'
+else
+  puts 'John is NOT PERMITTED to read a document'
+end
+```
+
+**PHP**
+
+```php
+if ($permit->check('john@permit.io', 'read', 'Document')) {
+    echo "John is PERMITTED to read a document\n";
+} else {
+    echo "John is NOT PERMITTED to read a document\n";
+}
+```
+
+**Erlang**
+
+```erlang
+case permitio:check(Permit, ~"john@permit.io", ~"read", ~"Document") of
+    {ok, true} -> io:format("John is PERMITTED to read a document~n");
+    {ok, false} -> io:format("John is NOT PERMITTED to read a document~n")
+end.
+```
+
+**C++**
+
+```cpp
+if (client.check("john@permit.io", "read", "Document")) {
+  std::cout << "John is PERMITTED to read a document\n";
+} else {
+  std::cout << "John is NOT PERMITTED to read a document\n";
+}
+```
+
+For tenants, attributes, relationships, and the `context` argument, see [Check permissions with permit.check()](/how-to/enforce-permissions/check/).
+
+## Next steps
+
+Checks to the Cloud PDP travel over the internet to Permit. If your checks are latency-sensitive, run a PDP container next to your application, so checks don't make a network round trip to Permit.
+
+- [Run the PDP container on your machine](/overview/run-pdp/)
+- [Perform a local policy check](/overview/perform-a-local-policy-check/)
+- [Sync your first user with the SDK](/overview/sync-your-first-user-with-sdk/)
+- [Check permissions with tenants, attributes, and relationships](/how-to/enforce-permissions/check/)

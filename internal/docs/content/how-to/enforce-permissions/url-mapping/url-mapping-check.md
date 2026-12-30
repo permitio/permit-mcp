@@ -1,0 +1,284 @@
+path: /how-to/enforce-permissions/url-mapping/url-mapping-check/
+title: Check permissions by URL with simple URL mapping
+
+# Check permissions by URL with simple URL mapping
+
+Check whether a user can call an HTTP URL, without translating the URL into a resource and an action in your code. This page is for developers who enforce permissions at the API layer, such as a gateway or middleware. You map each HTTP method and URL template to a Permit resource and action, then send the request URL to the policy decision point (PDP), which finds the matching rule and runs a standard permission check.
+
+## How URL mapping works
+
+A URL mapping rule links an HTTP method and a URL to a resource and an action. When the PDP receives a URL check:
+
+1. The PDP finds the mapping rules with the same HTTP method (case-insensitive) and a URL that matches the request URL.
+2. When several rules match, the PDP uses the rule with the highest priority.
+3. The PDP extracts the values of URL variables, such as `{customer_id}`, and passes them to the check as resource attributes.
+4. The PDP checks whether the user can perform the rule's action on the rule's resource in the given tenant, and returns the decision.
+
+For URL patterns that need regular expressions, see [Regex URL mapping check](/how-to/enforce-permissions/url-mapping/regex-url-mapping-check/).
+
+## Prerequisites
+
+- A Permit.io policy with the resources and actions your URLs map to ([Configure your first RBAC policy](/overview/configure-your-first-rbac-policy/))
+- Docker, to run a container PDP version 0.2.19 or later
+- Your environment API key ([Get your API key](/overview/get-api-key/))
+
+## Write a URL template
+
+A simple mapping rule URL is a template. Put a variable in curly braces, `{var}`, in place of a path segment or a query parameter value. For example, `https://example.com/v1/{customer_id}/payments` matches `https://example.com/v1/123/payments` and `https://example.com/v1/456/payments`. One template rule covers every customer, instead of one rule per customer.
+
+The PDP compares a template to the request URL segment by segment:
+
+- Each literal segment must equal the request segment, including the scheme and host.
+- A `{var}` segment matches any single segment, and the PDP passes its value as the `var` resource attribute.
+- The template and the request URL must have the same number of segments.
+- A query parameter in the template must be present in the request URL. A `{var}` query value matches any value.
+
+## 1. Create a URL mapping rule
+
+Create mapping rules in the [URL Mapping screen](https://app.permit.io/url-mapping) of the Permit dashboard.
+
+(Image: URL Mapping screen in the Permit dashboard, listing configured mapping rules)
+
+Each rule sets the HTTP method, the URL template, the resource, and the action.
+
+(Image: Mapping rules that link HTTP methods and URL templates to Permit resources and actions)
+
+To create rules with the Permit API instead, see [Create a regex mapping rule with the API](/how-to/enforce-permissions/url-mapping/regex-url-mapping-check/#setting-up-regex-url-mapping). For a simple template rule, leave out `url_type`.
+
+In an environment that a Policy Guard protects, mapping rules can't be created, changed, or deleted, in the dashboard or with the API. See [How Permit applies a Policy Guard](/how-to/policy-guard/policy_guard/#how-permit-applies-a-policy-guard).
+
+## 2. Run the PDP
+
+URL checks run on a container PDP. Start one with your environment API key:
+
+```bash
+docker run -it \
+  -p 7766:7000 \
+  --env PDP_API_KEY=permit_key_{your_permit_env_key} \
+  --env PDP_DEBUG=True \
+  permitio/pdp-v2:latest
+```
+
+Simple URL mapping requires PDP version 0.2.19 or later.
+
+## 3. Check a URL
+
+Send the user, the HTTP method, the full request URL, and the tenant to the PDP, with a Permit SDK or with the PDP's `POST /allowed_url` endpoint. These examples assume the PDP runs locally on port `7766`:
+
+**cURL**
+
+```bash
+curl --location 'http://localhost:7766/allowed_url' \
+--header 'Content-Type: application/json' \
+--header 'Accept: application/json' \
+--header 'Authorization: Bearer permit_key_{your_key}' \
+--data '{
+  "user": {
+    "key": "raz@permit.io"
+  },
+  "url": "https://example.com/endpoint?param=value",
+  "http_method": "POST",
+  "tenant": "default"
+}'
+```
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "<YOUR_API_KEY>", pdp: "http://localhost:7766" });
+
+const url = "https://example.com/endpoint?param=value";
+if (await permit.checkUrl("raz@permit.io", "POST", url, { tenant: "default" })) {
+  console.log("Raz is PERMITTED to send the request");
+} else {
+  console.log("Raz is NOT PERMITTED to send the request");
+}
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	user := permit.User{Key: "raz@permit.io"}
+	url := "https://example.com/endpoint?param=value"
+	permitted, err := client.CheckURL(context.Background(), user, "POST", url, "default")
+	if err != nil {
+		log.Fatal(err)
+	}
+	if permitted {
+		fmt.Println("Raz is PERMITTED to send the request")
+	} else {
+		fmt.Println("Raz is NOT PERMITTED to send the request")
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+
+var url = "https://example.com/endpoint?param=value";
+if (await permit.CheckUrlAsync("raz@permit.io", "POST", url, "default"))
+{
+    Console.WriteLine("Raz is PERMITTED to send the request");
+}
+else
+{
+    Console.WriteLine("Raz is NOT PERMITTED to send the request");
+}
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.User;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+String url = "https://example.com/endpoint?param=value";
+if (permit.checkUrl(User.of("raz@permit.io"), "POST", url, "default")) {
+    System.out.println("Raz is PERMITTED to send the request");
+} else {
+    System.out.println("Raz is NOT PERMITTED to send the request");
+}
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    url = "https://example.com/endpoint?param=value"
+    async with Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766") as permit:
+        permitted = await permit.check_url("raz@permit.io", "POST", url, "default")
+
+    if permitted:
+        print("Raz is PERMITTED to send the request")
+    else:
+        print("Raz is NOT PERMITTED to send the request")
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>', pdp_url: 'http://localhost:7766')
+
+url = 'https://example.com/endpoint?param=value'
+if permit.check_url('raz@permit.io', 'POST', url, tenant: 'default')
+  puts 'Raz is PERMITTED to send the request'
+else
+  puts 'Raz is NOT PERMITTED to send the request'
+end
+```
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>', pdpUrl: 'http://localhost:7766');
+
+$url = 'https://example.com/endpoint?param=value';
+if ($permit->checkUrl('raz@permit.io', 'POST', $url, tenant: 'default')) {
+    echo "Raz is PERMITTED to send the request\n";
+} else {
+    echo "Raz is NOT PERMITTED to send the request\n";
+}
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+Request = #{method => ~"POST", url => ~"https://example.com/endpoint?param=value"}.
+case permitio:check_url(Permit, ~"raz@permit.io", Request, ~"default") of
+    {ok, true} -> io:format("Raz is PERMITTED to send the request~n");
+    {ok, false} -> io:format("Raz is NOT PERMITTED to send the request~n")
+end.
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+#include <string>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  const std::string url = "https://example.com/endpoint?param=value";
+  if (client.check_url("raz@permit.io", "POST", url, "default")) {
+    std::cout << "Raz is PERMITTED to send the request\n";
+  } else {
+    std::cout << "Raz is NOT PERMITTED to send the request\n";
+  }
+}
+```
+
+Each SDK function returns `true` when the policy allows the request. `false` means that the policy denies it, or that no rule matches the URL and the method. When the check fails, for example because the PDP can't be reached, there is no decision, so deny the request. Each SDK reports the failure in the same way as [`permit.check()`](/how-to/enforce-permissions/check/).
+
+In Node.js, and in Python with `asyncio`, `await` the call. Without `await`, the call returns a promise or a coroutine instead of the decision, and both are always truthy.
+
+The PDP checks the resource type of the mapping rule. The variables of the URL become attributes, and not the key of a resource instance. A role on one object, such as `document:report-7`, therefore doesn't count, and a role in the tenant counts for every document. To decide about one object, call [`permit.check()`](/how-to/enforce-permissions/check/) with its key and the tenant of its record.
+
+These functions need `permitio` 3.0 or later in Node.js, `permit` 3.1 or later in Python, version 2.0.0 or later in Go and .NET, and version 3.0.0 or later in Java. For the arguments and the errors, see the pages for [Node.js](/sdk/nodejs/container-pdp-queries/#check-url), [Go](/sdk/golang/container-pdp-queries/#check-url), [.NET](/sdk/dotnet/container-pdp-queries/#check-url), [Java](/sdk/java/container-pdp-queries/#check-url), [Python](/sdk/python/container-pdp-queries/#check-url), [Ruby](/sdk/ruby/container-pdp-queries/#check-url), [PHP](/sdk/php/container-pdp-queries/#check-url), [Erlang](/sdk/erlang/container-pdp-queries/#check-url), and [C++](/sdk/cpp/container-pdp-queries/#check-url). For the full request and response schema of the endpoint, see the [PDP API reference](/api/pdp-api-reference/).
+
+## Verify the URL check result
+
+The response of the endpoint contains an `allow` field:
+
+- `"allow": true` means the user can perform the mapped action on the mapped resource.
+- `"allow": false` with a `debug.reason` of `Matched mapping rule not found for the requested URL and HTTP method` means no rule matches the URL and method. Compare the URL, including scheme, host, and segment count, and the HTTP method with your mapping rules.
+- `"allow": false` without that reason means a rule matched, and the policy denies the action.
+
+## Next steps
+
+- [Match complex URLs with regex URL mapping](/how-to/enforce-permissions/url-mapping/regex-url-mapping-check/)
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/)
+- [Deploy the PDP to production](/how-to/deploy/deploy-to-production/)

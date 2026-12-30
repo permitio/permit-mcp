@@ -1,0 +1,109 @@
+path: /sdk/golang/role/List/
+title: List roles with the Go SDK
+
+# List roles with the Go SDK
+
+`client.Roles.List()` returns one page of the roles in a Permit.io environment, and `client.Roles.All()` iterates over the roles of every page. This reference is for Go developers who read role-based access control (RBAC) roles from backend code.
+
+Both methods return the tenant-level roles defined in the environment, including roles with no users. To see who has a role, [list role assignments](/sdk/golang/user/GetAssignedRoles/). To list the roles of a resource, use [`client.ResourceRoles`](https://pkg.go.dev/github.com/permitio/permit-golang/v2#ResourceRolesService).
+
+## `Roles.List` and `Roles.All` signatures
+
+`func (s *RolesService) List(ctx context.Context, opts *RolesListOptions) (*Page[models.RoleRead], error)`
+
+`func (s *RolesService) All(ctx context.Context, opts *RolesListOptions) iter.Seq2[models.RoleRead, error]`
+
+## `Roles.List` and `Roles.All` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the requests. |
+| `opts` | `*permit.RolesListOptions` | No | The filters and the page. Pass `nil` for the first page with `List` or all pages with `All`. |
+
+## `RolesListOptions` fields
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `Attributes` | `[]permit.AttributeFilter` | Keeps the roles whose attributes match every filter. Build a filter with `permit.AttributeEquals(name, value)`. |
+| `Page` | `int` | The page to read, starting at 1. Set it through the embedded `permit.ListOptions`. |
+| `PerPage` | `int` | The number of roles on each page, at most 100. `Roles.List` gets 30 when you leave it out, and `Roles.All` asks for 100. Set it through the embedded `permit.ListOptions`. |
+
+## Example: read every role with `Roles.All`
+
+The example prints every role of the environment with its permissions. `Roles.All` requests the next page when the loop reaches it. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	for role, err := range client.Roles.All(ctx, nil) {
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(role.Key, role.Permissions)
+	}
+}
+```
+
+For an environment with two roles, the program prints:
+
+```text
+viewer [document:read]
+editor [document:read document:update]
+```
+
+Check `err` in each iteration. When a page fails, the loop gets the error once and ends.
+
+## Example: filter roles by an attribute with `Roles.List`
+
+The example reads the first page of the roles whose `tier` attribute is `gold`:
+
+```go
+page, err := client.Roles.List(ctx, &permit.RolesListOptions{
+	ListOptions: permit.ListOptions{Page: 1, PerPage: 50},
+	Attributes:  []permit.AttributeFilter{permit.AttributeEquals("tier", "gold")},
+})
+if err != nil {
+	return err
+}
+for _, role := range page.Data {
+	fmt.Println(role.Key)
+}
+```
+
+The code prints the key of each role whose attribute `tier` is `gold`.
+
+## `Roles.List` and `Roles.All` return values and errors
+
+`Roles.List` returns a `*permit.Page[models.RoleRead]`. Its `Data` field has the roles of the page, and [Get a role](/sdk/golang/role/Get/#roleread-fields) lists the fields of each. `Roles.All` returns an iterator over the same `models.RoleRead` values.
+
+If a call fails, the error is a `*permit.Error` with the HTTP status and the details of the reply. Check for a cause with `errors.Is`:
+
+| Sentinel error | Cause |
+| --- | --- |
+| `permit.ErrValidation` | HTTP 422: an option failed validation, such as a `PerPage` above 100. |
+| `permit.ErrInvalidConfig` | `Page` or `PerPage` is less than 0, or an attribute filter isn't valid, such as one without a name. The SDK sends no request. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | HTTP 401 or 403: the API key is invalid or has no access to the environment. |
+
+[Lists and pagination](/sdk/golang/lists-and-pagination/) describes pages, counts, and iterators for every list of the SDK, and [Errors and retries](/sdk/golang/errors-and-retries/) describes the error type and the retry rules.
+
+## Related role methods
+
+- [Get a role with the Go SDK](/sdk/golang/role/Get/)
+- [Create a role with the Go SDK](/sdk/golang/role/Create/)
+- [Assign permissions to a role with the Go SDK](/sdk/golang/role/AssignPermissions/)

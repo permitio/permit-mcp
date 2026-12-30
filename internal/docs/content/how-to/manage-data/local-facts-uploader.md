@@ -1,0 +1,930 @@
+path: /how-to/manage-data/local-facts-uploader/
+title: Send consistent updates through the PDP
+
+# Send consistent updates through the PDP
+
+Route data writes, such as creating a user or assigning a role, through your policy decision point (PDP), so a permission check right after the write sees the new data (read-your-own-writes). This page is for developers whose application creates data and checks permissions on that data in the same flow. The feature is also called proxy facts, and the PDP endpoints are the Local Facts API.
+
+## How proxy facts work
+
+By default, the SDK sends data writes to the Permit API, and the Permit control plane syncs the change to your PDPs a short time later. A check that runs before the sync finishes can return a decision based on old data.
+
+With proxy facts, the SDK sends the write to the PDP. The PDP forwards the write to the Permit API, and then waits until the PDP receives the data update before it responds. The PDP waits up to a timeout, and then responds according to the timeout policy.
+
+## Prerequisites
+
+- A PDP container, version `0.5.1` or later, that your application can reach. See [Run the PDP](/overview/run-pdp/). The `timeout_policy` option requires PDP version `0.8.0` or later.
+- Or, instead of a PDP container, Permit Nexus PDP `0.8.4` or later. Set the SDK's `token` to the environment's Nexus PDP API key, not the environment API key. See [Writes that wait for Nexus PDP to apply them](/concepts/pdp/nexus-pdp-configuration/#read-your-own-writes).
+- A Permit SDK configured with your environment API key ([Get your API key](/overview/get-api-key/))
+
+The Cloud PDP doesn't serve the Local Facts API, and returns `404` for every `/facts/` route. In `permit` 3.1 or later, the Python SDK issues a `UserWarning` when you create a client with `proxy_facts_via_pdp=True` and the Cloud PDP address as `pdp`. A facts call through the Cloud PDP raises a `PermitApiError` that names the route and says it needs a container PDP. In the Node.js SDK, each facts call through the Cloud PDP throws a `PermitApiError` whose `status` is `404`. In `permitio` 3.1.0 or later, the error says that the call needs a container PDP, and the SDK also logs a warning when you create a client with `proxyFactsViaPdp: true` and the Cloud PDP address as `pdp`. In the Go SDK, a facts call through the Cloud PDP returns an error that matches `permit.ErrContainerPDPOnly`. `permit.New()` with `permit.WithFactsViaPDP()` and the Cloud PDP address as the PDP URL logs a warning when the client has a logger, which `permit.WithLogger()` sets. In the .NET SDK, a facts call through the Cloud PDP throws a `PermitNotFoundException` that says that only the PDP container serves the call. A client with `FactsViaPdp` and the Cloud PDP address as `PdpUrl` logs a warning when you create it with a logger factory. In the Java SDK, version 3.0.0 or later, a facts call through the Cloud PDP throws a `NotFoundException` whose message says that the call needs a container PDP, and a client built with `factsViaPdp(true)` and the Cloud PDP URL logs a warning. In the Ruby, PHP, Erlang, and C++ SDKs, the error of a facts call through the Cloud PDP says that only the PDP container serves the call. A client with the setting and the Cloud PDP address logs a warning when you create it. In Ruby, PHP, and C++, the client needs a logger for this.
+
+## Create a user, then check permissions
+
+Turn on proxy facts in the SDK configuration, and point the SDK at your PDP. In the following examples, replace `<YOUR_API_KEY>` with your environment API key.
+
+**Node.js**
+
+```typescript
+import { Permit } from "permitio";
+
+// Initialize SDK with proxyFactsViaPdp enabled
+const permit = new Permit({
+  token: "<YOUR_API_KEY>",
+  pdp: "http://localhost:7766",
+  proxyFactsViaPdp: true,
+});
+
+// Create user
+const user = await permit.api.users.create({
+  key: "user123",
+  email: "user@example.com",
+});
+
+// Check for permissions right after
+const allowed = await permit.check(user.key, "read", "document");
+console.log(`Permission granted: ${allowed}`);
+```
+
+With `proxyFactsViaPdp` enabled, `permit.api.users.create()` returns after the PDP receives the user data, so the permission check that follows sees the user.
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	// Initialize the client with WithFactsViaPDP
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+		permit.WithFactsViaPDP(),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+	ctx := context.Background()
+
+	// Create user
+	user, err := client.Users.Create(ctx, models.UserCreate{
+		Key:   "user123",
+		Email: "user@example.com",
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	// Check for permissions right after
+	allowed, err := client.Check(ctx,
+		permit.User{Key: user.Key}, "read", permit.Resource{Type: "document"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("Permission granted: %v\n", allowed)
+}
+```
+
+With `permit.WithFactsViaPDP()`, `client.Users.Create()` returns after the PDP receives the user data, so the permission check that follows sees the user.
+
+**.NET**
+
+```csharp
+using PermitSDK;
+using PermitSDK.Api;
+
+// Initialize the client with FactsViaPdp
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "<YOUR_API_KEY>",
+        PdpUrl = new Uri("http://localhost:7766"),
+        FactsViaPdp = true,
+    }
+);
+
+// Create user
+var user = await permit.Users.CreateAsync(
+    new UserCreate { Key = "user123", Email = "user@example.com" }
+);
+
+// Check for permissions right after
+bool allowed = await permit.CheckAsync(user.Key, "read", "document");
+Console.WriteLine($"Permission granted: {allowed}");
+```
+
+With `FactsViaPdp`, `permit.Users.CreateAsync()` returns after the PDP receives the user data, so the permission check that follows sees the user.
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+import io.permit.client.User;
+import io.permit.client.model.UserCreate;
+import io.permit.client.model.UserRead;
+
+public class Example {
+    public static void main(String[] args) {
+        // Initialize the client with factsViaPdp enabled
+        try (Permit permit = Permit.builder()
+                .apiKey("<YOUR_API_KEY>")
+                .pdpUrl("http://localhost:7766")
+                .factsViaPdp(true)
+                .build()) {
+            // Create user
+            UserRead user = permit.users().create(
+                UserCreate.builder("user123").email("user@example.com").build());
+
+            // Check for permissions right after
+            boolean allowed = permit.check(
+                User.of(user.key()), "read", Resource.of("document"));
+            System.out.println("Permission granted: " + allowed);
+        }
+    }
+}
+```
+
+With `factsViaPdp(true)`, `permit.users().create()` returns after the PDP receives the user data, so the permission check that follows sees the user.
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    # Initialize SDK with proxy_facts_via_pdp enabled
+    async with Permit(
+        token="<YOUR_API_KEY>",
+        pdp="http://localhost:7766",
+        proxy_facts_via_pdp=True,
+    ) as permit:
+        # Create user
+        user = await permit.api.users.create({
+            "key": "user123",
+            "email": "user@example.com",
+        })
+
+        # Check for permissions right after
+        allowed = await permit.check(user.key, "read", "document")
+        print(f"Permission granted: {allowed}")
+
+
+asyncio.run(main())
+```
+
+With `proxy_facts_via_pdp` enabled, `permit.api.users.create()` returns after the PDP receives the user data, so the permission check that follows sees the user.
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+# Initialize the client with facts_via_pdp enabled
+permit = Permit::Client.new(
+  api_key: '<YOUR_API_KEY>',
+  pdp_url: 'http://localhost:7766',
+  facts_via_pdp: true
+)
+
+# Create user
+user = permit.users.create(key: 'user123', email: 'user@example.com')
+
+# Check for permissions right after
+allowed = permit.check(user.key, 'read', 'document')
+puts "Permission granted: #{allowed}"
+```
+
+With `facts_via_pdp: true`, `permit.users.create` returns after the PDP receives the user data, so the permission check that follows sees the user.
+
+**PHP**
+
+```php
+use Permit\ClientOptions;
+use Permit\Model\UserCreate;
+use Permit\Permit;
+
+// Initialize the client with factsViaPdp enabled
+$permit = new Permit(
+    apiKey: '<YOUR_API_KEY>',
+    pdpUrl: 'http://localhost:7766',
+    options: new ClientOptions(factsViaPdp: true),
+);
+
+// Create user
+$user = $permit->users()->create(new UserCreate('user123', email: 'user@example.com'));
+
+// Check for permissions right after
+$allowed = $permit->check($user->key, 'read', 'document');
+echo 'Permission granted: ', $allowed ? 'true' : 'false', "\n";
+```
+
+With `factsViaPdp: true`, `$permit->users()->create()` returns after the PDP receives the user data, so the permission check that follows sees the user.
+
+**Erlang**
+
+```erlang
+%% Start the client with facts_via_pdp enabled
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766",
+    facts_via_pdp => true
+}).
+
+%% Create user
+{ok, #{key := Key}} = permitio_users:create(Permit, #{
+    key => ~"user123",
+    email => ~"user@example.com"
+}).
+
+%% Check for permissions right after
+{ok, Allowed} = permitio:check(Permit, Key, ~"read", ~"document").
+io:format("Permission granted: ~p~n", [Allowed]).
+```
+
+With `facts_via_pdp => true`, `permitio_users:create/2` returns after the PDP receives the user data, so the permission check that follows sees the user.
+
+**C++**
+
+```cpp
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  // Create the client with facts_via_pdp enabled
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  options.facts_via_pdp = true;
+  const permit::Client client(options);
+
+  // Create user
+  permit::UserCreate new_user("user123");
+  new_user.email = "user@example.com";
+  const permit::UserRead user = client.users().create(new_user);
+
+  // Check for permissions right after
+  const bool allowed = client.check(user.key, "read", "document");
+  std::cout << "Permission granted: " << std::boolalpha << allowed << '\n';
+}
+```
+
+With `facts_via_pdp`, `client.users().create()` returns after the PDP receives the user data, so the permission check that follows sees the user.
+
+### Verify the consistent update
+
+Run the example for a user key that doesn't exist yet, with a policy that allows the action for the user. The first permission check after the create call returns `true`. When a write times out with the `fail` timeout policy, the PDP responds with HTTP status `424`. The Node.js SDK then throws a `PermitApiError` whose `status` is `424`. The Go SDK returns a `*permit.Error` whose `StatusCode` is `424`. The .NET SDK throws a `PermitApiException` whose `StatusCode` is `424`. The Java SDK throws a `PermitApiException` whose `status()` returns `424`. The Python SDK raises a `PermitApiError` whose `status_code` is `424`. The Ruby SDK raises a `Permit::ApiError`, the PHP SDK throws an `ApiException`, the Erlang SDK returns an error, and the C++ SDK throws a `permit::ApiError`, each with the status `424`.
+
+## Configuration options
+
+| Option | Values | PDP default | Description |
+| --- | --- | --- | --- |
+| Timeout | `0` |  | Don't wait. The PDP responds right after it forwards the write. |
+|  | A positive number, such as `10` | `10` | Wait up to this number of seconds for the data update. |
+|  | A negative number, such as `-1` |  | Wait with no time limit. |
+| Timeout policy | `ignore` | `ignore` | When the timeout passes, respond with the result of the write. |
+|  | `fail` |  | When the timeout passes, respond with HTTP status `424 Failed Dependency`. Requires PDP `0.8.0` or later. |
+
+Set the options at three levels. A level lower in the list overrides the levels above it:
+
+1. PDP environment variables, the defaults for every request
+2. SDK configuration, for every write from the SDK client
+3. Per-operation settings, for one write
+
+### PDP configuration
+
+| Environment variable | Default | Description |
+| --- | --- | --- |
+| `PDP_LOCAL_FACTS_WAIT_TIMEOUT` | `10` | Default timeout in seconds |
+| `PDP_LOCAL_FACTS_TIMEOUT_POLICY` | `ignore` | Default timeout policy: `ignore` or `fail` |
+
+### SDK configuration
+
+In the Python, Node.js, Go, .NET, Java, Ruby, PHP, Erlang, and C++ SDKs, a client created without a facts sync timeout or timeout policy sends no value, and the PDP defaults apply. In Python, `permit.wait_for_sync()` called without `timeout` sends a timeout of 10 seconds, whatever `PDP_LOCAL_FACTS_WAIT_TIMEOUT` is set to. Without `policy`, it sends the client's `facts_sync_timeout_policy`, or no policy when that isn't set.
+
+In the Python SDK, `permit` 3.1 or later sends a timeout of `0`, from `facts_sync_timeout=0` or `wait_for_sync(timeout=0)`, in the `X-Wait-Timeout` header. With `0`, the PDP doesn't wait: once the PDP hands the change to its data updater, it returns the write's own response, whatever the timeout policy. A `2xx` response then doesn't mean that the PDP has the change, and a permission check right after the write can still see the old data. A PDP version `0.9.17` or later also applies the timeout policy when it can't hand the change on, with `0` too. Earlier SDK releases sent no header for `0`, so the PDP waited for its default timeout.
+
+In the Node.js SDK, `permitio` 3.0 or later, `factsSyncTimeout` and `waitForSync()` throw a `TypeError` for a negative timeout. To wait with no time limit for one write, call `waitForSync(null)`. In `permitio` 3.1.0 or later, the [`apiTimeout` option](/sdk/nodejs/configuration/#timeouts) also limits the calls that go through the PDP. Set it longer than the wait: `apiTimeout` is in milliseconds, and `factsSyncTimeout` and `waitForSync()` are in seconds. When `apiTimeout` passes first, the call throws, and the write can still be done.
+
+In the Go SDK, `permit.WithWaitForSync(timeout)` sets the timeout, and its `permit.WithSyncPolicy()` option sets the timeout policy: `permit.SyncPolicyIgnore` or `permit.SyncPolicyFail`. It needs `permit.WithFactsViaPDP()`: without it, `permit.New()` returns an error that matches `permit.ErrInvalidConfig`. The timeout is a `time.Duration`. With `0`, the PDP doesn't wait. A negative timeout removes the limit on the sync wait.
+
+The Go client limits the whole call, including the wait, to 30 seconds by default. Set a longer timeout with `permit.WithAPITimeout()` or pass a context with a deadline, which overrides the timeout. If the client runs out of time first, the error matches `context.DeadlineExceeded`. The container PDP has a separate limit of 60 seconds per facts request by default. If that limit expires first, the PDP returns HTTP 502. In either case, Permit may already have applied the write.
+
+In the .NET SDK, `WaitForSync` sets the timeout as a `TimeSpan` from zero to a day, and `SyncPolicy` sets the timeout policy: `SyncPolicy.Ignore` or `SyncPolicy.Fail`. `WaitForSync` needs `FactsViaPdp`, and `SyncPolicy` needs `WaitForSync`. With `TimeSpan.Zero`, the PDP doesn't wait.
+
+The .NET client limits each call to 30 seconds by default, or to `ApiTimeout`, and adds the time of `WaitForSync`. Without `WaitForSync`, the wait of the PDP counts toward this limit. When the limit passes, the call throws a `PermitTimeoutException`. When the limit of the container PDP passes first, the call throws a `PermitApiException` with status `502`. In either case, Permit may already have applied the write.
+
+In the Java SDK, `waitForSync(timeout, policy)` on the client builder sets the timeout, a `Duration`, and the timeout policy: `SyncPolicy.IGNORE` or `SyncPolicy.FAIL`. Without the policy, the policy of the PDP applies. `waitForSync()` needs `factsViaPdp(true)`: without it, `build()` throws an `IllegalArgumentException`. With `Duration.ZERO`, the PDP doesn't wait. A negative timeout throws an `IllegalArgumentException`.
+
+The Java client adds the timeout of `waitForSync()` to the [timeout](/sdk/java/configuration/#timeouts) of the call, which is 30 seconds by default. The container PDP also limits a facts request to 60 seconds by default. If that limit expires first, the PDP returns HTTP 502 and the call throws a `ServerException`, although Permit may already have applied the write.
+
+**Node.js**
+
+```typescript
+import { Permit } from "permitio";
+
+// SDK-level configuration (applies to every write that the PDP waits on)
+const permit = new Permit({
+  token: "<YOUR_API_KEY>",
+  pdp: "http://localhost:7766",
+  proxyFactsViaPdp: true,
+  factsSyncTimeout: 10, // Optional: Uses PDP default if not specified
+  factsSyncTimeoutPolicy: "ignore", // Optional: Uses PDP default if not specified
+});
+
+const user = await permit.api.users.create({ key: "user123" });
+console.log(user.key); // user123
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	// SDK-level configuration (applies to every write that the PDP waits on)
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+		permit.WithFactsViaPDP(),
+		// Optional: without WithWaitForSync, the PDP defaults apply
+		permit.WithWaitForSync(10*time.Second, permit.WithSyncPolicy(permit.SyncPolicyIgnore)),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	user, err := client.Users.Create(context.Background(), models.UserCreate{Key: "user123"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(user.Key) // user123
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+using PermitSDK.Api;
+
+// SDK-level configuration (applies to every write that the PDP waits on)
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "<YOUR_API_KEY>",
+        PdpUrl = new Uri("http://localhost:7766"),
+        FactsViaPdp = true,
+        // Optional: without WaitForSync, the PDP defaults apply
+        WaitForSync = TimeSpan.FromSeconds(10),
+        SyncPolicy = SyncPolicy.Ignore,
+    }
+);
+
+var user = await permit.Users.CreateAsync(new UserCreate { Key = "user123" });
+Console.WriteLine(user.Key); // user123
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.SyncPolicy;
+import io.permit.client.model.UserCreate;
+import io.permit.client.model.UserRead;
+import java.time.Duration;
+
+// SDK-level configuration (applies to every write that the PDP waits on)
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .factsViaPdp(true)
+    // Optional: without waitForSync, the PDP defaults apply
+    .waitForSync(Duration.ofSeconds(10), SyncPolicy.IGNORE)
+    .build();
+
+UserRead user = permit.users().create(UserCreate.builder("user123").build());
+System.out.println(user.key()); // user123
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    # SDK-level configuration (applies to every write that the PDP waits on)
+    async with Permit(
+        token="<YOUR_API_KEY>",
+        pdp="http://localhost:7766",
+        proxy_facts_via_pdp=True,
+        facts_sync_timeout=10,  # Optional: Uses PDP default if not specified
+        facts_sync_timeout_policy="ignore",  # Optional: Uses PDP default if not specified
+    ) as permit:
+        user = await permit.api.users.create({"key": "user123"})
+        print(user.key)  # user123
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+# SDK-level configuration (applies to every write that the PDP waits on)
+permit = Permit::Client.new(
+  api_key: '<YOUR_API_KEY>',
+  pdp_url: 'http://localhost:7766',
+  facts_via_pdp: true,
+  wait_for_sync: 10, # Optional: the PDP default applies if not specified
+  sync_policy: :ignore # Optional: the PDP default applies if not specified
+)
+
+user = permit.users.create(key: 'user123')
+puts user.key # user123
+```
+
+**PHP**
+
+```php
+use Permit\ClientOptions;
+use Permit\Model\UserCreate;
+use Permit\Permit;
+use Permit\SyncPolicy;
+use Permit\SyncWait;
+
+// SDK-level configuration (applies to every write that the PDP waits on)
+$permit = new Permit(
+    apiKey: '<YOUR_API_KEY>',
+    pdpUrl: 'http://localhost:7766',
+    options: new ClientOptions(
+        factsViaPdp: true,
+        // Optional: without waitForSync, the PDP defaults apply
+        waitForSync: new SyncWait(10.0, SyncPolicy::Ignore),
+    ),
+);
+
+$user = $permit->users()->create(new UserCreate('user123'));
+echo $user->key, "\n"; // user123
+```
+
+**Erlang**
+
+```erlang
+%% SDK-level configuration (applies to every write that the PDP waits on)
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766",
+    facts_via_pdp => true,
+    %% Optional: without wait_for_sync, the PDP defaults apply
+    wait_for_sync => {10_000, ignore}
+}).
+
+{ok, #{key := Key}} = permitio_users:create(Permit, #{key => ~"user123"}).
+io:format("~ts~n", [Key]). %% user123
+```
+
+**C++**
+
+```cpp
+#include <chrono>
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  using namespace std::chrono_literals;
+
+  // SDK-level configuration (applies to every write that the PDP waits on)
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  options.facts_via_pdp = true;
+  // Optional: without wait_for_sync, the PDP defaults apply
+  options.wait_for_sync = permit::SyncWait(10s, permit::SyncPolicy::ignore);
+  const permit::Client client(options);
+
+  const permit::UserRead user = client.users().create(permit::UserCreate("user123"));
+  std::cout << user.key << '\n';  // user123
+}
+```
+
+### Operation-specific configuration
+
+Override the timeout and the timeout policy for one write. In Python, `wait_for_sync()` is a context manager that returns a client with the timeout, and also accepts a timeout policy as `policy`. In Node.js, `waitForSync()` returns an API client with the timeout, and also accepts a timeout policy as a second argument. In Go, the `WaitForSync()` method of `client.Users`, `client.Tenants`, `client.RoleAssignments`, `client.ResourceInstances`, and `client.RelationshipTuples` returns a copy of the service with the timeout, and also accepts a timeout policy as `permit.WithSyncPolicy()`. In .NET, the `WithWaitForSync()` method of `permit.Users`, `permit.Tenants`, `permit.RoleAssignments`, `permit.ResourceInstances`, and `permit.RelationshipTuples` returns another service with the timeout, and also accepts a timeout policy as a second argument. In Java, the `waitForSync()` method of `permit.users()`, `permit.tenants()`, `permit.roleAssignments()`, `permit.resourceInstances()`, and `permit.relationshipTuples()` returns a copy of the service with the timeout, and also accepts a timeout policy as a second argument. Ruby, PHP, and C++ have a method with this purpose on the same five services, and Erlang has [`permitio:wait_for_sync/2`](/sdk/erlang/configuration/#facts-via-pdp), which returns a view of the client.
+
+**Node.js**
+
+```typescript
+import { Permit } from "permitio";
+
+// SDK initialization with proxyFactsViaPdp enabled
+const permit = new Permit({
+  token: "<YOUR_API_KEY>",
+  pdp: "http://localhost:7766",
+  proxyFactsViaPdp: true,
+});
+
+// Override the timeout and the timeout policy for a specific operation
+const user = await permit.api.users.waitForSync(15, "fail").create({ key: "user123" });
+console.log(user.key); // user123
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	// SDK initialization with WithFactsViaPDP
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+		permit.WithFactsViaPDP(),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	// Override the timeout and the timeout policy for a specific operation
+	users := client.Users.WaitForSync(15*time.Second, permit.WithSyncPolicy(permit.SyncPolicyFail))
+	user, err := users.Create(context.Background(), models.UserCreate{Key: "user123"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(user.Key) // user123
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+using PermitSDK.Api;
+
+// SDK initialization with FactsViaPdp
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "<YOUR_API_KEY>",
+        PdpUrl = new Uri("http://localhost:7766"),
+        FactsViaPdp = true,
+    }
+);
+
+// Override the timeout and the timeout policy for a specific operation
+var users = permit.Users.WithWaitForSync(TimeSpan.FromSeconds(15), SyncPolicy.Fail);
+var user = await users.CreateAsync(new UserCreate { Key = "user123" });
+Console.WriteLine(user.Key); // user123
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.SyncPolicy;
+import io.permit.client.model.UserCreate;
+import io.permit.client.model.UserRead;
+import java.time.Duration;
+
+// SDK initialization with factsViaPdp enabled
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .factsViaPdp(true)
+    .build();
+
+// Override the timeout and the timeout policy for a specific operation
+UserRead user = permit.users()
+    .waitForSync(Duration.ofSeconds(15), SyncPolicy.FAIL)
+    .create(UserCreate.builder("user123").build());
+System.out.println(user.key()); // user123
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    # SDK initialization with proxy_facts_via_pdp enabled
+    async with Permit(
+        token="<YOUR_API_KEY>",
+        pdp="http://localhost:7766",
+        proxy_facts_via_pdp=True,
+    ) as permit:
+        # Override the timeout and the timeout policy for a specific operation
+        with permit.wait_for_sync(timeout=15, policy="fail") as p:
+            user = await p.api.users.create({"key": "user123"})
+        print(user.key)  # user123
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+# Initialize the client with facts_via_pdp enabled
+permit = Permit::Client.new(
+  api_key: '<YOUR_API_KEY>',
+  pdp_url: 'http://localhost:7766',
+  facts_via_pdp: true
+)
+
+# Override the timeout and the timeout policy for a specific operation
+user = permit.users.wait_for_sync(15, policy: :fail).create(key: 'user123')
+puts user.key # user123
+```
+
+**PHP**
+
+```php
+use Permit\ClientOptions;
+use Permit\Model\UserCreate;
+use Permit\Permit;
+use Permit\SyncPolicy;
+
+// Initialize the client with factsViaPdp enabled
+$permit = new Permit(
+    apiKey: '<YOUR_API_KEY>',
+    pdpUrl: 'http://localhost:7766',
+    options: new ClientOptions(factsViaPdp: true),
+);
+
+// Override the timeout and the timeout policy for a specific operation
+$users = $permit->users()->waitForSync(15.0, SyncPolicy::Fail);
+$user = $users->create(new UserCreate('user123'));
+echo $user->key, "\n"; // user123
+```
+
+**Erlang**
+
+```erlang
+%% Start the client with facts_via_pdp enabled
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766",
+    facts_via_pdp => true
+}).
+
+%% Override the timeout and the timeout policy for a specific operation
+Waiting = permitio:wait_for_sync(Permit, {15_000, fail}).
+{ok, #{key := Key}} = permitio_users:create(Waiting, #{key => ~"user123"}).
+io:format("~ts~n", [Key]). %% user123
+```
+
+**C++**
+
+```cpp
+#include <chrono>
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  using namespace std::chrono_literals;
+
+  // Create the client with facts_via_pdp enabled
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  options.facts_via_pdp = true;
+  const permit::Client client(options);
+
+  // Override the timeout and the timeout policy for a specific operation
+  const permit::SyncWait wait(15s, permit::SyncPolicy::fail);
+  const permit::UserRead user =
+      client.users().wait_for_sync(wait).create(permit::UserCreate("user123"));
+  std::cout << user.key << '\n';  // user123
+}
+```
+
+## Call the Local Facts API directly
+
+To use proxy facts without an SDK, send facts requests to the PDP instead of the Permit API. The routes and request bodies are the same as the Permit API facts routes, without the `/v2` prefix and without the project and environment in the path:
+
+| Permit API | PDP Local Facts API |
+| --- | --- |
+| `https://api.permit.io/v2/facts/{proj}/{env}/...` | `http://localhost:7766/facts/...` |
+
+Set the timeout and the timeout policy for a request with headers:
+
+```text
+POST /facts/...
+Headers:
+X-Wait-timeout: 10
+X-Timeout-policy: ignore
+```
+
+HTTP header names are case-insensitive, so `X-Wait-timeout` and `X-Wait-Timeout` are the same header.
+
+The following two requests create the same user. The first request goes through the PDP, and the second goes to the Permit API:
+
+```bash
+curl -X POST http://localhost:7766/facts/users \
+     -H "Authorization: Bearer <YOUR_API_KEY>" \
+     -H "Content-Type: application/json" \
+     -d '{
+           "key": "user123",
+           "email": "user@example.com"
+         }'
+
+curl -X POST https://api.permit.io/v2/facts/default/prod/users \
+     -H "Authorization: Bearer <YOUR_API_KEY>" \
+     -H "Content-Type: application/json" \
+     -d '{
+           "key": "user123",
+           "email": "user@example.com"
+         }'
+```
+
+## Supported APIs
+
+The PDP waits for the data update on these routes:
+
+```bash
+# Users
+POST /facts/users
+PUT /facts/users/{user_id}
+PATCH /facts/users/{user_id}
+
+# Tenants
+POST /facts/tenants
+
+# Role Assignments
+POST /facts/users/{user_id}/roles
+DELETE /facts/users/{user_id}/roles
+POST /facts/role_assignments
+DELETE /facts/role_assignments
+
+# Resource Instances
+POST /facts/resource_instances
+PATCH /facts/resource_instances/{instance_id}
+
+# Relationship Tuples
+POST /facts/relationship_tuples
+```
+
+The PDP forwards requests to other facts routes to the Permit API without waiting for the data update.
+
+In the Python SDK, these methods of `permit.api` send the requests that the PDP waits on:
+
+- `users.create()`, `users.update()`, `users.sync()`, `users.assign_role()`, and `users.unassign_role()`
+- `tenants.create()`
+- `role_assignments.assign()` and `role_assignments.unassign()`
+- `resource_instances.create()` and `resource_instances.update()`
+- `relationship_tuples.create()`
+
+A PDP older than version `0.9.1` doesn't wait on `users.unassign_role()` or `role_assignments.unassign()`, which send `DELETE /facts/users/{user_id}/roles` and `DELETE /facts/role_assignments`.
+
+Every other facts method of the Python SDK returns before the PDP has the change, for example `users.delete()`, `tenants.update()`, `tenants.delete()`, `tenants.delete_tenant_user()`, `resource_instances.delete()`, `relationship_tuples.delete()`, and the bulk methods. A permission check right after one of those writes can still see the old data. `tenants.create_user()`, in `permit` 3.1 or later, always sends its request to the Permit API, so it doesn't wait either.
+
+`role_assignments.list()` takes a list of users, roles, or tenants. Through a PDP, these lists need PDP version `0.9.17` or later. An older PDP forwards only the last value of a list.
+
+In the Node.js SDK, `permitio` 3.0 or later, these methods of `permit.api` send the requests that the PDP waits on:
+
+- `users.create()`, `users.update()`, `users.sync()`, `users.assignRole()`, and `users.unassignRole()`
+- `tenants.create()`
+- `roleAssignments.assign()` and `roleAssignments.unassign()`
+- `resourceInstances.create()` and `resourceInstances.update()`
+- `relationshipTuples.create()`
+
+`users.unassignRole()` and `roleAssignments.unassign()` both send `DELETE /facts/role_assignments`, so a PDP older than version `0.9.1` doesn't wait on them.
+
+Every other facts method of the Node.js SDK returns before the PDP has the change, for example `users.delete()`, `tenants.update()`, `tenants.delete()`, `tenants.deleteTenantUser()`, `resourceInstances.delete()`, `relationshipTuples.delete()`, and the bulk methods. `tenants.addUser()` always sends its request to the Permit API, so it doesn't wait either.
+
+In `permitio` 3.1.0 or later, `roleAssignments.list()` takes a list of users, roles, or tenants, and `resourceInstances.list()` takes a list in `search`. Through a PDP, these lists need PDP version `0.9.17` or later. An older PDP forwards only the last value of a list.
+
+In the Go SDK, version 2.0.0 or later, these methods of the client send the requests that the PDP waits on:
+
+- `client.Users.Create()`, `client.Users.Update()`, `client.Users.Sync()`, `client.Users.AssignRole()`, and `client.Users.UnassignRole()`
+- `client.Tenants.Create()`
+- `client.RoleAssignments.Assign()` and `client.RoleAssignments.Unassign()`
+- `client.ResourceInstances.Create()` and `client.ResourceInstances.Update()`
+- `client.RelationshipTuples.Create()`
+
+A PDP older than version `0.9.1` doesn't wait on `client.Users.UnassignRole()` or `client.RoleAssignments.Unassign()`.
+
+Every other facts method of the Go SDK returns before the PDP has the change, for example `client.Users.Delete()`, `client.Tenants.Update()`, `client.Tenants.AddUser()`, `client.Tenants.Delete()`, and the bulk methods. With `permit.WithWaitForSync()`, these methods send their requests without a wait. Through a copy that `WaitForSync()` returns, such a method returns an error that matches `permit.ErrInvalidConfig` and sends nothing.
+
+With `permit.WithFactsViaPDP()`, list filters of the Go SDK that take several values, such as `Users`, `Roles`, and `Tenants` of `permit.RoleAssignmentsListOptions`, need PDP version `0.9.17` or later. An older PDP forwards only the last value.
+
+In the .NET SDK, version 2.0.0 or later, these methods of the client send the requests that the PDP waits on:
+
+- `permit.Users.CreateAsync()`, `permit.Users.UpdateAsync()`, `permit.Users.SyncAsync()`, `permit.Users.AssignRoleAsync()`, and `permit.Users.UnassignRoleAsync()`
+- `permit.Tenants.CreateAsync()`
+- `permit.RoleAssignments.AssignAsync()` and `permit.RoleAssignments.UnassignAsync()`
+- `permit.ResourceInstances.CreateAsync()` and `permit.ResourceInstances.UpdateAsync()`
+- `permit.RelationshipTuples.CreateAsync()`
+
+A PDP older than version `0.9.1` doesn't wait on `permit.Users.UnassignRoleAsync()` or `permit.RoleAssignments.UnassignAsync()`.
+
+The .NET client sends every other facts request to the Permit API, also with `FactsViaPdp`, so these methods return before the PDP has the change. On a service that `WithWaitForSync()` returns, such a method throws an `InvalidOperationException` and sends nothing.
+
+In the Java SDK, version 3.0.0 or later, these methods send the requests that the PDP waits on:
+
+- `permit.users().create()`, `permit.users().update()`, `permit.users().sync()`, `permit.users().assignRole()`, and `permit.users().unassignRole()`
+- `permit.tenants().create()`
+- `permit.roleAssignments().assign()` and `permit.roleAssignments().unassign()`
+- `permit.resourceInstances().create()` and `permit.resourceInstances().update()`
+- `permit.relationshipTuples().create()`
+
+A PDP older than version `0.9.1` doesn't wait on `permit.users().unassignRole()` or `permit.roleAssignments().unassign()`.
+
+Every other facts method of the Java SDK returns before the PDP has the change, for example `permit.users().delete()`, `permit.tenants().update()`, `permit.tenants().delete()`, and the bulk methods. With `waitForSync()` on the client builder, these methods send their requests without a wait. Through a copy of a service that `waitForSync()` returns, such a method throws an `IllegalStateException` and sends nothing.
+
+With `factsViaPdp(true)`, list filters of the Java SDK that take several values need PDP version `0.9.17` or later. An older PDP forwards only the last value.
+
+### Facts through the PDP in the Ruby, PHP, Erlang, and C++ SDKs
+
+In version 1.0.0 or later of these SDKs, one setting sends the calls for facts through the PDP. A second setting is the time that the PDP waits, and the timeout policy:
+
+| SDK | Send facts through the PDP | Wait for every write | Wait for one write |
+| --- | --- | --- | --- |
+| [Ruby](/sdk/ruby/configuration/#facts-via-pdp) | `facts_via_pdp: true` | `wait_for_sync: 5, sync_policy: :fail` | `permit.users.wait_for_sync(10)` |
+| [PHP](/sdk/php/configuration/#facts-via-pdp) | `new ClientOptions(factsViaPdp: true)` | The argument `waitForSync: new SyncWait(5.0, SyncPolicy::Fail)` of `ClientOptions` | `$permit->users()->waitForSync(10.0)` |
+| [Erlang](/sdk/erlang/configuration/#facts-via-pdp) | `facts_via_pdp => true` | `wait_for_sync => {5_000, fail}` | `permitio:wait_for_sync(Client, 10_000)` |
+| [C++](/sdk/cpp/configuration/#facts-via-pdp) | `options.facts_via_pdp = true` | `options.wait_for_sync = permit::SyncWait(5s, permit::SyncPolicy::fail)` | `client.users().wait_for_sync(permit::SyncWait(10s))` |
+
+Erlang takes the time in milliseconds, and Ruby and PHP take seconds. The PDP waits on these calls:
+
+- Create, update, or sync a user, and assign or unassign a role
+- Create a tenant
+- Create or update a resource instance
+- Create a relationship tuple
+
+A PDP older than version `0.9.1` doesn't wait when you unassign a role. Every other call for facts returns before the PDP has the change. With the setting for one write, such a call fails and sends nothing. The client adds the time of the wait to the timeout of the call.
+
+List filters that take several values need PDP version `0.9.17` or later. An older PDP forwards only the last value.
+
+> **Warning: Role assignments in user requests**
+>
+> The PDP doesn't wait for the `role_assignments` field of a user request (`POST /facts/users`, `PUT /facts/users/{user_id}`, `PATCH /facts/users/{user_id}`). A permission check right after the user request can miss those roles. Send each role assignment in a separate role assignment request after you create or update the user.
+
+For API or SDK support, ask in the [Permit Slack community](https://io.permit.io/slack).
+
+## Best practices
+
+### Performance considerations
+
+- **Write latency:** a write through the PDP takes longer than a write to the Permit API, because the PDP waits for the data update.
+- **Unsupported routes:** requests to routes the PDP doesn't wait on still pass through the PDP to the Permit API, which adds a network hop. The .NET SDK sends those requests to the Permit API directly.
+
+### Deployment recommendations
+
+Proxy facts guarantee the update only on the PDP that handled the write. Send the write and the following permission checks to the same PDP instance.
+
+- **Recommended:** deploy a [centralized PDP](/concepts/pdp/overview/#centralized-edge-pdp) or a [PDP sidecar](/concepts/pdp/overview/#hosted-as-an-edge-pdp-sidecar) next to your application. The same PDP instance handles the write and the check.
+- **Less reliable:** with a load-balanced [cluster of PDPs](/concepts/pdp/overview/#cluster-of-edge-pdps), a check can go to a PDP that hasn't received the data update yet.
+
+## Next steps
+
+- [Sync users](/how-to/sync-users/)
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/)
+- [PDP deployment models](/concepts/pdp/overview/#production-deployment-models)

@@ -1,0 +1,442 @@
+path: /sdk/permit-prisma-extension/
+title: Enforce Permit.io permissions in Prisma queries
+
+# Enforce Permit.io permissions in Prisma queries
+
+Use `@permitio/permit-prisma` to check top-level Prisma model operations against your Permit.io policy before they reach the database. The extension lets Node.js developers enforce role-based access control (RBAC), attribute-based access control (ABAC), or relationship-based access control (ReBAC) at the data layer.
+
+The extension does four things. Each one is off until you set its option:
+
+| Capability | Option | What the extension does |
+| --- | --- | --- |
+| Automatic checks | `enableAutomaticChecks` | Maps a top-level model operation to a Permit action and asks the policy decision point (PDP) before the query runs. Throws a `PermitError` when the PDP denies the action. |
+| Data filtering | `enableDataFiltering` | Adds an `id` filter to `findMany` queries, so the query returns only the records the user has the `read` permission on. |
+| Resource sync | `enableResourceSync` or `enableAttributeSync` | After a `create`, `update`, or `delete` query, creates, updates, or deletes the matching resource instance in Permit. |
+| Field masking | `fieldMasking` | Hides the fields that the user can't read in the records a query returns. |
+
+## Prerequisites
+
+- A Permit.io account and an API key for the environment. See [Get your API key](/overview/get-api-key/).
+- A PDP. The Cloud PDP at `https://cloudpdp.api.permit.io` supports RBAC and ReBAC. ABAC policies need an Edge PDP, such as a PDP container at `http://localhost:7766`. See [Run the PDP](/overview/run-pdp/) and [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+- Resources, actions, roles, and policies in Permit that match your Prisma models. See [Build an RBAC policy](/how-to/build-policies/rbac/building-rbac-policy/).
+- Users in Permit with the same keys your application uses. See [Sync users](/how-to/sync-users/).
+- A Prisma 6 or 7 project with a generated Prisma Client. Use Node.js 22.13 or later on a version your Prisma release supports. TypeScript projects need TypeScript 5.3 or later with Prisma 6, or 5.4 or later with Prisma 7.
+
+## Install the Permit Prisma extension
+
+Install the extension in your Prisma project. Keep the version of `@prisma/client` that matches your Prisma CLI. The extension doesn't support Prisma 8, and `npm install prisma` without a version can install a Prisma 8 release candidate. In a new project, name the major version, for example `npm install prisma@7 @prisma/client@7`.
+
+```bash
+npm install @permitio/permit-prisma
+```
+
+npm installs version 3 of the Node.js SDK, `permitio`, with the extension. The extension is an ES module. On the supported Node.js versions, `require("@permitio/permit-prisma")` loads it too.
+
+## Add the extension to your Prisma client
+
+Extend your `PrismaClient` with `createPermitClientExtension()`. Set `PERMIT_API_KEY` to your environment API key and `pdp` to the address of your PDP.
+
+The examples use the [Prisma 7 example schema](https://github.com/permitio/integrations/blob/main/permit-prisma/example/prisma/schema.prisma). They use the PostgreSQL adapter (`@prisma/adapter-pg`) and read the connection string from `DATABASE_URL`. For your own project, keep your generated client import and constructor arguments. Apply the Permit extension last.
+
+**db.ts**
+
+```ts
+import { createPermitClientExtension } from "@permitio/permit-prisma";
+import { PrismaPg } from "@prisma/adapter-pg";
+
+import { PrismaClient } from "./generated/client.js";
+
+const token = process.env["PERMIT_API_KEY"];
+if (!token) throw new Error("Set PERMIT_API_KEY");
+const adapter = new PrismaPg({ connectionString: process.env["DATABASE_URL"] });
+
+export const prisma = new PrismaClient({ adapter }).$extends(
+  createPermitClientExtension({
+    permitConfig: {
+      token,
+      pdp: "http://localhost:7766",
+    },
+    enableAutomaticChecks: true,
+  }),
+);
+```
+
+`createPermitClientExtension()` throws a `TypeError` if `token` is empty or contains whitespace, or if `pdp` isn't an `http://` or `https://` URL.
+
+> **Warning: Keep the API key out of your code**
+>
+> Anyone with your environment API key can change that environment's policy through the Permit API. Load the key from an environment variable, and don't commit it.
+
+## Set the user of each query
+
+Every check, filter, and mask runs as a user. Give each request its own user with `$forUser()` or `withUser()`. Requests that run at the same time on one Prisma client keep their own users with either method.
+
+With `enableAutomaticChecks` on, a query that has no user throws a `PermitError`, unless its model or operation is excluded.
+
+### Query as a user with `$forUser()`
+
+`prisma.$forUser(user)` returns a client whose queries all run as that user. In this Express route, `req.user.id` is the user key that your authentication middleware sets:
+
+```ts
+import express from "express";
+
+import { prisma } from "./db.js";
+
+const app = express();
+
+app.get("/documents", async (req, res) => {
+  const db = prisma.$forUser(req.user.id);
+  res.json(await db.document.findMany());
+});
+```
+
+- Start transactions from the `$forUser()` client, `db.$transaction(...)`, so that the queries in the transaction run as its user.
+- `$forUser()` throws a `PermitError` if you applied another extension after the Permit extension.
+- The user of a `$forUser()` client wins over the user of an enclosing `withUser()`.
+
+### Set the user in a middleware with `withUser()`
+
+`prisma.$permit.withUser(user, callback)` runs every query that the callback starts on `prisma` as that user, and resolves to the callback's result. In a middleware, the callback covers the rest of the request, so route handlers query `prisma` directly:
+
+```ts
+import express from "express";
+
+import { prisma } from "./db.js";
+
+const app = express();
+
+app.use((req, res, next) => {
+  void prisma.$permit.withUser(req.user.id, async () => next());
+});
+
+app.get("/documents", async (req, res) => {
+  res.json(await prisma.document.findMany());
+});
+```
+
+`withUser()` uses `AsyncLocalStorage` from Node.js. Await each query inside the callback or return the query directly so `withUser()` awaits it for you. A query saved for later and first awaited outside the callback loses the user context.
+
+### Send user attributes
+
+Pass a user key, or an object with `key` and `attributes`. ABAC policies evaluate the attributes:
+
+```ts
+import { prisma } from "./db.js";
+
+const db = prisma.$forUser({
+  key: "doctor@example.com",
+  attributes: { department: "cardiology" },
+});
+```
+
+## Check permissions automatically
+
+With `enableAutomaticChecks: true`, the extension checks each top-level model operation you haven't excluded. Data filtering changes how it handles `findMany`.
+
+1. Maps the Prisma operation to a Permit action and the model to a Permit resource.
+2. Asks the PDP whether the user can perform the action on the resource.
+3. Runs the query if the PDP allows the action, or throws a `PermitError` if the PDP denies it.
+
+```ts
+import { PermitError } from "@permitio/permit-prisma";
+
+import { prisma } from "./db.js";
+
+const db = prisma.$forUser("viewer@example.com");
+
+try {
+  const document = await db.document.create({
+    data: { id: "doc-3", title: "Plan", ownerId: "viewer@example.com" },
+  });
+  console.log(`Created ${document.id}`);
+} catch (error) {
+  if (!(error instanceof PermitError)) throw error;
+  console.error(error.message);
+}
+```
+
+With the [example policy](https://github.com/permitio/integrations/tree/main/permit-prisma/example), the viewer can only read documents. The message is `Permission denied: User viewer@example.com is not allowed to perform create operation on document resource`.
+
+### How Prisma operations map to Permit actions
+
+| Prisma operations | Permit action |
+| --- | --- |
+| `findUnique`, `findUniqueOrThrow`, `findFirst`, `findFirstOrThrow`, `findMany` | `read` |
+| `create`, `createMany` | `create` |
+| `update`, `updateMany` | `update` |
+| `upsert` | `update` and `create`. The user needs both. |
+| `delete`, `deleteMany` | `delete` |
+| Any other operation, such as `count`, `aggregate`, `groupBy`, `createManyAndReturn`, or `updateManyAndReturn` | The operation name |
+
+Define an action such as `count` on the resource in Permit if your application runs that operation, or add the operation to `excludedOperations`.
+
+### What each check sends to the PDP
+
+| Part of the check | Value |
+| --- | --- |
+| Resource type | The model name in snake case, for example `medical_record` for `MedicalRecord`, or the type that `resourceTypeMapping` sets. |
+| Resource key | A string, number, or bigint `id` in `where`. A query without one, such as `where: { postId: 5 }` or `where: { id: { in: [1, 2] } }`, is checked on the resource type. |
+| Resource attributes | For a `create`, the values in `data`. For reads, deletes, and the first check of an update, the values in `where`, such as `department: "cardiology"` or `department: { equals: "cardiology" }`. The extension leaves out relations, `AND`, `OR`, `NOT`, and filters such as `{ gte: 5 }`. When the check has a key, the PDP also uses the attributes that Permit stores for that resource instance. See How updates are checked. |
+| Tenant | The tenant that `defaultTenant` sets. |
+
+To check a permission in another tenant, call `$permit.check()` with a `tenant` in the resource.
+
+The extension doesn't read the stored record before a check. If your policy uses an attribute of the record, put its value in `where`. The PDP evaluates that value and Prisma limits the query to matching records.
+
+```ts
+import { prisma } from "./db.js";
+
+const db = prisma.$forUser({
+  key: "doctor@example.com",
+  attributes: { department: "cardiology" },
+});
+
+await db.medicalRecord.findFirst({
+  where: { id: "rec-1", department: "cardiology" },
+});
+```
+
+### How updates are checked
+
+An `update`, `updateMany`, `updateManyAndReturn`, or `upsert` must be allowed on the record before the write and on the record after it:
+
+1. The first check sends the values in `where`.
+2. If `data` writes other values, a second check sends the values in `where` with the values in `data` in their place. For an `upsert`, these are the values in `update`.
+3. For an `upsert`, the extension also checks the `create` action with the values in `create`, even when it skipped the second check.
+
+The query runs only if the PDP allows every check. If your policy lets authors update drafts only, an author can't publish a draft with an `update`, because the published record isn't a draft. To allow it, let authors update published records too.
+
+The second check leaves out a field whose value after the write isn't in the query, such as `views: { increment: 1 }`. If your policy uses the field, write its value: `views: 5` or `views: { set: 5 }`. If `data` writes a relation, the second check sends only the `id` and the values in `data`.
+
+### How values reach the PDP
+
+| Prisma type | What the PDP gets |
+| --- | --- |
+| `BigInt`, `Decimal` | A number with all its digits, also if you pass it as a string. |
+| `Float` | A number. |
+| `DateTime` | An ISO 8601 string. |
+| `Bytes` | A base64 string. |
+
+- **NaN and infinite numbers can't be sent.** A check with one throws a `PermitError`.
+- **The PDP rounds decimals of more than 15 digits** before it compares them.
+
+### What automatic checks cover
+
+Automatic checks cover the top-level model of a query. Use `$permit.check()` for the rest:
+
+- **Related records.** Check the records that a query loads with `include` or `select`, or writes with a nested write.
+- **Raw queries.** Check the user's permission before you call `$queryRaw` or `$executeRaw`.
+- **The records in a `createMany` or `createManyAndReturn` list.** The extension checks `create` or `createManyAndReturn`, respectively, once on the resource type. If your policy uses the attributes of each record, check each record.
+
+Checks run in `defaultTenant`. To limit a query to the records of one tenant, add your tenant field to `where`.
+
+A model whose ID field isn't named `id` is checked on its resource type only. Data filtering and resource sync don't work for it.
+
+## Choose the options for your policy model
+
+Permit allows an action if any policy model grants the permission. Turn on the options that your policy models need. Every row also needs `enableAutomaticChecks: true`.
+
+| Policy model | Options to add | What to pass |
+| --- | --- | --- |
+| RBAC | None | The user key. |
+| ABAC | None | The user attributes in `$forUser()` or `withUser()`, and the resource attributes in `where`, or in `data` for a `create`. |
+| ReBAC | `enableResourceSync` to sync records. Add `enableDataFiltering` for `findMany` only if users have permissions on individual instances. | The record's `id` in `where` for a single-record check. |
+
+## Return only the records a user can read
+
+With `enableDataFiltering: true`, a `findMany` query returns only the records that the user has the `read` permission on. The extension asks the PDP for the user's permissions, and adds `id: { in: [...] }` to the query.
+
+Add `enableDataFiltering: true` next to `enableAutomaticChecks: true` in `db.ts`. In the example policy, Alice is a `viewer` of `folder:finance` only. This query returns the Finance folder.
+
+```ts
+import { prisma } from "./db.js";
+
+const folders = await prisma.$forUser("alice@example.com").folder.findMany();
+```
+
+- **Only permissions on resource instances count.** A user whose role is in the tenant gets an empty array, even if the role grants `read` on the resource. Don't turn on data filtering for a client that serves those users.
+- **Instances in every tenant count.** Data filtering doesn't limit the records to one tenant.
+- **The filter replaces the check.** A user who can't read any instance gets an empty array, not a `PermitError`.
+- **Only `findMany` is filtered.** `findFirst`, `count`, and the other operations get an automatic check.
+- **The model needs an `id` field** that matches the resource instance key. The extension converts keys to `Int` or `BigInt` for those field types and passes strings for every other type. It skips keys with a colon and invalid integer keys. On a `@db.Uuid` ID, a key that isn't a UUID makes PostgreSQL reject the query.
+
+### Filter records after the query
+
+`$permit.filterQueryResults(action, resourceType, records)` sends one bulk check for records that you already loaded, and returns the records that the PDP allows. It checks in the tenant that `defaultTenant` sets and counts roles in that tenant. The PDP gets the type and ID of each record, and no other field.
+
+Leave `enableDataFiltering` off for this example so the admin's tenant role allows `findMany` to load the documents.
+
+```ts
+import { prisma } from "./db.js";
+
+const db = prisma.$forUser("admin@example.com");
+const documents = await db.document.findMany();
+const editable = await db.$permit.filterQueryResults("update", "document", documents);
+```
+
+## Sync records to Permit as resource instances
+
+With `enableResourceSync: true`, the extension keeps resource instances in Permit in step with your records. ReBAC policies need resource instances to assign roles on.
+
+| Prisma operation | What the extension does after the query |
+| --- | --- |
+| `create` | Creates the resource instance in the tenant that `defaultTenant` sets. |
+| `update` | Updates the attributes of the resource instance. |
+| `delete` | Deletes the resource instance. |
+
+- **`enableAttributeSync` does the same as `enableResourceSync`.** Turn on either one.
+- **The instance key is the `id` of the returned record.** Include `id` in `select`. The extension skips sync if the ID is missing, an empty string, the number `0`, or a value other than a string, number, or bigint.
+- **The instance attributes are the record's field named `attributes`**, if it holds a JSON object. Other fields aren't synced. For a record without that field, the extension sends empty attributes. Put plain numbers in the field: Prisma stores a `BigInt` or `Decimal` in a `Json` field as text, and the text is synced.
+- **Other write operations aren't synced**: `createMany`, `updateMany`, `upsert`, `deleteMany`, and nested writes.
+- **Roles and relationships aren't synced.** Create role assignments and relationship tuples with the Permit API or an SDK. See [Build ReBAC policies](/how-to/build-policies/rebac/building-rebac-policies/).
+
+> **Warning: A failed sync doesn't undo the write**
+>
+> The sync runs after the write. If the request to Permit fails, the query throws, but the database keeps the change. To roll the change back, run the write in a transaction: `db.$transaction(async (tx) => tx.document.create({ data }))`.
+
+## Hide fields that a user can't read
+
+Field masking hides single fields and returns the rest of the record. For each model, name the fields to mask and the Permit action that allows reading each field. Define those actions, such as `read_price`, on the resource in Permit.
+
+**masked-db.ts**
+
+```ts
+import { createPermitClientExtension } from "@permitio/permit-prisma";
+import { PrismaPg } from "@prisma/adapter-pg";
+
+import { PrismaClient } from "./generated/client.js";
+
+const token = process.env["PERMIT_API_KEY"];
+if (!token) throw new Error("Set PERMIT_API_KEY");
+const adapter = new PrismaPg({ connectionString: process.env["DATABASE_URL"] });
+
+export const prisma = new PrismaClient({ adapter }).$extends(
+  createPermitClientExtension({
+    permitConfig: { token, pdp: "http://localhost:7766" },
+    enableAutomaticChecks: true,
+    fieldMasking: {
+      Order: { fields: { price: "read_price", discount: "read_discount" } },
+      LineItem: { fields: { unitCost: "read_cost" }, strategy: "omit" },
+    },
+  }),
+);
+```
+
+In the example policy, `sales@example.com` can read orders, prices, and line items. The role lacks `order:read_discount` and `line_item:read_cost`, so the discount is `null` and the extension omits the unit cost.
+
+```ts
+import { prisma } from "./masked-db.js";
+
+const orders = await prisma
+  .$forUser("sales@example.com")
+  .order.findMany({
+    where: { id: 1 },
+    select: {
+      id: true,
+      price: true,
+      discount: true,
+      items: { select: { id: true, sku: true, unitCost: true } },
+    },
+  });
+// [{ id: 1, price: 1200, discount: null, items: [{ id: 11, sku: "WIDGET" }] }]
+```
+
+Each model in `fieldMasking` takes these keys:
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `fields` | Required | Each masked field, and the action that allows reading it. Only scalar fields can be masked. |
+| `strategy` | `"mask"` | `"mask"` replaces the value with `maskValue`. `"omit"` removes the field. |
+| `maskValue` | `null` | The value of a masked field with the `"mask"` strategy. |
+
+### How field masking decides
+
+- A user can read a field if a role in the tenant that `defaultTenant` sets grants the action, or if the user has the permission on the record's resource instance.
+- When the result includes masked fields and a user is set, the extension makes one permission lookup for all the records. This lookup runs in addition to any automatic check.
+- Nested records from `include` and `select` are masked by the rule of their own model. Records that a write returns are masked too.
+- With no user, or when the request to the PDP fails, every masked field is hidden.
+- An `aggregate`, `groupBy`, or `count` that reads a masked field throws a `PermitError`, unless a role in the tenant grants the field's action.
+- A model or field name that your Prisma schema doesn't have makes `$extends()` throw.
+- Field masking also works without `enableAutomaticChecks`, and applies to the models in `excludedModels`.
+
+### Limits of field masking
+
+- **Masking covers the result of a query, not its filters.** `where`, `orderBy`, and `cursor` use the stored value. Don't let users filter or sort by masked fields in your API.
+- **Permissions on a record need its `id`.** If you use `select`, include `id`, or only roles in the tenant count.
+- **ABAC conditions on a record don't count.** A field whose action is granted only through a condition on the record's attributes is hidden.
+- **Raw queries aren't masked.**
+- **TypeScript types don't change.** A masked `price` is `null` at runtime, but its type is still `number`.
+
+## Check permissions manually
+
+`prisma.$permit.check(user, action, resource)` resolves to `true` or `false`. `prisma.$permit.enforceCheck()` takes the same arguments, and throws a `PermitError` if the PDP denies the check. Both methods work without `enableAutomaticChecks` and use the user you pass. Both accept an optional fourth argument for decision context. If you omit `resource.tenant`, manual checks use the tenant `default` even when you set `defaultTenant` on the extension.
+
+```ts
+import { prisma } from "./db.js";
+
+const resource = { type: "document", key: "doc-1", tenant: "default" };
+
+if (await prisma.$permit.check("admin@example.com", "update", resource)) {
+  console.log("The admin can update the document");
+}
+
+await prisma.$permit.enforceCheck("admin@example.com", "delete", resource);
+console.log("The admin can delete the document");
+```
+
+## Configuration options
+
+`createPermitClientExtension()` takes one object. Only `permitConfig.token` and `permitConfig.pdp` are required:
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `permitConfig.token` | `string` | Required | Environment API key. |
+| `permitConfig.pdp` | `string` | Required | Address of the PDP. |
+| `permitConfig.apiUrl` | `string` | `https://api.permit.io` | Address of the Permit API. |
+| `permitConfig.debug` | `boolean` | `false` | Logs each query, check, and decision. |
+| `permitConfig.throwOnError` | `boolean` | `false` | With `false`, a check that fails, for example because the PDP is down, counts as denied, and a filtered query returns an empty array. With `true`, both throw an error. |
+| `enableAutomaticChecks` | `boolean` | `false` | Checks top-level model operations unless you exclude them. Data filtering and resource sync run only when it is `true`. |
+| `enableDataFiltering` | `boolean` | `false` | Filters `findMany` queries. See Return only the records a user can read. |
+| `enableResourceSync` | `boolean` | `false` | Syncs resource instances. See Sync records to Permit as resource instances. |
+| `enableAttributeSync` | `boolean` | `false` | Does the same as `enableResourceSync`. |
+| `fieldMasking` | `FieldMaskingConfig` | None | Masks fields per model. See Hide fields that a user can't read. |
+| `defaultTenant` | `string` | `"default"` | Tenant of automatic checks, `filterQueryResults()`, resource instance creation, and field masking. It doesn't restrict `findMany` data filtering or set the tenant for manual checks. |
+| `resourceTypeMapping` | `Record<string, string>` | None | Permit resource types by Prisma model name, for example `{ BlogPost: "article" }`. |
+| `excludedModels` | `string[]` | None | Prisma models that skip automatic checks, data filtering, and resource sync. |
+| `excludedOperations` | `string[]` | None | Prisma operations that skip automatic checks, data filtering, and resource sync, for example `["count"]`. |
+
+The extension sends one request to the Permit API when you create it, to test the API key. With `throwOnError: true`, if that request fails, every check throws a `PermitError` until you create the extension again.
+
+## Migrate from 0.0.x
+
+Version 0.1.0 removes `setUser()`. Each request sets its own user with `$forUser()` or `withUser()`. Change your application in these places:
+
+1. Replace `prisma.$permit.setUser(user)` with `prisma.$forUser(user)`, and run the queries on the client that it returns. In a middleware, use `withUser()`.
+2. Find the queries that run without a user, such as background jobs. With automatic checks on, each of them throws a `PermitError`. Give each one a user, or exclude the model or operation.
+3. Replace `enableAutoSync` with `enableResourceSync`. JavaScript projects get no error for the old name, and nothing is synced until you change it.
+4. Delete `accessControlModel` and imports of `AccessControlModel`. `enableDataFiltering` filters with every policy model, so turn it off if your users have roles in the tenant only. See Return only the records a user can read.
+5. Put the attributes that your policy uses in `where`, as values. See What each check sends to the PDP.
+6. Find the updates that write an attribute that your policy uses. The PDP must allow the record before and after the write. See How updates are checked.
+7. Find the queries on records that have no `id` in `where`. They are checked on the resource type, so the user needs a permission on the type, not on one record.
+8. Give the users who run an `upsert` the `create` permission as well as `update`.
+9. If you set `defaultTenant`, give your users their roles in that tenant. Automatic checks and `filterQueryResults()` run in it.
+10. A `Decimal` is sent as a number. Change a policy that compares it with text.
+11. Update code that reads the result of `filterQueryResults()`. It returns the records that you pass, not `{ type, id, attributes }` objects.
+12. Import from `@permitio/permit-prisma` only. Paths inside `dist/` don't resolve.
+13. If your code uses the Node.js SDK directly, follow the [`permitio` 3 migration guide](https://github.com/permitio/permit-node/blob/main/MIGRATION.md).
+
+With resource sync on, the extension checks a write before it runs, and syncs it after it runs.
+
+## Verify that the extension enforces permissions
+
+1. Add `debug: true` to `permitConfig`, and restart your application.
+2. Run a `create` query as a user who doesn't have the `create` permission on the resource. The query throws a `PermitError` whose message starts with `Permission denied`, and the log shows `Permission result: DENIED`.
+3. Open the audit log in the Permit dashboard. The denied check appears with the user, action, and resource.
+
+## Next steps
+
+- [Sync users](/how-to/sync-users/)
+- [Build ReBAC policies](/how-to/build-policies/rebac/building-rebac-policies/)
+- [Filter data by permission](/how-to/enforce-permissions/data-filtering/)
+- [Check permissions with the Node.js SDK](/sdk/nodejs/quickstart-nodejs/)
+- [permit-prisma examples on GitHub](https://github.com/permitio/integrations/tree/main/permit-prisma/example)

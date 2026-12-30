@@ -1,0 +1,97 @@
+path: /sdk/golang/tenant/Create/
+title: Create a tenant with the Go SDK
+
+# Create a tenant with the Go SDK
+
+`client.Tenants.Create()` creates a tenant in the Permit.io environment that your API key belongs to. This reference is for Go developers who manage tenants from backend code. To create many tenants in one request, use [`Tenants.BulkCreate`](/sdk/golang/bulk-operations/#bulk-tenants).
+
+## `Tenants.Create` signature
+
+`func (s *TenantsService) Create(ctx context.Context, tenant models.TenantCreate) (*models.TenantRead, error)`
+
+## `Tenants.Create` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `tenant` | `models.TenantCreate` | Yes | The tenant to create, as a struct literal. |
+
+## `TenantCreate` fields
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Key` | `string` | Yes | A unique key by which Permit identifies the tenant: letters, digits, `-`, and `_`. You can't change the key later. |
+| `Name` | `string` | Yes | A descriptive name for the tenant. |
+| `Description` | `string` | No | A longer description of the tenant. The SDK leaves an empty description out of the request. |
+| `Attributes` | `models.Attributes` | No | Tenant attributes that attribute-based access control (ABAC) policies evaluate. `models.Attributes` is a `map[string]any`. |
+
+## Example: create a tenant with `Tenants.Create`
+
+This program creates the tenant `acme` with a `tier` attribute. Replace `<YOUR_API_KEY>` with your [environment API key](/overview/get-api-key/):
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	tenant, err := client.Tenants.Create(ctx, models.TenantCreate{
+		Key: "acme", Name: "Acme", Attributes: models.Attributes{"tier": "gold"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("created", tenant.Key, tenant.ID)
+}
+```
+
+The program prints `created acme` and the ID that Permit gave the tenant.
+
+## `Tenants.Create` return value and errors
+
+On success, `Tenants.Create` returns a `*models.TenantRead`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `Key`, `ID` | `string` | The key you chose, and the ID (a UUID) that Permit generated. Methods that take a tenant accept both. |
+| `Name`, `Description` | `string` | The name and the description of the tenant. |
+| `Attributes` | `models.Attributes` | The attributes of the tenant. A number decodes as a `json.Number`. |
+| `OrganizationID`, `ProjectID`, `EnvironmentID` | `string` | The organization, project, and environment that the tenant belongs to. |
+| `CreatedAt`, `UpdatedAt`, `LastActionAt` | `models.Time` | The times of the creation and the last update. `LastActionAt` holds the time when the tenant was created, and Permit doesn't update it. `models.Time` embeds a `time.Time`. |
+
+If the call fails, `err` is a `*permit.Error`, or an error that matches `permit.ErrInvalidConfig` when the SDK sends no request. Check the cause with `errors.Is`:
+
+| Error | HTTP status | Cause |
+| --- | --- | --- |
+| `permit.ErrConflict` | 409 | The environment has a tenant with the same key. |
+| `permit.ErrValidation` | 422 | A field failed validation, for example a key with a space. The `Validation` field of the `*permit.Error` names the field. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | 401, 403 | The API key is invalid or has no access to the environment. |
+| `permit.ErrInvalidConfig` | No request | The API key is a project or organization API key, and the client has no `permit.WithScope`. |
+
+> **Warning: A tenant that exists can belong to another customer**
+>
+> If your code treats `permit.ErrConflict` as a success and then assigns a role in the tenant, take the tenant key from your own database. A visitor who can choose the key can enter the key of another customer, and gets a role in that tenant.
+
+The SDK doesn't repeat a create after a server error or a lost connection, because the first request may have created the tenant. Call [`Tenants.Get`](/sdk/golang/tenant/Get/) to find out. For all the error types and the retry rules, see [Handle errors and retries with the Go SDK](/sdk/golang/errors-and-retries/).
+
+## Related tenant methods
+
+- [Update a tenant with the Go SDK](/sdk/golang/tenant/Update/)
+- [Get a tenant with the Go SDK](/sdk/golang/tenant/Get/)
+- [List tenants with the Go SDK](/sdk/golang/tenant/List/)
+- [Add a user to a tenant with the Go SDK](/sdk/golang/tenant/AddUser/)
+- [Assign a role to a user with the Go SDK](/sdk/golang/user/AssignRole/)

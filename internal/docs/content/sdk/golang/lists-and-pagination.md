@@ -1,0 +1,202 @@
+path: /sdk/golang/lists-and-pagination/
+title: Lists and pagination in the Go SDK
+
+# Lists and pagination in the Go SDK
+
+Every list in the Go SDK has two methods: a `List` method returns one page with its counts, and an `All` method iterates over every page. This reference is for Go developers who read users, tenants, role assignments, or other Permit.io objects from backend code.
+
+Use `All` when you process every item, for example in a sync job. Use `List` when you show one page at a time, for example in an admin screen.
+
+| Service | One page | Every page |
+| --- | --- | --- |
+| `client.Users`, `client.Tenants`, `client.Roles`, `client.Resources`, and most others | `List` | `All` |
+| `client.Tenants`, for the users of a tenant | `ListUsers` | `AllUsers` |
+| `client.ResourceInstances`, `client.RelationshipTuples`, `client.RoleAssignments`, with the details of related objects | `ListDetailed` | `AllDetailed` |
+
+The code on this page uses a `client` that `permit.New()` returned and a `ctx` of type `context.Context`. See [Configure the Go SDK](/sdk/golang/configuration/).
+
+## Read every item with an `All` method
+
+An `All` method returns an iterator for a `range` loop. This program prints every tenant of the environment:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	for tenant, err := range client.Tenants.All(ctx, nil) {
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(tenant.Key, tenant.Name)
+	}
+}
+```
+
+Replace `<YOUR_API_KEY>` with your [environment API key](/overview/get-api-key/). The program prints one line for each tenant, such as `acme Acme`.
+
+An `All` iterator works like this:
+
+- The iterator asks for the next page only when the loop needs another item. A loop that stops early with `break` or `return` sends no more requests.
+- When a page fails, the iterator yields the error once and stops. Check `err` in the loop body, or a failed page looks like the end of the list.
+- Each page is a request of its own, with its own timeout and retries. An item that someone creates or deletes during the loop can move other items to another page, so the loop can miss an item or yield one twice.
+- Each loop over the same iterator reads the list again from its first page.
+
+## Read one page with a `List` method
+
+A `List` method takes a page number and a page size. This code reads the second page of 50 users:
+
+```go
+page, err := client.Users.List(ctx, &permit.UsersListOptions{
+	ListOptions: permit.ListOptions{Page: 2, PerPage: 50},
+})
+if err != nil {
+	return err
+}
+for _, user := range page.Data {
+	fmt.Println(user.Key, user.Email)
+}
+```
+
+For an environment with 51 users, page 2 holds one user, and the code prints one line.
+
+Pass `nil` in place of the options to read the first page with the default page size.
+
+### `permit.ListOptions` fields
+
+Each options type, such as `permit.UsersListOptions`, embeds `permit.ListOptions`. Lists without filters, such as `client.Projects.List`, take a `*permit.ListOptions` directly.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `Page` | `int` | The page number, starting at 1. `0` is the first page. An `All` iterator starts at this page. |
+| `PerPage` | `int` | The number of items on a page. With `0`, a `List` method returns the default number of items, 30, and an `All` method asks for the largest page that the list allows. |
+
+### `permit.Page` fields
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `Data` | `[]T` | The items. The slice is empty for a page without items. |
+| `Page`, `PerPage` | `int` | The page and the page size that the call asked for. `PerPage` is `0` when the call left the size to the default. |
+| `TotalCount` | `*int` | The number of items on all the pages, or `nil` when the reply doesn't report it. |
+| `PageCount` | `*int` | The `page_count` of the reply as the Permit API sends it, or `nil` when the reply has none. To find where a list ends, use an `All` method or `TotalCount`. |
+
+To count the users of an environment without reading them, request one user. Check for `nil` before you use a count:
+
+```go
+page, err := client.Users.List(ctx, &permit.UsersListOptions{
+	ListOptions: permit.ListOptions{PerPage: 1},
+})
+if err != nil {
+	return err
+}
+if page.TotalCount != nil {
+	fmt.Println("users:", *page.TotalCount)
+}
+```
+
+For an environment with two users, the code prints `users: 2`. Not every list of the Permit API reports counts:
+
+| List | `TotalCount` |
+| --- | --- |
+| `List` of users, groups, user invites, audit logs, API keys, resource relations, and access requests, and `Tenants.ListUsers` | Set. |
+| `ListDetailed` of role assignments, relationship tuples, and resource instances | Set. |
+| `List` of tenants, roles, resources, condition sets, role assignments, relationship tuples, and resource instances | `nil`. The Permit API answers these lists with a JSON array, which has no counts. |
+| `List` of projects, environments, policy decision points (PDPs), condition set rules, proxy configurations, user attributes, and the actions, action groups, attributes, and roles of a resource | `nil`. |
+| `List` of Elements configurations | Set when the reply is a page, and `nil` when it is a JSON array. |
+
+For a list without counts, loop over the `All` method and count the items.
+
+## Page size limits
+
+The SDK sends `PerPage` as you give it. Above the limit of a list, the Permit API answers with HTTP 422, and the method returns an error that matches `permit.ErrValidation`.
+
+| List | Largest `PerPage` |
+| --- | --- |
+| Role assignments: `client.RoleAssignments` | 1,000 |
+| All other lists | 100 |
+
+Audit logs have a second limit: the Permit API serves only the first 10,000 logs of a list, and answers with HTTP 400 for a page after them. To read older logs, narrow the list with a time range, as [Read audit logs](/sdk/golang/environment-administration/#audit-logs) shows.
+
+## Filter a list
+
+Set the filter fields of the options type. This code iterates over the users who have the role `editor`:
+
+```go
+for user, err := range client.Users.All(ctx, &permit.UsersListOptions{Role: "editor"}) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(user.Key)
+}
+```
+
+The code prints the key of each user who has the role `editor` in a tenant.
+
+A filter field that you leave empty isn't sent. These lists have filters:
+
+| List | Options type | Filter fields |
+| --- | --- | --- |
+| `client.Users` | `permit.UsersListOptions` | `Search` (part of an email, user key, first name, or last name), `Role` (tenant-level role) |
+| `client.Tenants` | `permit.TenantsListOptions` | `Attributes` |
+| `client.Tenants.ListUsers` | `permit.TenantUsersListOptions` | `Search` (part of an email, user key, first name, or last name), `Role` (role in this tenant) |
+| `client.RoleAssignments` | `permit.RoleAssignmentsListOptions` | `Users`, `Roles`, `Tenants` (up to 100 keys or IDs each), `Resource`, `ResourceInstance` |
+| `client.Resources` | `permit.ResourcesListOptions` | `Search` (part of a name or a key) |
+| `client.ResourceInstances` | `permit.ResourceInstancesListOptions` | `Tenant`, `Resource`, `Search` (up to 25 texts, or 100 in a detailed list) |
+| `client.RelationshipTuples` | `permit.RelationshipTuplesListOptions` | `Tenant`, `Subject`, `Relation`, `Object`, `SubjectType`, `ObjectType` |
+| `client.AuditLogs` | `permit.AuditLogsListOptions` | Users, tenant, action, resources, decision, and time range |
+
+If you route calls through a PDP with [`WithFactsViaPDP()`](/sdk/golang/configuration/#facts-via-pdp), use container version 0.9.17 or later for filters with multiple values. Earlier containers forward only the last value of each filter, such as the last key in `Users`, without reporting an error.
+
+For the filters of every other list, see [the options types on pkg.go.dev](https://pkg.go.dev/github.com/permitio/permit-golang/v2#ListOptions).
+
+### Filter tenants by attribute
+
+Build a filter with `permit.AttributeEquals(name, value)`. The value is a string, a bool, an int, an int64, or a float64. This code keeps the tenants that match both filters:
+
+```go
+opts := &permit.TenantsListOptions{
+	Attributes: []permit.AttributeFilter{
+		permit.AttributeEquals("tier", "gold"),
+		permit.AttributeEquals("seats", 10),
+	},
+}
+for tenant, err := range client.Tenants.All(ctx, opts) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(tenant.Key)
+}
+```
+
+The code prints the key of each tenant with these two attributes.
+
+## Errors in lists
+
+| Error | Cause |
+| --- | --- |
+| `permit.ErrValidation` | `PerPage` is above the limit of the list. |
+| `permit.ErrInvalidConfig` | `Page` or `PerPage` is negative, or two attribute filters have the same name. The SDK sends no request. |
+| `permit.ErrRateLimited` | The Permit API still answers 429 after the retries. A loop over many pages counts toward the [API rate limits](/api/api-with-cli/#rate-limiting). |
+
+For every error type and the retry rules, see [Handle errors and retries with the Go SDK](/sdk/golang/errors-and-retries/).
+
+## Related pages
+
+- [List tenants with the Go SDK](/sdk/golang/tenant/List/)
+- [Bulk operations with the Go SDK](/sdk/golang/bulk-operations/)
+- [AuthZEN requests with the Go SDK](/sdk/golang/authzen/): the search methods page by token, not by page number.
+- [Queries against a PDP container](/sdk/golang/container-pdp-queries/)

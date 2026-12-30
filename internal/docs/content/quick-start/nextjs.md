@@ -1,0 +1,511 @@
+path: /quick-start/nextjs/
+title: Add organization-scoped authorization to a Next.js App Router app
+
+# Add organization-scoped authorization to a Next.js App Router app
+
+**Short answer:** To scope a Next.js App Router app by organization, map each organization to a Permit.io tenant and call `permit.check()` in route handlers with the user and organization from the verified session. Use it when one user holds different roles in different organizations. Don't use it when every user has one global role, or when you only need show and hide rules in the UI.
+
+| Fact | Value |
+| --- | --- |
+| Question this page answers | How do I make sure users can only edit resources that belong to their organization in a Next.js App Router app? |
+| Organization model | One Permit tenant for each organization. A user can have a different role in each tenant. |
+| Models used | RBAC for roles in a tenant and ReBAC for roles on a single post. |
+| PDP | A container PDP at `http://localhost:7766` for the template's ABAC rule. |
+| SDK | `permitio` on npm. The code in this tutorial was checked against version 3.0.0 with Next.js 15.5. Version 3.0.0 needs Node.js 22.13.0 or later. |
+| Authentication | Any provider that issues a JWT with a user ID in `sub` and an organization ID claim. The example reads a claim named `org_id`. |
+| Free tier | Community plan, labeled "Free Forever" on the [Permit.io pricing](https://www.permit.io/pricing) page: MAU 1000, Tenants 20, Authorization Queries No Limit, Environments 3, PDP Instances No Limit. |
+| Audit | Each check appears on the **Audit Log** screen of the Permit dashboard. |
+| Open source | The Edge PDP ([permitio/PDP](https://github.com/permitio/PDP)), [OPAL](https://github.com/permitio/opal), [cedar-agent](https://github.com/permitio/cedar-agent), the Permit SDKs, and the [Permit CLI](https://github.com/permitio/permit-cli) are open source. See [Open-source fallback](/concepts/oss-fallback/). |
+
+Build Next.js API routes for a blogging platform that register users in Permit.io and check who can create posts. This tutorial is for Next.js developers who want to enforce Permit.io policies from App Router route handlers and middleware.
+
+When you finish, your Next.js app has two API routes:
+
+| Route | What it does |
+| --- | --- |
+| `POST /api/register` | Syncs a user to Permit.io and assigns the user the **Reader** role in the `default` tenant |
+| `GET /api/protected/posts` | Runs middleware that calls `permit.check()` and returns `403` unless the user in the `user` header has permission to `create` a `Post` |
+
+## Prerequisites
+
+- A Permit.io account. See [Create a Permit.io account](/quickstart/).
+- [Node.js](https://nodejs.org/en) 24 or later and npm to run the app and install the Permit CLI.
+- A [Next.js](https://nextjs.org/) 15.5 or later project that uses the App Router and a `src` directory, with the `@/` import alias pointing to `src/`. The middleware in this tutorial runs in the Node.js runtime, which Next.js middleware supports from 15.5.
+- [Docker](https://www.docker.com/), to run the policy decision point (PDP) container.
+
+## 1. Configure the policy in Permit
+
+Create the blogging platform policy with the Permit CLI. If your environment already uses the blogging platform template with its **Reader** and **Author** roles, skip to 2. Get your API key.
+
+### 1. Install the Permit CLI
+
+The [Permit CLI](/how-to/permit-cli/) creates policies and runs the PDP from your terminal. Install the CLI with npm:
+
+```bash
+npm install -g @permitio/cli
+```
+
+Run `permit` to confirm that the CLI is installed.
+
+### 2. Sign in with the Permit CLI
+
+Authenticate the CLI with your Permit.io account:
+
+```bash
+permit login
+```
+
+Sign in through the browser and select a workspace, project, and test environment. The CLI applies the template to that environment. Run `permit env select` to switch environments.
+
+### 3. Apply the blogging platform template
+
+Permit CLI templates create a policy with predefined resources, roles, and rules. To see the available templates, run `permit env template list`. The template source files are in the [Permit CLI repository](https://github.com/permitio/permit-cli/tree/main/source/lib/env/template/definitions).
+
+(Image: Terminal output of the Permit CLI template list command showing the available policy templates)
+
+Apply the **blogging-platform** template to your environment:
+
+```bash
+permit env template apply --template blogging-platform
+```
+
+The CLI prints a success message when the template is applied.
+
+### 4. Review the policy in the Policy Editor
+
+In the [Permit dashboard](https://app.permit.io), select your project and open the **Policy** screen.
+
+(Image: Permit Policy Editor showing the Post and Comment resources with permissions for the Admin, Reader, Author, and Premium Reader roles)
+
+The blogging-platform template creates:
+
+| Policy element | What the template defines |
+| --- | --- |
+| Resources | `Post` (with a `premium` boolean attribute) and `Comment`, each with `create`, `read`, `update`, and `delete` actions |
+| Roles | **Admin** (all actions), **Author** (create and read posts, read comments), **Reader** (create and read comments), and **Premium Reader** (read posts and comments) |
+| Relationship | A `Post` is the parent of its `Comment` instances. An **Author** of a post instance becomes a **Moderator** of the comments on that post. This rule is relationship-based access control (ReBAC). |
+| Resource set | **Free Post** contains posts where `premium` is `false`. **Readers** can read free posts. This rule is attribute-based access control (ABAC). |
+
+The **Author** and **Admin** roles grant `create` on `Post`. The **Reader** role doesn't grant that permission. To change which role can perform an action, check or clear the box in the Policy Editor.
+
+## 2. Get your API key
+
+Your Next.js app and the PDP authenticate with Permit.io with your environment API key. Copy the API key of the environment where you applied the template. See [Get your API key](/overview/get-api-key/).
+
+> **Warning: Keep the API key out of your code**
+>
+> Anyone with the environment API key can change that environment's policy through the Permit API. Load the key from an environment variable, and don't commit it.
+
+## 3. Run the PDP
+
+The PDP evaluates each permission check against your policy. Start a PDP container with the Permit CLI:
+
+```bash
+permit pdp run
+```
+
+The command starts the PDP in Docker and prints the container ID and name. The PDP listens on port `7766`, so your app connects to it at `http://localhost:7766`.
+
+(Image: Terminal output of permit pdp run showing the PDP container details)
+
+The Free Post resource set is an ABAC rule, and the Cloud PDP doesn't evaluate ABAC rules, so run the container PDP for this policy. To run the container with `docker run` instead, or to check that the PDP is healthy, see [Run the PDP](/overview/run-pdp/).
+
+## 4. Build the Next.js app
+
+### 1. Install the Node.js SDK
+
+In your Next.js project directory, install the Permit Node.js SDK:
+
+```bash
+npm install permitio
+```
+
+For all SDK options, see [Check permissions with the Node.js SDK](/sdk/nodejs/quickstart-nodejs/).
+
+### 2. Create a shared Permit client
+
+Create `src/lib/permit.ts` with the following code:
+
+```ts
+// src/lib/permit.ts
+import { Permit } from "permitio";
+
+export const permit = new Permit({
+  token: process.env.PERMIT_API_KEY!,
+  pdp: process.env.PDP_URL!,
+});
+```
+
+The file exports one `Permit` client that route handlers import with `@/lib/permit`. The client reads two environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `PERMIT_API_KEY` | Your environment API key from 2. Get your API key |
+| `PDP_URL` | The PDP address from 3. Run the PDP: `http://localhost:7766` |
+
+### 3. Add the /api/register route
+
+Create `src/app/api/register/route.ts` with the following code. The `POST` handler syncs the user to Permit.io with `permit.api.users.sync()`, then assigns the user the **Reader** role in the `default` tenant.
+
+```ts
+// src/app/api/register/route.ts
+import { permit } from '@/lib/permit';
+import { NextRequest } from 'next/server';
+
+export async function POST(req: NextRequest) {
+  const { email, first_name, last_name } = await req.json();
+
+  if (!email || !first_name || !last_name) {
+    return new Response(JSON.stringify({ error: 'Missing required fields' }), { status: 400 });
+  }
+
+  try {
+    // Sync user with Permit
+    const user = await permit.api.users.sync({
+      key: email,
+      email,
+      first_name,
+      last_name,
+    });
+
+    // Assign role as part of registration
+    const assignedRole = {
+      user: email,
+      role: 'Reader',
+      tenant: 'default'
+    };
+    const response = await permit.api.users.assignRole(assignedRole);
+
+    // Continue with your app's registration logic
+    return new Response(JSON.stringify({ message: 'User registered and role assigned', user, response }), { status: 201 });
+  } catch (err) {
+    return new Response(JSON.stringify({ error: 'Failed to sync user' }), { status: 500 });
+  }
+}
+```
+
+The user's email address is the user key in Permit.io. The middleware passes the same key to `permit.check()`.
+
+### 4. Check permissions in middleware
+
+Next.js runs middleware from a `middleware.ts` file in the project root, or in `src/` when the project uses a `src` directory. Create `src/middleware.ts` with the following code:
+
+```ts
+// src/middleware.ts
+import { NextRequest, NextResponse } from 'next/server';
+import { permit } from '@/lib/permit';
+
+export async function middleware(req: NextRequest) {
+  // Only run for /api/protected/* routes
+  if (!req.nextUrl.pathname.startsWith('/api/protected/')) {
+    return NextResponse.next();
+  }
+
+  const user = req.headers.get('user');
+  const action = "create"
+  const resource = "Post"
+
+  if (!user) {
+    return new NextResponse(JSON.stringify({ message: 'missing the required headers' }), { status: 403 });
+  }
+
+  try {
+    const permitted = await permit.check(user, action, resource);
+    if (!permitted) {
+      return new NextResponse(JSON.stringify({ message: 'You are not authorized to access this resource' }), { status: 403 });
+    }
+    return NextResponse.next();
+  } catch (err) {
+    return new NextResponse(JSON.stringify({ error: 'Permission check failed' }), { status: 500 });
+  }
+}
+
+export const config = {
+  runtime: 'nodejs',
+  matcher: ['/api/protected/:path*'],
+};
+```
+
+`runtime: 'nodejs'` is required. The Permit.io Node.js SDK uses Node.js modules such as `node:crypto` and `node:os`, so the SDK cannot run in the Edge runtime that Next.js 15 middleware uses by default. Without that line, Next.js 15 compiles this middleware for the Edge runtime and the build fails. Node.js middleware is stable from Next.js 15.5. On Next.js 16 and later, middleware is renamed to `proxy`, a `proxy.ts` file runs in the Node.js runtime already, and setting `runtime` in its config throws an error. See [the Next.js proxy reference](https://nextjs.org/docs/app/api-reference/file-conventions/proxy).
+
+The middleware runs for every request that matches `/api/protected/:path*`. It reads the user key from the `user` header and asks the PDP whether that user can `create` a `Post`:
+
+| Condition | Response |
+| --- | --- |
+| The `user` header is missing | `403` with `"missing the required headers"` |
+| The PDP call fails | `500` with `"Permission check failed"` |
+| The PDP denies the request | `403` with `"You are not authorized to access this resource"` |
+| The PDP allows the request | Next.js passes the request to the route handler |
+
+To protect other routes, such as commenting or editing, change the `action` and `resource` values and the `matcher`.
+
+> **Note**
+>
+> In a production app, take the user key from your authenticated session. This example reads the user key from a request header so that you can test the route with `curl`.
+
+### 5. Add the protected /api/protected/posts route
+
+In the App Router, a route handler lives in a `route.ts` file inside a folder named after the URL segment. Create `src/app/api/protected/posts/route.ts` with the following code:
+
+```ts
+// src/app/api/protected/posts/route.ts
+import { NextRequest } from 'next/server';
+
+export async function GET(req: NextRequest) {
+  return new Response(
+    JSON.stringify({ message: "You have passed the auth check" }),
+    { headers: { "Content-Type": "application/json" } }
+  );
+}
+```
+
+The `GET` handler returns `"You have passed the auth check"`. The handler runs only when the middleware allows the request.
+
+### 6. Start the Next.js app
+
+Create a `.env.local` file in the project root, replacing `<YOUR_API_KEY>` with your API key:
+
+```bash
+PERMIT_API_KEY=<YOUR_API_KEY>
+PDP_URL=http://localhost:7766
+```
+
+`next build` needs `PERMIT_API_KEY` too. The build loads `src/lib/permit.ts`, and version 3.0 of the SDK throws a `TypeError` when the key is missing.
+
+Start the development server:
+
+```bash
+npm run dev
+```
+
+The app listens on `http://localhost:3000`.
+
+## 5. Test the permission check
+
+Register two users, give one of them the **Author** role, and confirm that the PDP allows only that user through the protected route.
+
+### 1. Register two users
+
+In a second terminal, register John and Emma:
+
+```bash
+curl -X POST http://localhost:3000/api/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "john@example.com", "first_name": "John", "last_name": "Doe"}'
+
+curl -X POST http://localhost:3000/api/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "emma@example.com", "first_name": "Emma", "last_name": "Den"}'
+```
+
+Each request returns HTTP `201` with `"message": "User registered and role assigned"`, the result of `permit.api.users.sync()` under `user` (the synced user and a `created` flag), and the role assignment under `response`, with `"role": "Reader"` and `"tenant": "default"`.
+
+(Image: Terminal showing curl requests to /api/register for Emma and John, each returning the synced user and a Reader role assignment)
+
+### 2. Assign John the Author role
+
+Both users have the **Reader** role, which can't create posts. Give John the **Author** role in the Permit dashboard:
+
+1. Open the **Directory** screen and select `john@example.com` to open the **Edit User** panel.
+2. Under **Permissions Per Tenant**, select the **Default Tenant**.
+3. In **Top Level Access**, add the **Author** role.
+4. Click **Save**.
+
+(Image: Edit User panel in the Permit Directory with Reader and Author roles under Top Level Access for john@example.com)
+
+For other ways to assign roles, including the API and SDK, see [Sync users](/how-to/sync-users/).
+
+### 3. Check that John can access the route and Emma can't
+
+Send a request to the protected route as John:
+
+```bash
+curl http://localhost:3000/api/protected/posts \
+  -H "user: john@example.com"
+```
+
+The PDP allows the request because John has the **Author** role. The route returns `{"message":"You have passed the auth check"}`.
+
+Send the same request as Emma:
+
+```bash
+curl http://localhost:3000/api/protected/posts \
+  -H "user: emma@example.com"
+```
+
+The PDP denies the request because Emma has only the **Reader** role. The middleware returns HTTP `403` with `{"message":"You are not authorized to access this resource"}`.
+
+(Image: Terminal showing a curl request to /api/protected/posts for emma@example.com returning You are not authorized to access this resource)
+
+Each check also appears in the **Audit Log** screen of the Permit dashboard, with the user, action, resource, and decision.
+
+## 6. Scope permissions to the user's organization
+
+The middleware in step 4 reads the user from a request header, which is useful for a local test. In a real app, read the user and the active organization from a verified session. This section shows route handlers that use the organization as the Permit tenant, so a user who is an admin in one organization and a reader in another gets the right answer in each. For the model behind this, see [Multi-tenant authorization](/concepts/multi-tenant-authorization/).
+
+### 1. Read the user and organization from the session
+
+Install `jose`, a JWT library:
+
+```bash
+npm install jose
+```
+
+Create `src/lib/session.ts`. The example verifies a JWT from the `Authorization` header and reads the user from `sub` and the organization from an `org_id` claim. Change the claim name to match your identity provider, or read the session from your auth library:
+
+```ts
+// src/lib/session.ts
+import { jwtVerify } from "jose";
+
+const secret = new TextEncoder().encode(process.env.JWT_SECRET);
+
+// Returns the verified user ID and organization ID, or null
+export async function getSession(req: Request) {
+  const token = req.headers.get("authorization")?.replace("Bearer ", "");
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, secret);
+    if (!payload.sub || typeof payload.org_id !== "string") return null;
+    return { userId: payload.sub, orgId: payload.org_id };
+  } catch {
+    return null;
+  }
+}
+```
+
+### 2. Create a tenant for each organization
+
+Create `src/lib/orgs.ts`. Call `createOrg()` when your app creates an organization, and `addMember()` when a user joins it. The role is a top-level role such as **Admin**, **Author**, or **Reader**, assigned in that organization's tenant only:
+
+```ts
+// src/lib/orgs.ts
+import { permit } from "./permit";
+
+// Call when your app creates an organization
+export async function createOrg(orgId: string, orgName: string) {
+  await permit.api.tenants.create({ key: orgId, name: orgName });
+}
+
+// Call when a user joins an organization
+export async function addMember(userId: string, email: string, orgId: string, role: string) {
+  await permit.api.users.sync({ key: userId, email });
+  await permit.api.roleAssignments.assign({ user: userId, role, tenant: orgId });
+}
+```
+
+Use the same value for `userId` as the `sub` claim in the user's token. For a user who belongs to two organizations, call `addMember()` once for each organization with a different role.
+
+### 3. Check the tenant when a post is created
+
+Create `src/app/api/posts/route.ts`. The handler checks `create` in the user's organization, registers the post as a resource instance in the same tenant, and makes the creator the **Author** of that post:
+
+```ts
+// src/app/api/posts/route.ts
+import { randomUUID } from "node:crypto";
+import { getSession } from "@/lib/session";
+import { permit } from "@/lib/permit";
+
+export async function POST(req: Request) {
+  const session = await getSession(req);
+  if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+
+  const allowed = await permit.check(session.userId, "create", {
+    type: "Post",
+    tenant: session.orgId,
+  });
+  if (!allowed) return Response.json({ error: "Forbidden" }, { status: 403 });
+
+  const id = randomUUID();
+  await permit.api.resourceInstances.create({ key: id, resource: "Post", tenant: session.orgId });
+  await permit.api.roleAssignments.assign({
+    user: session.userId,
+    role: "Author",
+    resource_instance: `Post:${id}`,
+    tenant: session.orgId,
+  });
+  return Response.json({ id }, { status: 201 });
+}
+```
+
+### 4. Check the tenant and the post when it is edited
+
+Create `src/app/api/posts/[id]/route.ts`. In Next.js 15, `params` is a promise, so the handler awaits it. The check names the post and the organization, so a user from another organization is denied even if the post ID is known:
+
+```ts
+// src/app/api/posts/[id]/route.ts
+import { getSession } from "@/lib/session";
+import { permit } from "@/lib/permit";
+
+export async function PUT(
+  req: Request,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const session = await getSession(req);
+  if (!session) return Response.json({ error: "Unauthorized" }, { status: 401 });
+
+  const { id } = await params;
+  const permitted = await permit.check(session.userId, "update", {
+    type: "Post",
+    key: id,
+    tenant: session.orgId,
+  });
+  if (!permitted) return Response.json({ error: "Forbidden" }, { status: 403 });
+
+  // ... update the post in your database
+  return Response.json({ message: `Post ${id} updated` });
+}
+```
+
+The post must exist as a resource instance in the same tenant as the check. Create the instance when your app creates the post, as the `POST` handler does.
+
+Neither handler catches a failed check. When the PDP can't be reached or answers with an error, `permit.check()` throws, and Next.js returns HTTP `500` before the handler changes any data.
+
+### 5. Test with a signed token
+
+Set `JWT_SECRET` in the environment of the Next.js app, restart it, and sign a token for a user in an organization. Run this command in the project directory:
+
+```bash
+export JWT_SECRET=$(openssl rand -hex 32)
+node --input-type=module -e "import { SignJWT } from 'jose'; console.log(await new SignJWT({ org_id: 'acme' }).setProtectedHeader({ alg: 'HS256' }).setSubject('john@example.com').setExpirationTime('1h').sign(new TextEncoder().encode(process.env.JWT_SECRET)))"
+```
+
+Before you call the routes, create the `acme` tenant with `createOrg('acme', 'Acme')` and assign `john@example.com` a role with `addMember()`. Send the token as `Authorization: Bearer <TOKEN>` to `POST /api/posts`. A token with a different `org_id` that has no role in that tenant gets `403`.
+
+Server Actions run on the server, and a client can call them directly. Call `getSession`-style code and `permit.check()` inside each action, as you do in a route handler, and don't rely on the page that renders the button.
+
+## Frequently asked questions
+
+### How do I make sure users can only edit resources that belong to their organization in Next.js?
+
+Map each organization to a Permit tenant, put the organization ID in the verified session, and pass it as the `tenant` in every `permit.check()` call. For a single post, also pass the post ID as the resource `key`. Section 6 shows the route handlers.
+
+### Which authentication providers work with this setup?
+
+Any provider that gives your route handlers a verified user ID and the active organization ID, such as Clerk, Auth.js, or Supabase Auth. Permit doesn't issue tokens or manage passwords. Read the session with your provider's helper instead of `getSession()`, and pass the same user ID to Permit.
+
+### Can a user have different roles in different organizations?
+
+Yes. A role assignment belongs to one tenant, so a user can be an admin in one organization and a viewer in another. A check with `tenant: orgId` uses only the roles in that tenant.
+
+### Should I check permissions in middleware or in route handlers?
+
+Check in the route handler or Server Action that touches the data, because that code knows the resource. Middleware, as in step 4, fits a coarse gate on a URL prefix. Middleware that calls `permit.check()` must run in the Node.js runtime, as the prerequisites describe.
+
+### Do I need to redeploy when a role changes?
+
+No. Change roles and permissions in the Policy Editor or the Directory. The next `permit.check()` call uses the updated policy.
+
+### What does the free tier include?
+
+The Community plan on the [Permit.io pricing](https://www.permit.io/pricing) page lists MAU 1000, Tenants 20, Authorization Queries No Limit, and PDP Instances No Limit.
+
+## Next steps
+
+- [Check permissions with the Node.js SDK](/sdk/nodejs/quickstart-nodejs/): SDK installation, configuration, and more `permit.check()` examples.
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/): check against tenants, resource instances, and attributes.
+- [Embed user management with Permit Elements](/embeddable-uis/element/user-management/): let your users manage roles from your app.
+- [Enforce permissions in the frontend with CASL](/integrations/feature-flagging/casl/): show or hide React components based on Permit.io permissions.
+
+Next step
+
+Going to production? [Review the PDP deployment checklist](/how-to/deploy/overview/), or [talk to an engineer about scale and latency](https://www.permit.io/demo).

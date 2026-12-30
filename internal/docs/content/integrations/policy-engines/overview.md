@@ -1,0 +1,51 @@
+path: /integrations/policy-engines/overview/
+title: Policy engines in Permit
+
+# Policy engines in Permit
+
+Understand which policy engines evaluate Permit.io policies, and how each engine receives policy and data. This page is for developers and architects who want to know what runs inside the policy decision point (PDP) before they deploy it or write custom policy code.
+
+## How Permit supports several policy engines
+
+Two components let Permit work with more than one policy engine:
+
+| Component | What it does |
+| --- | --- |
+| [Policy Editor](https://app.permit.io/policy-editor) | Generates policy as code from the roles, resources, and rules you configure |
+| [Open Policy Administration Layer (OPAL)](https://github.com/permitio/opal) | Runs next to the policy engine and keeps its policy and data up to date. The OPAL client can manage an OPA agent or a Cedar agent. |
+
+| Engine | Policy language | Agent |
+| --- | --- | --- |
+| Open Policy Agent (OPA) | Rego | OPA |
+| AWS Cedar | Cedar | [Cedar-agent](https://github.com/permitio/cedar-agent) |
+
+## Open Policy Agent (OPA) and Rego
+
+OPA is a Cloud Native Computing Foundation (CNCF) graduated project, and the first engine Permit supported. The Permit PDP runs OPA and evaluates policy written in Rego. To add your own Rego next to the policy Permit generates, see [Write custom policy with GitOps](/integrations/gitops/custom_policy/).
+
+### OPA PDP deployment diagram
+
+In the diagram, the PDP runs in your network. Your service calls the PDP API through a Permit backend SDK, and the PDP API queries OPA. The OPAL client in the PDP receives policy and data update events from the OPAL server in Permit's cloud, fetches data from your data sources, and saves policy and data into OPA.
+
+(Image: OPA PDP deployment: in your network, your service calls the PDP API, which queries OPA; the OPAL client receives updates from the OPAL server in Permit Cloud, fetches data sources, and saves policy and data into OPA)
+
+> **Tip: Fun fact**
+>
+> The Cloud Native Computing Foundation announced Open Policy Agent's graduation on February 4, 2021. Rego, OPA's policy language, was inspired by Datalog and extends it to work with structured formats like JSON, according to the [OPA documentation](https://www.openpolicyagent.org/docs/latest/policy-language/).
+
+## Cedar-agent and Cedar
+
+Cedar is an open-source policy engine and language created by AWS. [Cedar-agent](https://github.com/permitio/cedar-agent) is an open-source project from Permit.io that runs Cedar as a standalone HTTP server with a policy store and a data store, the way you run OPA as an agent. The OPAL client can run Cedar-agent and keep its policy and data up to date.
+
+### Cedar PDP deployment diagram
+
+In the diagram, the PDP API queries Cedar-agent for decisions and loads the data for each query from a cache. The OPAL client saves policy into Cedar-agent and data into the cache, from updates it receives from the OPAL server in Permit's cloud.
+
+(Image: Cedar PDP deployment: in your network, the PDP API queries the Cedar agent and loads data from Memcache; the OPAL client saves policy into the Cedar agent and data into Memcache from updates sent by the OPAL server in Permit Cloud)
+
+## Next steps
+
+- [Control & Data planes](/concepts/control-plane-and-data-plane/)
+- [Write custom policy with GitOps](/integrations/gitops/custom_policy/)
+- [Deploy the PDP to production](/how-to/deploy/deploy-to-production/)
+- To discuss support for another policy engine, ask in the [Permit Slack community](https://io.permit.io/slack)

@@ -1,0 +1,105 @@
+path: /authentication/supertokens/
+title: SuperTokens and Permit Example
+
+# SuperTokens and Permit Example
+
+(Image: Permit.io and SuperTokens logos side by side)
+
+Run the Permit.io and SuperTokens example app to see how a Next.js application syncs [SuperTokens](https://supertokens.com) users into Permit at sign-up and checks their permissions. This page is for developers who use SuperTokens and want a working reference before they write their own handoff code.
+
+For the integration steps to follow in your own application, see [Connect your authentication](/authentication/your-authentication/).
+
+## What the example app does
+
+The example app is the [supertokens example](https://github.com/permitio/examples/tree/main/supertokens) in the permitio/examples repository, a Next.js app with these parts:
+
+| File | What it does |
+| --- | --- |
+| `config/backendConfig.ts` | Configures SuperTokens email and password sign-up and sessions. After SuperTokens creates a new user, `syncNewUsersToPermit` syncs the user to Permit with the SuperTokens user ID as the user key. `lib/users.ts` makes the sync and `assignRole` calls: the `Friend` role for `@supertokens.com` and `@permit.io` email addresses and the `Stranger` role for every other address, in a tenant with the key `SuperTokens`. |
+| `pages/api/auth/permit.ts` | Verifies the SuperTokens session, then calls `permit.check()` with the session's user ID, the requested action, and the `card` resource in the `SuperTokens` tenant. Returns HTTP 200 when Permit allows the action and HTTP 403 when Permit denies it. |
+| `pages/api/auth/gpg-key.ts` | Runs its own `view-gpg-key` check on `card` before it returns the card's made-up GPG key. |
+| `pages/demo.tsx` | Checks the `view-personal-info` and `view-gpg-key` actions on the `card` resource (`lib/card.ts` decides from the answers) and shows or hides content based on the result. |
+| `lib/policy.ts` and `scripts/setup.ts` | The policy as data, and the script that writes it to your Permit environment. The script is safe to run again. |
+| `docker-compose.yml` | The policy decision point (PDP, `permitio/pdp-v2`) on host port `7766`, a one-shot `setup` service, a self-hosted SuperTokens core with its Postgres database, and the app on port `3000`. |
+
+## Prerequisites
+
+- A Permit.io account. Complete the [Quickstart](/quickstart/) if you don't have one.
+- Your environment API key. See [Get your API key](/overview/get-api-key/). Use an environment made for this example.
+- Docker with Compose.
+- For dev mode only: Node.js 24 and pnpm.
+
+## 1. Create the policy the example app expects
+
+The Compose `setup` service, or `pnpm seed` in dev mode, creates this policy for you and is safe to run again. For reference, it creates, in the environment that matches your API key:
+
+1. A tenant with the key `SuperTokens`.
+2. A resource with the key `card` and the actions `view-personal-info` and `view-gpg-key`.
+3. The roles `Friend` and `Stranger`. Role keys are case-sensitive, so the app sends the capitalized keys.
+4. Permissions: both `view-personal-info` and `view-gpg-key` for `Friend`, and only `view-personal-info` for `Stranger`. With those permissions, a `Friend` sees the expanded card and the GPG key button, and a `Stranger` sees the expanded card without the GPG key button.
+
+## 2. Run the example app
+
+1. Clone the [examples repository](https://github.com/permitio/examples/tree/main/supertokens) and open the example's folder:
+
+   ```bash
+   git clone https://github.com/permitio/examples.git
+   cd examples/supertokens
+   ```
+2. Copy `.env.example` to `.env`, and set `PERMIT_API_KEY` to your Permit environment API key.
+3. Start the app:
+
+   ```bash
+   docker compose up --build
+   ```
+
+   Compose starts the PDP, runs `setup` once, starts the SuperTokens core and its database, and starts the app at `http://localhost:3000` once setup has finished and the PDP and the core are healthy.
+
+To run the app in dev mode instead, run `pnpm install`, `docker compose up -d pdp supertokens`, `pnpm seed`, and `pnpm dev`.
+
+## 3. Verify the integration
+
+1. Open `http://localhost:3000` and click **Start Demo**.
+
+   (Image: The SuperTokens x Permit example home page, with a Start Demo button under a line that explains the Friend and Stranger roles)
+
+   The app sends the browser to `http://localhost:3000/auth/`, where the SuperTokens sign-in and sign-up form appears. Sign up with an email address you haven't used before. The example app syncs the user to Permit during sign-up, not on later sign-ins.
+
+   (Image: The SuperTokens sign-up form at /auth, with an email address filled in)
+2. In the Permit dashboard, open **Directory** and select the `SuperTokens` tenant. The user appears with the SuperTokens user ID as its key. The role is `Friend` for an address that ends in `@permit.io` or `@supertokens.com`, and `Stranger` for every other address.
+3. Open `http://localhost:3000/demo` and click **Learn more** on the fictional profile card. The card expands when the user's role allows `view-personal-info` on `card`, and a **Copy GPG Key** button appears in the expanded card when the role also allows `view-gpg-key`.
+
+   (Image: A Friend user’s expanded profile card, with the Copy GPG Key button and the copied demo key)
+
+   When `view-personal-info` is denied, the page shows a red notification instead:
+
+   ```text
+   403: You are Unauthorized to do this!
+   ```
+
+   (Image: The demo page with the red 403 You are Unauthorized to do this notice above the closed profile card)
+4. Read the app's log, with `docker compose logs app` or in the `pnpm dev` terminal. `pages/api/auth/permit.ts` logs one line per check, after the sign-up line. For a user with the `Stranger` role and the permissions from 1. Create the policy the example app expects, the log shows:
+
+   ```text
+   Synced <user ID> (<email>) to Permit with the Stranger role.
+   <user ID> is PERMITTED to view-personal-info on card.
+   <user ID> is NOT PERMITTED to view-gpg-key on card
+   ```
+
+If step 2 shows no user, check that `PERMIT_API_KEY` belongs to the same environment where you look for the `SuperTokens` tenant, and that the `pdp` Compose service is running.
+
+## Adapt the example to your application
+
+The example pins `permitio` 3.1.0, which needs Node.js 22.13.0 or later. When you copy the pattern into your application:
+
+- Install the latest release with `npm install permitio`. If your application already uses version 2, see [Upgrading from 2.x](/sdk/nodejs/quickstart-nodejs/#upgrading-from-2x).
+- Sync the user with `permit.api.users.sync()`, as shown in [Sync users](/how-to/sync-users/).
+- Assign the role in a separate call with `permit.api.users.assignRole()`, as shown in [Assign a role to a user with the Node.js SDK](/sdk/nodejs/role/assign-role/).
+- Run the PDP image and options from [Deploy the PDP to production](/how-to/deploy/deploy-to-production/).
+
+## Next steps
+
+- [How authentication connects to Permit.io](/authentication/permit-and-authentication/): the handoff point and the user key.
+- [Sync users](/how-to/sync-users/): sync users with the current SDKs.
+- [Check permissions](/how-to/enforce-permissions/check/): enforce your policy in the backend.
+- [Webinar walkthrough of the SuperTokens example app](https://www.youtube.com/watch?v=6KaA_Jgj1LI): a recorded tour of the app and its Permit calls.

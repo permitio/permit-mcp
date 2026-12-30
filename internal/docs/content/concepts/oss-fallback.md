@@ -1,0 +1,36 @@
+path: /concepts/oss-fallback/
+title: Open-source Fallback
+
+# Open-source Fallback
+
+Learn which open-source projects Permit.io is built on, and how you would replace Permit with a self-managed stack built on those projects. This page is for technical decision makers who evaluate vendor lock-in before adopting Permit.
+
+## Permit open source as a fallback
+
+Permit is not an open-core company, but many of the components under Permit are open source. Those components give you a fallback: you can migrate away from Permit, avoid vendor lock-in, or use the components in your own stack. The choice to stay or leave stays with you.
+
+## Open-source components under Permit
+
+| Component | Role in Permit | Repository |
+| --- | --- | --- |
+| Open Policy Administration Layer (OPAL) | Part of Permit's control plane. OPAL pushes policy and data updates to policy decision points (PDPs) as events occur. | [permitio/opal](https://github.com/permitio/opal) |
+| Open Policy Agent (OPA) | A policy engine that evaluates Rego policy inside Permit PDPs | [open-policy-agent/opa](https://github.com/open-policy-agent/opa) |
+| Cedar-agent | A policy engine option that evaluates Cedar policy | [permitio/cedar-agent](https://github.com/permitio/cedar-agent) |
+| Permit PDP | The PDP container that runs OPA and the OPAL client next to your services | [permitio/PDP](https://github.com/permitio/PDP) |
+| Permit SDKs | One SDK per language that sends permission checks from your code to a PDP and wraps the Permit API | [permitio on GitHub](https://github.com/permitio) |
+
+## Migrate from Permit to a self-managed stack
+
+The migration replaces each Permit-managed part with a component you run:
+
+1. **Export your policy code.** Connect a Git repository with [GitOps](/integrations/gitops/overview/). Permit writes the policy code generated from the Policy Editor to that repository. The code runs on the policy engine it was generated for, and you can edit it freely.
+2. **Run your own control plane.** Configure OPAL Server to track your policy repository and data sources. On Kubernetes, follow the [OPAL Helm tutorial](https://docs.opal.ac/tutorials/helm-chart-for-kubernetes/). If you already run chart 0.0.30, review the [0.1.0 migration guide](https://github.com/permitio/opal-helm-chart/blob/0.1.0/docs/migration-0.1.0.md) before upgrading.
+3. **Choose a policy engine.** The OPAL chart deploys OPAL Client with embedded OPA by default. For a custom PDP, package OPAL Client with your chosen engine, such as Cedar-agent.
+4. **Send checks from your code.** Write a client for your policy engine's API, or adapt the open-source Permit SDKs to call your PDPs.
+5. **Add management interfaces (optional).** Build the back-office and customer-facing interfaces you need, as an API or a UI.
+
+## Related pages
+
+- [Control & Data planes](/concepts/control-plane-and-data-plane/): how OPAL connects the control plane to your PDPs.
+- [Deployment options](/concepts/deployment-options/): run Permit on-premise instead of leaving Permit.
+- [Write custom policy with GitOps](/integrations/gitops/custom_policy/): extend the generated policy code in your repository.

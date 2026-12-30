@@ -1,0 +1,95 @@
+path: /sdk/golang/tenant/Update/
+title: Update a tenant with the Go SDK
+
+# Update a tenant with the Go SDK
+
+`client.Tenants.Update()` changes the name, description, or attributes of an existing tenant in the Permit.io environment that your API key belongs to. This reference is for Go developers who manage tenants from backend code.
+
+## `Tenants.Update` signature
+
+`func (s *TenantsService) Update(ctx context.Context, tenantKey string, update models.TenantUpdate) (*models.TenantRead, error)`
+
+## `Tenants.Update` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `tenantKey` | `string` | Yes | The key of the tenant to update. The tenant ID also works. |
+| `update` | `models.TenantUpdate` | Yes | The fields to change, as a struct literal. |
+
+## `TenantUpdate` fields
+
+`Tenants.Update` is a partial update. The request holds only the fields you set, and the tenant keeps the others. Attributes are replaced as a whole: when you set `Attributes`, the tenant loses every attribute that your map leaves out.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Name` | `string` | No | A descriptive name for the tenant. The SDK leaves an empty name out of the request. |
+| `Description` | `models.Optional[string]` | No | A longer description of the tenant. |
+| `Attributes` | `models.Optional[models.Attributes]` | No | Tenant attributes that attribute-based access control (ABAC) policies evaluate. |
+
+A `models.Optional` field has three states:
+
+| Value | Effect |
+| --- | --- |
+| Not set | The tenant keeps the stored value. |
+| `models.Some(value)` | Stores the value. `models.Some(models.Attributes{})` removes every attribute. |
+| `models.Null[string]()` or `models.Null[models.Attributes]()` | Removes the description, or stores the attributes as null. |
+
+## Example: rename a tenant with `Tenants.Update`
+
+This program renames the tenant `acme`, replaces its attributes, and removes its description. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	tenant, err := client.Tenants.Update(ctx, "acme", models.TenantUpdate{
+		Name:        "Acme Inc",
+		Description: models.Null[string](),
+		Attributes:  models.Some(models.Attributes{"tier": "platinum"}),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(tenant.Name, tenant.Attributes["tier"])
+}
+```
+
+The program prints `Acme Inc platinum`.
+
+## `Tenants.Update` return value and errors
+
+On success, `Tenants.Update` returns a `*models.TenantRead` with the updated tenant. For the type of each field, see [the return value of `Tenants.Create`](/sdk/golang/tenant/Create/).
+
+If the call fails, check the cause with `errors.Is`:
+
+| Error | HTTP status | Cause |
+| --- | --- | --- |
+| `permit.ErrNotFound` | 404 | The environment has no tenant with that key or ID. |
+| `permit.ErrValidation` | 422 | A field failed validation. The `Validation` field of the `*permit.Error` names the field. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | 401, 403 | The API key is invalid or has no access to the environment. |
+| `permit.ErrInvalidConfig` | No request | `tenantKey` is empty or holds a character that can't be part of a key, such as `/`. |
+
+For all the error types and the retry rules, see [Handle errors and retries with the Go SDK](/sdk/golang/errors-and-retries/).
+
+## Related tenant methods
+
+- [Create a tenant with the Go SDK](/sdk/golang/tenant/Create/)
+- [Get a tenant with the Go SDK](/sdk/golang/tenant/Get/)
+- [Delete a tenant with the Go SDK](/sdk/golang/tenant/Delete/)

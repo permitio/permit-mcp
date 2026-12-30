@@ -1,0 +1,237 @@
+path: /sdk/python/sync-policy-script/sync-policy/
+title: Create resources and roles with a Python policy script
+
+# Create resources and roles with a Python policy script
+
+Write a Python script that defines your resources and roles in code and creates them in a Permit.io environment with the Python SDK. This guide is for backend developers who keep the policy schema in source control instead of editing it in the Permit dashboard.
+
+## Prerequisites
+
+- Python 3.11 or later and the `permit` package installed in your project. See [Check permissions with the Python SDK (asyncio)](/sdk/python/quickstart-python/).
+- An API key for the environment that the script changes. See [Get your API key](/overview/get-api-key/).
+
+## Structure of the policy script
+
+The code blocks in this section show each part of the script. The full policy script combines the parts into one file.
+
+### 1. Create a Permit client
+
+Import the SDK and create a `Permit` client. Replace `<YOUR_API_KEY>` with your API key. The script calls the Permit API, which uses the API key to select the environment.
+
+```python
+from permit import Permit
+
+permit = Permit(
+    pdp="https://cloudpdp.api.permit.io",
+    token="<YOUR_API_KEY>",
+)
+```
+
+### 2. Define resources
+
+Define a `resources` list. Each item is a resource with a `key`, a `name`, and an `actions` dictionary. The example defines a `secret` resource with `create`, `read`, `update`, and `delete` actions.
+
+```python
+from typing import Any
+
+resources: list[dict[str, Any]] = [
+    {
+        "key": "secret",
+        "name": "secret",
+        "actions": {
+            "create": {},
+            "read": {},
+            "update": {},
+            "delete": {},
+        },
+    }
+]
+```
+
+### 3. Define roles and permissions
+
+Define a `roles` list. Each role has a `name` and a list of `permissions`. Each permission names a `resource` and the `actions` that the role can perform on it. The script uses the role name as the role key.
+
+```python
+roles: list[dict[str, Any]] = [
+    {
+        "name": "secret_manager",
+        "permissions": [
+            {
+                "resource": "secret",
+                "actions": ["create", "read", "update"]
+            }
+        ]
+    }
+]
+```
+
+### 4. Create the resources and roles
+
+The script creates every resource first, because role permissions reference resource actions. For each role, the script converts the permissions to the `resource:action` format, for example `secret:create`, and creates the role.
+
+The `Permit` client from `from permit import Permit` is asynchronous, so the script runs each call with `asyncio.run()`.
+
+```python
+import asyncio
+
+if __name__ == "__main__":
+    for resource in resources:
+        # Creating each resource
+        asyncio.run(permit.api.resources.create(resource))
+
+    for role in roles:
+        # Processing role permissions and creating each role
+        role_permissions = [f"{permission['resource']}:{action}" for permission in role['permissions'] for action in permission['actions']]
+        role_obj = {
+            "name": role['name'],
+            "key": role['name'],
+            "permissions": role_permissions,
+        }
+        asyncio.run(permit.api.roles.create(role_obj))
+```
+
+## Full policy script
+
+The full script combines the parts. Before it creates a resource or role, the script checks whether the item exists. If `get()` raises `PermitNotFoundError`, the script creates the item. Otherwise, it prints a message and skips the item. The script creates the client in an `async with` block, which closes the client's connections when the script ends. The `async with` block needs `permit` 3.1 or later.
+
+```python
+import asyncio
+from typing import Any
+
+from permit import Permit, PermitNotFoundError
+
+roles: list[dict[str, Any]] = [
+    {
+        "name": "secret_manager",
+        "permissions": [
+            {
+                "resource": "secret",
+                "actions": [
+                    "create","read","update"
+                ]
+            }
+        ]
+    }
+]
+
+resources: list[dict[str, Any]] = [
+    {
+        "key": "secret",
+        "name": "secret",
+        "actions": {
+            "create": {},
+            "read": {},
+            "update": {},
+            "delete": {},
+        },
+    }
+]
+
+async def create_policy():
+    async with Permit(
+        pdp="https://cloudpdp.api.permit.io",
+        token="<YOUR_API_KEY>",
+    ) as permit:
+        for resource in resources:
+            try:
+                await permit.api.resources.get(resource["key"])
+                print(f"resource already exists: {resource['key']}")
+            except PermitNotFoundError:
+                await permit.api.resources.create(resource)
+
+        for role in roles:
+            role_permissions = [f"{p['resource']}:{a}" for p in role["permissions"] for a in p["actions"]]
+            try:
+                await permit.api.roles.get(role["name"])
+                print(f"role already exists: {role['name']}")
+            except PermitNotFoundError:
+                await permit.api.roles.create({"key": role["name"], "name": role["name"], "permissions": role_permissions})
+
+if __name__ == "__main__":
+    asyncio.run(create_policy())
+```
+
+## Run and verify the policy script
+
+1. Save the full script as `sync_policy.py`, replace `<YOUR_API_KEY>` with your API key, and run `python sync_policy.py`. The first run creates the resource and the role, and prints nothing.
+2. Run the script a second time. The second run doesn't change the environment, and prints:
+
+```text
+resource already exists: secret
+role already exists: secret_manager
+```
+
+3. In the Permit dashboard, open the Policy Editor. The `secret` resource and the `secret_manager` role appear, and `secret_manager` has the `create`, `read`, and `update` permissions on `secret`.
+
+To add resources and roles, edit the `resources` and `roles` lists and run the script again. The script skips items that already exist, so it doesn't apply changed actions or permissions to an existing resource or role. To change an existing resource, call [`permit.api.resources.update()`](/sdk/python/usage-example/#update-a-resource). To change a role's permissions, use [`permit.api.roles.assign_permissions()`](/sdk/python/role/assign-permissions/) or `permit.api.roles.remove_permissions()` with the role key and a list of permission keys. To make the environment match the lists in each run, apply the changes as the next section shows.
+
+If the script ends with an error, see [Errors of the Permit API](/sdk/python/troubleshooting/#api-errors).
+
+## Apply changes to existing resources and roles
+
+`permit.api.resources.replace()` creates a resource or replaces its definition, and `permit.api.roles.bulk_replace()` does the same for a list of roles. With these two calls in place of `create_policy()`, the lists in the script are the definition of the policy, and each run applies them:
+
+**asyncio**
+
+```python
+async def apply_policy():
+    async with Permit(token="<YOUR_API_KEY>") as permit:
+        for resource in resources:
+            fields = {name: value for name, value in resource.items() if name != "key"}
+            await permit.api.resources.replace(resource["key"], fields)
+
+        definitions = []
+        for role in roles:
+            permissions = [f"{p['resource']}:{a}" for p in role["permissions"] for a in p["actions"]]
+            definitions.append({"key": role["name"], "name": role["name"], "permissions": permissions})
+        result = await permit.api.roles.bulk_replace(definitions)
+        print("created roles:", result.created)
+        print("updated roles:", result.updated)
+
+if __name__ == "__main__":
+    asyncio.run(apply_policy())
+```
+
+**Sync**
+
+```python
+# import the client with: from permit.sync import Permit
+def apply_policy():
+    with Permit(token="<YOUR_API_KEY>") as permit:
+        for resource in resources:
+            fields = {name: value for name, value in resource.items() if name != "key"}
+            permit.api.resources.replace(resource["key"], fields)
+
+        definitions = []
+        for role in roles:
+            permissions = [f"{p['resource']}:{a}" for p in role["permissions"] for a in p["actions"]]
+            definitions.append({"key": role["name"], "name": role["name"], "permissions": permissions})
+        result = permit.api.roles.bulk_replace(definitions)
+        print("created roles:", result.created)
+        print("updated roles:", result.updated)
+
+if __name__ == "__main__":
+    apply_policy()
+```
+
+Add `"delete"` to the actions of the `secret_manager` role, and run the script. The role gets the permission `secret:delete`, and the script prints:
+
+```text
+created roles: []
+updated roles: ['secret_manager']
+```
+
+> **Warning: A replacement removes what the lists leave out**
+>
+> `resources.replace()` deletes every action that the definition doesn't name, together with the permissions that use the action. `roles.bulk_replace()` removes every permission that the definition of a role doesn't name. Run the script against a test environment first. Resources and roles that the lists don't contain at all stay as they are.
+
+For resource roles, relations, and condition sets, see [Policy objects as code](/sdk/python/environment-administration/#policy-as-code). To test a policy in a copy of the environment, see [Copy an environment](/sdk/python/environment-administration/#copy-an-environment).
+
+## Next steps
+
+- [Create resources and roles with a Node.js policy script](/sdk/nodejs/sync-policy-script/sync-policy/)
+- [Manage users and roles with the Python SDK](/sdk/python/users-and-roles/)
+- [Replace a resource with the Python SDK](/sdk/python/resource/replace/)
+- [Python SDK examples](/sdk/python/usage-example/)
+- [Build an RBAC policy](/how-to/build-policies/rbac/building-rbac-policy/)

@@ -1,0 +1,57 @@
+path: /sdk/dotnet/tenant/DeleteTenant/
+title: Delete a tenant with the .NET SDK
+
+# Delete a tenant with the .NET SDK
+
+`permit.Tenants.DeleteAsync()` deletes a tenant and all its related data from a Permit.io environment, such as its resource instances and the role assignments in it. This reference is for .NET developers who manage tenants from backend code.
+
+> **Warning**
+>
+> `Tenants.DeleteAsync` removes the tenant and all its related data in one call. The .NET SDK has no method to restore a deleted tenant.
+
+## `Tenants.DeleteAsync` signature
+
+`Task DeleteAsync(string tenant, CancellationToken cancellationToken = default)`
+
+## `Tenants.DeleteAsync` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `tenant` | `string` | Yes | The key of the tenant to delete. The tenant ID also works. |
+| `cancellationToken` | `CancellationToken` | No | Ends the call. |
+
+## Example: delete a tenant
+
+The example deletes the tenant `acme`. When the tenant doesn't exist, the call throws a `PermitNotFoundException`, and the example goes on. It uses a client named `permit`. See [Check permissions with the .NET SDK](/sdk/dotnet/quickstart-dotnet/).
+
+```csharp
+using PermitSDK;
+
+try
+{
+    await permit.Tenants.DeleteAsync("acme");
+    Console.WriteLine("Deleted the tenant");
+}
+catch (PermitNotFoundException)
+{
+    Console.WriteLine("The tenant doesn't exist");
+}
+```
+
+## `Tenants.DeleteAsync` errors
+
+The returned `Task` has no result. A call that fails throws one of these exceptions:
+
+| Exception | Cause |
+| --- | --- |
+| `PermitNotFoundException` | HTTP 404: the environment has no tenant with that key or ID. |
+| `ArgumentException` | `tenant` is blank or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+
+The SDK sends the request again after a server error or a lost reply. A 404 after such an attempt counts as success, because the first attempt might have deleted the tenant. [Errors and retries](/sdk/dotnet/errors-and-retries/) describes the other exceptions and the retry rules.
+
+## Related tenant methods
+
+- [Get a tenant with the .NET SDK](/sdk/dotnet/tenant/GetTenant/)
+- [Create a tenant with the .NET SDK](/sdk/dotnet/tenant/CreateTenant/)
+- [Remove a user from a tenant with the .NET SDK](/sdk/dotnet/tenant/RemoveUser/)
+- [Delete many tenants in one request](/sdk/dotnet/bulk-operations/)

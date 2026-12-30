@@ -1,0 +1,824 @@
+path: /api/rebac/rebac-api-calls/
+title: ReBAC API Calls
+
+# ReBAC API Calls
+
+Every relationship-based access control (ReBAC) object you create in the Permit.io dashboard can also be created through the Permit API or an SDK. This page is a reference for developers who build a ReBAC policy from code: for each object, it lists the endpoint and an example request with curl and the SDKs. For the concepts behind each object, see [What is ReBAC?](/how-to/build-policies/rebac/overview/).
+
+## Before you call the API
+
+| Item | Value |
+| --- | --- |
+| Base URL | `https://api.permit.io` |
+| Authentication | `Authorization: Bearer <API key>` header with an environment API key. See [Get your API key](/api/api-with-cli/#get-your-api-key). |
+| `{proj_id}`, `{env_id}` in paths | The key or ID of your project and environment. See [Get the project and environment](/api/examples/get-project-and-env/). |
+| `{resource_id}`, `{role_id}` in paths | The key or ID of the resource type and role |
+
+The curl examples read three shell variables: `$permit_project` (project key), `$permit_env` (environment key), and `$permit_sdk_api_key` (API key). The SDK examples use a client that your code created before. It has the name `permit` (`Permit` in Erlang), and `client` in Go and C++. See the quickstart of your SDK: [Node.js](/sdk/nodejs/quickstart-nodejs/), [Go](/sdk/golang/quickstart-golang/), [.NET](/sdk/dotnet/quickstart-dotnet/), [Java](/sdk/java/quickstart-java/), [Python](/sdk/python/quickstart-python/), [Ruby](/sdk/ruby/quickstart-ruby/), [PHP](/sdk/php/quickstart-php/), [Erlang](/sdk/erlang/quickstart-erlang/), or [C++](/sdk/cpp/quickstart-cpp/).
+
+Each create call returns HTTP 200 with the created object as JSON.
+
+## Create a resource role
+
+A resource role is a role defined on one resource type, with the actions it permits on that type.
+
+**Endpoint:** `POST` to this URL. See [Resource Roles in the API reference](https://api.permit.io/v2/redoc#tag/Resource-Roles).
+
+```text
+https://api.permit.io/v2/schema/{proj_id}/{env_id}/resources/{resource_id}/roles
+```
+
+This example creates a `maintainer` role on the `repo` resource that permits the `read` and `write` actions:
+
+**cURL**
+
+```bash
+curl https://api.permit.io/v2/schema/$permit_project/$permit_env/resources/repo/roles \
+  -X POST \
+  -H "Authorization: Bearer $permit_sdk_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "key": "maintainer",
+    "name": "Maintainer",
+    "permissions": ["read", "write"]
+  }'
+```
+
+**Node.js**
+
+```javascript
+await permit.api.resourceRoles.create("repo", {
+  key: "maintainer",
+  name: "Maintainer",
+  permissions: ["read", "write"],
+});
+```
+
+**Go**
+
+```go
+role := models.ResourceRoleCreate{
+	Key:         "maintainer",
+	Name:        "Maintainer",
+	Permissions: []string{"read", "write"},
+}
+if _, err := client.ResourceRoles.Create(ctx, "repo", role); err != nil {
+	log.Fatal(err)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK.Api;
+
+await permit.ResourceRoles.CreateAsync(
+    "repo",
+    new ResourceRoleCreate
+    {
+        Key = "maintainer",
+        Name = "Maintainer",
+        Permissions = ["read", "write"],
+    }
+);
+```
+
+**Java**
+
+```java
+import io.permit.client.model.ResourceRoleCreate;
+import java.util.List;
+
+permit.resourceRoles().create(
+    "repo",
+    ResourceRoleCreate.builder("maintainer", "Maintainer")
+        .permissions(List.of("read", "write"))
+        .build());
+```
+
+**Python**
+
+```python
+await permit.api.resource_roles.create(
+    "repo",
+    {
+        "key": "maintainer",
+        "name": "Maintainer",
+        "permissions": ["read", "write"],
+    },
+)
+```
+
+**Ruby**
+
+```ruby
+permit.resource_roles.create(
+  'repo',
+  key: 'maintainer',
+  name: 'Maintainer',
+  permissions: %w[read write]
+)
+```
+
+**PHP**
+
+```php
+use Permit\Model\ResourceRoleCreate;
+
+$permit->resourceRoles()->create(
+    'repo',
+    new ResourceRoleCreate('maintainer', 'Maintainer', permissions: ['read', 'write']),
+);
+```
+
+**Erlang**
+
+```erlang
+{ok, _} = permitio_resource_roles:create(Permit, ~"repo", #{
+    key => ~"maintainer",
+    name => ~"Maintainer",
+    permissions => [~"read", ~"write"]
+}).
+```
+
+**C++**
+
+```cpp
+permit::ResourceRoleCreate maintainer("maintainer", "Maintainer");
+maintainer.permissions = {"read", "write"};
+client.resource_roles().create("repo", maintainer);
+```
+
+## Create a resource relation
+
+A resource relation defines how instances of two resource types can relate, for example a folder that is the parent of a file.
+
+**Endpoint:** `POST` to this URL, where `{resource_id}` is the object resource type. See [Resource Relations in the API reference](https://api.permit.io/v2/redoc#tag/Resource-Relations).
+
+```text
+https://api.permit.io/v2/schema/{proj_id}/{env_id}/resources/{resource_id}/relations
+```
+
+This example creates a `parent` relation on the `file` resource, with `folder` as the subject resource:
+
+**cURL**
+
+```bash
+curl https://api.permit.io/v2/schema/$permit_project/$permit_env/resources/file/relations \
+  -X POST \
+  -H "Authorization: Bearer $permit_sdk_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "key": "parent",
+    "name": "Parent",
+    "subject_resource": "folder"
+  }'
+```
+
+**Node.js**
+
+```javascript
+await permit.api.resourceRelations.create("file", {
+  key: "parent",
+  name: "Parent",
+  subject_resource: "folder",
+});
+```
+
+**Go**
+
+```go
+relation := models.RelationCreate{
+	Key:             "parent",
+	Name:            "Parent",
+	SubjectResource: "folder",
+}
+if _, err := client.ResourceRelations.Create(ctx, "file", relation); err != nil {
+	log.Fatal(err)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK.Api;
+
+await permit.ResourceRelations.CreateAsync(
+    "file",
+    new RelationCreate { Key = "parent", Name = "Parent", SubjectResource = "folder" }
+);
+```
+
+**Java**
+
+```java
+import io.permit.client.model.RelationCreate;
+
+permit.resourceRelations().create(
+    "file", RelationCreate.builder("parent", "Parent", "folder").build());
+```
+
+**Python**
+
+```python
+await permit.api.resource_relations.create(
+    "file",
+    {
+        "key": "parent",
+        "name": "Parent",
+        "subject_resource": "folder",
+    }
+)
+```
+
+**Ruby**
+
+```ruby
+permit.resource_relations.create(
+  'file',
+  key: 'parent',
+  name: 'Parent',
+  subject_resource: 'folder'
+)
+```
+
+**PHP**
+
+```php
+use Permit\Model\RelationCreate;
+
+$permit->resourceRelations()->create('file', new RelationCreate('parent', 'Parent', 'folder'));
+```
+
+**Erlang**
+
+```erlang
+{ok, _} = permitio_resource_relations:create(Permit, ~"file", #{
+    key => ~"parent",
+    name => ~"Parent",
+    subject_resource => ~"folder"
+}).
+```
+
+**C++**
+
+```cpp
+const permit::RelationCreate parent("parent", "Parent", "folder");
+client.resource_relations().create("file", parent);
+```
+
+## Create a resource instance
+
+A resource instance is one object of a resource type, in one tenant, such as the file `2023_report`. The `key`, `resource`, and `tenant` fields are required.
+
+**Endpoint:** `POST` to this URL. See [Resource Instances in the API reference](https://api.permit.io/v2/redoc#tag/Resource-Instances).
+
+```text
+https://api.permit.io/v2/facts/{proj_id}/{env_id}/resource_instances
+```
+
+This example creates the `2023_report` instance of the `file` resource in the `default` tenant:
+
+**cURL**
+
+```bash
+curl https://api.permit.io/v2/facts/$permit_project/$permit_env/resource_instances \
+  -X POST \
+  -H "Authorization: Bearer $permit_sdk_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "resource": "file",
+  "key": "2023_report",
+  "tenant": "default"
+  }'
+```
+
+**Node.js**
+
+```javascript
+await permit.api.resourceInstances.create({
+  resource: "file",
+  key: "2023_report",
+  tenant: "default",
+});
+```
+
+**Go**
+
+```go
+instance := models.ResourceInstanceCreate{
+	Resource: "file",
+	Key:      "2023_report",
+	Tenant:   "default",
+}
+if _, err := client.ResourceInstances.Create(ctx, instance); err != nil {
+	log.Fatal(err)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK.Api;
+
+await permit.ResourceInstances.CreateAsync(
+    new ResourceInstanceCreate { Key = "2023_report", Resource = "file", Tenant = "default" }
+);
+```
+
+**Java**
+
+```java
+import io.permit.client.model.ResourceInstanceCreate;
+
+permit.resourceInstances().create(
+    ResourceInstanceCreate.builder("2023_report", "file", "default").build());
+```
+
+**Python**
+
+```python
+await permit.api.resource_instances.create(
+    {
+        "resource": "file",
+        "key": "2023_report",
+        "tenant": "default",
+    }
+)
+```
+
+**Ruby**
+
+```ruby
+permit.resource_instances.create(
+  resource: 'file',
+  key: '2023_report',
+  tenant: 'default'
+)
+```
+
+**PHP**
+
+```php
+use Permit\Model\ResourceInstanceCreate;
+
+$permit->resourceInstances()->create(
+    new ResourceInstanceCreate('2023_report', 'file', 'default'),
+);
+```
+
+**Erlang**
+
+```erlang
+{ok, _} = permitio_resource_instances:create(Permit, #{
+    resource => ~"file",
+    key => ~"2023_report",
+    tenant => ~"default"
+}).
+```
+
+**C++**
+
+```cpp
+const permit::ResourceInstanceCreate report("2023_report", "file", "default");
+client.resource_instances().create(report);
+```
+
+## Assign a role to a user on a resource instance
+
+A role assignment gives a user a role. With `resource_instance`, the role applies to that one instance, in the format `resource_type:instance_key`. The `user` and `role` fields are required.
+
+**Endpoint:** `POST https://api.permit.io/v2/facts/{proj_id}/{env_id}/role_assignments`. See [Role Assignments in the API reference](https://api.permit.io/v2/redoc#tag/Role-Assignments).
+
+This example gives the user `john@acme.com` the `viewer` role on `file:2023_report`:
+
+**cURL**
+
+```bash
+curl https://api.permit.io/v2/facts/$permit_project/$permit_env/role_assignments \
+  -X POST \
+  -H "Authorization: Bearer $permit_sdk_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "user": "john@acme.com",
+    "role": "viewer",
+    "resource_instance": "file:2023_report"
+  }'
+```
+
+**Node.js**
+
+```javascript
+await permit.api.roleAssignments.assign({
+  user: "john@acme.com",
+  role: "viewer",
+  resource_instance: "file:2023_report",
+});
+```
+
+**Go**
+
+```go
+assignment := models.RoleAssignmentCreate{
+	User:             "john@acme.com",
+	Role:             "viewer",
+	ResourceInstance: "file:2023_report",
+}
+if _, err := client.RoleAssignments.Assign(ctx, assignment); err != nil {
+	log.Fatal(err)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK.Api;
+
+await permit.RoleAssignments.AssignAsync(
+    new RoleAssignmentCreate
+    {
+        User = "john@acme.com",
+        Role = "viewer",
+        ResourceInstance = "file:2023_report",
+    }
+);
+```
+
+**Java**
+
+```java
+import io.permit.client.model.RoleAssignmentCreate;
+
+permit.roleAssignments().assign(
+    RoleAssignmentCreate.builder("viewer", "john@acme.com")
+        .resourceInstance("file:2023_report")
+        .build());
+```
+
+**Python**
+
+```python
+await permit.api.role_assignments.assign(
+    {
+        "user": "john@acme.com",
+        "role": "viewer",
+        "resource_instance": "file:2023_report",
+    }
+)
+```
+
+**Ruby**
+
+```ruby
+permit.role_assignments.assign(
+  user: 'john@acme.com',
+  role: 'viewer',
+  resource_instance: 'file:2023_report'
+)
+```
+
+**PHP**
+
+```php
+use Permit\Model\RoleAssignmentCreate;
+
+$permit->roleAssignments()->assign(new RoleAssignmentCreate(
+    'viewer',
+    'john@acme.com',
+    resourceInstance: 'file:2023_report',
+));
+```
+
+**Erlang**
+
+```erlang
+{ok, _} = permitio_role_assignments:assign(Permit, #{
+    user => ~"john@acme.com",
+    role => ~"viewer",
+    resource_instance => ~"file:2023_report"
+}).
+```
+
+**C++**
+
+```cpp
+permit::RoleAssignmentCreate viewer("viewer", "john@acme.com");
+viewer.resource_instance = "file:2023_report";
+client.role_assignments().assign(viewer);
+```
+
+## Create a relationship tuple
+
+A relationship tuple connects two resource instances through a relation: the subject instance has the relation to the object instance. Both instances must be in the same tenant. The `subject`, `relation`, and `object` fields are required.
+
+**Endpoint:** `POST` to this URL. See [Relationship tuples in the API reference](https://api.permit.io/v2/redoc#tag/Relationship-tuples).
+
+```text
+https://api.permit.io/v2/facts/{proj_id}/{env_id}/relationship_tuples
+```
+
+This example makes the `finance` folder the `parent` of the file `2023_report`:
+
+**cURL**
+
+```bash
+curl https://api.permit.io/v2/facts/$permit_project/$permit_env/relationship_tuples \
+  -X POST \
+  -H "Authorization: Bearer $permit_sdk_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{
+  "subject": "folder:finance",
+  "relation": "parent",
+  "object": "file:2023_report"
+}'
+```
+
+**Node.js**
+
+```javascript
+await permit.api.relationshipTuples.create({
+  subject: "folder:finance",
+  relation: "parent",
+  object: "file:2023_report",
+});
+```
+
+**Go**
+
+```go
+tuple := models.RelationshipTupleCreate{
+	Subject:  "folder:finance",
+	Relation: "parent",
+	Object:   "file:2023_report",
+}
+if _, err := client.RelationshipTuples.Create(ctx, tuple); err != nil {
+	log.Fatal(err)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK.Api;
+
+await permit.RelationshipTuples.CreateAsync(
+    new RelationshipTupleCreate
+    {
+        Subject = "folder:finance",
+        Relation = "parent",
+        ObjectKey = "file:2023_report",
+    }
+);
+```
+
+**Java**
+
+```java
+import io.permit.client.model.RelationshipTupleCreate;
+
+permit.relationshipTuples().create(
+    RelationshipTupleCreate.builder("folder:finance", "parent", "file:2023_report").build());
+```
+
+**Python**
+
+```python
+await permit.api.relationship_tuples.create(
+    {
+        "subject": "folder:finance",
+        "relation": "parent",
+        "object": "file:2023_report",
+    }
+)
+```
+
+**Ruby**
+
+```ruby
+permit.relationship_tuples.create(
+  subject: 'folder:finance',
+  relation: 'parent',
+  object_key: 'file:2023_report'
+)
+```
+
+**PHP**
+
+```php
+use Permit\Model\RelationshipTupleCreate;
+
+$permit->relationshipTuples()->create(
+    new RelationshipTupleCreate('folder:finance', 'parent', 'file:2023_report'),
+);
+```
+
+**Erlang**
+
+```erlang
+{ok, _} = permitio_relationship_tuples:create(Permit, #{
+    subject => ~"folder:finance",
+    relation => ~"parent",
+    object_key => ~"file:2023_report"
+}).
+```
+
+**C++**
+
+```cpp
+const permit::RelationshipTupleCreate parent("folder:finance", "parent", "file:2023_report");
+client.relationship_tuples().create(parent);
+```
+
+## Create a role derivation
+
+A role derivation grants a role on a resource instance to users who hold a role on a related instance. You can create a role derivation in two ways:
+
+| Method | Request | Use it to |
+| --- | --- | --- |
+| Update the resource role | `PATCH /v2/schema/{proj_id}/{env_id}/resources/{resource_id}/roles/{role_id}` with a `granted_to` object | Set derivations as part of a role update. The examples below use this method. |
+| Create an implicit grant | `POST /v2/schema/{proj_id}/{env_id}/resources/{resource_id}/roles/{role_id}/implicit_grants` with `role`, `on_resource`, and `linked_by_relation` | Add one derivation to a role. See [Implicit Grants in the API reference](https://api.permit.io/v2/redoc#tag/Implicit-Grants). |
+
+The implicit grants endpoint URL:
+
+```text
+https://api.permit.io/v2/schema/{proj_id}/{env_id}/resources/{resource_id}/roles/{role_id}/implicit_grants
+```
+
+This example updates the `editor` role on `file` so that a user with the `editor` role on a `folder` derives the `editor` role on every file whose `parent` is that folder:
+
+**cURL**
+
+```bash
+curl https://api.permit.io/v2/schema/$permit_project/$permit_env/resources/file/roles/editor \
+  -X PATCH \
+  -H "Authorization: Bearer $permit_sdk_api_key" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "granted_to": {
+        "users_with_role": [
+            {
+                "linked_by_relation": "parent",
+                "on_resource": "folder",
+                "role": "editor"
+            }
+        ]
+	}
+  }'
+```
+
+**Node.js**
+
+```javascript
+await permit.api.resourceRoles.update("file", "editor", {
+  granted_to: {
+    users_with_role: [
+      {
+        linked_by_relation: "parent",
+        on_resource: "folder",
+        role: "editor",
+      },
+    ],
+  },
+});
+```
+
+**Go**
+
+```go
+derivations := models.DerivedRoleBlockEdit{
+	UsersWithRole: []models.DerivedRoleRuleCreate{
+		{Role: "editor", OnResource: "folder", LinkedByRelation: "parent"},
+	},
+}
+update := models.ResourceRoleUpdate{
+	GrantedTo: models.Some(derivations),
+}
+if _, err := client.ResourceRoles.Update(ctx, "file", "editor", update); err != nil {
+	log.Fatal(err)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK.Api;
+
+var fromFolder = new DerivedRoleRuleCreate
+{
+    Role = "editor",
+    OnResource = "folder",
+    LinkedByRelation = "parent",
+};
+var derivations = new DerivedRoleBlockEdit { UsersWithRole = [fromFolder] };
+await permit.ResourceRoles.UpdateAsync(
+    "file",
+    "editor",
+    new ResourceRoleUpdate { GrantedTo = derivations }
+);
+```
+
+**Java**
+
+```java
+import io.permit.client.model.DerivedRoleBlockEdit;
+import io.permit.client.model.DerivedRoleRuleCreate;
+import io.permit.client.model.ResourceRoleUpdate;
+import java.util.List;
+
+DerivedRoleRuleCreate fromFolder =
+    DerivedRoleRuleCreate.builder("editor", "folder", "parent").build();
+DerivedRoleBlockEdit derivations =
+    DerivedRoleBlockEdit.builder().usersWithRole(List.of(fromFolder)).build();
+permit.resourceRoles().update(
+    "file", "editor", ResourceRoleUpdate.builder().grantedTo(derivations).build());
+```
+
+**Python**
+
+```python
+await permit.api.resource_roles.update(
+    "file",
+    "editor",
+    {
+        "granted_to": {
+            "users_with_role": [
+                {
+                    "linked_by_relation": "parent",
+                    "on_resource": "folder",
+                    "role": "editor",
+                }
+            ]
+        }
+    },
+)
+```
+
+**Ruby**
+
+```ruby
+permit.resource_roles.update(
+  'file',
+  'editor',
+  granted_to: {
+    users_with_role: [
+      { linked_by_relation: 'parent', on_resource: 'folder', role: 'editor' }
+    ]
+  }
+)
+```
+
+**PHP**
+
+```php
+use Permit\Model\DerivedRoleBlockEdit;
+use Permit\Model\DerivedRoleRuleCreate;
+use Permit\Model\ResourceRoleUpdate;
+
+$fromFolder = new DerivedRoleRuleCreate('editor', 'folder', 'parent');
+$permit->resourceRoles()->update('file', 'editor', new ResourceRoleUpdate(
+    grantedTo: new DerivedRoleBlockEdit(usersWithRole: [$fromFolder]),
+));
+```
+
+**Erlang**
+
+```erlang
+FromFolder = #{role => ~"editor", on_resource => ~"folder", linked_by_relation => ~"parent"}.
+{ok, _} = permitio_resource_roles:update(Permit, ~"file", ~"editor", #{
+    granted_to => #{users_with_role => [FromFolder]}
+}).
+```
+
+**C++**
+
+```cpp
+const permit::DerivedRoleRuleCreate from_folder("editor", "folder", "parent");
+permit::DerivedRoleBlockEdit derivations;
+derivations.users_with_role = {from_folder};
+
+permit::ResourceRoleUpdate update;
+update.granted_to = derivations;
+client.resource_roles().update("file", "editor", update);
+```
+
+With the relationship tuple from the previous section, a user with the `editor` role on `folder:finance` derives the `editor` role on `file:2023_report`.
+
+The rules in `granted_to` replace the rules that the role has. To add one derivation and keep the others, create an implicit grant. It doesn't keep the settings of a rule, so update the role for a rule with settings. The SDKs have these calls for an implicit grant:
+
+| SDK | Call |
+| --- | --- |
+| Node.js | `permit.api.resourceRoles.createRoleDerivation()` |
+| Go | `client.ImplicitGrants.Create()` |
+| .NET | [`permit.ResourceRoles.CreateRoleDerivationAsync()`](/sdk/dotnet/resource/#role-derivation) |
+| Java | `permit.resourceRoles().createRoleDerivation()` |
+| Python | `permit.api.resource_roles.create_role_derivation()` |
+| Ruby | [`permit.resource_roles.create_role_derivation`](/sdk/ruby/resource/create/#create-a-role-derivation) |
+| PHP | [`$permit->resourceRoles()->createRoleDerivation()`](/sdk/php/resource/create/#role-derivation) |
+| Erlang | [`permitio_resource_roles:create_role_derivation/4`](/sdk/erlang/resource/resource-roles-and-relations/#role-derivations) |
+| C++ | [`client.resource_roles().create_role_derivation()`](/sdk/cpp/resource/create/#role-derivation) |
+
+## Related pages
+
+- [What is ReBAC?](/how-to/build-policies/rebac/overview/)
+- [Groups API](/api/rebac/groups/)
+- [Check permissions](/how-to/enforce-permissions/check/)

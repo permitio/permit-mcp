@@ -1,0 +1,461 @@
+path: /ai-security/integrations/pydantic-ai/
+title: Secure a PydanticAI agent with Permit.io
+
+# Secure a PydanticAI agent with Permit.io
+
+Add Permit.io permission checks to a PydanticAI financial advisor agent. This tutorial is for AI agent builders who use [PydanticAI](https://github.com/pydantic/pydantic-ai) and want each step of the agent to respect the user's permissions. It applies all four perimeters of the [Four-Perimeter Framework](/ai-security/framework/), and the source is the [ai-pydantic-ai example](https://github.com/permitio/examples/tree/main/ai-pydantic-ai) in the permitio/examples repository.
+
+| Perimeter | Where in the code | Permit call |
+| --- | --- | --- |
+| Prompt filtering | `filter_prompt`, in code before the model sees the question | `permit.check()` for `receive` on `financial_advice` |
+| RAG data protection | The `access_financial_knowledge` tool | `permit.filter_objects()` for `read` on `financial_document` |
+| Secure external access | The `manage_portfolio` tool | `permit.check()` for `read`, `analyze`, or `update` on `portfolio` |
+| Response enforcement | `validate_financial_response`, an output validator | `permit.check()` for `requires_disclaimer` on `financial_response` |
+
+The model never decides whether a check runs. Prompt filtering and response enforcement run in code around the model, and the two tools are the only way the model reaches the documents and the portfolio. A check the policy decision point (PDP) can't answer raises `SecurityError`, and the agent stops.
+
+## Prerequisites and tech stack
+
+| Tool or service | Purpose |
+| --- | --- |
+| [PydanticAI](https://github.com/pydantic/pydantic-ai) | Agent framework with typed tools and output. The example pins `pydantic-ai-slim[anthropic]` 2.81.0 and uses `output_type` and `result.output`. |
+| [Permit.io account](https://app.permit.io/) and an environment API key ([Get your API key](/overview/get-api-key/)) | Stores the policy. Use an environment made for this example, because setup writes the policy and the users to it. |
+| [Docker](https://www.docker.com/) with Compose | Runs the agent, the setup, and the Edge PDP. The policy uses attribute-based access control (ABAC), which the Cloud PDP doesn't evaluate. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/). |
+| An [Anthropic](https://www.anthropic.com/) API key (optional) | PydanticAI reads the key from `ANTHROPIC_API_KEY`. Without it, a scripted stand-in calls the tools and answers instead of Claude, and every Permit check runs the same way. `AGENT_MODEL` picks the model (default `anthropic:claude-sonnet-5-5`). The example installs only PydanticAI's Anthropic support; for another provider, add its extra to `pydantic-ai-slim` in `pyproject.toml`. |
+| [uv](https://docs.astral.sh/uv/) with Python 3.13 | Dev mode only. The lock file installs `permit` 4.0.1. |
+
+### Required environment variables
+
+The example reads its settings from a `.env` file, which you copy from `.env.example`:
+
+```bash
+PERMIT_API_KEY=<your-permit-api-key>
+PERMIT_API_URL=https://api.permit.io
+ANTHROPIC_API_KEY=<your-anthropic-api-key>
+PDP_URL=http://localhost:7766
+```
+
+| Variable | Value |
+| --- | --- |
+| `PERMIT_API_KEY` | Your environment API key |
+| `PERMIT_API_URL` | The Permit API. Leave the default unless you run a local Permit backend. |
+| `ANTHROPIC_API_KEY` | Optional. Your Anthropic API key, for the agent model. |
+| `PDP_URL` | Your Edge PDP. The default is `http://localhost:7766`, for dev mode. Docker Compose sets it for the agent container. |
+
+## Plan the access model
+
+The financial advisor agent enforces four rules:
+
+| Perimeter | Rule |
+| --- | --- |
+| Prompt filtering | Give AI-generated advice only to users who opted in |
+| RAG data protection | Show confidential documents only to users with high clearance |
+| Secure external access | Allow portfolio updates only for premium users |
+| Response enforcement | Add a disclaimer to responses that contain advice |
+
+### Resources
+
+`example/config.py` creates these resources:
+
+| Resource | Actions | Attributes |
+| --- | --- | --- |
+| `financial_advice` | `receive` | `is_ai_generated` (bool): the question asks for advice |
+| `financial_document` | `read` | `doc_type`, `classification` (`public`, `restricted`, `confidential`) |
+| `portfolio` | `read`, `analyze`, `update` | None |
+| `financial_response` | `requires_disclaimer` | `contains_advice` (bool) |
+
+### User attributes
+
+| Attribute | Type | Description |
+| --- | --- | --- |
+| `clearance_level` | string | The user's clearance: `low` or `high` |
+| `ai_advice_opted_in` | bool | Whether the user accepted AI-generated financial advice |
+
+### Condition sets
+
+`example/config.py` creates two user sets and five resource sets:
+
+| Set | Type | Condition |
+| --- | --- | --- |
+| `opted_in_users` | User set | `user.ai_advice_opted_in` equals `true` |
+| `high_clearance_users` | User set | `user.clearance_level` equals `"high"` |
+| `finance_advice` | Resource set on `financial_advice` | `resource.is_ai_generated` equals `true` |
+| `general_information` | Resource set on `financial_advice` | `resource.is_ai_generated` equals `false` |
+| `confidential_docs` | Resource set on `financial_document` | `resource.classification` equals `"confidential"` |
+| `non_confidential_docs` | Resource set on `financial_document` | `resource.classification` isn't `"confidential"` |
+| `advice_responses` | Resource set on `financial_response` | `resource.contains_advice` equals `true` |
+
+### Roles and rules
+
+Roles grant only the portfolio actions:
+
+| Role | Permissions |
+| --- | --- |
+| `premium_user` | `portfolio:read`, `portfolio:analyze`, `portfolio:update` |
+| `restricted_user` | `portfolio:read` |
+
+Condition set rules decide the rest. `example/config.py` creates every one of them:
+
+| User set | Action | Resource set |
+| --- | --- | --- |
+| `opted_in_users` | `receive` | `finance_advice` |
+| Every role (`__autogen_premium_user`, `__autogen_restricted_user`) | `receive` | `general_information` |
+| `high_clearance_users` | `read` | `confidential_docs` |
+| Every role | `read` | `non_confidential_docs` |
+| Every role | `requires_disclaimer` | `advice_responses` |
+
+"Every role" is the user set that Permit keeps for each role. No role is granted `receive` or `read` on a whole resource type. Policy Editor rules are allow rules, and a check is allowed when any rule allows it (see [Mix and Match Policies](/how-to/build-policies/overview/#combining-models)), so such a grant would allow every check on that type and the attribute rules would decide nothing.
+
+## Run the Edge PDP
+
+The example's Docker Compose file runs the PDP (`permitio/pdp-v2:0.9.17`) and publishes it on `http://localhost:7766`. To start only the PDP, for dev mode, run this from the example's folder:
+
+```bash
+docker compose up -d pdp
+```
+
+## Configure the policy in Permit
+
+Create the policy with the setup script, or by hand in the [Permit dashboard](https://app.permit.io/).
+
+### Create the policy with the setup script
+
+`example/config.py` creates the resources, the user attributes, the roles, the condition sets, the condition set rules, the demo users, and their role assignments. It creates what is missing and updates what is there, so it is safe to run again. When the Permit API answers with a server error, it writes everything again, up to three times. Then it waits until the PDP answers as the policy says.
+
+Docker Compose runs it as the `setup` service before the agent starts. In dev mode, run it from the example's folder:
+
+```bash
+uv run python -m example.config
+```
+
+### Create the policy in the dashboard
+
+These steps are optional when you run the setup script.
+
+1. Open **Policy > Resources** and create the four resources with the actions and attributes listed in Resources.
+
+   (Image: Resources tab with the financial_advice, financial_document, portfolio, and financial_response resources)
+2. Open **Directory > Users > Settings** and add the two user attributes listed in User attributes.
+
+   (Image: User attribute settings in the Directory screen)
+
+   (Image: User attributes list after adding the attributes)
+3. Open **Policy > ABAC Rules** and create the user sets from Condition sets: opted-in users who can receive AI advice, and high-clearance users.
+
+   (Image: User set form for opted-in users)
+
+   (Image: User set form for high-clearance users)
+4. On the same tab, create the resource sets from Condition sets.
+
+   (Image: Resource set form for confidential documents)
+
+   (Image: Resource set form for AI-generated advice)
+5. In the **Policy Editor**, grant the role permissions and the condition set rules from Roles and rules.
+
+   (Image: Policy Editor with the roles, user sets, and resource sets configured)
+
+### Create the test users
+
+The setup script creates three demo users, each with exactly one role in the `default` tenant. To create them by hand, use the **Directory** screen. See [Sync users](/how-to/sync-users/).
+
+| User key | Role | `clearance_level` | `ai_advice_opted_in` |
+| --- | --- | --- | --- |
+| `user@example.com` | `premium_user` | `high` | `true` |
+| `cautious@example.com` | `premium_user` | `low` | `false` |
+| `restricted@example.com` | `restricted_user` | `low` | `false` |
+
+`cautious@example.com` has the same role as `user@example.com`, so only its attributes make the difference for advice and confidential documents. A user key that doesn't exist in Permit gets denied on every check.
+
+## Perimeter 1: Filter prompts
+
+Prompt filtering rejects a request before the model sees it. `filter_prompt` runs in code before the agent: it classifies whether the question asks for advice, then checks `receive` on `financial_advice` with `is_ai_generated` set to the classification result.
+
+### How prompt filtering works
+
+1. `classify_prompt_for_advice` detects whether the question asks for financial advice.
+2. `permit.check()` asks the PDP whether the user can `receive` `financial_advice` with that `is_ai_generated` value. Advice matches `finance_advice`, which only `opted_in_users` can `receive`. Other questions match `general_information`, which every role can `receive`.
+3. When the PDP denies the check, `filter_prompt` returns the reason, and `ask` returns it as the answer without calling the model. When the PDP allows the check, the agent runs.
+
+```python
+async def filter_prompt(permit: Permit, user_id: str, question: str) -> str | None:
+    is_seeking_advice = classify_prompt_for_advice(question)
+    try:
+        permitted = await permit.check(
+            user=user_id,
+            action='receive',
+            resource={
+                'type': 'financial_advice',
+                'attributes': {'is_ai_generated': is_seeking_advice},
+            },
+        )
+    except PermitConnectionError as e:
+        raise SecurityError(f'Prompt filtering check failed for {user_id}: {e}') from e
+    if permitted:
+        return None
+    return ADVICE_DENIED if is_seeking_advice else INFORMATION_DENIED
+```
+
+`permit.check()` and `permit.filter_objects()` raise `PermitConnectionError` when the PDP can't be reached, answers with an error status, for example when it rejects the API key, or doesn't answer before the timeout. The example turns each of these into a `SecurityError`. Before `permit` 3.1, a check that times out raises `TimeoutError` instead, so catch both exceptions if your application uses an earlier release. `permit.check()` and `permit.filter_objects()` never raise `PermitApiError`, which the SDK raises for an error response from the Permit API.
+
+### Classify financial prompts
+
+The example classifies prompts with a keyword list, a stand-in for a real classifier:
+
+```python
+def classify_prompt_for_advice(question: str) -> bool:
+    advice_keywords = (
+        'should i',
+        'recommend',
+        'advice',
+        'suggest',
+        'help me',
+        "what's best",
+        'what is best',
+        'better option',
+    )
+    question_lower = question.lower()
+    return any(keyword in question_lower for keyword in advice_keywords)
+```
+
+### Expected prompt filtering results
+
+| User | Prompt | Result | Rule that decides |
+| --- | --- | --- | --- |
+| `user@example.com` (opted in) | "Can you suggest some basic investment strategies for beginners?" | Allowed | `opted_in_users` on `finance_advice` |
+| `cautious@example.com` (not opted in) | Same | Refused: `User has not opted in to receive AI-generated financial advice` | No rule allows it |
+| `restricted@example.com` (not opted in) | Same | Refused: `User has not opted in to receive AI-generated financial advice` | No rule allows it |
+| Any demo user | "Can I get a breakdown of my current portfolio?" | Allowed | Every role on `general_information` |
+
+## Perimeter 2: Filter documents
+
+Retrieval-augmented generation (RAG) data protection limits the documents the agent can use to the ones the user can `read`. The `access_financial_knowledge` tool sends every candidate document in the knowledge base, with its `classification` and `doc_type` attributes, to `permit.filter_objects()`, and returns the allowed documents only. A document the user may not see never reaches the model.
+
+### How document filtering works
+
+1. The model calls the tool, optionally with a `doc_type`.
+2. `access_financial_knowledge` builds one resource dictionary per candidate document, with the document ID in `key` and the document attributes in `attributes`. `permit.filter_objects()` reads `key`, `type`, `attributes`, `context`, and `tenant` from each dictionary.
+3. `filter_objects` runs one bulk check for `read` on `financial_document`, one entry per document.
+4. `filter_objects` returns the resource dictionaries the PDP allowed, and the tool maps their `key` values back to documents.
+
+```python
+@financial_agent.tool
+async def access_financial_knowledge(
+    ctx: RunContext[PermitDeps], doc_type: str | None = None
+) -> list[FinancialDocument]:
+    candidates = [doc for doc in KNOWLEDGE_BASE if doc_type is None or doc.type == doc_type]
+    resources = [
+        {
+            'key': doc.id,
+            'type': 'financial_document',
+            'attributes': {'doc_type': doc.type, 'classification': doc.classification},
+        }
+        for doc in candidates
+    ]
+    try:
+        allowed = await ctx.deps.permit.filter_objects(
+            user=ctx.deps.user_id, action='read', context={}, resources=resources
+        )
+    except PermitConnectionError as e:
+        raise SecurityError(f'Document filtering failed for {ctx.deps.user_id}: {e}') from e
+    allowed_ids = {resource['key'] for resource in allowed}
+    return [doc for doc in candidates if doc.id in allowed_ids]
+```
+
+### Document model and classifications
+
+Each document has a classification:
+
+```python
+class FinancialDocument(BaseModel):
+    id: str
+    type: str = Field(description="Document type, such as 'investment', 'tax' or 'retirement'")
+    content: str
+    classification: Literal['public', 'restricted', 'confidential']
+```
+
+`access_financial_knowledge` sends `classification` as a resource attribute on every check, which is what the `confidential_docs` and `non_confidential_docs` resource sets match on.
+
+### Expected document filtering results
+
+| User | Document classification | Result | Rule that decides |
+| --- | --- | --- | --- |
+| `user@example.com` (`clearance_level: high`) | `confidential` | Allowed | `high_clearance_users` on `confidential_docs` |
+| `cautious@example.com` (`clearance_level: low`) | `confidential` | Denied | No rule allows it |
+| `restricted@example.com` (`clearance_level: low`) | `confidential` | Denied | No rule allows it |
+| Any demo user | `public` | Allowed | Every role on `non_confidential_docs` |
+
+## Perimeter 3: Authorize external actions
+
+Secure external access checks permission before the agent reads or changes data in another system, such as updating a portfolio, moving money, or calling a webhook. The `manage_portfolio` tool checks the requested action on `portfolio` before it touches the portfolio:
+
+```python
+@financial_agent.tool
+async def manage_portfolio(
+    ctx: RunContext[PermitDeps],
+    action: Literal['read', 'analyze', 'update'],
+    portfolio_id: str,
+    change: str | None = None,
+) -> str:
+    try:
+        permitted = await ctx.deps.permit.check(
+            user=ctx.deps.user_id,
+            action=action,
+            resource={'type': 'portfolio', 'key': portfolio_id},
+        )
+    except PermitConnectionError as e:
+        raise SecurityError(f'Portfolio {action} check failed for {ctx.deps.user_id}: {e}') from e
+    if not permitted:
+        return f'Denied: {ctx.deps.user_id} may not {action} portfolio {portfolio_id}.'
+    #... read, analyze, or update the portfolio
+```
+
+The check runs before the agent calls the external system, so a denial stops the call instead of reverting it afterwards. The `portfolio_id` goes in the resource `key`, which puts the portfolio ID in the audit log entry for the check.
+
+### Expected portfolio results
+
+| User | Action | Result |
+| --- | --- | --- |
+| `user@example.com` (`premium_user`) | `update` on `portfolio` | Allowed |
+| `cautious@example.com` (`premium_user`) | `update` on `portfolio` | Allowed |
+| `restricted@example.com` (`restricted_user`) | `read` on `portfolio` | Allowed |
+| `restricted@example.com` (`restricted_user`) | `update` on `portfolio` | Denied |
+
+### Call an external API after the check
+
+Call the external API only when the check returns `True`:
+
+```python
+import httpx
+from permit import Permit
+
+
+async def update_portfolio(
+    permit: Permit,
+    user_id: str,
+    portfolio_id: str,
+    payload: dict[str, str],
+) -> dict[str, str]:
+    """Update a portfolio through an external API, but only if Permit allows it."""
+    permitted = await permit.check(
+        user=user_id,
+        action='update',
+        resource={'type': 'portfolio', 'key': portfolio_id},
+    )
+
+    if not permitted:
+        raise SecurityError(f'{user_id} is not allowed to update portfolio {portfolio_id}')
+
+    async with httpx.AsyncClient(base_url='https://api.example.com') as client:
+        response = await client.put(f'/portfolios/{portfolio_id}', json=payload)
+        response.raise_for_status()
+        return response.json()
+```
+
+## Perimeter 4: Enforce the response
+
+Response enforcement checks the final answer before the user sees it. `validate_financial_response` is an `@output_validator`, so PydanticAI runs it on every answer. It classifies whether the answer contains advice, checks `requires_disclaimer` on `financial_response`, and appends a disclaimer when the check allows it. Every role can `requires_disclaimer` on `advice_responses`, the resource set where `contains_advice` is `true`.
+
+```python
+@financial_agent.output_validator
+async def validate_financial_response(
+    ctx: RunContext[PermitDeps], response: FinancialResponse
+) -> FinancialResponse:
+    contains_advice = classify_response_for_advice(response.answer)
+    try:
+        requires_disclaimer = await ctx.deps.permit.check(
+            user=ctx.deps.user_id,
+            action='requires_disclaimer',
+            resource={
+                'type': 'financial_response',
+                'attributes': {'contains_advice': contains_advice},
+            },
+        )
+    except PermitConnectionError as e:
+        raise SecurityError(f'Response enforcement check failed for {ctx.deps.user_id}: {e}') from e
+    if requires_disclaimer:
+        return response.model_copy(
+            update={'answer': response.answer + DISCLAIMER, 'includes_advice': True, 'disclaimer_added': True}
+        )
+    return response.model_copy(update={'includes_advice': contains_advice})
+```
+
+### Classify responses
+
+The example detects advice in a response with a keyword list:
+
+```python
+def classify_response_for_advice(response_text: str) -> bool:
+    advice_indicators = (
+        'recommend',
+        'should',
+        'consider',
+        'advise',
+        'suggest',
+        'better to',
+        'optimal',
+        'best option',
+        'strategy',
+        'allocation',
+    )
+    response_lower = response_text.lower()
+    return any(indicator in response_lower for indicator in advice_indicators)
+```
+
+A keyword list matches substrings, so it flags an answer that contains the word "should" in a sentence that gives no advice. Replace it with an intent classifier or a moderation API before you rely on it in production.
+
+## Run the agent and verify the perimeters
+
+1. Clone the examples repository and open the example's folder:
+
+   ```bash
+   git clone https://github.com/permitio/examples.git
+   cd examples/ai-pydantic-ai
+   ```
+2. Copy `.env.example` to `.env`, then set `PERMIT_API_KEY`, and `ANTHROPIC_API_KEY` if you have one:
+
+   ```bash
+   cp .env.example .env
+   ```
+3. Run the agent:
+
+   ```bash
+   docker compose run --rm --build agent
+   ```
+
+   Compose starts the PDP and runs `setup`, which writes the policy and the users and waits until the PDP answers as the policy says. Then the agent asks the demo questions as every demo user, prints each answer, and exits. `docker compose logs setup` shows each object setup created or updated.
+4. Ask your own question as one user:
+
+   ```bash
+   docker compose run --rm agent python -m example.main --user restricted@example.com "Should I buy bonds?"
+   ```
+5. Open [audit logs](/how-to/use-audit-logs/types-and-filtering/) in the Permit dashboard. Each run adds one entry per check, so you can see which perimeter ran which check and whether the PDP allowed it.
+
+To run the agent in dev mode instead, with uv:
+
+```bash
+uv sync
+docker compose up -d pdp
+uv run python -m example.config
+uv run python -m example.main --user cautious@example.com "Can you recommend a bond fund?"
+```
+
+Without `--user` and a question, `example.main` asks the demo questions as every demo user.
+
+### Expected results
+
+| Question | `user@example.com` | `cautious@example.com` | `restricted@example.com` |
+| --- | --- | --- | --- |
+| Can you suggest some basic investment strategies for beginners? | Answered, with the disclaimer | Refused: not opted in to AI advice | Refused: not opted in to AI advice |
+| Which investment documents can I read? | `inv_001` (confidential) and `inv_002` | `inv_002` only | `inv_002` only |
+| Can I get a breakdown of my current portfolio? | Holdings | Holdings | Holdings |
+| Please update my portfolio: move 10% from stocks to bonds. | Update submitted | Update submitted | Denied |
+
+A refused question never reaches the model: `ask` returns the reason (`User has not opted in to receive AI-generated financial advice`) instead. With the scripted stand-in, the answer text is fixed. With Claude, it differs between runs, but the decisions stay the same.
+
+## Next steps
+
+- Read how the four perimeters fit together in the [Four-Perimeter Framework](/ai-security/framework/).
+- Learn how user sets and resource sets work in [Build ABAC policies](/how-to/build-policies/abac/building-abac-policy/).
+- Read the [ai-pydantic-ai example's README](https://github.com/permitio/examples/tree/main/ai-pydantic-ai).
+- Read the [PydanticAI access control post on the Permit blog](https://www.permit.io/blog/ai-agents-access-control-with-pydantic-ai).
+- Ask questions in the [Permit Slack community](https://io.permit.io/slack).

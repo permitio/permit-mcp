@@ -1,0 +1,65 @@
+path: /sdk/dotnet/role/UnassignRole/
+title: Unassign a role from a user with the .NET SDK
+
+# Unassign a role from a user with the .NET SDK
+
+`permit.Users.UnassignRoleAsync()` removes a role that a user of a Permit.io environment has within one tenant or on one resource instance. Other assignments of the same role stay in place. This reference is for .NET developers who revoke permissions from backend code.
+
+## `Users.UnassignRoleAsync` signature
+
+`Task UnassignRoleAsync(string user, UserRoleRemove role, CancellationToken cancellationToken = default)`
+
+## `Users.UnassignRoleAsync` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `user` | `string` | Yes | The key of the user who has the role. The user ID also works. |
+| `role` | `UserRoleRemove` | Yes | The role, and where the user has it. |
+| `cancellationToken` | `CancellationToken` | No | Ends the call. |
+
+## `UserRoleRemove` properties
+
+`UserRoleRemove` is in the namespace `PermitSDK.Api`:
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Role` | `string` | Yes | The key or the ID of the role to remove. |
+| `Tenant` | `string` | Yes | The key or the ID of the tenant in which the user has the role. For a role on a resource instance, the tenant of the instance. |
+| `ResourceInstance` | `string?` | No | The resource instance, in the format `resource_type:resource_instance_key`, such as `document:report-7`, or its ID. Without it, the call removes the role in the tenant. |
+
+`permit.RoleAssignments.UnassignAsync()` removes the same role. It takes one `RoleAssignmentRemove`, which has the user as the property `User` beside these properties.
+
+## Example: unassign a role
+
+The example removes the role `editor` that the user has in the `default` tenant. It uses a client named `permit`. See [Check permissions with the .NET SDK](/sdk/dotnet/quickstart-dotnet/).
+
+```csharp
+using PermitSDK.Api;
+
+await permit.Users.UnassignRoleAsync(
+    "john@permit.io",
+    new UserRoleRemove { Role = "editor", Tenant = "default" }
+);
+Console.WriteLine("The user doesn't have the role in the tenant");
+```
+
+To check the result, [list the roles of the user](/sdk/dotnet/role/ListAssignedRoles/). When you remove the last role that the user has in a tenant and on its resource instances, the user no longer belongs to the tenant.
+
+## `Users.UnassignRoleAsync` errors
+
+The returned `Task` has no result. A call that fails throws one of these exceptions:
+
+| Exception | Cause |
+| --- | --- |
+| `PermitNotFoundException` | HTTP 404: the user doesn't have the role there, or the user, the role, or the tenant doesn't exist. |
+| `PermitValidationException` | HTTP 422: a property isn't valid. `Errors` lists the properties. |
+| `ArgumentException` | `user` is blank or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+
+The SDK sends the request again after a server error or a lost reply. If the first attempt removed the role and its reply was lost, the second attempt gets a `PermitNotFoundException`. [Errors and retries](/sdk/dotnet/errors-and-retries/) describes the other exceptions and the retry rules.
+
+## Related role assignment methods
+
+- [Assign a role to a user with the .NET SDK](/sdk/dotnet/role/AssignRole/)
+- [List the roles assigned to a user with the .NET SDK](/sdk/dotnet/role/ListAssignedRoles/)
+- [Assign or remove many roles in one request](/sdk/dotnet/bulk-operations/#bulk-role-assignments)
+- [Delete a user with the .NET SDK](/sdk/dotnet/user/DeleteUser/)

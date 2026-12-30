@@ -1,0 +1,313 @@
+path: /sdk/golang/bulk-operations/
+title: Bulk operations with the Go SDK
+
+# Bulk operations with the Go SDK
+
+The bulk methods of the Go SDK create, replace, or delete many objects in one request to the Permit.io API. This reference is for Go developers who sync application data into Permit, for example during an initial import. The last section covers background tasks, which the Permit API runs after it answers.
+
+The code on this page uses a `client` that `permit.New()` returned and a `ctx` of type `context.Context`. See [Configure the Go SDK](/sdk/golang/configuration/).
+
+## Bulk methods and their limits
+
+| Method | Effect |
+| --- | --- |
+| `client.Users.BulkCreate` | Creates users. |
+| `client.Users.BulkReplace` | Creates or replaces users. |
+| `client.Users.BulkDelete` | Deletes users by key. |
+| `client.Tenants.BulkCreate` | Creates tenants. |
+| `client.Tenants.BulkDelete` | Deletes tenants, and all their related data, by key or ID. |
+| `client.ResourceInstances.BulkReplace` | Creates or replaces resource instances. |
+| `client.ResourceInstances.BulkDelete` | Deletes resource instances by `<resource>:<key>`. |
+| `client.RoleAssignments.BulkAssign` | Assigns roles. |
+| `client.RoleAssignments.BulkUnassign` | Unassigns roles. |
+| `client.RelationshipTuples.BulkCreate` | Creates relationship tuples. |
+| `client.RelationshipTuples.BulkDelete` | Deletes relationship tuples. |
+
+The SDK sends all the items of a call in one request and doesn't split them. When a call holds more items than the limit, the Permit API rejects the whole request with HTTP 403, and the error matches `permit.ErrForbidden`. For relationship tuples, the status is 422, and the error matches `permit.ErrValidation`. For the largest number of items in one call, see [Bulk limits](/how-to/bulk-operations/#bulk-limits). Bulk calls also count toward the [API rate limits](/api/api-with-cli/#rate-limiting).
+
+To write roles in bulk, use [`client.Roles.BulkReplace`](/sdk/golang/environment-administration/#roles).
+
+## Split a large set into several calls
+
+Use `slices.Chunk` from the Go standard library. This program creates or replaces 2,500 users in three requests:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"slices"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	users := make([]models.UserCreate, 2500)
+	for i := range users {
+		users[i] = models.UserCreate{Key: fmt.Sprintf("user-%d", i)}
+	}
+	for chunk := range slices.Chunk(users, 1000) {
+		if err := client.Users.BulkReplace(ctx, chunk); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("replaced", len(chunk), "users")
+	}
+}
+```
+
+Replace `<YOUR_API_KEY>` with your [environment API key](/overview/get-api-key/). The program prints:
+
+```text
+replaced 1000 users
+replaced 1000 users
+replaced 500 users
+```
+
+When a chunk fails, the chunks before it stay in Permit. `Users.BulkReplace` gives the same result when you send a chunk again, so you can run the program from the start after an error.
+
+## Bulk users
+
+`Users.BulkCreate` creates users that don't exist. When one of them exists, the call returns an error that matches `permit.ErrConflict` and creates none. Each `models.UserCreate` can hold `RoleAssignments`:
+
+```go
+err := client.Users.BulkCreate(ctx, []models.UserCreate{
+	{
+		Key:             "john@permit.io",
+		Email:           "john@permit.io",
+		RoleAssignments: []models.UserRoleCreate{{Role: "editor", Tenant: "acme"}},
+	},
+	{Key: "jane@permit.io", Email: "jane@permit.io"},
+})
+if errors.Is(err, permit.ErrConflict) {
+	fmt.Println("a user exists already: use BulkReplace")
+	return nil
+}
+if err != nil {
+	return err
+}
+```
+
+When one of the users exists, the call creates none of them, and the code prints `a user exists already: use BulkReplace`.
+
+`Users.BulkReplace` creates the users that the environment doesn't have and updates the others. A user keeps the stored `Email`, `FirstName`, `LastName`, and `Attributes` that the item leaves out, and keeps all roles when the item has no `RoleAssignments`:
+
+```go
+err := client.Users.BulkReplace(ctx, []models.UserCreate{
+	{Key: "john@permit.io", FirstName: "John"},
+	{Key: "jane@permit.io", FirstName: "Jane"},
+})
+if err != nil {
+	return err
+}
+```
+
+`Users.BulkDelete` takes user keys. It returns `nil` for a key that names no user:
+
+```go
+if err := client.Users.BulkDelete(ctx, []string{"john@permit.io", "jane@permit.io"}); err != nil {
+	return err
+}
+```
+
+To sync one user, use [`Users.Sync`](/sdk/golang/user/SyncUser/).
+
+## Bulk tenants
+
+`Tenants.BulkCreate` takes a slice of `models.TenantCreate`, with the same fields as [`Tenants.Create`](/sdk/golang/tenant/Create/#payload):
+
+```go
+err := client.Tenants.BulkCreate(ctx, []models.TenantCreate{
+	{Key: "acme", Name: "Acme", Attributes: models.Attributes{"tier": "gold"}},
+	{Key: "example-corp", Name: "Example Corp"},
+})
+if err != nil {
+	return err
+}
+```
+
+`Tenants.BulkDelete` takes tenant keys or IDs. Unlike [`Tenants.Delete`](/sdk/golang/tenant/Delete/), it returns an error that matches `permit.ErrNotFound` when a key names no tenant.
+
+> **Warning**
+>
+> `Tenants.BulkDelete` removes each tenant and all its related data. The Go SDK has no method to restore a deleted tenant.
+
+```go
+if err := client.Tenants.BulkDelete(ctx, []string{"acme", "example-corp"}); err != nil {
+	return err
+}
+```
+
+## Bulk resource instances
+
+`ResourceInstances.BulkReplace` creates each instance that the environment doesn't have. For an instance with the same key and resource as an existing one, it replaces the attributes as a whole, and the instance keeps its tenant. Include every attribute that the instance keeps. The `Key`, `Resource`, and `Tenant` fields are required:
+
+```go
+err := client.ResourceInstances.BulkReplace(ctx, []models.ResourceInstanceCreate{
+	{Key: "budget", Resource: "document", Tenant: "acme"},
+	{
+		Key: "roadmap", Resource: "document", Tenant: "acme",
+		Attributes: models.Attributes{"classification": "internal"},
+	},
+})
+if err != nil {
+	return err
+}
+```
+
+`ResourceInstances.BulkDelete` names each instance as `<resource>:<key>`. Instance IDs don't work in this call. It returns `nil` for an instance that doesn't exist:
+
+```go
+err := client.ResourceInstances.BulkDelete(ctx, []string{"document:budget", "document:roadmap"})
+if err != nil {
+	return err
+}
+```
+
+## Bulk role assignments
+
+`RoleAssignments.BulkAssign` assigns roles in a tenant or on a resource instance, and returns the number of role assignments that it created. This code assigns one tenant role and one role on the resource instance `document:budget`:
+
+```go
+report, err := client.RoleAssignments.BulkAssign(ctx, []models.RoleAssignmentCreate{
+	{User: "john@permit.io", Role: "admin", Tenant: "acme"},
+	{
+		User: "jane@permit.io", Role: "editor", Tenant: "acme",
+		ResourceInstance: "document:budget",
+	},
+}, &permit.RoleAssignmentsBulkAssignOptions{
+	MissingUserPolicy: models.MissingUserPolicyCreate,
+})
+if err != nil {
+	return err
+}
+fmt.Println("created", report.AssignmentsCreated, "role assignments")
+```
+
+The code prints `created 2 role assignments`.
+
+`MissingUserPolicy` says what happens to an assignment whose user doesn't exist:
+
+| Value | Effect |
+| --- | --- |
+| `models.MissingUserPolicyFail` | Rejects the whole request. This is the default, also with `nil` options. |
+| `models.MissingUserPolicyIgnore` | Skips the assignments of the user. |
+| `models.MissingUserPolicyCreate` | Creates the user, and then assigns the role. |
+
+`RoleAssignments.BulkUnassign` takes a slice of `models.RoleAssignmentRemove`, in which `User`, `Role`, and `Tenant` are required:
+
+```go
+report, err := client.RoleAssignments.BulkUnassign(ctx, []models.RoleAssignmentRemove{
+	{User: "john@permit.io", Role: "admin", Tenant: "acme"},
+})
+if err != nil {
+	return err
+}
+fmt.Println("removed", report.AssignmentsRemoved, "role assignments")
+```
+
+When John has the role, the code prints `removed 1 role assignments`.
+
+## Bulk relationship tuples
+
+`RelationshipTuples.BulkCreate` links resource instances for relationship-based access control (ReBAC) policies. When one tuple isn't valid, for example because its subject and object are in different tenants, the Permit API rejects the whole request with HTTP 400 and creates none:
+
+```go
+err := client.RelationshipTuples.BulkCreate(ctx, []models.RelationshipTupleCreate{
+	{Subject: "folder:finance", Relation: "parent", Object: "document:budget", Tenant: "acme"},
+	{Subject: "folder:finance", Relation: "parent", Object: "document:roadmap", Tenant: "acme"},
+})
+if err != nil {
+	return err
+}
+```
+
+`RelationshipTuples.BulkDelete` takes the subject, the relation, and the object of each tuple:
+
+```go
+err := client.RelationshipTuples.BulkDelete(ctx, []models.RelationshipTupleDelete{
+	{Subject: "folder:finance", Relation: "parent", Object: "document:budget"},
+})
+if err != nil {
+	return err
+}
+```
+
+For when `Tenant` is required, see [Create a relationship tuple](/sdk/golang/relationship-tuple/relationship-tuples/#create-a-relationship-tuple).
+
+## Results and errors of bulk calls
+
+Except for the role assignment methods, a bulk method returns only an `error`. It reports nothing about each item. To confirm what a call changed, read the objects back with a [list method](/sdk/golang/lists-and-pagination/).
+
+| Error | Cause |
+| --- | --- |
+| A `*permit.Error` with `StatusCode` 400 | The call has no items, or the Permit API rejects one of the relationship tuples, for example one without a `Tenant` whose two instances don't exist. |
+| `permit.ErrForbidden` | The call holds more items than the limit, or the API key has no access to the environment. `Users.BulkReplace` also has a limit for the role assignments of all its users together. Over that limit, it stores nothing. |
+| `permit.ErrConflict` | `Users.BulkCreate` got a user that exists. Or a role assignment names a resource instance of another tenant, in `RoleAssignments.BulkAssign`, `Users.BulkCreate`, or `Users.BulkReplace`. |
+| `permit.ErrNotFound` | An item names an object that doesn't exist, such as the role of an assignment. |
+| `permit.ErrValidation` | A field failed validation, or the call holds more relationship tuples than the limit. The `Validation` field of the `*permit.Error` names the field. |
+
+After a server error or a lost connection, the SDK repeats the replace and delete calls, but not the create and assign calls, because the first request may have created the objects. See [Handle errors and retries with the Go SDK](/sdk/golang/errors-and-retries/).
+
+A policy decision point (PDP) gets bulk changes from Permit after the call returns, so a permission check right after a bulk call can miss them. Bulk methods can't wait for the PDP: a bulk call through a `WaitForSync` copy of a service returns an error that matches `permit.ErrInvalidConfig`.
+
+## Wait for a background task
+
+Some operations take longer than one request, so the Permit API runs them as [background tasks](/api/background-tasks/). These methods of the Go SDK return a task:
+
+| Method | Task |
+| --- | --- |
+| [`client.Environments.CopyAsync`](/sdk/golang/environment-administration/#copy-an-environment) | Copies an environment. `client.Environments.CopyResult` reads the task again. |
+| [`client.PolicyGuards.AssociateProject`](/sdk/golang/early-access/#policy-guards) | Applies a Policy Guard to a project. |
+| [`client.PolicyGuards.CreateRule`](/sdk/golang/early-access/#policy-guards) | Applies a Policy Guard rule to the guarded projects. |
+
+Each method takes a `*permit.TaskOptions`. `Wait` is how long the Permit API holds its answer for the task to end, up to 60 seconds. With `nil` options, the API answers at once.
+
+This code copies the environment `staging` into a new environment and reads the task until it ends:
+
+```go
+ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+defer cancel()
+
+task, err := client.Environments.CopyAsync(ctx, "my-project", "staging", models.EnvironmentCopy{
+	TargetEnv: models.EnvironmentCopyTarget{
+		New: &models.EnvironmentCreate{Key: "qa", Name: "QA"},
+	},
+}, nil)
+if err != nil {
+	return err
+}
+for task.Status == models.TaskStatusProcessing {
+	task, err = client.Environments.CopyResult(ctx, "my-project", "staging", task.TaskID,
+		&permit.TaskOptions{Wait: 30 * time.Second})
+	if err != nil {
+		return err
+	}
+}
+if task.Status != models.TaskStatusSuccess {
+	return fmt.Errorf("copy task %s: %s: %+v", task.TaskID, task.Status, task.Error)
+}
+fmt.Println("the copy is done")
+```
+
+The code prints `the copy is done`.
+
+The wait counts toward the timeout of the call, 30 seconds by default. The deadline of `ctx` replaces that timeout, so the code sets one. Without a deadline in `ctx`, build the client with a longer `permit.WithTimeout`.
+
+A failed task isn't an error of the call: the method returns a `nil` error and a task whose `Status` is `models.TaskStatusFailure`. Check `Status`, and read the cause from the `Error` field of the task.
+
+## Related pages
+
+- [Perform bulk operations with the Permit API](/how-to/bulk-operations/)
+- [Lists and pagination in the Go SDK](/sdk/golang/lists-and-pagination/)
+- [Manage users and roles with the Go SDK](/sdk/golang/users-and-roles/)
+- [Administer environments with the Go SDK](/sdk/golang/environment-administration/)
