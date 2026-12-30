@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/config"
 	"github.com/permitio/permit-mcp/v2/internal/credentials"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
@@ -53,8 +54,17 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 	if err != nil {
 		return err
 	}
+	operations, err := catalog.Default()
+	if err != nil {
+		return err
+	}
+	pdp, err := permitapi.NewPDP(settings.PDPURL, client)
+	if err != nil {
+		return err
+	}
+	deps := tools.Deps{API: api, PDP: pdp, Catalog: operations, Audit: log}
 	httpServer, err := server.NewHTTPServer(
-		server.New(version(debug.ReadBuildInfo()), tools.Deps{API: api, Audit: log}, logger),
+		server.New(version(debug.ReadBuildInfo()), deps, logger),
 		server.HTTPConfig{
 			PublicURL:    settings.MCPURL,
 			AllowedHosts: settings.AllowedHosts,
@@ -110,12 +120,21 @@ func serveStdio(
 	if err != nil {
 		return fmt.Errorf("%s: %w", config.APIKey, err)
 	}
-	api, err := permitapi.New(settings.APIURL, key, newHTTPClient(new(net.Dialer).DialContext))
+	client := newHTTPClient(new(net.Dialer).DialContext)
+	api, err := permitapi.New(settings.APIURL, key, client)
+	if err != nil {
+		return err
+	}
+	pdp, err := permitapi.NewPDP(settings.PDPURL, client)
+	if err != nil {
+		return err
+	}
+	operations, err := catalog.Default()
 	if err != nil {
 		return err
 	}
 	mcpServer := server.New(version(debug.ReadBuildInfo()),
-		tools.Deps{API: api, APIKey: true, Audit: log}, logger)
+		tools.Deps{API: api, PDP: pdp, APIKey: true, Catalog: operations, Audit: log}, logger)
 	return server.ServeStdio(ctx, mcpServer, log, stdin, stdout)
 }
 
@@ -141,8 +160,8 @@ func observe(
 // that one that does not answer leaves time for the next.
 const connectTimeout = 5 * time.Second
 
-// newHTTPClient returns the client for the identity provider and the Permit API. It connects with
-// dial. Those who use it set the deadline of each request.
+// newHTTPClient returns the client for the identity provider, the Permit API and the PDP. It
+// connects with dial. Those who use it set the deadline of each request.
 func newHTTPClient(
 	dial func(ctx context.Context, network, address string) (net.Conn, error),
 ) *http.Client {
@@ -158,7 +177,7 @@ func newHTTPClient(
 		ForceAttemptHTTP2:   true,
 		TLSHandshakeTimeout: 10 * time.Second,
 		IdleConnTimeout:     90 * time.Second,
-		// All requests go to two hosts, so the default of 2 would close most connections.
+		// All requests go to three hosts at most, so the default of 2 would close most connections.
 		MaxIdleConnsPerHost: 32,
 		// HTTP/2 sends all requests to a host over one connection. When a load balancer or a NAT
 		// gateway forgets that one, each of them would fail until TCP gives up after minutes.

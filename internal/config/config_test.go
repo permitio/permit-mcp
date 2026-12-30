@@ -41,7 +41,11 @@ func TestStdio(t *testing.T) {
 		t.Errorf("the API URL is %q and the key %q", got.APIURL, got.APIKey.Reveal())
 	}
 
-	vars[config.APIURL] = "http://localhost:8000"
+	if got.PDPURL != "https://cloudpdp.api.permit.io" {
+		t.Errorf("the URL of the PDP is %q", got.PDPURL)
+	}
+
+	vars[config.APIURL], vars[config.PDPURL] = "http://localhost:8000", "http://localhost:7766"
 	if got, err = config.Stdio(getenv(vars)); err != nil || got.APIURL != vars[config.APIURL] {
 		t.Errorf("the API URL is %q, %v", got.APIURL, err)
 	}
@@ -58,6 +62,7 @@ func TestHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.APIURL != "https://api.permit.io" || got.Listen != "127.0.0.1:8080" ||
+		got.PDPURL != "https://cloudpdp.api.permit.io" ||
 		got.MCPURL != "https://mcp.example.test/mcp" || got.AllowedHosts != nil {
 		t.Errorf("the settings are %+v", got)
 	}
@@ -199,6 +204,7 @@ func TestHTTPRefuses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			vars := valid()
+			vars[config.PDPURL] = "https://pdp.example.test"
 			vars[tt.variable] = tt.value
 			_, err := config.HTTP(getenv(vars))
 			if err == nil || !strings.HasPrefix(err.Error(), tt.variable+" ") ||
@@ -215,7 +221,7 @@ func TestHTTPRefuses(t *testing.T) {
 func TestPlainHTTP(t *testing.T) {
 	for _, host := range []string{"localhost:8000", "LOCALHOST", "127.0.0.1:8000", "[::1]:8000"} {
 		vars := valid()
-		vars[config.APIURL] = "http://" + host
+		vars[config.APIURL], vars[config.PDPURL] = "http://"+host, "https://pdp.example.test"
 		if _, err := config.HTTP(getenv(vars)); err != nil {
 			t.Errorf("%s: %v", host, err)
 		}
@@ -229,5 +235,52 @@ func TestPlainHTTP(t *testing.T) {
 	vars[config.AllowPlainHTTP] = "true"
 	if _, err := config.HTTP(getenv(vars)); err != nil {
 		t.Errorf("plain http is refused although it is allowed: %v", err)
+	}
+}
+
+// TestPDPURL reads the setting in both modes. The PDP gets an API key and decides who may do what,
+// so nobody on the way may read or change what is said.
+func TestPDPURL(t *testing.T) {
+	fromStdio := func(vars map[string]string) (string, error) {
+		vars[config.APIKey] = "permit_key_FAKE"
+		settings, err := config.Stdio(getenv(vars))
+		return settings.PDPURL, err
+	}
+	fromHTTP := func(vars map[string]string) (string, error) {
+		maps.Copy(vars, valid())
+		settings, err := config.HTTP(getenv(vars))
+		return settings.PDPURL, err
+	}
+	for mode, read := range map[string]func(map[string]string) (string, error){
+		"stdio": fromStdio, "http": fromHTTP,
+	} {
+		for _, url := range []string{
+			"https://pdp.example.test:7766/base", "http://localhost:7766", "http://127.0.0.1:7766",
+			"http://[::1]:7766",
+		} {
+			if got, err := read(map[string]string{config.PDPURL: url}); got != url || err != nil {
+				t.Errorf("%s: %s gave %q, %v", mode, url, got, err)
+			}
+		}
+		const plain = "http://pdp.example.test:7766"
+		_, err := read(map[string]string{config.PDPURL: plain})
+		if err == nil || !strings.HasPrefix(err.Error(), "PERMIT_PDP_URL must use https") {
+			t.Errorf("%s: plain http to another machine gave %v", mode, err)
+		}
+		got, err := read(map[string]string{config.PDPURL: plain, config.AllowPlainHTTP: "true"})
+		if got != plain || err != nil {
+			t.Errorf("%s: plain http that is allowed gave %q, %v", mode, got, err)
+		}
+
+		// The API keys of another Permit API must not go to Permit's cloud unasked.
+		_, err = read(map[string]string{config.APIURL: "https://permit.example.test"})
+		if err == nil || err.Error() != "PERMIT_PDP_URL is not set, and has no default when"+
+			" PERMIT_API_URL is not https://api.permit.io" {
+			t.Errorf("%s: another Permit API without a PDP gave %v", mode, err)
+		}
+		got, err = read(map[string]string{config.APIURL: "https://api.permit.io/"})
+		if got != "https://cloudpdp.api.permit.io" || err != nil {
+			t.Errorf("%s: the default Permit API gave %q, %v", mode, got, err)
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package permitapi
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -21,6 +22,8 @@ func FuzzNewRequest(f *testing.F) {
 		{`\..\`, "\x00\r\n", "\x00", "\r\n"},
 		{"..", "a", "k", "v"},
 		{".", "", "k", "v"},
+		{"templates", "", "k", "v"},
+		{"", "a", "k", "v"},
 		{"ü", ":@!$&'()*+,;=", "ü", "%zz"},
 	} {
 		f.Add(seed[0], seed[1], seed[2], seed[3])
@@ -41,14 +44,15 @@ func FuzzNewRequest(f *testing.F) {
 	f.Fuzz(func(t *testing.T, first, second, key, value string) {
 		segments := []string{first, second}
 		query := url.Values{key: {value}}
-		refused := slices.ContainsFunc(segments, func(s string) bool {
-			return s == "" || s == "." || s == ".." || strings.Contains(s, "/")
+		// An empty segment at the end is the slash that some paths end in.
+		refused := first == "" || slices.ContainsFunc(segments, func(s string) bool {
+			return s == "." || s == ".." || strings.Contains(s, "/")
 		})
 		for base, client := range clients {
-			req, err := client.newRequest(t.Context(), http.MethodGet, segments, query)
+			req, err := client.newRequest(t.Context(), http.MethodGet, segments, query, nil)
 			if refused {
-				if err == nil {
-					t.Errorf("the segments %q gave %s", segments, req.URL)
+				if !errors.Is(err, ErrSegment) {
+					t.Errorf("the segments %q gave %v", segments, err)
 				}
 				continue
 			}

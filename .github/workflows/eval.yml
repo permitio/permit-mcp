@@ -1,0 +1,76 @@
+# Runs the evaluation of internal/eval, by hand only: it calls a model, which costs money, and
+# max_usd bounds what one run costs. See CONTRIBUTING.md.
+name: Evaluation
+
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: The model to measure
+        type: string
+        default: claude-opus-5-6
+      effort:
+        description: How hard the model is asked to work
+        type: string
+        default: medium
+      runs:
+        description: How often each task runs on each surface
+        type: number
+        default: 3
+      # No default: whoever starts a run says what it may spend.
+      max_usd:
+        description: The most that the run may cost, in USD
+        type: number
+        required: true
+
+permissions: {}
+
+# One run at a time, on any branch, so that two runs never spend at once.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+
+jobs:
+  evaluate:
+    name: Run the evaluation
+    runs-on: ubuntu-24.04
+    # It has the key, and the rule on who may use it.
+    environment: evaluation
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The report in Markdown is the summary of the run; the rest goes to the log.
+      - name: Run the evaluation
+        # Less than the job has, so that the report of a run that takes too long is still kept.
+        timeout-minutes: 340
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.EVAL_ANTHROPIC_API_KEY }}
+          MODEL: ${{ inputs.model }}
+          EFFORT: ${{ inputs.effort }}
+          RUNS: ${{ inputs.runs }}
+          MAX_USD: ${{ inputs.max_usd }}
+        run: |
+          # shellcheck disable=SC2016 # the inner bash expands the variables
+          .github/scripts/guard.sh bash -c 'go run ./internal/eval/run -model "$MODEL" \
+            -effort "$EFFORT" -runs "$RUNS" -max-usd "$MAX_USD" -report eval-report.json \
+            >> "$GITHUB_STEP_SUMMARY"'
+      # Also after a run that stopped at its bound, which fails the step above, and after one that
+      # somebody cancelled: its trials are paid for.
+      - name: Keep the whole report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: eval-report
+          path: eval-report.json

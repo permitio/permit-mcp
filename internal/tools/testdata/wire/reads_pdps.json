@@ -1,0 +1,316 @@
+[
+  {
+    "operation": "get_detailed_audit_log",
+    "arguments": {
+      "proj_id": "shop",
+      "env_id": "prod",
+      "log_id": "10900000-0000-4000-8000-000000000001"
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/pdps/shop/prod/audit_logs/10900000-0000-4000-8000-000000000001"
+      }
+    ],
+    "answer": {
+      "id": "10000000-0000-4000-8000-000000000001",
+      "raw_data": {
+        "engine": "OPA",
+        "action": "planted-raw",
+        "context": "planted-raw",
+        "decision": "planted-raw",
+        "process_time_ms": "planted-raw",
+        "query": "planted-raw",
+        "resource_type": "planted-raw",
+        "tenant": "planted-raw",
+        "user_email": "planted-raw",
+        "user_key": "planted-raw",
+        "user_name": "planted-raw",
+        "decision_id": "99999999-0000-4000-8000-000000000001",
+        "labels": {"id": "99999999-0000-4000-8000-000000000002", "version": "planted-version"},
+        "timestamp": "1999-12-31T23:59:59Z",
+        "path": "planted-path",
+        "input": {"user": "planted-user"},
+        "result": {"user": "planted-user"},
+        "metrics": {
+          "timer_rego_input_parse_ns": 1,
+          "timer_rego_query_parse_ns": 1,
+          "timer_rego_query_compile_ns": 1,
+          "timer_rego_query_eval_ns": 1,
+          "timer_rego_module_parse_ns": 1,
+          "timer_rego_module_compile_ns": 1,
+          "timer_server_handler_ns": 1
+        }
+      },
+      "timestamp": "2026-04-05T06:07:08Z",
+      "created_at": "1999-12-31T23:59:59Z",
+      "query": "check",
+      "user_key": "dana",
+      "user_email": "dana@example.com",
+      "user_name": "Dana Lee",
+      "resource_type": "document",
+      "tenant": "acme",
+      "action": "read",
+      "decision": true,
+      "reason": "planted-reason",
+      "org_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+      "project_id": "99999999-0000-4000-8000-000000000004",
+      "env_id": "99999999-0000-4000-8000-000000000005",
+      "pdp_config_id": "10800000-0000-4000-8000-000000000001",
+      "input": {"user": "planted-user"},
+      "result": {"user": "planted-user"},
+      "context": {"user": "planted-user"},
+      "objects": {
+        "id": "99999999-0000-4000-8000-000000000006",
+        "organization_object": {
+          "id": "99999999-0000-4000-8000-000000000007",
+          "key": "planted-key",
+          "name": "planted-name",
+          "created_at": "1999-12-31T23:59:59Z",
+          "updated_at": "1999-12-31T23:59:59Z"
+        },
+        "project_object": {
+          "id": "99999999-0000-4000-8000-000000000008",
+          "key": "planted-key",
+          "name": "planted-name",
+          "created_at": "1999-12-31T23:59:59Z",
+          "updated_at": "1999-12-31T23:59:59Z"
+        },
+        "environment_object": {
+          "id": "99999999-0000-4000-8000-000000000009",
+          "key": "planted-key",
+          "name": "planted-name",
+          "created_at": "1999-12-31T23:59:59Z",
+          "updated_at": "1999-12-31T23:59:59Z"
+        },
+        "pdp_config_object": {"id": "99999999-0000-4000-8000-000000000010", "name": "planted-name"},
+        "user_object": {
+          "id": "99999999-0000-4000-8000-000000000011",
+          "key": "dana",
+          "email": "dana@example.com",
+          "first_name": "Dana",
+          "last_name": "Lee",
+          "attributes": {"department": "sales"},
+          "roles": [
+            {
+              "subject_str": "planted-subject-str",
+              "relation_str": "planted-relation-str",
+              "object_str": "planted-object-str"
+            }
+          ],
+          "assigned_roles": ["viewer"],
+          "created_at": "1999-12-31T23:59:59Z",
+          "updated_at": "1999-12-31T23:59:59Z"
+        },
+        "action_object": {
+          "id": "99999999-0000-4000-8000-000000000012",
+          "key": "read",
+          "name": "Read",
+          "created_at": "1999-12-31T23:59:59Z",
+          "updated_at": "1999-12-31T23:59:59Z"
+        },
+        "resource_type_object": {
+          "id": "99999999-0000-4000-8000-000000000013",
+          "key": "document",
+          "name": "Document",
+          "attributes": [{"type": "bool", "key": "planted-key"}],
+          "created_at": "1999-12-31T23:59:59Z",
+          "updated_at": "1999-12-31T23:59:59Z"
+        },
+        "tenant_object": {
+          "id": "99999999-0000-4000-8000-000000000014",
+          "key": "acme",
+          "name": "Acme",
+          "attributes": {"department": "sales"},
+          "created_at": "1999-12-31T23:59:59Z",
+          "updated_at": "1999-12-31T23:59:59Z"
+        },
+        "created_at": "1999-12-31T23:59:59Z"
+      }
+    },
+    "result": {
+      "data": {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "timestamp": "2026-04-05T06:07:08Z",
+        "query": "check",
+        "user_key": "dana",
+        "user_email": "dana@example.com",
+        "user_name": "Dana Lee",
+        "resource_type": "document",
+        "tenant": "acme",
+        "action": "read",
+        "decision": true,
+        "pdp_config_id": "10800000-0000-4000-8000-000000000001",
+        "objects": {
+          "user_object": {
+            "key": "dana",
+            "email": "dana@example.com",
+            "first_name": "Dana",
+            "last_name": "Lee",
+            "attributes": {"department": "sales"},
+            "assigned_roles": ["viewer"]
+          },
+          "action_object": {"key": "read", "name": "Read"},
+          "resource_type_object": {"key": "document", "name": "Document"},
+          "tenant_object": {"key": "acme", "name": "Acme", "attributes": {"department": "sales"}}
+        }
+      },
+      "more": false
+    }
+  },
+  {
+    "operation": "list_audit_logs",
+    "arguments": {
+      "proj_id": "shop",
+      "env_id": "prod",
+      "pdp_id": "10800000-0000-4000-8000-000000000001",
+      "users": ["dana", "lee"],
+      "decision": false,
+      "resources": ["document", "folder"],
+      "tenant": "acme",
+      "action": "read",
+      "timestamp_from": 1700000000,
+      "timestamp_to": 1700007200,
+      "sort_by": "None",
+      "query": "get_user_permissions",
+      "page": 2,
+      "per_page": 7
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/pdps/shop/prod/audit_logs",
+        "query": {
+          "pdp_id": ["10800000-0000-4000-8000-000000000001"],
+          "users": ["dana", "lee"],
+          "decision": ["false"],
+          "resources": ["document", "folder"],
+          "tenant": ["acme"],
+          "action": ["read"],
+          "timestamp_from": ["1700000000"],
+          "timestamp_to": ["1700007200"],
+          "sort_by": ["None"],
+          "query": ["get_user_permissions"],
+          "page": ["2"],
+          "per_page": ["7"]
+        }
+      }
+    ],
+    "answer": {
+      "data": [
+        {
+          "id": "10000000-0000-4000-8000-000000000001",
+          "raw_data": {
+            "engine": "OPA",
+            "action": "planted-raw",
+            "context": "planted-raw",
+            "decision": "planted-raw",
+            "process_time_ms": "planted-raw",
+            "query": "planted-raw",
+            "resource_type": "planted-raw",
+            "tenant": "planted-raw",
+            "user_email": "planted-raw",
+            "user_key": "planted-raw",
+            "user_name": "planted-raw",
+            "decision_id": "99999999-0000-4000-8000-000000000001",
+            "labels": {"id": "99999999-0000-4000-8000-000000000002", "version": "planted-version"},
+            "timestamp": "1999-12-31T23:59:59Z",
+            "path": "planted-path",
+            "input": {"user": "planted-user"},
+            "result": {"user": "planted-user"},
+            "metrics": {
+              "timer_rego_input_parse_ns": 1,
+              "timer_rego_query_parse_ns": 1,
+              "timer_rego_query_compile_ns": 1,
+              "timer_rego_query_eval_ns": 1,
+              "timer_rego_module_parse_ns": 1,
+              "timer_rego_module_compile_ns": 1,
+              "timer_server_handler_ns": 1
+            }
+          },
+          "timestamp": "2026-04-05T06:07:08Z",
+          "created_at": "1999-12-31T23:59:59Z",
+          "query": "get_user_permissions",
+          "user_key": "dana",
+          "user_email": "dana@example.com",
+          "user_name": "Dana Lee",
+          "resource_type": "document",
+          "tenant": "acme",
+          "action": "read",
+          "decision": false,
+          "reason": "planted-reason",
+          "org_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+          "project_id": "99999999-0000-4000-8000-000000000004",
+          "env_id": "99999999-0000-4000-8000-000000000005",
+          "pdp_config_id": "10800000-0000-4000-8000-000000000001",
+          "input": {"user": "planted-user"},
+          "result": {"user": "planted-user"},
+          "context": {"user": "planted-user"}
+        }
+      ],
+      "total_count": 8,
+      "page_count": 2,
+      "pagination_count": 8
+    },
+    "result": {
+      "data": [
+        {
+          "id": "10000000-0000-4000-8000-000000000001",
+          "timestamp": "2026-04-05T06:07:08Z",
+          "query": "get_user_permissions",
+          "user_key": "dana",
+          "user_email": "dana@example.com",
+          "user_name": "Dana Lee",
+          "resource_type": "document",
+          "tenant": "acme",
+          "action": "read",
+          "decision": false,
+          "pdp_config_id": "10800000-0000-4000-8000-000000000001"
+        }
+      ],
+      "page": 2,
+      "per_page": 7,
+      "total_count": 8,
+      "more": false
+    }
+  },
+  {
+    "operation": "list_pdp_configs",
+    "arguments": {"proj_id": "shop", "env_id": "prod", "page": 2, "per_page": 7},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/pdps/shop/prod/configs",
+        "query": {"page": ["2"], "per_page": ["7"]}
+      }
+    ],
+    "answer": [
+      {
+        "id": "10000000-0000-4000-8000-000000000001",
+        "name": "Production PDP",
+        "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+        "project_id": "99999999-0000-4000-8000-000000000002",
+        "environment_id": "99999999-0000-4000-8000-000000000003",
+        "client_secret": "planted-secret",
+        "opal_server_access_token": "planted-secret",
+        "num_shards": 2,
+        "debug_audit_logs": true,
+        "min_pdp_version": "0.9.0"
+      }
+    ],
+    "result": {
+      "data": [
+        {
+          "id": "10000000-0000-4000-8000-000000000001",
+          "name": "Production PDP",
+          "num_shards": 2,
+          "debug_audit_logs": true,
+          "min_pdp_version": "0.9.0"
+        }
+      ],
+      "page": 2,
+      "per_page": 7,
+      "more": false
+    }
+  }
+]

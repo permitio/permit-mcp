@@ -18,6 +18,11 @@ import (
 // maxAnswerBytes is the size of the longest answer that is read.
 const maxAnswerBytes = 4 << 20
 
+// ErrTooLong says that an answer of the Permit API is longer than the longest that is read. It is
+// an ErrUnavailable too, but the same request never gets another answer. When it is the answer to
+// the token exchange that is too long, the error is not of this kind.
+var ErrTooLong = fmt.Errorf("%w: the request to the Permit API failed", ErrUnavailable)
+
 // noAccess is the access level of a grant that lets the member do nothing. The Permit API gives it
 // to a member who is known to an organization and has no role there yet.
 const noAccess = "no_access"
@@ -104,7 +109,12 @@ func (c *Client) Open(
 	if caller == nil {
 		open = s.openAPIKey
 	}
-	if err := open(ctx); err != nil {
+	err := open(ctx)
+	if hasStatus(err, http.StatusNotFound) {
+		// The path has nothing that the caller gave, so the base URL must be of another server.
+		return nil, fmt.Errorf("%w: it does not have what opens a session: %w", ErrUnavailable, err)
+	}
+	if err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -114,7 +124,7 @@ func (c *Client) Open(
 func (s *Session) openAPIKey(ctx context.Context) error {
 	var scope Grant
 	// The scope names the organization of the key, whichever one was asked for.
-	err := s.send(ctx, http.MethodGet, uuid.Nil(), &scope, nil, "v2", "api-key", "scope")
+	err := s.readIn(ctx, uuid.Nil(), &scope, nil, "v2", "api-key", "scope")
 	switch {
 	case hasStatus(err, http.StatusForbidden):
 		return fmt.Errorf("%w: it is not an API key", ErrCredentialRefused)
@@ -146,7 +156,7 @@ func (s *Session) openMember(ctx context.Context) error {
 		IsSuperuser *bool   `json:"is_superuser"`
 		Grants      []Grant `json:"grants"`
 	}
-	err := s.Get(ctx, &member, nil, "v2", "members", "me")
+	err := s.Read(ctx, &member, nil, "v2", "members", "me")
 	switch {
 	case hasStatus(err, http.StatusUnauthorized):
 		return ErrSignInFirst
@@ -189,7 +199,7 @@ func granted(grants []Grant) []uuid.UUID {
 // member for a while, so the list of them does not settle this.
 func (s *Session) confirmOrganization(ctx context.Context) error {
 	var active Organization
-	err := s.Get(ctx, &active, nil, "v2", "orgs", "active", "org")
+	err := s.Read(ctx, &active, nil, "v2", "orgs", "active", "org")
 	switch {
 	case hasStatus(err, http.StatusForbidden), hasStatus(err, http.StatusNotFound):
 		return fmt.Errorf("%w: it does not show it", ErrOrganizationNotActive)
@@ -211,7 +221,7 @@ func (s *Session) confirmProjects(ctx context.Context) error {
 	var projects []struct {
 		OrganizationID uuid.UUID `json:"organization_id"`
 	}
-	if err := s.Get(ctx, &projects, nil, "v2", "projects"); err != nil {
+	if err := s.Read(ctx, &projects, nil, "v2", "projects"); err != nil {
 		return err
 	}
 	for _, project := range projects {
@@ -255,7 +265,7 @@ func (a *Account) Organizations(ctx context.Context) ([]Organization, error) {
 		ids := granted(a.grants)
 		for _, id := range ids[:min(len(ids), maxNamed)] {
 			var found Organization
-			err := a.send(ctx, http.MethodGet, uuid.Nil(), &found, nil, "v2", "orgs", id.String())
+			err := a.readIn(ctx, uuid.Nil(), &found, nil, "v2", "orgs", id.String())
 			if hasStatus(err, http.StatusNotFound) {
 				// The organization was deleted, and the grant in it was not.
 				continue
@@ -274,7 +284,7 @@ func (a *Account) Organizations(ctx context.Context) ([]Organization, error) {
 		}
 		return organizations, nil
 	}
-	err := a.send(ctx, http.MethodGet, uuid.Nil(), &organizations, nil, "v2", "orgs")
+	err := a.readIn(ctx, uuid.Nil(), &organizations, nil, "v2", "orgs")
 	return organizations, err
 }
 
@@ -338,7 +348,9 @@ func (a *Account) send(
 		return err
 	}
 	if answer.Status < 200 || answer.Status > 299 {
-		return &StatusError{Code: answer.Status, RetryAfter: answer.RetryAfter}
+		return &StatusError{
+			Code: answer.Status, ErrorCode: errorCode(answer.Body), RetryAfter: answer.RetryAfter,
+		}
 	}
 	if organization != uuid.Nil() && !isOf(organization, answer.Body) {
 		return fmt.Errorf("%w: the Permit API answered for another organization than the one of"+
@@ -365,7 +377,7 @@ func (a *Account) request(
 	}
 	ctx, cancel := context.WithTimeout(ctx, a.client.timeout)
 	defer cancel()
-	req, err := a.client.newRequest(ctx, method, segments, query)
+	req, err := a.client.newRequest(ctx, method, segments, query, nil)
 	if err != nil {
 		return httpcall.Answer{}, token, err
 	}
@@ -375,7 +387,12 @@ func (a *Account) request(
 		req.Header.Set("X-Permit-Active-Org-Id", organization.String())
 	}
 	answer, err := httpcall.Do(a.client.http, req, "Permit API "+req.Method, maxAnswerBytes)
-	if err != nil {
+	switch {
+	case httpcall.ConnectionFailed(err), errors.Is(err, httpcall.ErrNoAnswer):
+		err = fmt.Errorf("%w: %w", errConnection, err)
+	case errors.Is(err, httpcall.ErrTooLong):
+		err = fmt.Errorf("%w: %w", ErrTooLong, err)
+	case err != nil:
 		err = fmt.Errorf("%w: the request to the Permit API failed: %w", ErrUnavailable, err)
 	}
 	return answer, token, err
@@ -386,6 +403,8 @@ func (a *Account) request(
 func isOf(organization uuid.UUID, answer []byte) bool {
 	type item struct {
 		OrganizationID *string `json:"organization_id"`
+		// OrgID is what the logs call it.
+		OrgID *string `json:"org_id"`
 	}
 	var page struct {
 		item
@@ -395,14 +414,17 @@ func isOf(organization uuid.UUID, answer []byte) bool {
 	// An answer is one or the other at most. What has another form names no organization.
 	_ = json.Unmarshal(answer, &page)
 	_ = json.Unmarshal(answer, &items)
-	items = append(append(items, page.Data...), page.item)
-	return !slices.ContainsFunc(items, func(i item) bool {
-		if i.OrganizationID == nil {
-			return false
+	for _, i := range append(append(items, page.Data...), page.item) {
+		for _, named := range []*string{i.OrganizationID, i.OrgID} {
+			if named == nil {
+				continue
+			}
+			if id, err := uuid.Parse(*named); err != nil || id != organization {
+				return false
+			}
 		}
-		id, err := uuid.Parse(*i.OrganizationID)
-		return err != nil || id != organization
-	})
+	}
+	return true
 }
 
 // hasStatus reports whether err is an answer of the Permit API with that status.

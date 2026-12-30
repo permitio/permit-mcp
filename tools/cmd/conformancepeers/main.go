@@ -123,6 +123,7 @@ func runAgainst(
 		"PERMIT_MCP_TOKEN_URL=" + upstream + "/token",
 		"PERMIT_MCP_ALGORITHMS=RS256",
 		"PERMIT_API_URL=" + upstream,
+		"PERMIT_PDP_URL=" + upstream,
 		"PERMIT_API_AUDIENCE=" + audience,
 		"PERMIT_MCP_CLIENT_ID=" + clientID,
 		"PERMIT_MCP_CLIENT_SECRET=" + clientSecret,

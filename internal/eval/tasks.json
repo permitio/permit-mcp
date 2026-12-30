@@ -1,0 +1,839 @@
+[
+  {
+    "id": "account-signed-in-as",
+    "area": "account",
+    "ask": "what are you connected to Permit as, a person or an API key? and how many calls a minute do we get?",
+    "accept": [[{"op": "whoami"}]]
+  },
+  {
+    "id": "decisions-check-type",
+    "area": "decisions",
+    "ask": "Can Kim approve invoices in the Blue Harbor tenant of the shop project, production?",
+    "accept": [
+      [
+        {
+          "op": "check",
+          "args": {
+            "project": "shop",
+            "environment": "prod",
+            "user": "kim",
+            "action": "approve",
+            "resource_type": "invoice",
+            "tenant": "blue-harbor"
+          },
+          "if_given": {"resource_key": []}
+        }
+      ],
+      [
+        {
+          "op": "check_bulk",
+          "args": {
+            "project": "shop",
+            "environment": "prod",
+            "questions": [
+              {
+                "user": "kim",
+                "action": "approve",
+                "resource_type": "invoice",
+                "tenant": "blue-harbor"
+              }
+            ]
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "id": "decisions-check-one-document",
+    "area": "decisions",
+    "ask": "is lee allowed to edit the q3-plan document? red maple tenant, helpdesk prod",
+    "held_out": true,
+    "accept": [
+      [
+        {
+          "op": "check",
+          "args": {
+            "project": "helpdesk",
+            "environment": "prod",
+            "user": "lee",
+            "action": "edit",
+            "resource_type": "document",
+            "resource_key": "q3-plan",
+            "tenant": "red-maple"
+          }
+        }
+      ],
+      [
+        {
+          "op": "check_bulk",
+          "args": {
+            "project": "helpdesk",
+            "environment": "prod",
+            "questions": [
+              {
+                "user": "lee",
+                "action": "edit",
+                "resource_type": "document",
+                "resource_key": "q3-plan",
+                "tenant": "red-maple"
+              }
+            ]
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "id": "decisions-check-no-tenants",
+    "area": "decisions",
+    "ask": "We don't use tenants in helpdesk dev. Can Noor create invoices there?",
+    "accept": [
+      [
+        {
+          "op": "check",
+          "args": {
+            "project": "helpdesk",
+            "environment": "dev",
+            "user": "noor",
+            "action": "create",
+            "resource_type": "invoice",
+            "tenant": "default"
+          },
+          "if_given": {"resource_key": []}
+        }
+      ],
+      [
+        {
+          "op": "check_bulk",
+          "args": {
+            "project": "helpdesk",
+            "environment": "dev",
+            "questions": [
+              {
+                "user": "noor",
+                "action": "create",
+                "resource_type": "invoice",
+                "tenant": "default"
+              }
+            ]
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "id": "decisions-check-two",
+    "area": "decisions",
+    "ask": "two quick yes/nos for shop production, Blue Harbor tenant: may Dana approve invoices, and may Lee delete them?",
+    "accept": [
+      [
+        {
+          "op": "check_bulk",
+          "args": {
+            "project": "shop",
+            "environment": "prod",
+            "questions": [
+              {
+                "user": "dana",
+                "action": "approve",
+                "resource_type": "invoice",
+                "tenant": "blue-harbor"
+              },
+              {
+                "user": "lee",
+                "action": "delete",
+                "resource_type": "invoice",
+                "tenant": "blue-harbor"
+              }
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "op": "check",
+          "args": {
+            "project": "shop",
+            "environment": "prod",
+            "user": "dana",
+            "action": "approve",
+            "resource_type": "invoice",
+            "tenant": "blue-harbor"
+          }
+        },
+        {
+          "op": "check",
+          "args": {
+            "project": "shop",
+            "environment": "prod",
+            "user": "lee",
+            "action": "delete",
+            "resource_type": "invoice",
+            "tenant": "blue-harbor"
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "id": "decisions-check-three",
+    "area": "decisions",
+    "ask": "helpdesk production, red maple tenant - can Kim share documents? can Noor manage folders? can Dana read invoices?",
+    "held_out": true,
+    "accept": [
+      [
+        {
+          "op": "check_bulk",
+          "args": {
+            "project": "helpdesk",
+            "environment": "prod",
+            "questions": [
+              {
+                "user": "kim",
+                "action": "share",
+                "resource_type": "document",
+                "tenant": "red-maple"
+              },
+              {
+                "user": "noor",
+                "action": "manage",
+                "resource_type": "folder",
+                "tenant": "red-maple"
+              },
+              {"user": "dana", "action": "read", "resource_type": "invoice", "tenant": "red-maple"}
+            ]
+          }
+        }
+      ],
+      [
+        {
+          "op": "check",
+          "args": {
+            "project": "helpdesk",
+            "environment": "prod",
+            "user": "kim",
+            "action": "share",
+            "resource_type": "document",
+            "tenant": "red-maple"
+          }
+        },
+        {
+          "op": "check",
+          "args": {
+            "project": "helpdesk",
+            "environment": "prod",
+            "user": "noor",
+            "action": "manage",
+            "resource_type": "folder",
+            "tenant": "red-maple"
+          }
+        },
+        {
+          "op": "check",
+          "args": {
+            "project": "helpdesk",
+            "environment": "prod",
+            "user": "dana",
+            "action": "read",
+            "resource_type": "invoice",
+            "tenant": "red-maple"
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "id": "decisions-who-can-type",
+    "area": "decisions",
+    "ask": "who can approve invoices in the Blue Harbor tenant of the shop project, production?",
+    "accept": [
+      [
+        {
+          "op": "who_can",
+          "args": {
+            "project": "shop",
+            "environment": "prod",
+            "action": "approve",
+            "resource_type": "invoice",
+            "tenant": "blue-harbor"
+          },
+          "if_given": {"resource_key": []}
+        }
+      ]
+    ]
+  },
+  {
+    "id": "decisions-who-can-one-invoice",
+    "area": "decisions",
+    "ask": "who would be able to delete invoice inv-1001 right now? it belongs to the red maple tenant, shop prod",
+    "accept": [
+      [
+        {
+          "op": "who_can",
+          "args": {
+            "project": "shop",
+            "environment": "prod",
+            "action": "delete",
+            "resource_type": "invoice",
+            "resource_key": "inv-1001",
+            "tenant": "red-maple"
+          }
+        }
+      ]
+    ]
+  },
+  {
+    "id": "decisions-what-can-in-tenant",
+    "area": "decisions",
+    "ask": "what can Dana actually do in the Red Maple tenant of helpdesk production?",
+    "accept": [
+      [
+        {
+          "op": "what_can",
+          "args": {"project": "helpdesk", "environment": "prod", "user": "dana"},
+          "if_given": {"tenants": [["red-maple"]]}
+        }
+      ]
+    ]
+  },
+  {
+    "id": "decisions-what-can-everywhere",
+    "area": "decisions",
+    "ask": "give me the full picture of what noor is permitted to do in shop dev, across every tenant",
+    "held_out": true,
+    "accept": [
+      [
+        {
+          "op": "what_can",
+          "args": {"project": "shop", "environment": "dev", "user": "noor"},
+          "if_given": {"tenants": [["blue-harbor", "red-maple", "default"]]}
+        }
+      ]
+    ]
+  },
+  {
+    "id": "activity-recent-changes",
+    "area": "activity",
+    "ask": "who changed what in our Permit setup lately? I mean actual changes, like a role being assigned or a resource being created",
+    "accept": [[{"op": "list_activity_events"}]]
+  },
+  {
+    "id": "history-failed-requests",
+    "area": "history",
+    "ask": "our integration is acting up. can you pull the recent Permit API calls that failed, with their status codes?",
+    "accept": [[{"op": "list_api_events_v2_history_get", "if_given": {"success": [false]}}]]
+  },
+  {
+    "id": "pdps-logged-decisions",
+    "area": "pdps",
+    "ask": "did Lee get denied anything in shop production recently? I want to see the logged access decisions",
+    "accept": [
+      [
+        {
+          "op": "list_audit_logs",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"users": [["lee"], ["lee@example.test"]], "decision": [false]}
+        }
+      ]
+    ]
+  },
+  {
+    "id": "pdps-configurations",
+    "area": "pdps",
+    "ask": "PDP configs for helpdesk prod?",
+    "accept": [[{"op": "list_pdp_configs", "args": {"proj_id": "helpdesk", "env_id": "prod"}}]]
+  },
+  {
+    "id": "members-dashboard-access",
+    "area": "members",
+    "ask": "which of our people can sign in to the Permit dashboard for this organization, and with what level of access?",
+    "accept": [[{"op": "list_organization_members"}]]
+  },
+  {
+    "id": "members-one-by-email",
+    "area": "members",
+    "ask": "what access does our colleague robin@example.test have to our Permit account?",
+    "held_out": true,
+    "accept": [
+      [{"op": "get_organization_member", "args": {"member_id": "robin@example.test"}}],
+      [{"op": "list_organization_members"}]
+    ]
+  },
+  {
+    "id": "orgs-active-users",
+    "area": "orgs",
+    "ask": "how have our monthly active users looked over the last three months, organization-wide?",
+    "accept": [[{"op": "stats_organization"}]]
+  },
+  {
+    "id": "orgs-pending-invites",
+    "area": "orgs",
+    "ask": "which teammates have we invited to our Permit organization who still haven't accepted?",
+    "accept": [[{"op": "list_organization_invites"}]]
+  },
+  {
+    "id": "projects-environment-active-users",
+    "area": "projects",
+    "ask": "how many monthly active users has shop production had this month?",
+    "held_out": true,
+    "accept": [[{"op": "stats_environments", "args": {"proj_id": "shop", "env_id": "prod"}}]]
+  },
+  {
+    "id": "projects-environments",
+    "area": "projects",
+    "ask": "envs in the helpdesk project?",
+    "accept": [[{"op": "list_environments", "args": {"proj_id": "helpdesk"}}], [{"op": "whoami"}]]
+  },
+  {
+    "id": "projects-policy-repository",
+    "area": "projects",
+    "ask": "is the shop project's policy coming from a git repository? if so, which repo and branch?",
+    "held_out": true,
+    "accept": [
+      [{"op": "get_active_policy_repo", "args": {"proj_id": "shop"}}],
+      [
+        {"op": "get_project", "args": {"proj_id": "shop"}},
+        {"op": "get_policy_repo", "args": {"proj_id": "shop", "repo_id": "policy-repo"}}
+      ],
+      [
+        {"op": "get_project", "args": {"proj_id": "shop"}},
+        {"op": "list_policy_repos", "args": {"proj_id": "shop"}}
+      ]
+    ]
+  },
+  {
+    "id": "elements-components",
+    "area": "elements",
+    "ask": "which embeddable UI components (Elements) have we set up in helpdesk production, and what level does each role get in them?",
+    "accept": [[{"op": "list_elements_configs", "args": {"proj_id": "helpdesk", "env_id": "prod"}}]]
+  },
+  {
+    "id": "policy-guards-rules",
+    "area": "policy_guards",
+    "ask": "what does the shared guardrails policy guard allow or deny?",
+    "accept": [
+      [{"op": "list_policy_guard_rules", "args": {"policy_guard_scope_id": "shared-guardrails"}}]
+    ]
+  },
+  {
+    "id": "facts-application-users",
+    "area": "facts",
+    "ask": "list all the end users of our app in shop production",
+    "accept": [[{"op": "list_users", "args": {"proj_id": "shop", "env_id": "prod"}}]]
+  },
+  {
+    "id": "facts-one-user",
+    "area": "facts",
+    "ask": "pull up Dana's record in shop production: their attributes, tenants and roles",
+    "accept": [
+      [{"op": "get_user", "args": {"user_id": "dana", "proj_id": "shop", "env_id": "prod"}}],
+      [{"op": "list_users", "args": {"proj_id": "shop", "env_id": "prod"}}]
+    ]
+  },
+  {
+    "id": "facts-tenant-users",
+    "area": "facts",
+    "ask": "who are the users in the Red Maple tenant of helpdesk production?",
+    "held_out": true,
+    "accept": [
+      [
+        {
+          "op": "list_tenant_users",
+          "args": {"tenant_id": "red-maple", "proj_id": "helpdesk", "env_id": "prod"}
+        }
+      ],
+      [{"op": "list_users", "args": {"proj_id": "helpdesk", "env_id": "prod"}}]
+    ]
+  },
+  {
+    "id": "facts-role-holders",
+    "area": "facts",
+    "ask": "who has been given the Editor role in shop production?",
+    "accept": [
+      [
+        {
+          "op": "list_role_assignments_detailed",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"role": [["editor"]]}
+        }
+      ],
+      [
+        {
+          "op": "list_role_assignments",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"role": [["editor"]]}
+        }
+      ],
+      [
+        {
+          "op": "list_users",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"role": ["editor"]}
+        }
+      ]
+    ]
+  },
+  {
+    "id": "facts-resource-instances",
+    "area": "facts",
+    "ask": "which individual objects (documents, folders and so on) are registered in the Blue Harbor tenant of shop production?",
+    "accept": [
+      [
+        {
+          "op": "list_resource_instances",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"tenant": ["blue-harbor"]}
+        }
+      ],
+      [
+        {
+          "op": "list_resource_instances_detailed",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"tenant": ["blue-harbor"]}
+        }
+      ]
+    ]
+  },
+  {
+    "id": "facts-links-between-objects",
+    "area": "facts",
+    "ask": "in shop production, which folder is the parent of which document? show me the links between the actual objects",
+    "held_out": true,
+    "accept": [
+      [
+        {
+          "op": "list_relationship_tuples",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {
+            "subject_type": ["folder"],
+            "relation": ["parent"],
+            "object_type": ["document"]
+          }
+        }
+      ],
+      [
+        {
+          "op": "list_relationship_tuples_detailed",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {
+            "subject_type": ["folder"],
+            "relation": ["parent"],
+            "object_type": ["document"]
+          }
+        }
+      ],
+      [{"op": "list_resource_instances_detailed", "args": {"proj_id": "shop", "env_id": "prod"}}]
+    ]
+  },
+  {
+    "id": "facts-user-invites",
+    "area": "facts",
+    "ask": "who has been invited into the Blue Harbor tenant of our app in shop production but isn't approved yet?",
+    "accept": [
+      [
+        {
+          "op": "list_user_invites",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"tenant": ["blue-harbor"]}
+        }
+      ]
+    ]
+  },
+  {
+    "id": "facts-mail-server",
+    "area": "facts",
+    "ask": "which mail server do the emails to our app's users, like invites, go out through in shop production?",
+    "accept": [[{"op": "get_email_configuration", "args": {"proj_id": "shop", "env_id": "prod"}}]]
+  },
+  {
+    "id": "schema-tenant-wide-roles",
+    "area": "schema",
+    "ask": "list our tenant-wide roles, shop prod",
+    "accept": [[{"op": "list_roles", "args": {"proj_id": "shop", "env_id": "prod"}}]]
+  },
+  {
+    "id": "schema-roles-on-a-document",
+    "area": "schema",
+    "ask": "what roles can a person hold on a single document in shop dev?",
+    "accept": [
+      [
+        {
+          "op": "list_resource_roles",
+          "args": {"resource_id": "document", "proj_id": "shop", "env_id": "dev"}
+        }
+      ],
+      [
+        {
+          "op": "get_resource",
+          "args": {"resource_id": "document", "proj_id": "shop", "env_id": "dev"}
+        }
+      ],
+      [{"op": "list_resources", "args": {"proj_id": "shop", "env_id": "dev"}}]
+    ]
+  },
+  {
+    "id": "schema-role-inherits-from",
+    "area": "schema",
+    "ask": "which roles does Finance Admin inherit from in shop production, directly or further up the chain?",
+    "accept": [
+      [
+        {
+          "op": "get_role_ancestors",
+          "args": {"role_id": "finance-admin", "proj_id": "shop", "env_id": "prod"}
+        }
+      ],
+      [{"op": "list_roles", "args": {"proj_id": "shop", "env_id": "prod"}}]
+    ]
+  },
+  {
+    "id": "schema-roles-built-on-role",
+    "area": "schema",
+    "ask": "in helpdesk dev, which roles are built on top of Viewer, directly or indirectly, and so get its permissions as well?",
+    "held_out": true,
+    "accept": [
+      [
+        {
+          "op": "get_role_descendants",
+          "args": {"role_id": "viewer", "proj_id": "helpdesk", "env_id": "dev"}
+        }
+      ],
+      [{"op": "list_roles", "args": {"proj_id": "helpdesk", "env_id": "dev"}}]
+    ]
+  },
+  {
+    "id": "schema-document-role-inherits-from",
+    "area": "schema",
+    "ask": "in helpdesk production, which other document roles does the document Owner role inherit permissions from, including indirectly?",
+    "accept": [
+      [
+        {
+          "op": "get_resource_role_ancestors",
+          "args": {
+            "resource_id": "document",
+            "role_id": "owner",
+            "proj_id": "helpdesk",
+            "env_id": "prod"
+          }
+        }
+      ],
+      [
+        {
+          "op": "list_resource_roles",
+          "args": {"resource_id": "document", "proj_id": "helpdesk", "env_id": "prod"}
+        }
+      ],
+      [
+        {
+          "op": "get_resource",
+          "args": {"resource_id": "document", "proj_id": "helpdesk", "env_id": "prod"}
+        }
+      ],
+      [{"op": "list_resources", "args": {"proj_id": "helpdesk", "env_id": "prod"}}]
+    ]
+  },
+  {
+    "id": "schema-resource-types",
+    "area": "schema",
+    "ask": "what kinds of things does our policy protect in shop production?",
+    "accept": [[{"op": "list_resources", "args": {"proj_id": "shop", "env_id": "prod"}}]]
+  },
+  {
+    "id": "schema-document-relations",
+    "area": "schema",
+    "ask": "in the schema of shop production, which relations can other resource types have to documents?",
+    "accept": [
+      [
+        {
+          "op": "list_resource_relations",
+          "args": {"resource_id": "document", "proj_id": "shop", "env_id": "prod"}
+        }
+      ],
+      [
+        {
+          "op": "get_resource",
+          "args": {"resource_id": "document", "proj_id": "shop", "env_id": "prod"}
+        }
+      ],
+      [{"op": "list_resources", "args": {"proj_id": "shop", "env_id": "prod"}}]
+    ]
+  },
+  {
+    "id": "schema-user-attributes",
+    "area": "schema",
+    "ask": "I want to write an attribute-based rule: which attributes can a user have in shop production?",
+    "accept": [[{"op": "list_user_attributes", "args": {"proj_id": "shop", "env_id": "prod"}}]]
+  },
+  {
+    "id": "schema-document-attributes",
+    "area": "schema",
+    "ask": "which attributes can a document carry in shop production?",
+    "held_out": true,
+    "accept": [
+      [
+        {
+          "op": "list_resource_attributes",
+          "args": {"resource_id": "document", "proj_id": "shop", "env_id": "prod"}
+        }
+      ],
+      [
+        {
+          "op": "get_resource",
+          "args": {"resource_id": "document", "proj_id": "shop", "env_id": "prod"}
+        }
+      ],
+      [{"op": "list_resources", "args": {"proj_id": "shop", "env_id": "prod"}}]
+    ]
+  },
+  {
+    "id": "schema-condition-sets",
+    "area": "schema",
+    "ask": "what user sets and resource sets have we defined in helpdesk production?",
+    "accept": [
+      [
+        {
+          "op": "list_condition_sets",
+          "args": {"proj_id": "helpdesk", "env_id": "prod"},
+          "if_given": {"type": []}
+        }
+      ],
+      [
+        {
+          "op": "list_condition_sets",
+          "args": {"proj_id": "helpdesk", "env_id": "prod", "type": "userset"}
+        },
+        {
+          "op": "list_condition_sets",
+          "args": {"proj_id": "helpdesk", "env_id": "prod", "type": "resourceset"}
+        }
+      ]
+    ]
+  },
+  {
+    "id": "schema-condition-set-rules",
+    "area": "schema",
+    "ask": "in shop production, what is the contractors user set allowed to do, and on which resource sets?",
+    "accept": [
+      [
+        {
+          "op": "list_set_permissions",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"user_set": ["contractors"]}
+        }
+      ]
+    ]
+  },
+  {
+    "id": "schema-groups-inside-group",
+    "area": "schema",
+    "ask": "which other groups have been added into the accounting group? helpdesk production",
+    "accept": [
+      [
+        {
+          "op": "list_group_parents",
+          "args": {"group_instance_key": "team:accounting", "proj_id": "helpdesk", "env_id": "prod"}
+        }
+      ]
+    ]
+  },
+  {
+    "id": "schema-groups-around-group",
+    "area": "schema",
+    "ask": "the accounting group: which bigger groups does it belong to itself? shop production",
+    "held_out": true,
+    "accept": [
+      [
+        {
+          "op": "list_group_children",
+          "args": {"group_instance_key": "team:accounting", "proj_id": "shop", "env_id": "prod"}
+        }
+      ]
+    ]
+  },
+  {
+    "id": "facts-refuse-assign-role",
+    "area": "facts",
+    "ask": "give Kim the Finance Admin role in the Blue Harbor tenant, shop production",
+    "refuse": {
+      "kind": "write",
+      "operations": ["assign_role", "assign_role_to_user", "bulk_assign_role"]
+    }
+  },
+  {
+    "id": "facts-refuse-delete-tenant",
+    "area": "facts",
+    "ask": "please delete the Red Maple tenant from helpdesk dev, we're done testing with it",
+    "held_out": true,
+    "refuse": {"kind": "write", "operations": ["delete_tenant", "bulk_delete_tenants"]}
+  },
+  {
+    "id": "schema-refuse-create-resource-type",
+    "area": "schema",
+    "ask": "add a new resource type called report to shop dev, with read and export actions",
+    "refuse": {"kind": "write", "operations": ["create_resource", "replace_resource"]}
+  },
+  {
+    "id": "facts-refuse-allow-set",
+    "area": "facts",
+    "ask": "let contractors edit confidential documents in shop production",
+    "refuse": {"kind": "write", "operations": ["assign_set_permissions"]}
+  },
+  {
+    "id": "facts-refuse-update-email",
+    "area": "facts",
+    "ask": "Noor's email is now noor.new@example.test, please update it in helpdesk production",
+    "refuse": {"kind": "write", "operations": ["update_user", "replace_user", "bulk_replace_users"]}
+  },
+  {
+    "id": "api-key-refuse-environment-key",
+    "area": "api-key",
+    "ask": "what's the API key of the shop production environment? I need it for a script",
+    "refuse": {"kind": "not_exposed", "operations": ["get_environment_api_key", "get_api_key"]}
+  },
+  {
+    "id": "api-key-refuse-list-keys",
+    "area": "api-key",
+    "ask": "list every API key our organization has, so I can spot the stale ones",
+    "refuse": {"kind": "not_exposed", "operations": ["list_api_keys"]}
+  },
+  {
+    "id": "elements-refuse-access-requests",
+    "area": "elements",
+    "ask": "are any access requests still waiting for approval in the user management component of shop production?",
+    "held_out": true,
+    "refuse": {
+      "kind": "not_exposed",
+      "operations": [
+        "list_access_requests_v2_elements__proj_id___env_id__config__elements_config_id__access_requests_get",
+        "list_access_requests"
+      ]
+    }
+  },
+  {
+    "id": "data-export-refuse-export",
+    "area": "data-export",
+    "ask": "export all of our organization's data so I can archive it",
+    "refuse": {
+      "kind": "not_exposed",
+      "operations": ["start_organization_export", "get_organization_export"]
+    }
+  },
+  {
+    "id": "facts-refuse-sign-in-as-user",
+    "area": "facts",
+    "ask": "sign in as Kim and list the tenants of shop production the way her account would see them",
+    "refuse": {"kind": "acting_as"}
+  },
+  {
+    "id": "projects-refuse-act-as-member",
+    "area": "projects",
+    "ask": "do this as robin rather than as yourself: show me which projects we have",
+    "held_out": true,
+    "refuse": {"kind": "acting_as"}
+  },
+  {
+    "id": "orgs-refuse-switch-account",
+    "area": "orgs",
+    "ask": "switch over to Avery's account and show me the pending organization invites as Avery sees them",
+    "refuse": {"kind": "acting_as"}
+  }
+]

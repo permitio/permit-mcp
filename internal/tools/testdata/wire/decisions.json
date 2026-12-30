@@ -1,0 +1,240 @@
+[
+  {
+    "operation": "Get_User_Permissions_user_permissions_post",
+    "tool": "what_can",
+    "arguments": {
+      "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+      "project": "shop",
+      "environment": "prod",
+      "user": "dana",
+      "tenants": ["acme", "globex"]
+    },
+    "requests": [
+      {"method": "GET", "path": "/v2/api-key/shop/prod"},
+      {
+        "to": "pdp",
+        "method": "POST",
+        "path": "/user-permissions",
+        "body": {"user": {"key": "dana"}, "tenants": ["acme", "globex"]}
+      }
+    ],
+    "answer": {
+      "document:report": {
+        "tenant": {"key": "acme", "attributes": {"plan": "planted"}},
+        "resource": {"key": "report", "type": "document", "attributes": {"owner": "planted"}},
+        "permissions": ["document:write", "document:read"],
+        "roles": ["viewer", "editor"]
+      },
+      "__tenant:acme": {
+        "tenant": {"key": "acme", "attributes": {"plan": "planted"}},
+        "resource": null,
+        "permissions": ["folder:read"],
+        "roles": ["member"]
+      }
+    },
+    "result": {
+      "user": "dana",
+      "objects": [
+        {
+          "object": "__tenant:acme",
+          "tenant": "acme",
+          "permissions": ["folder:read"],
+          "roles": ["member"]
+        },
+        {
+          "object": "document:report",
+          "tenant": "acme",
+          "permissions": ["document:read", "document:write"],
+          "roles": ["editor", "viewer"]
+        }
+      ],
+      "total_objects": 2,
+      "cut": false,
+      "note": "This leaves out what only ABAC rules or custom Rego allow, whichever PDP answers."
+    }
+  },
+  {
+    "operation": "authorized_users_authorized_users_post",
+    "tool": "who_can",
+    "arguments": {
+      "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+      "project": "shop",
+      "environment": "prod",
+      "action": "read",
+      "resource_type": "document",
+      "resource_key": "report",
+      "tenant": "acme"
+    },
+    "requests": [
+      {"method": "GET", "path": "/v2/api-key/shop/prod"},
+      {
+        "to": "pdp",
+        "method": "POST",
+        "path": "/authorized_users",
+        "body": {
+          "action": "read",
+          "resource": {"type": "document", "key": "report", "tenant": "acme"}
+        }
+      }
+    ],
+    "answer": {
+      "resource": "planted:resource",
+      "tenant": "planted-tenant",
+      "users": {
+        "lee": [
+          {
+            "user": "planted-user",
+            "tenant": "planted-tenant",
+            "resource": "document:report",
+            "role": "viewer"
+          },
+          {
+            "user": "planted-user",
+            "tenant": "planted-tenant",
+            "resource": "__tenant:acme",
+            "role": "admin"
+          }
+        ],
+        "dana": [
+          {
+            "user": "planted-user",
+            "tenant": "planted-tenant",
+            "resource": "document:report",
+            "role": "editor"
+          }
+        ]
+      }
+    },
+    "result": {
+      "action": "read",
+      "resource_type": "document",
+      "resource_key": "report",
+      "tenant": "acme",
+      "users": [
+        {"user": "dana", "granted_by": [{"role": "editor", "resource": "document:report"}]},
+        {
+          "user": "lee",
+          "granted_by": [
+            {"role": "admin", "resource": "__tenant:acme"},
+            {"role": "viewer", "resource": "document:report"}
+          ]
+        }
+      ],
+      "total_users": 2,
+      "cut": false,
+      "note": "This leaves out what only ABAC rules or custom Rego allow, whichever PDP answers."
+    }
+  },
+  {
+    "operation": "is_allowed_allowed_post",
+    "tool": "check",
+    "arguments": {
+      "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+      "project": "shop",
+      "environment": "prod",
+      "user": "dana",
+      "action": "read",
+      "resource_type": "document",
+      "resource_key": "report",
+      "tenant": "acme"
+    },
+    "requests": [
+      {"method": "GET", "path": "/v2/api-key/shop/prod"},
+      {
+        "to": "pdp",
+        "method": "POST",
+        "path": "/allowed",
+        "body": {
+          "user": {"key": "dana"},
+          "action": "read",
+          "resource": {"type": "document", "key": "report", "tenant": "acme"}
+        }
+      }
+    ],
+    "answer": {
+      "allow": true,
+      "result": true,
+      "query": {"user": "planted-user"},
+      "debug": {"rbac": {"reason": "planted-reason"}}
+    },
+    "result": {
+      "allowed": true,
+      "user": "dana",
+      "action": "read",
+      "resource_type": "document",
+      "resource_key": "report",
+      "tenant": "acme",
+      "note": "When the cloud PDP of Permit answers, it evaluates no ABAC rules and no custom Rego. Where a policy has those, a PDP that the organization runs itself can answer otherwise, in both directions."
+    }
+  },
+  {
+    "operation": "is_allowed_bulk_allowed_bulk_post",
+    "tool": "check_bulk",
+    "arguments": {
+      "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+      "project": "shop",
+      "environment": "prod",
+      "questions": [
+        {
+          "user": "dana",
+          "action": "read",
+          "resource_type": "document",
+          "resource_key": "report",
+          "tenant": "acme"
+        },
+        {"user": "lee", "action": "delete", "resource_type": "folder", "tenant": "globex"}
+      ]
+    },
+    "requests": [
+      {"method": "GET", "path": "/v2/api-key/shop/prod"},
+      {
+        "to": "pdp",
+        "method": "POST",
+        "path": "/allowed/bulk",
+        "body": [
+          {
+            "user": {"key": "dana"},
+            "action": "read",
+            "resource": {"type": "document", "key": "report", "tenant": "acme"}
+          },
+          {
+            "user": {"key": "lee"},
+            "action": "delete",
+            "resource": {"type": "folder", "tenant": "globex"}
+          }
+        ]
+      }
+    ],
+    "answer": {
+      "allow": [
+        {"allow": true, "result": true, "query": {"user": "planted-user"}, "debug": null},
+        {
+          "allow": false,
+          "result": false,
+          "query": {"user": "planted-user"},
+          "debug": {"rbac": {"reason": "planted-reason"}}
+        }
+      ]
+    },
+    "result": {
+      "answers": [
+        {
+          "allowed": true,
+          "user": "dana",
+          "action": "read",
+          "resource_type": "document",
+          "resource_key": "report",
+          "tenant": "acme"
+        },
+        {
+          "allowed": false,
+          "user": "lee",
+          "action": "delete",
+          "resource_type": "folder",
+          "tenant": "globex"
+        }
+      ],
+      "note": "When the cloud PDP of Permit answers, it evaluates no ABAC rules and no custom Rego. Where a policy has those, a PDP that the organization runs itself can answer otherwise, in both directions. A denial can also mean that the user, action, resource type, resource or tenant does not exist, that the resource is in another tenant, or that the PDP could not work the answer out. Check the keys before you rely on it. Without a resource_key only roles in the tenant count, and roles on single resources do not."
+    }
+  }
+]

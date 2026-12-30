@@ -26,6 +26,15 @@ var (
 	ErrRedirects = errors.New("too many redirects")
 )
 
+// ErrTooLong says that an answer is longer than the limit that Do was given.
+var ErrTooLong = errors.New("the answer is too long")
+
+// ErrNoAnswer says that there was no valid HTTP answer, for a reason that Do does not know. Over
+// HTTP/2 it can be that the server closed the connection.
+var ErrNoAnswer = errors.New("no valid HTTP answer")
+
+var errClosed = errors.New("the server closed the connection before the end of the answer")
+
 // Answer is the answer to a request.
 type Answer struct {
 	// Status is the HTTP status.
@@ -76,7 +85,7 @@ func do(client *http.Client, req *http.Request, limit int64) (Answer, error) {
 		return Answer{}, reason(ctx, err)
 	}
 	if int64(len(body)) > limit {
-		return Answer{}, fmt.Errorf("the answer is longer than %d bytes", limit)
+		return Answer{}, fmt.Errorf("%w: it is longer than %d bytes", ErrTooLong, limit)
 	}
 	return Answer{
 		Status: resp.StatusCode, Body: body, RetryAfter: retryAfter(resp.Header),
@@ -120,5 +129,16 @@ func reason(ctx context.Context, err error) error {
 	if certificate, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
 		return certificate
 	}
-	return errors.New("no valid HTTP answer")
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return errClosed
+	}
+	return ErrNoAnswer
+}
+
+// ConnectionFailed reports whether err, which Do returned, says that there was no connection, or
+// that it ended before the answer did.
+func ConnectionFailed(err error) bool {
+	network, ok := errors.AsType[*net.OpError](err)
+	// An alert of TLS, for example about a certificate, has this type too, but names no network.
+	return errors.Is(err, errClosed) || ok && network.Net != ""
 }

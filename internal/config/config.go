@@ -20,6 +20,7 @@ import (
 // The environment variables of the server.
 const (
 	APIURL         = "PERMIT_API_URL"
+	PDPURL         = "PERMIT_PDP_URL"
 	APIKey         = "PERMIT_API_KEY" //nolint:gosec // the name of a variable, not a key
 	APIAudience    = "PERMIT_API_AUDIENCE"
 	MCPURL         = "PERMIT_MCP_URL"
@@ -36,6 +37,7 @@ const (
 
 const (
 	defaultAPIURL = "https://api.permit.io"
+	defaultPDPURL = "https://cloudpdp.api.permit.io"
 	defaultListen = "127.0.0.1:8080"
 )
 
@@ -43,6 +45,8 @@ const (
 type StdioSettings struct {
 	// APIURL is the base URL of the Permit API.
 	APIURL string
+	// PDPURL is the base URL of the policy decision point (PDP).
+	PDPURL string
 	// APIKey is the Permit API key that the server acts with.
 	APIKey logging.Secret
 }
@@ -51,6 +55,8 @@ type StdioSettings struct {
 type HTTPSettings struct {
 	// APIURL is the base URL of the Permit API.
 	APIURL string
+	// PDPURL is the base URL of the policy decision point (PDP).
+	PDPURL string
 	// MCPURL is the URL of the MCP endpoint, as clients use it.
 	MCPURL string
 	// Listen is the address that the server listens on.
@@ -68,6 +74,7 @@ func Stdio(getenv func(string) string) (StdioSettings, error) {
 	e := newEnv(getenv)
 	settings := StdioSettings{
 		APIURL: e.url(APIURL, defaultAPIURL),
+		PDPURL: e.pdpURL(),
 		APIKey: logging.NewSecret(e.required(APIKey)),
 	}
 	return settings, errors.Join(e.problems...)
@@ -111,6 +118,7 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 	}
 	settings := HTTPSettings{
 		APIURL:       e.url(APIURL, defaultAPIURL),
+		PDPURL:       e.pdpURL(),
 		MCPURL:       mcpURL,
 		Listen:       e.optional(Listen, defaultListen),
 		AllowedHosts: list(getenv(AllowedHosts)),
@@ -182,6 +190,17 @@ func (e *env) required(name string) string {
 		e.problem(name, "is not set")
 	}
 	return value
+}
+
+// pdpURL reads the URL of the PDP. The API keys of the environments go there, so the cloud PDP of
+// Permit is the default for the Permit API of that cloud only.
+func (e *env) pdpURL() string {
+	if e.get(PDPURL) == "" &&
+		strings.TrimSuffix(e.optional(APIURL, defaultAPIURL), "/") != defaultAPIURL {
+		e.problem(PDPURL, "is not set, and has no default when "+APIURL+" is not "+defaultAPIURL)
+		return ""
+	}
+	return e.url(PDPURL, defaultPDPURL)
 }
 
 // url reads a URL, which is required when there is no fallback. Tokens, keys and what they are

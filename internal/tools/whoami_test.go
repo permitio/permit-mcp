@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
@@ -430,7 +432,8 @@ func TestWhoamiRefuses(t *testing.T) {
 	}
 }
 
-// TestWhoamiFailsAsAWhole checks that a list that cannot be read does not look empty.
+// TestWhoamiFailsAsAWhole checks that a list that cannot be read does not look empty. One that can
+// be read a moment later is there.
 func TestWhoamiFailsAsAWhole(t *testing.T) {
 	for _, tt := range []struct{ path, organization string }{
 		{"/v2/orgs", ""},
@@ -438,18 +441,25 @@ func TestWhoamiFailsAsAWhole(t *testing.T) {
 		{"/v2/projects", orgA},
 		{"/v2/projects/" + projectA + "/envs", orgA},
 	} {
-		a := twoOrganizations()
-		b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == tt.path {
-				http.Error(w, "planted", http.StatusBadGateway)
-				return
-			}
-			a.ServeHTTP(w, r)
-		})
-		add(b.registry, whoami())
-		text, failed := b.call("whoami", whoamiInput{OrganizationID: tt.organization})
-		if !failed || !strings.Contains(text, "Try again") {
-			t.Errorf("without %s the answer for %q is %s", tt.path, tt.organization, text)
+		for name, failures := range map[string]int64{"once": 1, "always": math.MaxInt64} {
+			t.Run(tt.path+" of "+tt.organization+" fails "+name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					a := twoOrganizations()
+					var asked atomic.Int64
+					b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+						if r.URL.Path == tt.path && asked.Add(1) <= failures {
+							http.Error(w, "planted", http.StatusBadGateway)
+							return
+						}
+						a.ServeHTTP(w, r)
+					})
+					add(b.registry, whoami())
+					text, failed := b.call("whoami", whoamiInput{OrganizationID: tt.organization})
+					if failed != (failures > 1) || failed != strings.Contains(text, "Try again") {
+						t.Errorf("the answer is %s", text)
+					}
+				})
+			})
 		}
 	}
 }

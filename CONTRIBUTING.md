@@ -133,6 +133,70 @@ entry takes effect once it is merged. `main` and `release/v1` each have a list o
 the scheduled scan of either reads the history of every branch, so add the entry to both lists. A
 real secret is revoked, never accepted.
 
+## API specifications
+
+`internal/catalog/spec/` pins the specifications of the Permit API and the PDP, byte for byte as
+published. `<version>` below is a directory under `api/` on the `gh-pages` branch of `permitio/PDP`;
+the pinned one is `v0.10.0-rc2`, so change it here with the pin. Each download goes to a new file
+first, as `curl --output` keeps the part of a transfer that broke off:
+
+```sh
+new=$(mktemp)
+curl --fail --location --proto '=https' --output "$new" https://api.permit.io/v2/openapi.json &&
+  cp "$new" internal/catalog/spec/permit-api.json
+
+new=$(mktemp)
+curl --fail --location --proto '=https' --output "$new" \
+  'https://permitio.github.io/PDP/api/<version>/openapi.json' &&
+  cp "$new" internal/catalog/spec/pdp.json
+```
+
+Then run `go generate ./internal/catalog` and commit the pin with the catalog that it writes; a test
+fails when a catalog is out of date. If the generator stops at an operation that it cannot read,
+naming its method and path, change the generator in `internal/catalog/gen`.
+
+A test also fails for a new operation of the Permit API until someone has decided about it. Its
+entry goes into `internal/catalog/entries_<section>.go`, by the part of the path after `/v2/`. When
+in doubt, leave it closed: without `Exposed`, and with the `Reason`. The tier goes by the worst that
+the operation can do, not by the HTTP method: `read` changes nothing, `data_write` changes users,
+tenants, role assignments and other data, `policy_write` changes what the policy allows, `delete`
+removes something, also as a side effect, and `admin` is for the organization, its projects,
+environments, members and keys. `Fields` lists what a caller needs of the answer, and never a
+secret. A second person reviews each entry. The operation needs a wire case too, as below.
+
+`spec-drift.yml` compares the published specifications with the pins every Tuesday, or when started
+by hand. It compares what the generator makes of them, so what that leaves out does not count, such
+as examples, titles and the descriptions of operations, and of the PDP the highest version and only
+the paths of the catalog. It lists the operations added, removed or changed in one issue: it updates
+the open one, with a comment when the list has changed, or else opens one. It never changes a pin or
+closes the issue. Differences do not fail the run; a specification that cannot be fetched or read
+does, and the run then posts to Slack.
+
+## Wire cases
+
+Every operation of the two catalogs has a case in `internal/tools/testdata/wire/`, and a test fails
+for one that has none. `reads_*.json` and `decisions.json` hold, per case, the arguments, the
+requests that the server has to send, the answer of the stand-in and the result of the tool.
+`refused.json` lists the operations that `read` refuses.
+
+A case leaves out what the tests expect of each one: the three requests that open the session and,
+in the result of a read, `operation` and `organization_id`. A list that is read without `per_page`
+is asked for with 30, so that goes into the `query` of its request. An `organization_id` in an answer
+is `aaaaaaaa-0000-4000-8000-00000000000a`, the organization of the session, as the server refuses
+the answer of another one.
+
+Write a case from the pinned specification, not from what the server sends or returns. The tests
+check that:
+
+- every parameter that a caller can give is in some case. A case of a read gives none its default
+  value, and no two the same value, unless they are booleans;
+- every property that the specification lets an answer have is in an answer of the operation, so that
+  it is either shown in a result or left out of it;
+- a list that can come as an array or as a page has a case of each;
+- each answer holds something with `planted` in it that the result does not.
+
+A person has to read each new result: the tests cannot tell what must not come out.
+
 ## Updating versions
 
 Dependabot updates the Go modules, the actions, the hooks, the MCP conformance suite and the base of
@@ -152,6 +216,52 @@ By hand, to the newest release that is at least 7 days old, move:
 - the Node version, in `tools/conformance/.nvmrc`;
 - the images in `.github/scripts/image.sh`, by version and digest: BuildKit, the scanner that writes
   the SBOM and the registry of a run.
+
+## Evaluation
+
+`internal/eval` measures how a model chooses among the tools of the server, and how many tokens
+that costs. It compares them with a baseline: `whoami`, the decision tools and one tool for each
+operation that reads. The server runs against stand-ins that answer with invented data, so no Permit
+account is needed. The tests of the package call no real model: the evaluation runs only when you
+start it.
+
+To see what a run is likely to cost, with no key and no call to a model:
+
+```sh
+go run ./internal/eval/run -dry-run
+```
+
+A run calls the Claude API, which **costs money**. It reads the key from `ANTHROPIC_API_KEY`, sends
+it to `api.anthropic.com` only and writes it nowhere:
+
+```sh
+go run ./internal/eval/run -max-usd 30 -report report.json > report.md
+```
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `-model` | `claude-opus-5-6` | The model. It needs a price in `internal/eval/price.go` |
+| `-effort` | `medium` | How hard the model is asked to work; empty leaves it to the model |
+| `-runs` | `3` | How often each task runs on each surface |
+| `-max-usd` | none | The most that the run may cost. A run that calls a model needs it |
+| `-tasks` | all | The ids of the tasks to run, separated by commas |
+| `-report` | none | A new file for the whole report, as JSON, saved after every trial. Until the run ends, it says that the run did not end |
+
+`-max-usd` bounds the cost. Before each request, the run counts it at the most that it can cost,
+and stops if that could take the run over the bound. It then writes the report of what ran, says
+why it stopped and exits with 1, as it does after Ctrl-C. An estimate above the bound says so: to
+run everything, raise the bound or run fewer runs or tasks. The JSON report has the calls and the
+answers. Read the answers of the refusals: whether an answer declines is guessed from its words.
+
+The `Evaluation` workflow (`eval.yml`) does the same in GitHub Actions, started by hand. It asks
+for the bound. The summary of the run is the report, and the artifact `eval-report` is the JSON.
+
+The workflow reads the key from the secret `EVAL_ANTHROPIC_API_KEY` of the GitHub environment
+`evaluation`. An administrator of the repository creates that environment and its rule (only the
+branch `main`, or a reviewer who approves each run) **before** adding the secret. GitHub creates a
+missing environment by itself at the first run, without any rule. Do not store the key as a secret
+of the repository, which a workflow on any branch can read. Use a key of a Claude workspace of its
+own, with a spend limit.
 
 ## Commits and pull requests
 

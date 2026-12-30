@@ -1,0 +1,192 @@
+[
+  {
+    "operation": "get_active_organization",
+    "arguments": {},
+    "requests": [{"method": "GET", "path": "/v2/orgs/active/org"}],
+    "answer": {
+      "key": "shop-org",
+      "id": "aaaaaaaa-0000-4000-8000-00000000000a",
+      "is_enterprise": true,
+      "usage_limits": {"mau": 5000, "tenants": 50, "billing_tier": "free", "planted": "planted"},
+      "created_at": "2026-01-02T03:04:05Z",
+      "updated_at": "2026-02-03T04:05:06Z",
+      "name": "Shop",
+      "settings": {"theme": "planted-theme"}
+    },
+    "result": {
+      "data": {
+        "key": "shop-org",
+        "id": "aaaaaaaa-0000-4000-8000-00000000000a",
+        "is_enterprise": true,
+        "usage_limits": {"mau": 5000, "tenants": 50, "billing_tier": "free"},
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-02-03T04:05:06Z",
+        "name": "Shop"
+      },
+      "more": false
+    }
+  },
+  {
+    "operation": "get_organization",
+    "arguments": {},
+    "requests": [{"method": "GET", "path": "/v2/orgs/aaaaaaaa00004000800000000000000a"}],
+    "answer": {
+      "key": "shop-org",
+      "id": "10000000-0000-4000-8000-000000000001",
+      "is_enterprise": true,
+      "usage_limits": {"mau": 5000, "tenants": 50, "billing_tier": "free", "planted": "planted"},
+      "created_at": "2026-01-02T03:04:05Z",
+      "updated_at": "2026-02-03T04:05:06Z",
+      "name": "Shop",
+      "settings": {"theme": "planted-theme"}
+    },
+    "result": {
+      "data": {
+        "key": "shop-org",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "is_enterprise": true,
+        "usage_limits": {"mau": 5000, "tenants": 50, "billing_tier": "free"},
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-02-03T04:05:06Z",
+        "name": "Shop"
+      },
+      "more": false
+    }
+  },
+  {
+    "operation": "list_organization_invites",
+    "arguments": {"page": 2, "per_page": 7},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/orgs/aaaaaaaa00004000800000000000000a/invites",
+        "query": {"page": ["2"], "per_page": ["7"]}
+      }
+    ],
+    "answer": [
+      {
+        "member_id": "10c00000-0000-4000-8000-000000000001",
+        "email": "dana@example.com",
+        "role": "admin",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+        "invite_code": "99999999-0000-4000-8000-000000000002",
+        "created_at": "2026-01-02T03:04:05Z",
+        "status": "pending",
+        "failed_reason": "planted-failed-reason"
+      }
+    ],
+    "result": {
+      "data": [
+        {
+          "member_id": "10c00000-0000-4000-8000-000000000001",
+          "email": "dana@example.com",
+          "role": "admin",
+          "id": "10000000-0000-4000-8000-000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "status": "pending"
+        }
+      ],
+      "page": 2,
+      "per_page": 7,
+      "more": false
+    }
+  },
+  {
+    "operation": "list_organizations",
+    "arguments": {"search": "rep", "page": 2, "per_page": 7},
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/orgs",
+        "query": {"search": ["rep"], "page": ["2"], "per_page": ["7"]}
+      }
+    ],
+    "answer": [
+      {
+        "key": "shop-org",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "is_enterprise": true,
+        "usage_limits": {"mau": 5000, "tenants": 50, "billing_tier": "free", "planted": "planted"},
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-02-03T04:05:06Z",
+        "name": "Shop",
+        "settings": {"theme": "planted-theme"}
+      }
+    ],
+    "result": {
+      "data": [
+        {
+          "key": "shop-org",
+          "id": "10000000-0000-4000-8000-000000000001",
+          "is_enterprise": true,
+          "usage_limits": {"mau": 5000, "tenants": 50, "billing_tier": "free"},
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Shop"
+        }
+      ],
+      "page": 2,
+      "per_page": 7,
+      "more": false
+    }
+  },
+  {
+    "operation": "stats_organization",
+    "arguments": {},
+    "requests": [{"method": "GET", "path": "/v2/orgs/aaaaaaaa00004000800000000000000a/stats"}],
+    "answer": {
+      "key": "shop-org",
+      "id": "10000000-0000-4000-8000-000000000001",
+      "is_enterprise": true,
+      "usage_limits": {"mau": 5000, "tenants": 50, "billing_tier": "free", "planted": "planted"},
+      "created_at": "2026-01-02T03:04:05Z",
+      "updated_at": "2026-02-03T04:05:06Z",
+      "name": "Shop",
+      "settings": {"theme": "planted-theme"},
+      "stats": {"projects": 2, "environments": 6, "users": 12, "planted": "planted"},
+      "historical_usage": {
+        "current_month": {
+          "mau": 5000,
+          "tenants": 50,
+          "monthly_tenants": ["99999999-0000-4000-8000-000000000001"],
+          "month": 11,
+          "year": 2026
+        },
+        "previous_month": {
+          "mau": 5000,
+          "tenants": 50,
+          "monthly_tenants": ["99999999-0000-4000-8000-000000000002"],
+          "month": 11,
+          "year": 2026
+        },
+        "two_months_ago": {
+          "mau": 5000,
+          "tenants": 50,
+          "monthly_tenants": ["99999999-0000-4000-8000-000000000003"],
+          "month": 11,
+          "year": 2026
+        },
+        "planted": "planted"
+      }
+    },
+    "result": {
+      "data": {
+        "key": "shop-org",
+        "id": "10000000-0000-4000-8000-000000000001",
+        "is_enterprise": true,
+        "usage_limits": {"mau": 5000, "tenants": 50, "billing_tier": "free"},
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-02-03T04:05:06Z",
+        "name": "Shop",
+        "stats": {"projects": 2, "environments": 6, "users": 12},
+        "historical_usage": {
+          "current_month": {"mau": 5000, "tenants": 50, "month": 11, "year": 2026},
+          "previous_month": {"mau": 5000, "tenants": 50, "month": 11, "year": 2026},
+          "two_months_ago": {"mau": 5000, "tenants": 50, "month": 11, "year": 2026}
+        }
+      },
+      "more": false
+    }
+  }
+]
