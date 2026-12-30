@@ -222,13 +222,16 @@ func (r reader) compare(
 		// what a read would not show.
 		out.unseen = nil
 	}
+	// Permit no longer finds a member in the organization who has no access left.
+	gone := write.Kind == catalog.KindDelete ||
+		write.Kind == catalog.KindRemove && write.Objects != nil && write.Objects.Value != ""
 	var made []change.Difference
 	for _, difference := range planned {
 		value := at(state, difference.Path)
 		switch {
 		case overlaps(out.unseen, difference.Path):
 		// An update that takes something away is not made when all of the object is gone.
-		case now == nil && write.Kind != catalog.KindDelete,
+		case now == nil && !gone,
 			!r.has(now, value, difference, visible.isData(difference.Path)):
 			out.missing[difference.Path] = true
 			out.changes = append(out.changes, change.Difference{Path: difference.Path})

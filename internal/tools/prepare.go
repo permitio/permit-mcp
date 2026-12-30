@@ -356,8 +356,11 @@ func (r reader) resolved(ctx context.Context) (reader, []alongList, error) {
 	case "approve_user_invite":
 		return r.approval(ctx, body)
 	case "create_policy_guard_rule", "delete_policy_guard_rule", "delete_policy_guard_scope":
-		projects, err := r.guarded(ctx)
-		return r, projects, err
+		covers, err := r.guarded(ctx)
+		if err == nil && r.write.ID == "create_policy_guard_rule" {
+			covers, err = r.withRules(ctx, covers)
+		}
+		return r, covers, err
 	case "assign_set_permissions", "unassign_set_permissions":
 		sets, err := r.sets(ctx, body)
 		if err != nil {

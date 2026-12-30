@@ -48,6 +48,7 @@ const (
 const (
 	whatPlaces  = "the projects and environments that the body names by id"
 	whatGuarded = "the projects that the policy guard covers"
+	whatRules   = "the other rules of the policy guard, which Permit applies again"
 )
 
 // maxNamed is how many projects of a policy guard a plan reads for their names, which is about as
@@ -114,6 +115,19 @@ func (r reader) guarded(ctx context.Context) ([]alongList, error) {
 		lists[0].items = append(lists[0].items, map[string]any{"id": other.project})
 	}
 	return lists, nil
+}
+
+// withRules adds the rules of a policy guard to what a plan shows of a new one. Permit applies all
+// of them again, so that this can also give and take what the others say.
+func (r reader) withRules(ctx context.Context, shown []alongList) ([]alongList, error) {
+	rules, err := r.along(ctx, catalog.Along{
+		What: whatRules, Explains: true, Read: "list_policy_guard_rules",
+	}, nil)
+	status, answered := errors.AsType[*permitapi.StatusError](err)
+	if answered && status.Code == http.StatusNotFound {
+		return shown, nil // The scope is not there, which the read of the rule refuses.
+	}
+	return append(shown, rules), err
 }
 
 // shownPlaces returns what a plan shows of these places, and refuses one that Permit does not have.

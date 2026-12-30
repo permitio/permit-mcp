@@ -87,13 +87,22 @@ var projectsEntries = map[string]Entry{
 			"undone.",
 		Change: &Change{
 			Kind: KindDelete, Before: Lookup{Read: "get_project"},
-			Along: []Along{{
-				What: "environments of the project",
-				Read: "list_environments", Show: []string{"id", "key", "name"},
-			}},
+			Along: []Along{
+				{
+					What: "environments of the project",
+					Read: "list_environments", Show: []string{"id", "key", "name"},
+				},
+				{
+					What: "connections to policy repositories",
+					Read: "list_policy_repos",
+					// The rest, such as the status, changes without a write.
+					Show: []string{"id", "key", "url", "main_branch_name"},
+				},
+			},
 			Warnings: []Warning{{
 				Text: "This deletes the project with all its environments and everything in " +
-					"them, and their API keys stop working. It cannot be undone.",
+					"them, and their API keys stop working. What is in them is not counted " +
+					"here. It cannot be undone.",
 			}},
 		},
 	},
@@ -132,7 +141,8 @@ var projectsEntries = map[string]Entry{
 			"environment. The key cannot be changed.",
 		Fields:  projectsEnvironmentFields,
 		Refused: []string{"body.jwks"},
-		Effects: "settings replaces all settings of the environment.",
+		Effects: "settings replaces the settings of the environment, except some that Permit " +
+			"manages itself.",
 		Change: &Change{
 			Kind: KindUpdate, Before: Lookup{Read: "get_environment"},
 			Warnings: []Warning{{

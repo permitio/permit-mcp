@@ -332,7 +332,7 @@ plan. [Tools](#tools) says what each of them does.
   - Side effects: Takes away all access of the member to the organization, its projects and environments. The person's Permit account and access to other organizations stay. API keys that the member created keep working. A pending invite stays in the list, but gives no access any more. A member who is signed in cannot remove themselves.
 - `delete_organization_permissions`: Takes away a member's access to the objects that are named: the organization, projects or environments. delete_organization_member takes away all of it.
   - Scope `permit:admin`. Runs with `plan_change`, then [`apply_admin_change`](#apply_admin_change).
-  - Side effects: Removes the access to each named object, whatever access_level the request has; access to other objects stays. The member is not deleted, even when no access is left. API keys that the member created keep working. A member who is signed in cannot change their own access.
+  - Side effects: Removes the access to each named object, whatever access_level the request has; access to other objects stays. The member is not deleted, but Permit no longer shows them in the organization when no access is left, and only their email address can then give them access again. API keys that the member created keep working. A member who is signed in cannot change their own access.
 - `get_authenticated_member`: Shows the member who is signed in, with the access to all of their organizations. It is refused with an API key, which belongs to no member.
   - Scope `permit:read`. Runs with `read`.
 - `get_organization_member`: Shows one member of the active organization by id or email address, with their access. It has only the ids of projects and environments; list_organization_members has their keys and names too.
@@ -414,7 +414,7 @@ plan. [Tools](#tools) says what each of them does.
 - `delete_project`: Deletes a project with all its environments. delete_environment deletes only one of them.
   - Scope `permit:admin`. Runs with `plan_change`, then [`apply_admin_change`](#apply_admin_change).
   - Side effects: Also deletes all environments of the project with everything in them: resources, roles, relations, user sets, resource sets, users, tenants, role assignments, resource instances, relationship tuples, Elements and PDP configurations. The API keys of the project and of its environments stop working, those of PDPs too. Members lose the access that they were given to the project or its environments. Its connections to policy repositories are removed. It cannot be undone.
-  - Warning: This deletes the project with all its environments and everything in them, and their API keys stop working. It cannot be undone.
+  - Warning: This deletes the project with all its environments and everything in them, and their API keys stop working. What is in them is not counted here. It cannot be undone.
 - `get_active_policy_repo`: Shows the policy repository that a project uses now. It answers not found when the project uses none.
   - Scope `permit:read`. Runs with `read`.
 - `get_copy_environment_async_result`: Shows whether a copy that copy_environment_async started has ended, with the environment that it copied into or the reason why it failed. It needs the environment that was copied from, and knows a copy only for some time.
@@ -435,7 +435,7 @@ plan. [Tools](#tools) says what each of them does.
   - Scope `permit:read`. Runs with `read`.
 - `update_environment`: Changes the name, the description, the settings or the branch name of an environment. The key cannot be changed.
   - Scope `permit:admin`. Runs with `plan_change`, then [`apply_admin_change`](#apply_admin_change).
-  - Side effects: settings replaces all settings of the environment.
+  - Side effects: settings replaces the settings of the environment, except some that Permit manages itself.
   - Warning when `body.custom_branch_name` is given: custom_branch_name changes which branch of a policy repository has the policy of this environment.
 - `update_project`: Changes the name, the description or the settings of a project. The key cannot be changed, and no tool changes which policy repository the project uses.
   - Scope `permit:admin`. Runs with `plan_change`, then [`apply_admin_change`](#apply_admin_change).
