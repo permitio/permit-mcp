@@ -1264,8 +1264,8 @@
       "outcome": "changed",
       "changes": [{"path": "granted_to.when.no_direct_roles_on_object", "before": true, "after": false}],
       "goes_along": [],
-      "apply_with": "apply_policy_change",
-      "scope": "permit:policy:write"
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
     }
   },
   {
@@ -1305,8 +1305,8 @@
       "outcome": "changed",
       "changes": [{"path": "granted_to.when.no_direct_roles_on_object", "after": true}],
       "goes_along": [],
-      "apply_with": "apply_policy_change",
-      "scope": "permit:policy:write"
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
     }
   },
   {

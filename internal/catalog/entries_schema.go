@@ -999,7 +999,7 @@ var schemaEntries = map[string]Entry{
 	},
 	"update_implicit_grants_conditions": {
 		Exposed: true,
-		Tier:    TierPolicyWrite,
+		Tier:    TierDelete,
 		Description: "Sets whether the derived role rules of a role skip an instance on which " +
 			"the user already has a role directly. create_implicit_grant and " +
 			"delete_implicit_grant change the rules.",
