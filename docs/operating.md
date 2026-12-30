@@ -130,8 +130,12 @@ user needs `permit:delete`, whatever it changes, because the permissions, action
 it sends replace all that are there. So does `approve_user_invite`, which can replace the attributes
 of a user who exists already, and `update_implicit_grants_conditions`, which can take a derived role
 away. `assign_permissions_to_role` and `assign_permissions_to_resource_role` only add some, so
-`permit:policy:write` is enough for them. It is also enough for `update_condition_set`, although new
-conditions can end access.
+`permit:policy:write` is enough for them.
+
+`update_condition_set` needs only `permit:policy:write`, although new conditions can end access.
+`assign_role`, `assign_role_to_user` and `bulk_assign_role` need only `permit:data:write`, because
+they are there to give roles, although a role on a resource instance can end a derived role there
+that is set not to apply next to a direct one.
 
 The [tool reference](tools.md) has the scope of every tool and operation. `tools/list` shows a caller
 only the tools whose scope the token grants, so each apply tool appears once the token has its scope.
