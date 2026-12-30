@@ -401,23 +401,26 @@ func TestGatewayTokenIsNoAccessToken(t *testing.T) {
 // TestIssuerSignsWithoutEdDSA has an issuer that publishes an Ed25519 key too. EdDSA is for the
 // tokens of a gateway alone.
 func TestIssuerSignsWithoutEdDSA(t *testing.T) {
-	key := edKey(t)
-	published := &keyServer{body: keySetJSON(t, rsaJWK(rsaKeyID), edJWK("ed-1", key))}
-	env := &environment{log: &bytes.Buffer{}, rsa: rsaPrivateKey()}
-	var err error
-	env.server, err = New(testConfig(), httptest.NewTestServer(t, published).Client(),
-		slog.New(slog.NewJSONHandler(env.log, nil)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if answer, reached := env.call(t, "Bearer "+env.goodToken().sign(t)); reached == nil {
-		t.Fatalf("the answer to a good token is %d; the log is %s", answer.Code, env.log)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		key := edKey(t)
+		published := &keyServer{body: keySetJSON(t, rsaJWK(rsaKeyID), edJWK("ed-1", key))}
+		env := &environment{log: &bytes.Buffer{}, rsa: rsaPrivateKey()}
+		var err error
+		env.server, err = New(testConfig(), httptest.NewTestServer(t, published).Client(),
+			slog.New(slog.NewJSONHandler(env.log, nil)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, reached := env.call(t, "Bearer "+env.goodToken().sign(t))
+		if reached == nil {
+			t.Fatalf("the answer to a good token is %d; the log is %s", answer.Code, env.log)
+		}
 
-	token := env.goodToken()
-	token.method, token.key, token.header["kid"] = jwt.SigningMethodEdDSA, key, "ed-1"
-	env.checkRefused(t, token.sign(t), errAlgorithm)
-	refuse(t, env.server.issuers[testIssuer].keys, "ed-1", "EdDSA", errUnknownKey)
+		token := env.goodToken()
+		token.method, token.key, token.header["kid"] = jwt.SigningMethodEdDSA, key, "ed-1"
+		env.checkRefused(t, token.sign(t), errAlgorithm)
+		refuse(t, env.server.issuers[testIssuer].keys, "ed-1", "EdDSA", errUnknownKey)
+	})
 }
 
 func TestNewGatewayVerifierRefuses(t *testing.T) {
