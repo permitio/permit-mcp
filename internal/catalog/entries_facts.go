@@ -312,7 +312,7 @@ var factsEntries = map[string]Entry{
 	},
 	"update_resource_instance": {
 		Exposed: true,
-		Tier:    TierDataWrite,
+		Tier:    TierDelete,
 		Description: "Replaces the attributes of one resource instance. Nothing else of an " +
 			"instance can change.",
 		Fields:  factsInstanceFields,
@@ -439,7 +439,7 @@ var factsEntries = map[string]Entry{
 	},
 	"update_tenant": {
 		Exposed: true,
-		Tier:    TierDataWrite,
+		Tier:    TierDelete,
 		Description: "Changes the name, description or attributes of one tenant. What is not " +
 			"sent stays.",
 		Fields:  factsTenantFields,
@@ -522,7 +522,7 @@ var factsEntries = map[string]Entry{
 	},
 	"approve_user_invite": {
 		Exposed: true,
-		Tier:    TierDataWrite,
+		Tier:    TierDelete,
 		Description: "Approves one invite without the person, for the user with the key that is " +
 			"sent. The email has to be that of the invite.",
 		Fields: factsUserFields,
@@ -569,7 +569,7 @@ var factsEntries = map[string]Entry{
 	},
 	"update_user": {
 		Exposed: true,
-		Tier:    TierDataWrite,
+		Tier:    TierDelete,
 		Description: "Changes the email, name or attributes of one user. What is not sent stays. " +
 			"assign_role and unassign_role change the roles.",
 		Fields:  factsUserFields,
