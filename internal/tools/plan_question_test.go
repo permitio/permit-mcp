@@ -101,7 +101,7 @@ Added (3):
 Changed (1):
 - "name" was "Editor", will be "Writer"
 
-Replaced, and Permit does not show what is there now (1):
+Replaced, and what is there now is not shown here (1):
 - "settings"
 
 What else it does: ` + effectsOf(t, "update_role"),
@@ -144,7 +144,7 @@ What else it does: ` + effectsOf(t, "update_resource_instance"),
 				},
 			},
 			"Make this change at Permit? Delete Role (delete_role)\n" +
-				"Not all of it fits here. Where something is missing, it says how much.\n" +
+				"Not all of it fits here. Where something is missing, it says so.\n" +
 				askedAbout + `Project: "shop"
 Environment: "prod"
 role_id: "editor"

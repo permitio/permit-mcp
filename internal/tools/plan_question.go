@@ -38,7 +38,7 @@ const (
 
 // The texts of a question that are not always there.
 const (
-	textNotAll      = "Not all of it fits here. Where something is missing, it says how much."
+	textNotAll      = "Not all of it fits here. Where something is missing, it says so."
 	textNotLookedUp = "Nobody has looked up what goes along with each object."
 	textIDs         = "Some of it is named by an id. Confirm it only if you know what that is."
 )
@@ -80,7 +80,7 @@ func (q planQuestion) text() string {
 				shown[i] += " is cleared" // No change says so, as nothing comes in its place.
 			}
 		}
-		w.section("Replaced, and Permit does not show what is there now",
+		w.section("Replaced, and what is there now is not shown here",
 			fitInto(shown, &room), len(unseen), false)
 	}
 	room := maxQuestion
