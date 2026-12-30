@@ -40,6 +40,8 @@ const (
 		" which one this is about. Name more of what tells them apart.")
 	errLongList = inputError("The list at Permit is too long to find in it what this is about, so" +
 		" this cannot be planned.")
+	errBothSets = inputError("A rule that allows an action cannot have both user_set and" +
+		" resource_set here, see PER-23008.")
 	errOddID = inputError("Write an id with 32 characters from 0 to 9 and a to f, with or without" +
 		" dashes.")
 )

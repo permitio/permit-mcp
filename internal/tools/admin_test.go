@@ -398,7 +398,7 @@ func TestAdminQuestionHidesNothing(t *testing.T) {
 		},
 		"the sets of a rule": {
 			"create_policy_guard_rule", `{"policy_guard_scope_id": "` + guardID + `", "body": {
-				"is_allowed": true, "resource_key": "document", "action_key": "read",
+				"is_allowed": false, "resource_key": "document", "action_key": "read",
 				"user_set": {"key": "staff", "attribute": "a", "operator": "equals", "value": "b"},
 				"resource_set": {"key": "all", "attribute": "a", "operator": "equals",
 					"value": "b"}}}`,

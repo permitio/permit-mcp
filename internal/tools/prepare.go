@@ -356,6 +356,10 @@ func (r reader) resolved(ctx context.Context) (reader, []alongList, error) {
 	case "approve_user_invite":
 		return r.approval(ctx, body)
 	case "create_policy_guard_rule", "delete_policy_guard_rule", "delete_policy_guard_scope":
+		if r.write.ID == "create_policy_guard_rule" && body["is_allowed"] != false &&
+			body["user_set"] != nil && body["resource_set"] != nil {
+			return r, nil, errBothSets
+		}
 		covers, err := r.guarded(ctx)
 		if err == nil && r.write.ID == "create_policy_guard_rule" {
 			covers, err = r.withRules(ctx, covers)

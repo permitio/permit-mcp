@@ -556,6 +556,27 @@ func TestPlanOfARuleIsBoundToTheOthers(t *testing.T) {
 	})
 }
 
+// TestPlanOfARuleWithBothSets has a rule for some users and some resources. Only one that denies
+// the action can be planned.
+func TestPlanOfARuleWithBothSets(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b, _ := applyBench(t, &permit{now: planned{
+			guardAt:                   asPermit(`{"id": "` + guardID + `", "key": "guard"}`),
+			rulesAt + "?per_page=100": `[]`, rulesAt + "?page=1&per_page=100": `[]`,
+		}})
+		const sets = `"user_set": ` + inTheUS + `, "resource_set": ` + inTheEU
+		for allowed, want := range map[string]string{"true": string(errBothSets), "false": ""} {
+			arguments := `{"policy_guard_scope_id": "guard", "body": {"is_allowed": ` + allowed +
+				`, "resource_key": "document", "action_key": "read", ` + sets + `}}`
+			text, failed := b.call(toolPlan, inOrg(createRule, arguments))
+			if failed != (want != "") || failed && text != want {
+				t.Errorf("the plan with is_allowed %s is %q, want %q", allowed, text, want)
+			}
+		}
+	})
+}
+
 // TestAnAddressIsOnlyInTheResult plans and applies changes that name a person by the address, and
 // has Permit refuse one. The address is personal data.
 func TestAnAddressIsOnlyInTheResult(t *testing.T) {
