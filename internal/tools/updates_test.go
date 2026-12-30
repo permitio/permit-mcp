@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/permitio/permit-mcp/v2/internal/change"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
@@ -112,7 +113,8 @@ func TestPlanGetsATenantFresh(t *testing.T) {
 	}
 }
 
-// TestPlanReplacesAllAttributes has the two updates of data that remove what is not sent.
+// TestPlanReplacesAllAttributes has the two updates of data that remove what is not sent, which
+// makes them deletes.
 func TestPlanReplacesAllAttributes(t *testing.T) {
 	t.Parallel()
 	answers := planned{
@@ -130,12 +132,9 @@ func TestPlanReplacesAllAttributes(t *testing.T) {
 	} {
 		b, _ := planBench(t, false, answers)
 		got := b.plan(operation, `{`+name+`, "body": {"attributes": {"plan": "gold"}}}`)
-		if !reflect.DeepEqual(got.Changes, want) || got.Outcome != outcomeChanged {
+		if !reflect.DeepEqual(got.Changes, want) || got.Outcome != outcomeChanged ||
+			got.ApplyWith != "apply_delete" {
 			t.Errorf("the plan of %s is %+v", operation, got)
-		}
-		// Condition sets can use the attributes, so a person has to confirm it.
-		if entry, _ := b.registry.deps.Catalog.Operation(operation); !entry.Change.Access {
-			t.Errorf("%s does not say that access can change", operation)
 		}
 	}
 }
@@ -649,33 +648,35 @@ func TestPlanLooksUpPartsAtOnce(t *testing.T) {
 	answers := typeAnswers()
 	answers[typeAt] = `{"id": "` + docID + `", "key": "doc", "roles": {` +
 		strings.Join(roles, ",") + `}}`
-	var came atomic.Int32
-	all := make(chan struct{})
-	b := writeBench(t, false, func(w http.ResponseWriter, r *http.Request) {
-		answer, found := answers[r.URL.EscapedPath()]
-		switch {
-		case r.URL.Path == factsAt+"/role_assignments/detailed":
-			if came.Add(1) == maxReads {
-				close(all)
+	synctest.Test(t, func(t *testing.T) {
+		var came atomic.Int32
+		all := make(chan struct{})
+		b := writeBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+			answer, found := answers[r.URL.EscapedPath()]
+			switch {
+			case r.URL.Path == factsAt+"/role_assignments/detailed":
+				if came.Add(1) == maxReads {
+					close(all)
+				}
+				select {
+				case <-all:
+				case <-r.Context().Done():
+					return
+				}
+				_, _ = io.WriteString(w, assigned[r.URL.Query().Get("role")])
+			case found:
+				_, _ = io.WriteString(w, answer)
+			default:
+				api(w, r)
 			}
-			select {
-			case <-all:
-			case <-r.Context().Done():
-				return
-			}
-			_, _ = io.WriteString(w, assigned[r.URL.Query().Get("role")])
-		case found:
-			_, _ = io.WriteString(w, answer)
-		default:
-			api(w, r)
+		})
+		list := b.plan("update_resource",
+			`{"resource_id": "doc", "body": {"roles": {}}}`).GoesAlong[0]
+		sameJSON(t, encoded(t, list.Items), `[`+strings.Join(want, ",")+`]`)
+		if list.TotalCount == nil || *list.TotalCount != maxReads || list.More {
+			t.Errorf("the list is %+v", list)
 		}
 	})
-	list := b.plan("update_resource",
-		`{"resource_id": "doc", "body": {"roles": {}}}`).GoesAlong[0]
-	sameJSON(t, encoded(t, list.Items), `[`+strings.Join(want, ",")+`]`)
-	if list.TotalCount == nil || *list.TotalCount != maxReads || list.More {
-		t.Errorf("the list is %+v", list)
-	}
 }
 
 // TestPlanCountsTheSetsThatGo deletes one attribute that many condition sets use.

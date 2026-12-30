@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
@@ -25,7 +26,10 @@ type Pending struct {
 	gateway oauth.Gateway
 
 	mu    sync.Mutex
-	calls map[jsonrpc.ID]*requests
+	calls map[jsonrpc.ID]requests
+	// silent is whether the SDK drops the answer to a call that is canceled, unless that is on its
+	// way already. It does so from 2026-07-28 on.
+	silent bool
 }
 
 // requests are the calls with one id. There is more than one when a client uses the id of a call
@@ -33,8 +37,8 @@ type Pending struct {
 // the connection ends.
 type requests struct {
 	waiting  int // read and not begun
-	begun    int // begun and not answered
-	canceled bool
+	canceled int // how many of those are canceled, which are the first ones
+	begun    int // begun, with an answer to come
 }
 
 // Follow returns a Pending for the calls of caller, and the context to serve them with. gateway is
@@ -44,7 +48,7 @@ func (l *Log) Follow(
 	ctx context.Context, caller *oauth.Caller, gateway oauth.Gateway,
 ) (context.Context, *Pending) {
 	pending := &Pending{
-		log: l, caller: caller, gateway: gateway, calls: map[jsonrpc.ID]*requests{},
+		log: l, caller: caller, gateway: gateway, calls: map[jsonrpc.ID]requests{},
 	}
 	return context.WithValue(ctx, pendingKey{}, pending), pending
 }
@@ -59,19 +63,41 @@ func (p *Pending) Read(ctx context.Context, message *jsonrpc.Request) {
 	canceled, ok := CanceledCall(message)
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	p.silent = p.silent || namesVersion(message)
 	switch {
 	case message.Method == "tools/call":
 		with := p.calls[message.ID]
-		if with == nil || (with.canceled && with.waiting == 0) {
-			// The SDK may send no answer for a canceled call that ran, so the next answer with this
-			// id is for the new call.
-			with = new(requests)
-			p.calls[message.ID] = with
-		}
 		with.waiting++
-	case ok && p.calls[canceled] != nil:
-		p.calls[canceled].canceled = true
+		p.set(message.ID, with)
+	case ok:
+		with := p.calls[canceled]
+		switch {
+		case with.begun == 0:
+			with.canceled = min(with.canceled+1, with.waiting)
+		case p.silent: // It is the one that runs.
+			with.begun = 0
+		}
+		p.set(canceled, with)
 	}
+}
+
+// set keeps the calls with an id for as long as more is to come for one of them.
+func (p *Pending) set(id jsonrpc.ID, with requests) {
+	if with.waiting == 0 && with.begun == 0 {
+		delete(p.calls, id)
+		return
+	}
+	p.calls[id] = with
+}
+
+// namesVersion reports whether a message says of which version of the protocol it is, as each
+// request does from 2026-07-28 on.
+func namesVersion(message *jsonrpc.Request) bool {
+	var params struct {
+		Meta map[string]any `json:"_meta"`
+	}
+	_ = json.Unmarshal(message.Params, &params) // What cannot be read names none.
+	return params.Meta[mcp.MetaKeyProtocolVersion] != nil
 }
 
 // CanceledCall returns the id of the call that message cancels, and whether it cancels one. It
@@ -94,33 +120,38 @@ func CanceledCall(message *jsonrpc.Request) (jsonrpc.ID, bool) {
 func (p *Pending) begun(id jsonrpc.ID) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if with := p.calls[id]; with != nil && with.waiting > 0 {
-		with.waiting--
+	with := p.calls[id]
+	if with.waiting == 0 {
+		return
+	}
+	with.waiting--
+	// A canceled call can begin all the same. But when the SDK drops its answer, nothing shows that
+	// it is done with it. So if one that is not canceled waits too, that is the one that begins.
+	canceled := with.canceled > with.waiting || with.canceled > 0 && !p.silent
+	if canceled {
+		with.canceled--
+	}
+	if !canceled || !p.silent {
 		with.begun++
 	}
+	p.set(id, with)
 }
 
-// Answered takes note that the answer to a request goes out. When it is that of a call that never
-// began, the call gets its record.
-func (p *Pending) Answered(ctx context.Context, id jsonrpc.ID) {
+// Answered takes note that an answer goes out. When it is that of a call that never began, the call
+// gets its record.
+func (p *Pending) Answered(ctx context.Context, answer *jsonrpc.Response) {
 	p.mu.Lock()
-	with := p.calls[id]
-	refused := false
+	with := p.calls[answer.ID]
+	refused, canceled := false, with.canceled > 0
 	switch {
-	case with == nil:
 	case with.begun > 0:
 		with.begun--
-	case with.waiting > 0:
+	case with.waiting > 0 && answer.Error != nil: // What the SDK refuses gets an error.
 		with.waiting--
+		with.canceled = max(with.canceled-1, 0)
 		refused = true
 	}
-	var canceled bool
-	if with != nil {
-		canceled = with.canceled
-		if with.waiting == 0 && with.begun == 0 {
-			delete(p.calls, id)
-		}
-	}
+	p.set(answer.ID, with)
 	p.mu.Unlock()
 	if refused {
 		p.record(ctx, canceled)
@@ -131,12 +162,12 @@ func (p *Pending) Answered(ctx context.Context, id jsonrpc.ID) {
 func (p *Pending) Close(ctx context.Context) {
 	p.mu.Lock()
 	left := p.calls
-	p.calls = map[jsonrpc.ID]*requests{}
+	p.calls = map[jsonrpc.ID]requests{}
 	p.mu.Unlock()
 	gone := errors.Is(ctx.Err(), context.Canceled)
 	for _, with := range left {
-		for range with.waiting {
-			p.record(ctx, with.canceled || gone)
+		for i := range with.waiting {
+			p.record(ctx, gone || i < with.canceled)
 		}
 	}
 }

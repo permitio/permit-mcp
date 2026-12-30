@@ -212,7 +212,7 @@ for them.
 of the policy or of who has access, a delete, and a change of projects, environments, members and
 policy guards. A client that cannot show the form can make no change that needs
 [`permit:delete`](docs/operating.md#scopes), such as a delete, taking a role away or an update of a
-role, and none of the last kind, and [changes the rest without that
+role or a user, and none of the last kind, and [changes the rest without that
 question](docs/security-model.md#who-is-asked-to-confirm). So have it ask you before it calls an
 apply tool. On 2026-12-27, the documentation of Claude Code, Cursor and VS Code said that they show
 such forms. That of Claude Desktop did not mention it. Over HTTP the server can ask only a client

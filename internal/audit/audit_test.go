@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
@@ -220,7 +221,7 @@ func recordsOfGateway(
 	running, call := log.Begin(ctx, served, caller, tool)
 	call.End(running)
 	pending.Read(ctx, request(t, refused, "tools/call", `{}`))
-	pending.Answered(ctx, refused)
+	pending.Answered(ctx, &jsonrpc.Response{ID: refused, Error: errors.New("planted")})
 	got := records()
 	if len(got) != 2 {
 		t.Fatalf("%d records, want 2", len(got))
@@ -300,7 +301,15 @@ func TestPending(t *testing.T) {
 			p.Read(ctx, request(t, id, method, params))
 		}
 	}
-	call := func(id jsonrpc.ID) step { return read("tools/call", id, `{"name":"planted-secret"}`) }
+	call := func(id jsonrpc.ID) step {
+		return read("tools/call", id, `{"name":"planted-secret","_meta":{"progressToken":1}}`)
+	}
+	// The SDK answers a cancelled call of 2025-11-25. That to one of 2026-07-28 it drops, unless it
+	// is on its way already.
+	const version = `"io.modelcontextprotocol/protocolVersion":"2026-07-28"`
+	latest := func(id jsonrpc.ID) step {
+		return read("tools/call", id, `{"name":"planted-secret","_meta":{`+version+`}}`)
+	}
 	run := func(id jsonrpc.ID) step {
 		return func(ctx context.Context, log *audit.Log, _ *audit.Pending) {
 			ctx, call := log.Begin(ctx, id, caller, tool)
@@ -309,7 +318,15 @@ func TestPending(t *testing.T) {
 		}
 	}
 	answer := func(id jsonrpc.ID) step {
-		return func(ctx context.Context, _ *audit.Log, p *audit.Pending) { p.Answered(ctx, id) }
+		return func(ctx context.Context, _ *audit.Log, p *audit.Pending) {
+			p.Answered(ctx, &jsonrpc.Response{ID: id})
+		}
+	}
+	// What the SDK refuses gets an error. A call that ran can get one too.
+	fail := func(id jsonrpc.ID) step {
+		return func(ctx context.Context, _ *audit.Log, p *audit.Pending) {
+			p.Answered(ctx, &jsonrpc.Response{ID: id, Error: errors.New("planted")})
+		}
 	}
 	cancel := read("notifications/cancelled", jsonrpc.ID{}, `{"requestId":"1"}`)
 
@@ -321,7 +338,7 @@ func TestPending(t *testing.T) {
 	}{
 		"served":            {[]step{call(one), run(one), answer(one)}, 0, []string{"ok"}},
 		"served, no answer": {[]step{call(one), run(one)}, 0, []string{"ok"}},
-		"refused":           {[]step{call(one), answer(one)}, 0, []string{"invalid_input"}},
+		"refused":           {[]step{call(one), fail(one)}, 0, []string{"invalid_input"}},
 		"never answered":    {[]step{call(one)}, 1, []string{"invalid_input"}},
 		"without an id":     {[]step{call(jsonrpc.ID{})}, 0, []string{"invalid_input"}},
 		"cancelled before it ran": {
@@ -330,29 +347,102 @@ func TestPending(t *testing.T) {
 		"refused after a notification that cancels nothing": {
 			[]step{
 				call(one), read("notifications/progress", jsonrpc.ID{}, `{"requestId":"1"}`),
-				answer(one),
+				fail(one),
 			},
 			0,
 			[]string{"invalid_input"},
 		},
 		"refused with the id of a cancelled one": {
-			[]step{call(one), cancel, answer(one), call(one), answer(one)},
+			[]step{call(one), cancel, fail(one), call(one), fail(one)},
 			0,
 			[]string{"canceled", "invalid_input"},
 		},
 		"an id that a cancelled one still waits with": {
-			[]step{call(one), cancel, call(one), answer(one)},
+			[]step{call(one), cancel, call(one), fail(one)},
 			1,
+			[]string{"canceled", "invalid_input"},
+		},
+		"an id that a cancelled one waits with at the end": {
+			[]step{latest(one), cancel, latest(one)}, 2, []string{"canceled", "invalid_input"},
+		},
+		"cancelled twice before it ran": {
+			[]step{latest(one), cancel, cancel, latest(one)},
+			2,
+			[]string{"canceled", "invalid_input"},
+		},
+		"cancelled after one with its id was refused": {
+			[]step{call(one), call(one), fail(one), cancel},
+			1,
+			[]string{"invalid_input", "canceled"},
+		},
+		"both cancelled before they ran": {
+			[]step{latest(one), cancel, latest(one), cancel},
+			2,
 			[]string{"canceled", "canceled"},
 		},
-		// The SDK has no answer for a call of 2026-07-28 that was cancelled as it ran.
+		// The SDK is done with a cancelled one before it begins another with its id, and in
+		// 2025-11-25 its answer shows that.
+		"run with the id of a cancelled one that has no answer": {
+			[]step{latest(one), cancel, latest(one), run(one), answer(one)},
+			1,
+			[]string{"ok", "canceled"},
+		},
+		"an id that one uses that ran although it was cancelled": {
+			[]step{call(one), cancel, call(one), run(one), answer(one)},
+			1,
+			[]string{"ok", "invalid_input"},
+		},
+		"an id that one uses that is cancelled as it runs": {
+			[]step{call(one), run(one), call(one), cancel, answer(one)},
+			1,
+			[]string{"ok", "invalid_input"},
+		},
 		"refused with the id of one that was cancelled as it ran": {
-			[]step{call(one), run(one), cancel, call(one), answer(one)},
+			[]step{latest(one), run(one), cancel, latest(one), fail(one)},
 			0,
 			[]string{"ok", "invalid_input"},
 		},
+		"refused with the id of one that ran although it was cancelled": {
+			[]step{latest(one), cancel, run(one), latest(one), fail(one)},
+			0,
+			[]string{"ok", "invalid_input"},
+		},
+		"refused in a connection that named the version before": {
+			[]step{
+				read("tools/list", two, `{"_meta":{`+version+`}}`), answer(two),
+				call(one), run(one), cancel, call(one), fail(one),
+			},
+			0,
+			[]string{"ok", "invalid_input"},
+		},
+		"refused before the answer to a cancelled one with its id": {
+			[]step{call(one), run(one), cancel, call(one), answer(one), fail(one)},
+			0,
+			[]string{"ok", "invalid_input"},
+		},
+		"refused before the answer to one with its id that ran although it was cancelled": {
+			[]step{call(one), cancel, run(one), call(one), answer(one), fail(one)},
+			0,
+			[]string{"ok", "invalid_input"},
+		},
+		"run after the answer to a cancelled one with its id": {
+			[]step{call(one), run(one), cancel, call(one), fail(one), run(one), answer(one)},
+			0,
+			[]string{"ok", "ok"},
+		},
+		"run after the answer to one with its id that ran although it was cancelled": {
+			[]step{call(one), cancel, run(one), call(one), fail(one), run(one), answer(one)},
+			0,
+			[]string{"ok", "ok"},
+		},
+		// The answer was on its way already.
+		"run after a late answer to a cancelled one with its id": {
+			[]step{latest(one), run(one), cancel, latest(one), answer(one), run(one), answer(one)},
+			0,
+			[]string{"ok", "ok"},
+		},
 		"refused with the id of a served one": {
-			[]step{call(one), run(one), answer(one), call(one), answer(one)},
+			[]step{call(one), run(one), answer(one), call(one), fail(one)},
 			0,
 			[]string{"ok", "invalid_input"},
 		},
@@ -379,12 +469,18 @@ func TestPending(t *testing.T) {
 		},
 		// The SDK does not answer the second one.
 		"an id that is in use": {
-			[]step{call(one), run(one), call(one), answer(one)},
+			[]step{latest(one), run(one), latest(one), answer(one)},
 			1,
 			[]string{"ok", "invalid_input"},
 		},
+		"refused with the id of one that was not read": {
+			[]step{run(one), call(one), fail(one)}, 0, []string{"ok", "invalid_input"},
+		},
 		"not a call of a tool": {
 			[]step{read("tools/list", one, `{}`), answer(one), cancel}, 0, nil,
+		},
+		"not a call of a tool, and refused": {
+			[]step{read("tools/list", one, `{}`), fail(one)}, 0, nil,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

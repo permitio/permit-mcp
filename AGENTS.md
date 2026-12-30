@@ -12,8 +12,9 @@ bin/prek run --all-files
 
 ## Rules
 
-- **No tool takes a user.** The acting user comes from how the server authenticated its caller.
-  Never add a user, requester or subject argument to an MCP tool, or read one from tool input.
+- **No tool takes a user to act as.** The acting user comes from how the server authenticated its
+  caller. An input may name a user only as the subject of a question, and then it is listed in
+  `internal/tools/identity_test.go`.
 - **This repository is public.** Code, comments, tests, docs, branch names, commits and pull
   requests name internal work by ticket number only (PER-12345). They hold no internal hostnames,
   links, paths or private repository names, no customer names and no agent session links.

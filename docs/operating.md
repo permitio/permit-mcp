@@ -132,10 +132,11 @@ curl -s http://127.0.0.1:8080/.well-known/oauth-protected-resource/mcp
 
 Over HTTP, an access token grants scopes. The server accepts no token without `permit:read`, which
 is all that reading and [decisions](#decisions) need. To plan a change and to apply it, the token
-also needs the scope of the operation. `permit:read` is enough for what the server refuses with any
-token: the plan of a change that it
-[refuses from this client](security-model.md#who-is-asked-to-confirm), and planning and applying
-while a [switch](#switches) turns changes off or blocks the login of the member.
+also needs the scope of the operation. There are two exceptions, as the server makes no change in
+either: `permit:read` is enough to see the plan of a change that it
+[refuses from this client](security-model.md#who-is-asked-to-confirm) whatever the token grants,
+and to plan and apply while a [switch](#switches) turns changes off or blocks the login of the
+member.
 
 | Scope | Operations that | Applied with |
 | --- | --- | --- |
@@ -144,10 +145,11 @@ while a [switch](#switches) turns changes off or blocks the login of the member.
 | `permit:delete` | delete an object, take away an assignment or replace something as a whole | `apply_delete` |
 | `permit:admin` | administer projects, environments, members and policy guards, and delete them | `apply_admin_change` |
 
-An update of a role, an action group or a resource type needs `permit:delete`, whatever it changes,
-because the permissions or actions that it sends replace all that are there.
-`assign_permissions_to_role` and `assign_permissions_to_resource_role` only add some, so
-`permit:policy:write` is enough for them.
+An update of a role, an action, an action group, a resource type, a resource instance, a tenant or a
+user needs `permit:delete`, whatever it changes, because the permissions, actions or attributes that
+it sends replace all that are there. So does `approve_user_invite`, which can replace the attributes
+of a user who exists already. `assign_permissions_to_role` and `assign_permissions_to_resource_role`
+only add some, so `permit:policy:write` is enough for them.
 
 The [tool reference](tools.md) has the scope of every tool and operation. `tools/list` shows a caller
 only the tools whose scope the token grants, so each apply tool appears once the token has its scope.
@@ -273,7 +275,8 @@ Permit shows the decisions in its audit log, and counts the users that they are 
 limit.
 
 The cloud PDP [limits the requests](https://docs.permit.io/concepts/pdp/cloud-pdp-capabilities/) from
-one IP address in a minute. All callers of one server share those limits.
+one IP address in a minute. All callers of one server share those limits. A question that meets one
+gets no decision, and the [log](#logs-and-traces) says so.
 
 ## Turning on changes
 
@@ -393,6 +396,9 @@ reads it again every 10 seconds. When the file is missing or wrong then, the las
   for. The server does not take the listed one by itself, as an edit of the list would then move their
   calls to another organization without telling them. In the listed one, `read` can list all
   organizations of the member (`list_organizations`), with the plan and the limits of each.
+
+The tools for [decisions](#decisions) put `There is no decision, and this is not a denial.` before
+either text.
 
 A call asks for the member and the organization when it begins. An apply asks for every switch once
 more, right before it uses up its plan. After that no switch stops it: the write is sent, finished and
@@ -530,7 +536,7 @@ the field `gateway`. It is `valid`, `invalid`, or `unchecked` when the server di
 of the gateway, because they could not be fetched or were still on their way. For an invalid one, the
 line `refused the token of a gateway` in the log has the reason. Only for a valid token are there
 `gateway_host`, `gateway_person` and `gateway_token_id`: the host of the gateway, the person who
-signed in there, and the id of the token.
+signed in there, and the id of the token, which many calls share.
 
 A call over HTTP that is refused for a header, such as one that names another tool, has a
 `tool call` record too, with the outcome `invalid_input` and no tool. A request that is refused
@@ -572,7 +578,7 @@ An alert can search the log for these texts, as a test fails when one of them ch
 | `a tool call failed`, and in its reason: | |
 | `token exchange`, `the client id or secret of this server` or `at the provider` | The provider gave no token for Permit. The reason names its answer |
 | `the Permit API answered with the status`, `the connection to the Permit API failed` or `the request to the Permit API failed` | The Permit API is slow or down, or it refused the request |
-| `the PDP gave no decision` | The PDP is slow or down, or its answer cannot be read |
+| `the PDP gave no decision` | The PDP is slow or down, it limits this server, or its answer cannot be read |
 | `the claim of a plan` | The Valkey cannot be reached, so the plan was not applied |
 | `there is no room in the memory for answers` | Too many long answers at once: see [Memory](#memory) |
 

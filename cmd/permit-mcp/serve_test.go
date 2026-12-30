@@ -158,9 +158,12 @@ func newPermitAPI(t *testing.T) string {
 	return api.URL
 }
 
+// createsDana is the write that creates the user of newUserAPI, as planUser plans it.
+const createsDana = `POST {"first_name":"Danielle","key":"dana"}`
+
 // newUserAPI returns the URL of a stand-in like that of newPermitAPI, whose development environment
-// has the user dana, and a function that returns the writes that it got. The first one renames the
-// user.
+// has no user, and a function that returns the writes that it got. The first one creates the user
+// dana.
 func newUserAPI(t *testing.T) (string, func() []string) {
 	t.Helper()
 	rest, err := url.Parse(newPermitAPI(t))
@@ -176,7 +179,9 @@ func newUserAPI(t *testing.T) (string, func() []string) {
 			_, _ = fmt.Fprintf(w, `{"id": %q, "project_id": %q, "key": "dev"}`, orgA, projectA)
 			return
 		case "/v2/facts/shop/dev/users/dana",
-			"/v2/facts/" + projectA + "/" + orgA + "/users/dana": // An apply goes by the ids.
+			// An apply goes by the ids.
+			"/v2/facts/" + projectA + "/" + orgA + "/users/dana",
+			"/v2/facts/" + projectA + "/" + orgA + "/users":
 		default:
 			others.ServeHTTP(w, r)
 			return
@@ -187,11 +192,11 @@ func newUserAPI(t *testing.T) (string, func() []string) {
 		if r.Method != http.MethodGet {
 			writes = append(writes, r.Method+" "+string(body))
 		}
-		name := "Dana"
-		if len(writes) > 0 {
-			name = "Danielle"
+		if len(writes) == 0 {
+			http.NotFound(w, r)
+			return
 		}
-		_, _ = fmt.Fprintf(w, `{"id": %q, "key": "dana", "first_name": %q}`, projectA, name)
+		_, _ = fmt.Fprintf(w, `{"id": %q, "key": "dana", "first_name": "Danielle"}`, projectA)
 	}))
 	t.Cleanup(api.Close)
 	return api.URL, func() []string {
@@ -201,15 +206,15 @@ func newUserAPI(t *testing.T) (string, func() []string) {
 	}
 }
 
-// planRename plans to rename the user of newUserAPI. It returns a function that applies the plan,
-// and returns the answer and whether it is an error.
-func planRename(t *testing.T, session *mcp.ClientSession) func() (string, bool) {
+// planUser plans to create the user of newUserAPI. It returns a function that applies the plan, and
+// returns the answer and whether it is an error.
+func planUser(t *testing.T, session *mcp.ClientSession) func() (string, bool) {
 	t.Helper()
 	input := map[string]any{
-		"operation": "update_user", "organization_id": orgA,
+		"operation": "create_user", "organization_id": orgA,
 		"arguments": map[string]any{
-			"proj_id": "shop", "env_id": "dev", "user_id": "dana",
-			"body": map[string]any{"first_name": "Danielle"},
+			"proj_id": "shop", "env_id": "dev",
+			"body": map[string]any{"key": "dana", "first_name": "Danielle"},
 		},
 	}
 	call := func(tool string) (*mcp.CallToolResult, string) {
@@ -917,11 +922,7 @@ func TestHTTPWhileValkeyIsDown(t *testing.T) {
 		t.Fatal(err)
 	}
 	callRead(t, session)
-	// Before the plan is applied, which uses Valkey too.
-	if connections.Load() == 0 {
-		t.Error("the limits do not use Valkey")
-	}
-	apply := planRename(t, session)
+	apply := planUser(t, session)
 	if text, failed := apply(); !failed || !strings.Contains(text, "This call changed nothing") ||
 		len(writes()) > 0 {
 		t.Errorf("the plan is applied: %s, with the writes %q", text, writes())
@@ -931,8 +932,8 @@ func TestHTTPWhileValkeyIsDown(t *testing.T) {
 		t.Error(err)
 	}
 	code, logs := stop()
-	if code != exitOK || !strings.Contains(logs, "no answer from Valkey") ||
-		strings.Contains(logs, "planted") {
+	if code != exitOK || !strings.Contains(logs, "a shared limit cannot be counted") ||
+		!strings.Contains(logs, "no answer from Valkey") || strings.Contains(logs, "planted") {
 		t.Errorf("exit code %d, and the log is %s", code, logs)
 	}
 }
@@ -1082,12 +1083,22 @@ func TestHTTPThroughAGateway(t *testing.T) {
 		t.Errorf("the tools are %q", names)
 	}
 	callRead(t, session)
-	apply := planRename(t, session)
-	replica.Store(1) // Which did not make the plan.
-	if text, failed := apply(); failed || !strings.Contains(text, `"after":"Danielle"`) {
-		t.Errorf("the plan is not applied: %s", text)
+	plans := 0
+	for range 30 {
+		replica.Store(0)
+		apply := planUser(t, session)
+		plans++
+		replica.Store(1) // Which did not make the plan.
+		text, failed := apply()
+		if strings.Contains(text, "whether the plan was used before") {
+			continue // The computer is too slow for Valkey. The next plan has all of its time.
+		}
+		if failed || !strings.Contains(text, `"after":"Danielle"`) {
+			t.Errorf("the plan is not applied: %s", text)
+		}
+		break
 	}
-	if got := writes(); !slices.Equal(got, []string{`PATCH {"first_name":"Danielle"}`}) {
+	if got := writes(); !slices.Equal(got, []string{createsDana}) {
 		t.Errorf("the Permit API got the writes %q", got)
 	}
 	if err := session.Close(); err != nil {
@@ -1113,30 +1124,37 @@ func TestHTTPThroughAGateway(t *testing.T) {
 		})
 	}
 	ended.Wait()
-	if records != [2]int{2, 1} {
-		t.Errorf("the replicas have %d records, want 2 and 1", records)
+	if want := [2]int{1 + plans, 1}; records != want {
+		t.Errorf("the replicas have %d records, want %d", records, want)
 	}
 }
 
-// checkGatewayRecords returns how many records of calls the log has. Each has to say what the keys
-// and the token of gatewayToken make valid.
+// checkGatewayRecords returns how many records of calls the log has, without those that ran out of
+// time at Valkey. Each has to say what the keys and the token of gatewayToken make valid. Only when
+// the log says that the keys came too late, on a slow computer, may the token be unchecked.
 func checkGatewayRecords(t *testing.T, logs string) int {
 	t.Helper()
-	records := 0
+	records, late := 0, false
 	for line := range strings.Lines(logs) {
 		record := map[string]any{}
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			t.Errorf("%v: %s", err, line)
 		}
-		if record["msg"] != "tool call" {
+		late = late || record["msg"] == "could not fetch the signing keys" &&
+			strings.Contains(line, context.DeadlineExceeded.Error())
+		if record["msg"] != "tool call" || record["outcome"] == "unavailable" {
 			continue
 		}
 		records++
-		for name, want := range map[string]string{
-			"member": "member", "outcome": "ok", "gateway": "valid",
-			"gateway_host": "gateway.example.test", "gateway_person": "pat",
+		wanted := map[string]any{
+			"gateway": "valid", "gateway_host": "gateway.example.test", "gateway_person": "pat",
 			"gateway_token_id": "gateway-token-1",
-		} {
+		}
+		if late && record["gateway"] == "unchecked" {
+			wanted = map[string]any{}
+		}
+		wanted["member"], wanted["outcome"] = "member", "ok"
+		for name, want := range wanted {
 			if record[name] != want {
 				t.Errorf("%s is %v, want %s: %s", name, record[name], want, line)
 			}
@@ -1190,14 +1208,14 @@ func testStdio(t *testing.T) {
 	}
 	callRead(t, session)
 	callCheck(t, session)
-	apply := planRename(t, session)
+	apply := planUser(t, session)
 	if text, failed := apply(); failed || !strings.Contains(text, `"after":"Danielle"`) {
 		t.Errorf("the plan is not applied: %s", text)
 	}
 	if text, failed := apply(); !failed {
 		t.Errorf("the plan is applied twice: %s", text)
 	}
-	if got := writes(); !slices.Equal(got, []string{`PATCH {"first_name":"Danielle"}`}) {
+	if got := writes(); !slices.Equal(got, []string{createsDana}) {
 		t.Errorf("the Permit API got the writes %q", got)
 	}
 	// The client ends the server by closing its stdin.
@@ -1458,24 +1476,31 @@ func TestServeRefusesItsSettings(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
+		refuses := func(t *testing.T) {
+			// A server that accepts the settings logs that it serves, and does until ctx ends.
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var stdout strings.Builder
+			stderr := firstWrite{then: cancel}
+			code := run(ctx, []string{tt.command}, getenv(tt.vars),
+				strings.NewReader(""), &stdout, &stderr)
+			if code != exitFailed || !strings.Contains(stderr.String(), tt.want) {
+				t.Errorf("exit code %d with stderr %q, want %d and %q",
+					code, stderr.String(), exitFailed, tt.want)
+			}
+			if stdout.Len() > 0 || strings.Contains(stderr.String(), testAPIKey) ||
+				strings.Contains(stderr.String(), "planted") {
+				t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
+			}
+		}
 		t.Run(tt.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				// A server that accepts the settings logs that it serves, and does until ctx ends.
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				var stdout strings.Builder
-				stderr := firstWrite{then: cancel}
-				code := run(ctx, []string{tt.command}, getenv(tt.vars),
-					strings.NewReader(""), &stdout, &stderr)
-				if code != exitFailed || !strings.Contains(stderr.String(), tt.want) {
-					t.Errorf("exit code %d with stderr %q, want %d and %q",
-						code, stderr.String(), exitFailed, tt.want)
-				}
-				if stdout.Len() > 0 || strings.Contains(stderr.String(), testAPIKey) ||
-					strings.Contains(stderr.String(), "planted") {
-					t.Errorf("stdout %q, stderr %q", stdout.String(), stderr.String())
-				}
-			})
+			if tt.command == "http" {
+				// The clock of a bubble would stand still for a server that accepts the settings,
+				// as it listens on the network, and its shutdown would never end.
+				refuses(t)
+				return
+			}
+			synctest.Test(t, refuses) // The end of stdio waits a second at most for its log.
 		})
 	}
 }

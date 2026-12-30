@@ -19,7 +19,7 @@ func TestPendingForgetsAnsweredCalls(t *testing.T) {
 		Follow(t.Context(), nil, oauth.Gateway{})
 	pending.Read(ctx, &jsonrpc.Request{ID: id, Method: "tools/call"})
 	pending.begun(id)
-	pending.Answered(ctx, id)
+	pending.Answered(ctx, &jsonrpc.Response{ID: id})
 	if len(pending.calls) != 0 {
 		t.Error("a call is remembered after its answer")
 	}

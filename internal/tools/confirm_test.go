@@ -315,7 +315,6 @@ func TestAClientThatCannotAsk(t *testing.T) {
 			t.Run(name+" "+protocol, func(t *testing.T) {
 				t.Parallel()
 				p := &permit{now: roleAnswers(aRole)}
-				p.change(factsAt+"/users/dana", `{"key": "dana"}`)
 				p.change(factsAt+"/tenants/acme", `{"key": "acme", "name": "Acme"}`)
 				b, made := applyBench(t, p)
 				b.protocol, b.capabilities, b.person = protocol, capabilities, nil
@@ -328,15 +327,18 @@ func TestAClientThatCannotAsk(t *testing.T) {
 				if _, written := p.sent(); !slices.Equal(written, []string{shared}) {
 					t.Errorf("it wrote %q", written)
 				}
-				const user = `{"user_id": "dana", "body": {"attributes": {"level": 1}}}`
-				if planned = b.plan("update_user", user); planned.Confirmation != noteWillNotAsk {
+				const user = `{"body": {"key": "dana", "attributes": {"level": 1}}}`
+				if planned = b.plan("create_user", user); planned.Confirmation != noteWillNotAsk {
 					t.Errorf("the plan of a change of access is %+v", planned)
 				}
 				b.apply(planned, user)
 
-				// An update of a role can take permissions away, so it is refused like a delete.
+				// An update can take away permissions of a role, or attributes of a user, so it is
+				// refused like a delete.
+				p.change(factsAt+"/users/dana", `{"key": "dana", "attributes": {"level": 1}}`)
 				for operation, arguments := range map[string]string{
 					"delete_role": `{"role_id": "editor"}`, "update_role": rename,
+					"update_user": `{"user_id": "dana", "body": {"attributes": {}}}`,
 				} {
 					planned = b.plan(operation, arguments)
 					if planned.Confirmation != textCannotAsk || planned.PlanID != "" ||
@@ -357,6 +359,7 @@ func TestAClientThatCannotAsk(t *testing.T) {
 				want := []string{
 					"ok", "ok cannot_ask", "ok", "ok cannot_ask",
 					"ok", "refused cannot_ask", "ok", "refused cannot_ask",
+					"ok", "refused cannot_ask",
 				}
 				if got := b.outcomes(); !slices.Equal(got, want) {
 					t.Errorf("the records are %q, want %q", got, want)

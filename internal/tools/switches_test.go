@@ -172,6 +172,15 @@ func (s *switched) input(tool string) map[string]any {
 	return decision
 }
 
+// refusedBy returns what a tool answers when it refuses with text. One that decides says first that
+// this is not its decision.
+func refusedBy(tool, text string) string {
+	if _, decides := decisionTools()[tool]; decides {
+		return "There is no decision, and this is not a denial. " + text
+	}
+	return text
+}
+
 // TestSwitchedOff turns the switches off before a call of each tool that acts in an organization,
 // for an apply between it and its plan, and on again after it.
 func TestSwitchedOff(t *testing.T) {
@@ -198,7 +207,7 @@ func TestSwitchedOff(t *testing.T) {
 				s.turn(tt.to)
 				charged := s.charged()
 				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-					refusal{tt.want, audit.Refused}, false)
+					refusal{refusedBy(tool, tt.want), audit.Refused}, false)
 				record := s.lastRecord()
 				if record["organization"] != orgA || record["member_id"] != memberID {
 					t.Errorf("the record is %v", record)
@@ -376,7 +385,7 @@ func TestABlockedMember(t *testing.T) {
 				for _, scopes := range [][]string{allScopes, {oauth.ScopeRead}, {}} {
 					s.caller = member("dana", scopes...)
 					wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-						refusal{blockedText, audit.Refused}, false)
+						refusal{refusedBy(tool, blockedText), audit.Refused}, false)
 				}
 			}
 			// Permit is not asked who they are.

@@ -7,6 +7,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
@@ -20,6 +21,8 @@ type callKey struct{}
 type call struct {
 	registry *registry
 	record   *audit.Call
+	// tier is the one of the tool, and empty when there is no such tool.
+	tier catalog.Tier
 	// caller is nil when the server acts with an API key.
 	caller *oauth.Caller
 	reply  reply
@@ -100,6 +103,9 @@ func (c *call) refuse(ctx context.Context, err error) *mcp.CallToolResult {
 		outcome, text = audit.Canceled, textCanceled
 	default:
 		text = "The call took too long and was given up."
+	}
+	if c.tier == catalog.TierDecide && outcome != audit.InvalidInput {
+		text = undecided(text)
 	}
 	c.record.Outcome = outcome
 	c.log(ctx, outcome, err)

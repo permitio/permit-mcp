@@ -352,6 +352,23 @@ func TestReadAcceptsPlainHTTP(t *testing.T) {
 	}
 }
 
+// TestReadSaysWhyItWantsHTTPS has collectors that would be fine over plain http if it were not for
+// what may be a key.
+func TestReadSaysWhyItWantsHTTPS(t *testing.T) {
+	const plain = "http://collector.test:4318"
+	for want, vars := range map[string]map[string]string{
+		": its headers can hold a key": {endpoint: plain, headers: "team=blue"},
+		": a part of its path is long enough to be a key": {
+			endpoint: plain + "/planted-secret-key",
+		},
+	} {
+		_, err := tracing.Read(func(variable string) string { return vars[variable] })
+		if err == nil || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("the error is %v, want %q at its end", err, want)
+		}
+	}
+}
+
 func TestReadRefuses(t *testing.T) {
 	for name, vars := range map[string]map[string]string{
 		"gRPC":           {endpoint: "http://collector.test:4317", protocol: "grpc"},

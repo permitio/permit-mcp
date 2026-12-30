@@ -567,7 +567,8 @@ func TestPlanOfItemsIsForOneState(t *testing.T) {
 	t.Parallel()
 	const body = `{"body": {"operations": [{"key": "a"}, {"key": "b", "email": "b@example.com"},
 		{"key": "c"}]}}`
-	state := func(order []string, a string) plan.Digest {
+	state := func(t *testing.T, order []string, a string) plan.Digest {
+		t.Helper()
 		turns := map[string]chan struct{}{}
 		for _, key := range append(order, "") {
 			turns[key] = make(chan struct{})
@@ -590,17 +591,19 @@ func TestPlanOfItemsIsForOneState(t *testing.T) {
 		got := b.plan("bulk_replace_users", body)
 		return b.ticket(got, body).State
 	}
-	first := state([]string{"a", "b", "c"}, "1")
-	for _, order := range [][]string{
-		{"a", "c", "b"}, {"b", "a", "c"}, {"b", "c", "a"}, {"c", "a", "b"}, {"c", "b", "a"},
-	} {
-		if state(order, "1") != first {
-			t.Errorf("the state is another one when the answers come as %q", order)
+	synctest.Test(t, func(t *testing.T) {
+		first := state(t, []string{"a", "b", "c"}, "1")
+		for _, order := range [][]string{
+			{"a", "c", "b"}, {"b", "a", "c"}, {"b", "c", "a"}, {"c", "a", "b"}, {"c", "b", "a"},
+		} {
+			if state(t, order, "1") != first {
+				t.Errorf("the state is another one when the answers come as %q", order)
+			}
 		}
-	}
-	if state([]string{"a", "b", "c"}, "2") == first {
-		t.Error("the state is the same when the users are not")
-	}
+		if state(t, []string{"a", "b", "c"}, "2") == first {
+			t.Error("the state is the same when the users are not")
+		}
+	})
 }
 
 // TestPlanOfItemsSeesEachState changes one of the reads that a plan is made from.
@@ -639,35 +642,41 @@ func TestPlanOfItemsSeesEachState(t *testing.T) {
 // does not come. They have to be given up, and the reads of all other items never sent.
 func TestPlanOfItemsEndsWithTheFirstError(t *testing.T) {
 	t.Parallel()
-	var came, waiting sync.WaitGroup
-	came.Add(maxReads)
-	var sent atomic.Int32
-	b := writeBench(t, false, func(w http.ResponseWriter, r *http.Request) {
-		key, isUser := strings.CutPrefix(r.URL.Path, usersAt)
-		if !isUser {
-			api(w, r)
-			return
+	synctest.Test(t, func(t *testing.T) {
+		var came, waiting sync.WaitGroup
+		came.Add(maxReads)
+		var sent atomic.Int32
+		b := writeBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+			key, isUser := strings.CutPrefix(r.URL.Path, usersAt)
+			if !isUser {
+				api(w, r)
+				return
+			}
+			sent.Add(1)
+			waiting.Add(1)
+			defer waiting.Done()
+			came.Done()
+			came.Wait()
+			if key == "u3" {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, "{}")
+				return
+			}
+			<-r.Context().Done()
+		})
+		begun := time.Now()
+		text, failed := b.call(toolPlan, planIn("bulk_delete_users", idents(maxItems, "")))
+		if !failed || !strings.HasPrefix(text, "You have no access to this at Permit.") {
+			t.Errorf("the answer is %q", text)
 		}
-		sent.Add(1)
-		waiting.Add(1)
-		defer waiting.Done()
-		came.Done()
-		came.Wait()
-		if key == "u3" {
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = io.WriteString(w, "{}")
-			return
+		waiting.Wait()
+		if took := time.Since(begun); took != 0 {
+			t.Errorf("the reads that wait were given up after %s, want at once", took)
 		}
-		<-r.Context().Done()
+		if sent.Load() != maxReads {
+			t.Errorf("%d reads were sent, want %d", sent.Load(), maxReads)
+		}
 	})
-	text, failed := b.call(toolPlan, planIn("bulk_delete_users", idents(maxItems, "")))
-	if !failed || !strings.HasPrefix(text, "You have no access to this at Permit.") {
-		t.Errorf("the answer is %q", text)
-	}
-	waiting.Wait()
-	if sent.Load() != maxReads {
-		t.Errorf("%d reads were sent, want %d", sent.Load(), maxReads)
-	}
 }
 
 // TestPlanOfItemsHasASize has more than a result has room for: a delete keeps its plan and says how
