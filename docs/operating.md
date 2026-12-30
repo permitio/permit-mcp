@@ -80,7 +80,8 @@ The settings are environment variables. Each is required, unless it has a defaul
 This is what a server that only reads needs. Put it into a file, `.env.permit-mcp`, and replace
 every value that is not that of your provider. Without the first two lines the server uses Permit's
 cloud, and starts all the same. The file holds a secret: let nobody else read it. Git ignores it in
-a checkout of this repository.
+a checkout of this repository. The command below has a shell read the file, so put a value with
+special characters in it, such as `$`, `&` or a space, between single quotes.
 
 ```sh
 PERMIT_API_URL=https://permit.example.com
@@ -370,7 +371,8 @@ docker build --file Dockerfile --tag permit-mcp bin/image
 ```
 
 `permit-mcp version` in the image names the commit of the checkout. Run the server with the
-[settings](#settings) in a file, `.env.permit-mcp`, of `NAME=value` lines:
+[settings](#settings) in a file, `.env.permit-mcp`, of `NAME=value` lines. Docker takes each value as
+it is, so leave out the quotes that a shell needs:
 
 ```sh
 docker run --rm permit-mcp version
