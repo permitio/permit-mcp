@@ -61,6 +61,8 @@ func oneRole(services *standin.Services) func() []string {
 			return standin.Answer{Body: environment}, method == http.MethodGet
 		case method == http.MethodPost && path == rolePath+"/permissions":
 			role = strings.Replace(role, "[]", `["doc:read"]`, 1)
+		case strings.HasSuffix(path, "/condition_sets/__autogen_editor"):
+			return standin.Answer{Status: http.StatusNotFound, Body: `{}`}, method == http.MethodGet
 		case path != rolePath: // What hangs on the role.
 			return standin.Answer{Body: `{"data": [], "total_count": 0, "page_count": 0}`},
 				method == http.MethodGet

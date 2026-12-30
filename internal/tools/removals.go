@@ -22,15 +22,17 @@ const (
 	errManyRemoved = inputError("This deletes so much at once that a plan cannot look up all that" +
 		" goes along with it. Delete less at a time.")
 
-	// rulesOfSets are what goes along with condition sets that go along themselves, and rulesOfSet
-	// what goes along with a set that is deleted.
+	// rulesOfSets are what goes along with condition sets that go along themselves, rulesOfSet what
+	// goes along with a set that is deleted, and rulesOfRole with an environment role.
 	rulesOfSets = "condition set rules with one of these condition sets"
 	rulesOfSet  = "condition set rules with this set or one below it"
+	rulesOfRole = "condition set rules with the user set of the role or one below it"
 	// setsLeft are condition sets that do not go along with an attribute, although they use it.
 	setsLeft = "condition sets that stay, with a condition on an attribute that goes"
 )
 
-// deleted are the parts of a resource type that a write deletes.
+// deleted are the parts of a resource type that a write deletes. An environment role is one of the
+// type of tenants.
 type deleted struct {
 	// typeID and typeKey are those of the type.
 	typeID, typeKey string
@@ -44,6 +46,11 @@ type deleted struct {
 // out, where null leaves out none, or all parts of an object that goes itself. For a delete of one
 // part there are none yet, and one adds it.
 func deletes(write *catalog.Change, before, body map[string]any) deleted {
+	if write.Kind == catalog.KindDelete && write.Before.Read == "get_role" {
+		return deleted{typeKey: tenantType, parts: map[string]map[string]any{
+			"roles": {text(before["key"]): before},
+		}}
+	}
 	gone := deleted{
 		typeID: text(before["id"]), typeKey: text(before["key"]),
 		whole: write.Kind == catalog.KindDelete && write.Part == nil,
@@ -192,14 +199,17 @@ func (d deleted) roles(items []any) []any {
 }
 
 // types returns those of the other resource types that lose something, with what it is: rules of
-// their roles, and the relations to a type that goes.
+// their roles, and the relations to a type that goes. The type of tenants is one of them when an
+// environment role goes, and its roles can also extend that one.
 func (d deleted) types(items []any) []any {
 	return losers(items, func(other map[string]any) map[string]any {
 		fromRoles, relations := map[string]any{}, map[string]any{}
 		roles, _ := other["roles"].(map[string]any)
+		own := other["key"] == d.typeKey
 		for key, role := range roles {
 			role, _ := role.(map[string]any)
-			if _, goes := d.splitRole(role, false); goes != nil {
+			_, goes := d.splitRole(role, own)
+			if goes != nil && (!own || !d.has("roles", key)) {
 				fromRoles[key] = goes
 			}
 		}
@@ -359,13 +369,12 @@ func (r *removals) along(ctx context.Context, along catalog.Along) ([]alongList,
 		return r.scanFor(ctx, along)
 	}
 	if along.Of == "" {
-		list, err := r.reader.along(ctx, along, objects{catalog.FromBefore: r.before})
-		if err != nil || r.write.ID != "delete_condition_set" {
-			return []alongList{list}, err
+		deletes := r.write.Change.Kind == catalog.KindDelete
+		if deletes && along.Read == "get_condition_set_descendants" {
+			return r.setsBelow(ctx, along)
 		}
-		// A list that does not have all sets below it is too long for maxLookups.
-		rules, err := r.rulesOf(ctx, rulesOfSet, append([]any{r.before}, list.items...))
-		return []alongList{list, rules}, err
+		list, err := r.reader.along(ctx, along, objects{catalog.FromBefore: r.before})
+		return []alongList{list}, err
 	}
 	keys := slices.Sorted(maps.Keys(parts))
 	all, err := r.lookUp(ctx, along.What, len(keys), func(i int) (catalog.Along, objects) {
@@ -378,6 +387,32 @@ func (r *removals) along(ctx context.Context, along catalog.Along) ([]alongList,
 		return along, objects{catalog.FromBefore: r.before, catalog.FromPart: part}
 	})
 	return []alongList{all}, err
+}
+
+// setsBelow returns the condition sets below one that goes, and the rules of all these sets. That
+// one is the object, or the user set that Permit makes for an environment role. Not every role has
+// one, and then nothing goes along.
+func (r *removals) setsBelow(ctx context.Context, along catalog.Along) ([]alongList, error) {
+	set, what := r.before, rulesOfSet
+	if r.write.ID == "delete_role" {
+		what = rulesOfRole
+		key, err := r.at(catalog.FromBefore+".key", objects{catalog.FromBefore: r.before})
+		if err != nil {
+			return nil, err
+		}
+		set, err = r.called(ctx, "get_condition_set",
+			map[string]any{"condition_set_id": generatedSet + text(key)})
+		if err != nil || set == nil {
+			return []alongList{noneOf(along.What), noneOf(what)}, err
+		}
+	}
+	below, err := r.reader.along(ctx, along, objects{catalog.FromBefore: set})
+	if err != nil {
+		return nil, err
+	}
+	// A list that does not have all sets below it is too long for maxLookups.
+	rules, err := r.rulesOf(ctx, what, append([]any{set}, below.items...))
+	return []alongList{below, rules}, err
 }
 
 // lookUp sends as many requests as count, each about what of returns for its number, and returns

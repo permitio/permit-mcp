@@ -215,6 +215,7 @@ const (
 func roleAnswers(role string) planned {
 	return planned{
 		schemaAt + "/roles/editor":             role,
+		schemaAt + "/resources":                `[]`,
 		factsAt + "/role_assignments/detailed": noItems,
 		factsAt + "/user_invites":              noItems,
 	}
@@ -297,6 +298,10 @@ func TestPlanRefuses(t *testing.T) {
 		},
 		"a role of nobody has to have an id": {
 			answers: roleAnswers(`{"key": "editor"}`), operation: "delete_role",
+			arguments: `{"role_id": "editor"}`,
+			want:      "Permit cannot be reached at the moment. Try again in a minute.", asks: true,
+		}, "the role has no key": {
+			answers: roleAnswers(`{"id": "` + roleID + `"}`), operation: "delete_role",
 			arguments: `{"role_id": "editor"}`,
 			want:      "Permit cannot be reached at the moment. Try again in a minute.", asks: true,
 		},
@@ -649,11 +654,20 @@ func TestPlanIsForOneState(t *testing.T) {
 		item  = `{"id": "1", "user": {"key": "dana", "attributes": {"a": %d}}}`
 		items = `{"data": [%s], "total_count": %d, "page_count": 1}`
 		del   = `{"role_id": "editor"}`
+		sets  = schemaAt + "/condition_sets/"
+		setID = "10d00000-0000-4000-8000-000000000001"
+		below = sets + setID + "/descendants"
+		rules = factsAt + "/set_rules"
+		types = schemaAt + "/resources"
+		rule  = `"granted_to": {"users_with_role": [{"role": "editor", "on_resource": "__tenant",
+			"linked_by_relation": "shop"}]}`
 	)
 	state := func(t *testing.T, path, answer string) plan.Digest {
 		t.Helper()
 		answers := roleAnswers(aRole)
 		answers[list] = fmt.Sprintf(items, fmt.Sprintf(item, 1), 1)
+		answers[sets+"__autogen_editor"] = `{"id": "` + setID + `", "type": "userset"}`
+		answers[below], answers[rules] = `[]`, `[]`
 		if path != "" {
 			answers[path] = answer
 		}
@@ -689,6 +703,22 @@ func TestPlanIsForOneState(t *testing.T) {
 		},
 		"somebody is invited with it": {
 			factsAt + "/user_invites", fmt.Sprintf(items, `{"id": "2"}`, 1), false,
+		},
+		"a rule names the user set of the role": {rules, `[{"id": "3"}]`, false},
+		"a set is below the user set of the role": {
+			below, `[{"id": "` + roleID + `", "type": "userset"}]`, false,
+		},
+		"a derived role rule starts from the role": {
+			types, `[{"id": "4", "key": "doc", "roles": {"viewer": {` + rule + `}}}]`, false,
+		},
+		"another role extends it": {
+			types, `[{"id": "5", "key": "__tenant", "roles": {"admin": {"extends": ["editor"]}}}]`,
+			false,
+		},
+		"a role of a resource type has its key": {
+			types, `[{"id": "4", "key": "doc", "roles": {"editor": {"extends": []}, "admin":
+				{"extends": ["editor"], ` + strings.Replace(rule, "__tenant", "doc", 1) + `}}}]`,
+			true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -753,7 +783,7 @@ func TestPlanSaysHowMuchGoesAlong(t *testing.T) {
 			answers[factsAt+"/user_invites"] = tt.answer
 			b, _ := planBench(t, false, answers)
 			got := b.plan("delete_role", `{"role_id": "editor"}`).GoesAlong
-			if len(got) != 2 {
+			if len(got) != 5 {
 				t.Fatalf("what goes along is %+v", got)
 			}
 			invites := got[1]

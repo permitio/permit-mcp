@@ -1114,6 +1114,21 @@ var schemaEntries = map[string]Entry{
 					What: "invites with the role", Read: "list_user_invites",
 					With: map[string]any{"role": From("before.id")},
 				},
+				{
+					// A plan looks up that user set, which is the object here and not the role, and
+					// adds the rules of all these sets.
+					What: "condition sets below the user set that Permit makes for the role",
+					Read: "get_condition_set_descendants",
+					With: map[string]any{"condition_set_id": From("before.id")},
+					Show: schemaConditionSetNames,
+				},
+				{
+					What: "resource types, with what their roles lose: derived role rules that " +
+						"start from the role, and the role among those that they extend. " +
+						"__tenant has the environment roles",
+					Read: "list_resources", Scan: true,
+					With: map[string]any{"include_built_in": true},
+				},
 			},
 		},
 	},
