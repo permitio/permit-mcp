@@ -91,8 +91,12 @@ user needs `permit:delete`, whatever it changes, because the permissions, action
 it sends replace all that are there. So does `approve_user_invite`, which can replace the attributes
 of a user who exists already, and `update_implicit_grants_conditions`, which can take a derived role
 away. `assign_permissions_to_role` and `assign_permissions_to_resource_role` only add some, so
-`permit:policy:write` is enough for them. It is also enough for `update_condition_set`, although new
-conditions can end access.
+`permit:policy:write` is enough for them.
+
+`update_condition_set` needs only `permit:policy:write`, although new conditions can end access.
+`assign_role`, `assign_role_to_user` and `bulk_assign_role` need only `permit:data:write`, because
+they are there to give roles, although a role on a resource instance can end a derived role there
+that is set not to apply next to a direct one.
 
 `tools/list` shows a caller only the tools whose scope the token grants, so each apply tool appears
 once the token has its scope. `plan_change` is listed with `permit:read`, and a call of it asks for
@@ -150,7 +154,9 @@ A change takes two calls: a plan, which shows what would change, and an apply, w
    what they have now. It does not show what Permit fills in where the arguments leave a field out,
    such as an id, a time or a default: only the result of the apply does. Its result has a
    `plan_id`, and `apply_with` names the tool that applies it. There is no plan id when nothing
-   would change, or when not every change could be shown, unless the operation deletes.
+   would change, or when not every change could be shown, unless the operation deletes. A plan to
+   delete one object lists what goes along with it. One to delete many says only in general what can
+   go along with each.
 2. That tool takes the `plan_id` with the same `operation`, `organization_id` and `arguments`. The
    server keeps no plan: the id is signed, and is valid once, for five minutes, for this caller,
    these arguments and the state that was read. The tool reads the state again and refuses when it
