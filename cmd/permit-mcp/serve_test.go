@@ -116,9 +116,8 @@ func (i *issuer) token(t *testing.T, audience, client string) string {
 }
 
 // newPermitAPI returns the URL of a stand-in for the Permit API with two organizations, of which
-// the first has MCP turned on. It serves
-// a member who has a grant in both, by a token that is for the Permit API, and testAPIKey, which
-// is for the first.
+// the first has MCP turned on. It serves a member who has a grant in both, by a token that is for
+// the Permit API, and testAPIKey, which is for the first.
 func newPermitAPI(t *testing.T) string {
 	t.Helper()
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
