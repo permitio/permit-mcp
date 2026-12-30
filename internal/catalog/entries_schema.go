@@ -1098,9 +1098,10 @@ var schemaEntries = map[string]Entry{
 		Description: "Deletes a role that users have in a whole tenant. delete_resource_role " +
 			"deletes a role of a resource type, and unassign_role takes a role away from one user.",
 		Effects: "Also deletes all assignments of the role, its permissions, the derived role " +
-			"rules that give it or that start from it, the user set that matches its users with " +
-			"the sets below it and their rules, its permission levels in Elements, and the " +
-			"invites with it. Roles that extend it lose the permissions that they have from it.",
+			"rules that give it or that start from it, the user set that Permit makes for its " +
+			"users, whose key is __autogen_ with that of the role, with the sets below it and " +
+			"their rules, its permission levels in Elements, and the invites with it. Roles that " +
+			"extend it lose the permissions that they have from it.",
 		Change: &Change{
 			Kind:   KindDelete,
 			Before: Lookup{Read: "get_role"},

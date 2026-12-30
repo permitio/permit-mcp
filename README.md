@@ -158,11 +158,12 @@ A change takes two calls: a plan, which shows what would change, and an apply, w
    says afterwards. It looks up the ids of the project and the environment and sends the write to
    those, because another organization of the member can have the same keys.
 
-Before a change of the policy, a delete, or a change of data that gives or takes access, the server
-asks the person at the client to confirm, through MCP elicitation. It writes the question itself,
-from the plan: the operation, where it applies, the differences and what goes along with them, what
-is lost first. Without a yes nothing is written, and the plan is not used up. The person has as long
-as the plan is valid. `confirmation` in the result of `plan_change` says beforehand what will happen:
+Before a change of the policy, whatever needs `permit:delete`, or a change of data that gives or
+takes access, the server asks the person at the client to confirm, through MCP elicitation. It
+writes the question itself, from the plan: the operation, where it applies, the differences and what
+goes along with them, what is lost first. Without a yes nothing is written, and the plan is not used
+up. The person has as long as the plan is valid. `confirmation` in the result of `plan_change` says
+beforehand what will happen:
 
 | The client | What needs `permit:delete` | Other changes of the policy, and of data that gives or takes access |
 | --- | --- | --- |
