@@ -11,7 +11,8 @@
 #
 # Needs curl. DOCS_URL replaces the address of the docs, and MIN_PAGES the least number of pages.
 #
-# Exit codes: 0 when every page is there; 2 when it did not complete, and then FOLDER stays empty.
+# Exit codes: 0 when every page is there; 2 when it did not complete. FOLDER then stays empty, but
+# for the case that the last step failed, which moves the files there.
 set -Eeuo pipefail
 # The order of the paths is that of their bytes, and A-Z has the letters of ASCII alone.
 export LC_ALL=C

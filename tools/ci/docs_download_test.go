@@ -156,6 +156,10 @@ func TestDocsDownloadFails(t *testing.T) {
 		w.Header().Set("Content-Length", "1000")
 		_, _ = w.Write([]byte("the start of a page"))
 	}
+	tooLarge := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "20000001")
+		_, _ = w.Write(make([]byte, 20000001))
+	}
 	whole := sitemapOf("{site}/a/", "{site}/b/")
 	for name, test := range map[string]struct {
 		sitemap string
@@ -174,6 +178,9 @@ func TestDocsDownloadFails(t *testing.T) {
 		},
 		"a page that is cut off": {
 			sitemap: whole, answers: answer("/b/", cutOff), output: missing + "{site}/b/ \n",
+		},
+		"a page that is too large": {
+			sitemap: whole, answers: answer("/b/", tooLarge), output: missing + "{site}/b/ \n",
 		},
 		"a redirect to another page": {
 			sitemap: whole,
