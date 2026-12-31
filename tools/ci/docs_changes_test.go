@@ -147,8 +147,9 @@ This is what the site showed, and nobody checked that the docs have it too: comp
 		"pages below with [what changed in the docs]" +
 		"(https://github.com/permitio/docs/commits/master/?since=2026-12-29&until=2027-01-04). " +
 		"Read what is flagged and the pages that are gone, not every line. If CI fails on the " +
-		"questions about the docs, a page that answers one is gone or says something else: " +
-		"update the question on this branch.\n" + `
+		"questions about the docs, a page that answers one is gone, or the search finds the " +
+		"answers to fewer of them. Read the comment at the floors in " +
+		"`internal/docs/questions_test.go` before you change a question on this branch.\n" + `
 ### Text that reads like an order to an assistant
 
 None in the new lines. This looks for common wordings only.

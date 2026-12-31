@@ -73,7 +73,8 @@ jobs:
     needs: convert
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # It has the key of the app, and only main can use it.
+    # It is for the key of the app. GitHub creates a missing environment without any rule, so the
+    # rule that only main can use it has to be there before the key.
     environment: docs-refresh
     permissions:
       contents: write  # pushes the branch while there is no app
@@ -183,7 +184,7 @@ jobs:
           config: |
             {
               "title": "The docs changed: the copy in Permit MCP needs a pull request",
-              "text": "[Open the pull request](https://github.com/{github.repository}/compare/main...ci/docs-refresh?expand=1), and copy its description from the summary of [the run]({run.url}). If it is open already, update the description, and select \"Approve workflows to run\" there."
+              "text": "[Open the pull request](https://github.com/{github.repository}/compare/main...ci/docs-refresh?expand=1), and copy its description from the summary of [the run]({run.url}). If it is open already, update its title and description, and select \"Approve workflows to run\" there."
             }
       # As in the job above.
       - name: Post that the message was not posted

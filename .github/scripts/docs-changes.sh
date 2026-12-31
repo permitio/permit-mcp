@@ -206,8 +206,9 @@ EOF
   printf '%s ' "This is what the site showed, and nobody checked that the docs have it too:" \
     "compare the pages below with [what changed in the docs]($commits)." \
     "Read what is flagged and the pages that are gone, not every line." \
-    "If CI fails on the questions about the docs, a page that answers one is gone or says something"
-  echo "else: update the question on this branch."
+    "If CI fails on the questions about the docs, a page that answers one is gone, or the search" \
+    "finds the answers to fewer of them. Read the comment at the floors in"
+  echo "\`internal/docs/questions_test.go\` before you change a question on this branch."
   printf '\n### Text that reads like an order to an assistant\n\n'
   if [[ -s $work/orders ]]; then
     list 8000 "$work/orders"

@@ -178,7 +178,8 @@ what changed on the site.
 changed or gone, it commits the text to the branch `ci/docs-refresh`, which starts anew from `main`
 each time. While the environment `docs-refresh` has no GitHub App, the run pushes the branch and
 posts a link to Slack: open the pull request with it, and copy the description from the summary of
-the run. Nothing merges it by itself. To review it, read its description, not every line:
+the run. When it is open already, it keeps the title and the lists of an older text until you copy
+the new ones. Nothing merges it by itself. To review it, read its description, not every line:
 
 - The run reads the site, and cannot know who changed it. Compare the lists of pages with the changes
   in `permitio/docs`, which the description links to.
