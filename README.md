@@ -316,6 +316,7 @@ detector and the coverage gate:
 | `internal/plan` | Signs the ids of planned changes, and checks them |
 | `internal/audit` | The audit record and the trace of each call of a tool |
 | `internal/limits` | Bounds how many calls a caller or an organization can make, in one replica or in all together |
+| `internal/switches` | Reads the file with which whoever runs the server turns off changes and limits the organizations |
 | `internal/valkey` | Keeps in Valkey what the replicas share: the counts of the limits, and the ids of used plans. A server that runs alone keeps those ids in memory |
 | `internal/permitapi` | The only package that sends requests to the Permit API and the PDP. A session checks the member and the organization first |
 | `internal/credentials` | The credential for a call to the Permit API: an API key, or a token that the identity provider gives in exchange for the caller's |

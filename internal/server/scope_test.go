@@ -227,8 +227,9 @@ func TestAPlanIsChallengedForItsOperation(t *testing.T) {
 // changesOff are switches with which every organization is served and nothing can be changed.
 type changesOff struct{}
 
-func (changesOff) Changes() bool         { return false }
-func (changesOff) Serves(uuid.UUID) bool { return true }
+func (changesOff) Changes() bool            { return false }
+func (changesOff) Serves(uuid.UUID) bool    { return true }
+func (changesOff) MayChange(uuid.UUID) bool { return false }
 
 // TestNoChallengeWhileChangesAreOff has a member who may only read call the tools that change
 // something. The client must not ask its user for a scope that no call can use.

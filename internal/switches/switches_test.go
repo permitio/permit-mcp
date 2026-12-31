@@ -125,6 +125,10 @@ func want(t *testing.T, file *switches.File, changes, a, b bool) {
 		t.Errorf("changes %t, A %t and B %t, want %t, %t and %t", file.Changes(),
 			file.Serves(orgA), file.Serves(orgB), changes, a, b)
 	}
+	if file.MayChange(orgA) != (changes && a) || file.MayChange(orgB) != (changes && b) {
+		t.Errorf("A may change something: %t, and B: %t", file.MayChange(orgA),
+			file.MayChange(orgB))
+	}
 }
 
 func TestOpen(t *testing.T) {
@@ -294,15 +298,30 @@ func TestTheLastOnesHoldWhileTheFileIsWrong(t *testing.T) {
 	})
 }
 
+// TestEachWrongEditIsLogged has edits that are wrong for the same reason. Whoever corrects a file
+// has to see that the correction is wrong too.
+func TestEachWrongEditIsLogged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := place(t)
+		put(t, path, onlyA)
+		_, logs := open(t, path)
+		logs.want(t, setA)
+		for _, content := range []string{"", "planted", `{"changes": true}`} {
+			put(t, path, content)
+			readAgain()
+			readAgain()
+			logs.want(t, warning(notTheFields))
+		}
+	})
+}
+
 func TestEachNewReasonIsLogged(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		path := place(t)
 		put(t, path, onlyA)
 		_, logs := open(t, path)
-		for _, content := range []string{"", "planted", `{"changes": true}`} {
-			put(t, path, content)
-			readAgain()
-		}
+		put(t, path, "")
+		readAgain()
 		remove(t, path)
 		readAgain()
 		readAgain()

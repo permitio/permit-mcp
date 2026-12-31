@@ -41,20 +41,33 @@ var allOn = turned{true, []string{orgA}}
 type switches struct {
 	mu  sync.Mutex
 	now turned
+	// next, when there is one, takes the place of now after one more answer.
+	next *turned
+}
+
+// answer returns the state that an answer is of.
+func (s *switches) answer() turned {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.now
+	if s.next != nil {
+		s.now, s.next = *s.next, nil
+	}
+	return now
 }
 
 // Changes implements Switches.
-func (s *switches) Changes() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.now.changes
-}
+func (s *switches) Changes() bool { return s.answer().changes }
 
 // Serves implements Switches.
 func (s *switches) Serves(organization uuid.UUID) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Contains(s.now.organizations, organization.String())
+	return slices.Contains(s.answer().organizations, organization.String())
+}
+
+// MayChange implements Switches.
+func (s *switches) MayChange(organization uuid.UUID) bool {
+	now := s.answer()
+	return now.changes && slices.Contains(now.organizations, organization.String())
 }
 
 func (s *switches) turn(to turned) {
@@ -325,6 +338,28 @@ func TestSwitchedOffDuringAnApply(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestNoChangeBetweenTwoFiles replaces a file that turns changes off by one that lists only another
+// organization, right after the first answer of the last check before a write. Neither allows it.
+func TestNoChangeBetweenTwoFiles(t *testing.T) {
+	t.Parallel()
+	s := newSwitched(t)
+	in := s.input("apply_data_change")
+	confirms := 0
+	s.through(subjects{}, hooked{inProcess{s.permit}, func(r *http.Request) *http.Response {
+		if r.URL.Path == "/v2/orgs/active/org" {
+			if confirms++; confirms == 2 {
+				s.turn(turned{false, []string{orgA}})
+				s.mu.Lock()
+				s.next = &turned{true, []string{orgB}}
+				s.mu.Unlock()
+			}
+		}
+		return nil
+	}})
+	wantRefusal(t, s.bench, s.permit, s.made, "apply_data_change", in,
+		refusal{textNotServed, audit.Refused}, true)
 }
 
 // TestAWriteIsFinished turns everything off once the plan is used up. The write is made, read back
