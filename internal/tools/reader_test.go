@@ -43,9 +43,10 @@ func TestWeightCoversWhatDecodingTakes(t *testing.T) {
 }
 
 // TestACallTakesNoMoreThanItHolds compares the most memory that is in use while a plan is made of a
-// long answer, or one is read, with what the call holds of the budget. It measures in a process of its own, which
-// stops while its garbage is collected. A collector that works beside the program counts all that
-// is made meanwhile as in use, and on a busy computer that can be more than the plan itself.
+// long answer, or one is read, with what the call holds of the budget. It measures in a process of
+// its own, which stops while its garbage is collected. A collector that works beside the program
+// counts all that is made meanwhile as in use, and on a busy computer that can be more than the
+// plan itself.
 func TestACallTakesNoMoreThanItHolds(t *testing.T) {
 	const stops = "GODEBUG=gcstoptheworld=1"
 	if !slices.Contains(os.Environ(), stops) {
