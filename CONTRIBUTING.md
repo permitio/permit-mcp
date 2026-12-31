@@ -88,12 +88,12 @@ Update it, read the diff and commit it with the change:
 go test ./internal/server -run '^TestToolReference$' -update
 ```
 
-The tests in `docs` check every Markdown page: that each relative link and anchor leads somewhere,
-that each JSON example parses, and starts the server with `stdio`, only variables that it reads and
-no key that could be real, and that the server accepts each block of settings. The table of settings
-has to name every `PERMIT_` variable that the server reads. The tests do not know what an MCP client
-takes, and open no link to another site, so look at both yourself. Write links as `[text](target)`:
-the tests see no others.
+The tests in `docs` check every Markdown page outside of `internal/docs/content`: that each relative
+link and anchor leads somewhere, that each JSON example parses, and starts the server with `stdio`,
+only variables that it reads and no key that could be real, and that the server accepts each block
+of settings. The table of settings has to name every `PERMIT_` variable that the server reads. The
+tests do not know what an MCP client takes, and open no link to another site, so look at both
+yourself. Write links as `[text](target)`: the tests see no others.
 
 ### MCP conformance
 
@@ -210,8 +210,9 @@ When you commit the text by hand, look for secrets before you push it, as this r
 It scans the commits that `origin/main` does not have, and all files of the folder. CI scans the
 commits only, which misses a key with a line in it that did not change. A real secret is revoked and
 removed from the docs. A sample goes into `tools/cmd/docstext/samples.go`, with what the text has in
-its place, and then the docs are converted again. Do not make an exception in `.gitleaks.toml`: the
-scans of `main` and of `release/v1` read every branch with their own rules.
+its place. Then convert the docs again, and replace the commit that has the sample: when another one
+follows, the scans still read the first one. Do not make an exception in `.gitleaks.toml`: the scans
+of `main` and of `release/v1` read every branch with their own rules.
 
 ## API specifications
 
