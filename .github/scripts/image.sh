@@ -15,13 +15,13 @@
 #                                  in to the registry of the repository
 #   image.sh save <file>           what a private pipeline runs for an internal server: build and
 #                                  check as above, and write the files of the registry of the run to
-#                                  a tar file, for /var/lib/registry of another registry. It pushes
+#                                  a tar file, to unpack in /var/lib of another registry. It pushes
 #                                  and signs nothing, as the log of the signatures is public
 #   image.sh sign key|keyless <reference> <unsigned reference>
 #   image.sh attested <reference>
 #
 # A reference is repository@sha256:digest. The registry, the builder and the network of a run are
-# removed when it ends. check publishes nothing. save ends with a line that has the commit and the
+# removed when it ends. check publishes nothing. save prints a line that has the commit and the
 # digest of the image, which is permit-mcp in the registry.
 #
 # Exit codes: 0 when all of it holds; 1 when a check fails; 2 when a step could not run.

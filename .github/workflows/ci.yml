@@ -1,7 +1,7 @@
 # Every check of a pull request, and of a push to main or of a v2 tag. The job named CI is the one
 # check that the ruleset requires. A new job goes into its needs, and EXPECTED_JOBS changes to
 # match; tools/ci/workflows_test.go fails otherwise. The jobs after it run for a push only: main
-# gets its image published, and a v2 tag is released.
+# gets its image published, once IMAGE_REPOSITORY is set, and a v2 tag is released.
 # CONTRIBUTING.md has the command of each check.
 name: CI
 
@@ -292,7 +292,8 @@ jobs:
         run: .github/scripts/image.sh publish "$IMAGE_REPOSITORY"
 
   # The release of a v2 tag, once CI passed for it. Each job runs only when the one before it
-  # succeeded, and release-image waits for a reviewer: nothing of the release is public before.
+  # succeeded, and release-image waits for a reviewer: nothing is signed or published before. The
+  # artifact of release-build can be downloaded earlier, as this repository is public.
   # CONTRIBUTING.md ("Releases") has the steps of the person who releases.
   release-check:
     name: Check the tag
