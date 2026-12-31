@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math/bits"
 	"slices"
 	"strings"
 	"unicode"
@@ -76,6 +77,8 @@ type match struct {
 	words, points, later, idLength int
 	// said tells that the question has every word of the id, also those that queryWords leaves out.
 	said bool
+	// fits has a bit for each word of the query, which is 1 when the operation has the word.
+	fits uint
 }
 
 // covered are operations that are never run while the server has another way to what a question for
@@ -102,11 +105,15 @@ func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutp
 	// to list access requests. One that is deprecated has a successor, from which a note about it
 	// would lead away, as a note about those in covered would.
 	var never match
+	// known has a bit for each word of the query that an operation has. The others are names, such
+	// as that of an organization, and say nothing of what fits.
+	var known uint
 	for _, operation := range c.registry.deps.Catalog.Operations() {
 		found := matchOperation(operation, query)
 		if found.words == 0 {
 			continue
 		}
+		known |= found.fits
 		found.said = !slices.ContainsFunc(words(operation.ID), func(word string) bool {
 			return !asked[word] && !slices.ContainsFunc(query, func(start string) bool {
 				return begins(word, start)
@@ -132,10 +139,10 @@ func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutp
 	var notes []string
 	// One word is too little to say that nothing else will do. Nor is there a note when an offered
 	// one has as many words of the query, and either the question names it in full too, or the
-	// query has a word that is not in never: "delete an organization invite" is not about the
+	// query has a known word that is not in never: "delete an organization invite" is not about the
 	// organization.
 	if never.words > 1 && !slices.ContainsFunc(matches, func(offered match) bool {
-		return offered.words >= never.words && (offered.said || never.words < len(query))
+		return offered.words >= never.words && (offered.said || never.words < bits.OnesCount(known))
 	}) {
 		notes = append(notes, fmt.Sprintf(noteNeverRun, never.operation.ID))
 	}
@@ -219,7 +226,7 @@ func matchOperation(operation catalog.Operation, query []string) match {
 	id := words(operation.ID)
 	found := match{operation: operation, idLength: len(id)}
 	description, path := words(operation.Description), words(operation.Path)
-	for _, word := range query {
+	for i, word := range query {
 		starts := func(text string) bool { return begins(text, word) }
 		var points int
 		switch {
@@ -234,6 +241,7 @@ func matchOperation(operation catalog.Operation, query []string) match {
 		}
 		found.words++
 		found.points += points
+		found.fits |= 1 << i
 	}
 	return found
 }

@@ -322,6 +322,13 @@ func TestSearchSaysWhatIsNeverRun(t *testing.T) {
 			query:   "delete an invite of the shop",
 			want:    []string{"delete_shop_invite"},
 		},
+		"the question has a name that no operation has": {
+			offered: shown("delete_shop_member", "/a", "Ends."),
+			never:   []catalogOperation{hidden("delete_shop", "/b")},
+			query:   "delete my shop acme",
+			want:    []string{"delete_shop_member"},
+			note:    neverRuns("delete_shop"),
+		},
 		"another one has as many words of the query": {
 			offered: shown("list_shop_invites", "/a", "Lists."),
 			never:   []catalogOperation{hidden("delete_shop", "/b")},
@@ -470,6 +477,7 @@ func TestSearchKeepsWhatTheServerDoes(t *testing.T) {
 		"update pdp config":                   "",
 		"validate an api key":                 "",
 		"how do I delete my organization":     "delete_organization",
+		"delete my organization acme":         "delete_organization",
 		"create an api key":                   "create_api_key",
 		"list the api keys":                   "list_api_keys",
 		"rotate the api key":                  "rotate_api_key",
