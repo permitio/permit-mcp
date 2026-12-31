@@ -183,7 +183,8 @@ func TestTakeEndsWithItsContext(t *testing.T) {
 		ctx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		start := time.Now()
-		if err := Take(ctx, 5); !errors.Is(err, ErrNoRoom) {
+		if err := Take(ctx, 5); !errors.Is(err, ErrNoRoom) ||
+			!errors.Is(err, context.DeadlineExceeded) {
 			t.Error(err)
 		}
 		if waited := time.Since(start); waited != time.Second {
