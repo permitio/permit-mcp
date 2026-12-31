@@ -476,8 +476,9 @@ func TestNoRoomIsNoDenial(t *testing.T) {
 				if asked := d.sent(); len(asked) > 0 {
 					t.Errorf("it asked the PDP %v", asked)
 				}
-				if !strings.Contains(d.logs.String(), `"a tool call failed"`) {
-					t.Errorf("the log does not say that it failed:\n%s", d.logs)
+				// The PDP is not to blame.
+				if !strings.Contains(d.logs.String(), noRoomReason) {
+					t.Errorf("the log does not say why:\n%s", d.logs)
 				}
 			})
 		})
