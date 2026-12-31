@@ -5,6 +5,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"unicode"
 	"uuid"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -222,10 +223,16 @@ func (l *Log) RequestRefused(ctx context.Context, caller *oauth.Caller, reason s
 		slog.String("member", member), slog.String("client", client))
 }
 
-// cut returns the start of a name that is too long to record.
+// cut returns the start of a name that is too long to record. What a person would not see in it is
+// shown as the character for something unknown, so that no name looks like another one.
 func cut(name string) string {
-	if len(name) <= maxNameBytes {
-		return name
+	if len(name) > maxNameBytes {
+		name = strings.ToValidUTF8(name[:maxNameBytes], "")
 	}
-	return strings.ToValidUTF8(name[:maxNameBytes], "")
+	return strings.Map(func(letter rune) rune {
+		if logging.Unseen(letter) {
+			return unicode.ReplacementChar
+		}
+		return letter
+	}, name)
 }

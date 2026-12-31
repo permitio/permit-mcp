@@ -277,6 +277,35 @@ func TestLongNamesOfAGatewayAreCut(t *testing.T) {
 	}
 }
 
+// TestNamesHideNothing has names with letters that a person who reads the log would not see, or
+// that would turn around what comes after them.
+func TestNamesHideNothing(t *testing.T) {
+	const (
+		hiding = "kim\u200b\u202e\u00ad\ufe0f\u3164\n"
+		shown  = "kim\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd"
+	)
+	log, records, _ := newLog(t)
+	named := &oauth.Caller{Subject: hiding, ClientID: "Zo\u00eb's " + hiding}
+	ctx, call := log.Begin(t.Context(), id(t, "1"), named, tool)
+	call.End(ctx)
+	log.RequestRefused(ctx, named, "a reason")
+	for _, record := range records() {
+		if record["member"] != shown || record["client"] != "Zo\u00eb's "+shown {
+			t.Errorf("the record is %q", record)
+		}
+	}
+	ofGateway, _ := recordsOfGateway(t, oauth.Gateway{
+		State: oauth.GatewayValid, Host: hiding, Person: hiding, TokenID: hiding,
+	})
+	for _, record := range ofGateway {
+		for _, name := range []string{"gateway_host", "gateway_person", "gateway_token_id"} {
+			if record[name] != shown {
+				t.Errorf("%s is %q", name, record[name])
+			}
+		}
+	}
+}
+
 // step is something that happens to the calls of a connection.
 type step func(context.Context, *audit.Log, *audit.Pending)
 
