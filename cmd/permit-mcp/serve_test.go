@@ -637,6 +637,7 @@ func TestHTTPWithSwitches(t *testing.T) {
 	provider := newIssuer(t)
 	settings := provider.settings()
 	apiURL, writes := newUserAPI(t)
+	apiURL, beforeAnswer := intercept(t, apiURL)
 	settings[config.APIURL] = apiURL
 	settings[config.ValkeyURL] = newValkey(t)
 	settings[config.PlanKeys] = "planted-key-of-at-least-32-characters"
@@ -696,14 +697,58 @@ func TestHTTPWithSwitches(t *testing.T) {
 		second.Projects != nil {
 		t.Errorf("in the organization that is not listed whoami says %+v", second)
 	}
-	if err := session.Close(); err != nil {
-		t.Error(err)
-	}
-	code, logs := stop()
+
+	// The switches count until the last call has ended: this one gets its answer from Permit when
+	// the server is shutting down already.
+	var code int
+	var logs string
+	stopped := make(chan struct{})
+	beforeAnswer(func() {
+		go func() {
+			defer close(stopped)
+			code, logs = stop()
+		}()
+		for ready(address) {
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	callRead(t, session)
+	_ = session.Close() // The server can be gone.
+	<-stopped
 	if code != exitOK || len(writes()) > 0 || strings.Contains(logs, "planted") ||
 		strings.Count(logs, `"outcome":"refused"`) != 2 {
 		t.Errorf("exit code %d, the writes %q, and the log is %s", code, writes(), logs)
 	}
+}
+
+// intercept returns the URL of a server that passes everything on to the one at target, and a
+// function that has it run do before the next request.
+func intercept(t *testing.T, target string) (address string, next func(do func())) {
+	t.Helper()
+	to, err := url.Parse(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var waits atomic.Pointer[func()]
+	passOn := httputil.NewSingleHostReverseProxy(to)
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if do := waits.Swap(nil); do != nil {
+			(*do)()
+		}
+		passOn.ServeHTTP(w, r)
+	}))
+	t.Cleanup(front.Close)
+	return front.URL, func(do func()) { waits.Store(&do) }
+}
+
+// ready reports whether the server at address wants to get requests.
+func ready(address string) bool {
+	res, err := http.Get("http://" + address + "/readyz") //nolint:noctx // It is a local server.
+	if err != nil {
+		return false
+	}
+	_ = res.Body.Close()
+	return res.StatusCode == http.StatusOK
 }
 
 // TestHTTPWhileValkeyIsDown has a Valkey that ends every connection. The server starts and reads
