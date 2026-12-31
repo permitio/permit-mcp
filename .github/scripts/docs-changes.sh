@@ -6,7 +6,7 @@
 # is true or false.
 #
 # CONTENT is not trusted. It is refused when it has a file that is no page, when about.json does not
-# match the pages, and when more than 5% of the pages of HEAD are gone. Then nothing is changed.
+# match the pages, and when too many of the pages of HEAD are gone. Then nothing is changed.
 # DESCRIPTION is Markdown that GitHub shows: of a text of the docs it has only an excerpt in code,
 # without the characters that could end the code, mention somebody or name a ticket. An excerpt can
 # have a secret, so show DESCRIPTION only after docs-scan.sh.
@@ -70,11 +70,13 @@ fi
 after=$(($(wc -l <"$work/after")))
 new_day=$(day_of "$after" "$new/about.json") || refuse "about.json does not match the $after pages"
 
+# How many percent of the pages can be gone. TestDocsGone keeps it.
+most=5
 comm -23 "$work/before" "$work/after" >"$work/gone"
 comm -13 "$work/before" "$work/after" >"$work/new"
 gone=$(($(wc -l <"$work/gone")))
-[[ $((gone * 100)) -le $((before * 5)) ]] ||
-  refuse "$gone of $before pages are gone, more than 5%"
+[[ $((gone * 100)) -le $((before * most)) ]] ||
+  refuse "$gone of $before pages are gone, more than $most%"
 
 # The license of the docs stays. --force, as .gitignore can have a pattern for the name of a page.
 find "$content" -type f -name '*.md' -delete
