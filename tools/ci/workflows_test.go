@@ -56,6 +56,7 @@ type workflow struct {
 	On          map[string]any    `yaml:"on"`
 	Permissions map[string]string `yaml:"permissions"`
 	Concurrency map[string]string `yaml:"concurrency"`
+	Env         map[string]string `yaml:"env"`
 	Defaults    struct {
 		Run struct {
 			Shell string `yaml:"shell"`
@@ -329,15 +330,39 @@ func TestImageJobs(t *testing.T) {
 	}
 	// The image of a tag is that of release-image, which waits for a reviewer.
 	want := "!cancelled() && needs.ci.result == 'success' && github.event_name == 'push' && " +
-		"github.ref == 'refs/heads/main' && vars.IMAGE_REPOSITORY != ''"
+		"github.ref == 'refs/heads/main' && needs.ci.outputs.image-repository != ''"
 	if publish.If != want {
 		t.Errorf("image-publish runs if %q, want %q", publish.If, want)
 	}
 }
 
+// TestImageRepository keeps that only a reviewed change of ci.yml decides whether images are
+// published, and where. Whoever can push can set a variable of the repository.
+func TestImageRepository(t *testing.T) {
+	const name = "IMAGE_REPOSITORY"
+	ci := workflows(t)["ci.yml"]
+	to, set := ci.Env[name]
+	if !set || to != "" && to != "ghcr.io/permitio/permit-mcp" {
+		t.Errorf("ci.yml publishes images to %q", to)
+	}
+	if got := ci.Jobs["ci"].Outputs["image-repository"]; got != "${{ env."+name+" }}" {
+		t.Errorf("the job ci says that images go to %q", got)
+	}
+	for id, j := range ci.Jobs {
+		if _, set = j.Env[name]; set {
+			t.Errorf("%s sets %s itself", id, name)
+		}
+		for _, s := range j.Steps {
+			if _, set = s.Env[name]; set {
+				t.Errorf("a step of %s sets %s itself", id, name)
+			}
+		}
+	}
+}
+
 // TestRegistryLogin keeps that only the two jobs that publish the image sign in to a registry:
-// right before they do, only once IMAGE_REPOSITORY names an image there, to GitHub's registry and
-// to no host that a variable names, and with the token of the job, which no command line shows.
+// right before they do, to GitHub's registry and to no host that a variable names, and with the
+// token of the job, which no command line shows.
 // TestReleaseJobs keeps which jobs may push.
 func TestRegistryLogin(t *testing.T) {
 	const publish = `.github/scripts/image.sh publish "$IMAGE_REPOSITORY"`
@@ -356,9 +381,6 @@ func TestRegistryLogin(t *testing.T) {
 				logins = append(logins, name+" "+id)
 				if i+1 == len(j.Steps) || j.Steps[i+1].Run != publish {
 					t.Errorf("%s: %s signs in, but not to publish the image", name, id)
-				}
-				if want := "startsWith(vars.IMAGE_REPOSITORY, 'ghcr.io/')"; s.If != want {
-					t.Errorf("%s: %s signs in if %q, want %q", name, id, s.If, want)
 				}
 				if want := `docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin ` +
 					`<<<"$REGISTRY_TOKEN"`; s.Run != want {

@@ -29,8 +29,25 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/valkey"
 )
 
+// network is how a command listens and connects. The tests that need fake time have one in memory.
+type network struct {
+	listen func(ctx context.Context, network, address string) (net.Listener, error)
+	dial   func(ctx context.Context, network, address string) (net.Conn, error)
+	valkey func(url logging.Secret) (*valkey.Store, error)
+}
+
+func machineNetwork() network {
+	return network{
+		listen: new(net.ListenConfig).Listen,
+		dial:   new(net.Dialer).DialContext,
+		valkey: valkey.Open,
+	}
+}
+
 // serveHTTP serves MCP to callers who sign in, until ctx ends. Every call acts as its caller.
-func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Output) error {
+func serveHTTP(
+	ctx context.Context, getenv func(string) string, out *logging.Output, on network,
+) error {
 	settings, err := config.HTTP(getenv)
 	if err != nil {
 		return err
@@ -46,7 +63,7 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 	defer traces.Stop(ctx)
 	log := audit.New(logger, traces)
 
-	client := newHTTPClient(new(net.Dialer).DialContext)
+	client := newHTTPClient(on.dial)
 	resource, err := oauth.New(settings.OAuth, client, logger)
 	if err != nil {
 		return err
@@ -83,7 +100,7 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 	}
 	deps := tools.Deps{API: api, PDP: pdp, Catalog: operations, Docs: pages, Audit: log}
 	if settings.ValkeyURL.Reveal() != "" {
-		store, failed := valkey.Open(settings.ValkeyURL)
+		store, failed := on.valkey(settings.ValkeyURL)
 		if failed != nil {
 			return fmt.Errorf("%s: %w", config.ValkeyURL, failed)
 		}
@@ -129,7 +146,7 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 		return err
 	}
 
-	listener, err := new(net.ListenConfig).Listen(ctx, "tcp", settings.Listen)
+	listener, err := on.listen(ctx, "tcp", settings.Listen)
 	if err != nil {
 		return fmt.Errorf("%s: %w", config.Listen, err)
 	}

@@ -22,8 +22,8 @@ const copies = 4
 // Weight returns about how much memory a JSON text takes at most, while it is decoded and after
 // that: its own size for each of the copies, and more for each value and each character that is
 // escaped. One of 4 MiB with small objects takes 200 MiB. Less can stay: empty objects weigh four
-// times what they take. While a list of zeros or empty texts grows, it can take a fifth more for a
-// moment.
+// times what they take. More can be there for a moment: a fifth while a list of zeros or empty
+// texts grows, and a sixth while a buffer has just doubled for a text of a little over 1 or 2 MiB.
 func Weight(text []byte) int64 {
 	total, quoted := copies*len(text), false
 	for i := 0; i < len(text); i++ {

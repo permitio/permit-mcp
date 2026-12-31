@@ -101,7 +101,7 @@ func inMemory(t *testing.T, parameters string) (*standin, *Store) {
 // open returns one more Store that reaches the stand-in in memory.
 func (s *standin) open(url string) *Store {
 	s.t.Helper()
-	store, err := openOver(logging.NewSecret(url), s.dial)
+	store, err := OpenOver(logging.NewSecret(url), s.dial)
 	if err != nil {
 		s.t.Fatal(err)
 	}

@@ -403,8 +403,10 @@ func TestAdminQuestionHidesNothing(t *testing.T) {
 				"resource_set": {"key": "all", "attribute": "a", "operator": "equals",
 					"value": "b"}}}`,
 			[]string{
-				"not those in user_set, and the rule is about that set.",
-				"not those in resource_set, and the rule is about that set.",
+				"not those in user_set, and the rule is about that set. A rule that denies takes" +
+					" no access away from a user set.",
+				"not those in resource_set, and the rule is about that set. A rule that denies" +
+					" takes away no access to a resource set.",
 			},
 		},
 		// The project stays, and only the rules go.

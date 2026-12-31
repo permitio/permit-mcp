@@ -134,6 +134,20 @@ func newSwitched(t *testing.T) *switched {
 	return s
 }
 
+// beforeConfirm has the next apply run do in its last request to Permit before the claim.
+func (s *switched) beforeConfirm(do func()) {
+	// The first of these requests opens the session, and the second is the one of Confirm.
+	confirms := 0
+	s.through(subjects{}, hooked{inProcess{s.permit}, func(r *http.Request) *http.Response {
+		if r.URL.Path == "/v2/orgs/active/org" {
+			if confirms++; confirms == 2 {
+				do()
+			}
+		}
+		return nil
+	}})
+}
+
 // tierWrites are an operation of each tier with its arguments, by the tool that applies it.
 var tierWrites = map[string]struct{ operation, arguments string }{
 	"apply_data_change": {"create_tenant", newTenant},
@@ -184,36 +198,38 @@ func TestSwitchedOff(t *testing.T) {
 		for _, tool := range tt.tools {
 			t.Run(name+" "+tool, func(t *testing.T) {
 				t.Parallel()
-				s := newSwitched(t)
-				in := s.input(tool)
-				s.turn(tt.to)
-				charged := s.charged()
-				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-					refusal{tt.want, audit.Refused}, false)
-				if got := s.lastRecord()["organization"]; got != orgA {
-					t.Errorf("the record has the organization %v", got)
-				}
-				if s.asked.Load() > 0 || len(*s.questions) > 0 {
-					t.Errorf("the PDP got %d questions and the person %d",
-						s.asked.Load(), len(*s.questions))
-				}
-				if got := s.charged(); tt.want == textNotServed && got != charged {
-					t.Errorf("%d calls were charged to the organization", got-charged)
-				}
+				synctest.Test(t, func(t *testing.T) {
+					s := newSwitched(t)
+					in := s.input(tool)
+					s.turn(tt.to)
+					charged := s.charged()
+					wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+						refusal{tt.want, audit.Refused}, false)
+					if got := s.lastRecord()["organization"]; got != orgA {
+						t.Errorf("the record has the organization %v", got)
+					}
+					if s.asked.Load() > 0 || len(*s.questions) > 0 {
+						t.Errorf("the PDP got %d questions and the person %d",
+							s.asked.Load(), len(*s.questions))
+					}
+					if got := s.charged(); tt.want == textNotServed && got != charged {
+						t.Errorf("%d calls were charged to the organization", got-charged)
+					}
 
-				s.turn(allOn)
-				if text, failed := s.call(tool, in); failed {
-					t.Errorf("once all is on again it answers %q", text)
-				}
-				if _, applies := tierWrites[tool]; !applies {
-					return
-				}
-				text, failed := s.call(tool, in)
-				if _, written := s.permit.sent(); !failed || len(written) != 1 ||
-					s.made.count() != 1 {
-					t.Errorf("a second apply answers %q; it wrote %q and claimed %d plans",
-						text, written, s.made.count())
-				}
+					s.turn(allOn)
+					if text, failed := s.call(tool, in); failed {
+						t.Errorf("once all is on again it answers %q", text)
+					}
+					if _, applies := tierWrites[tool]; !applies {
+						return
+					}
+					text, failed := s.call(tool, in)
+					if _, written := s.permit.sent(); !failed || len(written) != 1 ||
+						s.made.count() != 1 {
+						t.Errorf("a second apply answers %q; it wrote %q and claimed %d plans",
+							text, written, s.made.count())
+					}
+				})
 			})
 		}
 	}
@@ -226,80 +242,88 @@ func TestNoScopeIsNeededWhileChangesAreOff(t *testing.T) {
 	for _, tool := range append(slices.Collect(maps.Keys(tierWrites)), toolPlan) {
 		t.Run(tool, func(t *testing.T) {
 			t.Parallel()
-			s := newSwitched(t)
-			in := s.input(tool)
-			arguments, err := json.Marshal(in)
-			if err != nil {
-				t.Fatal(err)
-			}
-			s.caller = member("dana", oauth.ScopeRead)
-			// The client can show a person the question that some changes need.
-			forms := mcp.Meta{
-				mcp.MetaKeyProtocolVersion:    newProtocol,
-				mcp.MetaKeyClientCapabilities: map[string]any{"elicitation": map[string]any{}},
-			}
-			usual, targets := s.registry.byName[tool].Needs(arguments, forms)
-			if usual == oauth.ScopeRead || len(targets) == 0 {
-				t.Fatalf("it needs %q for %v", usual, targets)
-			}
-			wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-				refusal{usual, audit.MissingScope}, false)
+			synctest.Test(t, func(t *testing.T) {
+				s := newSwitched(t)
+				in := s.input(tool)
+				arguments, err := json.Marshal(in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.caller = member("dana", oauth.ScopeRead)
+				// The client can show a person the question that some changes need.
+				forms := mcp.Meta{
+					mcp.MetaKeyProtocolVersion:    newProtocol,
+					mcp.MetaKeyClientCapabilities: map[string]any{"elicitation": map[string]any{}},
+				}
+				usual, targets := s.registry.byName[tool].Needs(arguments, forms)
+				if usual == oauth.ScopeRead || len(targets) == 0 {
+					t.Fatalf("it needs %q for %v", usual, targets)
+				}
+				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+					refusal{usual, audit.MissingScope}, false)
 
-			s.turn(turned{false, []string{orgA}})
-			got, same := s.registry.byName[tool].Needs(arguments, forms)
-			if got != oauth.ScopeRead || !slices.Equal(same, targets) {
-				t.Errorf("while changes are off it needs %q for %v", got, same)
-			}
-			wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-				refusal{textChangesOff, audit.Refused}, false)
+				s.turn(turned{false, []string{orgA}})
+				got, same := s.registry.byName[tool].Needs(arguments, forms)
+				if got != oauth.ScopeRead || !slices.Equal(same, targets) {
+					t.Errorf("while changes are off it needs %q for %v", got, same)
+				}
+				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+					refusal{textChangesOff, audit.Refused}, false)
+			})
 		})
 	}
 	// The scope to read is needed all the same.
-	s := newSwitched(t)
-	s.turn(turned{false, []string{orgA}})
-	s.caller = member("dana", oauth.ScopeAdmin)
-	wantRefusal(t, s.bench, s.permit, s.made, toolRead, s.input(toolRead),
-		refusal{oauth.ScopeRead, audit.MissingScope}, false)
+	synctest.Test(t, func(t *testing.T) {
+		s := newSwitched(t)
+		s.turn(turned{false, []string{orgA}})
+		s.caller = member("dana", oauth.ScopeAdmin)
+		wantRefusal(t, s.bench, s.permit, s.made, toolRead, s.input(toolRead),
+			refusal{oauth.ScopeRead, audit.MissingScope}, false)
+	})
 }
 
 // TestReadingGoesOnWithoutChanges has every tool that only reads.
 func TestReadingGoesOnWithoutChanges(t *testing.T) {
 	t.Parallel()
-	s := newSwitched(t)
-	s.turn(turned{false, []string{orgA}})
-	for _, tool := range append(slices.Collect(maps.Keys(decisionTools())), toolRead) {
-		if text, failed := s.call(tool, s.input(tool)); failed {
-			t.Errorf("%s answers %q", tool, text)
+	synctest.Test(t, func(t *testing.T) {
+		s := newSwitched(t)
+		s.turn(turned{false, []string{orgA}})
+		for _, tool := range append(slices.Collect(maps.Keys(decisionTools())), toolRead) {
+			if text, failed := s.call(tool, s.input(tool)); failed {
+				t.Errorf("%s answers %q", tool, text)
+			}
 		}
-	}
+	})
 }
 
 // TestAMemberOfTwoOrganizationsWithOneListed checks that the list does not choose for them: a call
 // without an organization_id would move from one to the other when somebody changes it.
 func TestAMemberOfTwoOrganizationsWithOneListed(t *testing.T) {
 	t.Parallel()
-	_, choose := explain(new(permitapi.ChooseOrganizationError), false)
-	s := newSwitched(t)
-	for _, listed := range []string{orgA, orgB} {
-		s.turn(turned{true, []string{listed}})
-		for _, tool := range []string{toolRead, toolPlan} {
-			for _, asked := range []string{orgA, orgB} {
-				in := s.input(tool)
-				in["organization_id"] = asked
-				if asked != listed {
-					wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-						refusal{textNotServed, audit.Refused}, false)
-				} else if text, failed := s.call(tool, in); failed ||
-					!strings.Contains(text, asked) {
-					t.Errorf("%s in the listed one answers %q", tool, text)
+	synctest.Test(t, func(t *testing.T) {
+		_, choose := explain(new(permitapi.ChooseOrganizationError), false)
+		s := newSwitched(t)
+		for _, listed := range []string{orgA, orgB} {
+			s.turn(turned{true, []string{listed}})
+			for _, tool := range []string{toolRead, toolPlan} {
+				for _, asked := range []string{orgA, orgB} {
+					in := s.input(tool)
+					in["organization_id"] = asked
+					if asked != listed {
+						wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+							refusal{textNotServed, audit.Refused}, false)
+					} else if text, failed := s.call(tool, in); failed ||
+						!strings.Contains(text, asked) {
+						t.Errorf("%s in the listed one answers %q", tool, text)
+					}
 				}
+				in := s.input(tool)
+				delete(in, "organization_id")
+				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+					refusal{choose, audit.InvalidInput}, false)
 			}
-			in := s.input(tool)
-			delete(in, "organization_id")
-			wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-				refusal{choose, audit.InvalidInput}, false)
 		}
-	}
+	})
 }
 
 // TestSwitchedOffDuringAnApply turns the switches off in the last request to Permit before the
@@ -316,26 +340,20 @@ func TestSwitchedOffDuringAnApply(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := newSwitched(t)
-			in := s.input("apply_data_change")
-			// The first of these requests opens the session, and the second is the one of Confirm.
-			confirms := 0
-			s.through(subjects{}, hooked{inProcess{s.permit}, func(r *http.Request) *http.Response {
-				if r.URL.Path == "/v2/orgs/active/org" {
-					if confirms++; confirms == 2 {
-						s.turn(tt.to)
-					}
+			synctest.Test(t, func(t *testing.T) {
+				s := newSwitched(t)
+				in := s.input("apply_data_change")
+				s.beforeConfirm(func() { s.turn(tt.to) })
+				wantRefusal(t, s.bench, s.permit, s.made, "apply_data_change", in,
+					refusal{tt.want, audit.Refused}, true)
+				s.turn(allOn)
+				text, failed := s.call("apply_data_change", in)
+				if _, written := s.permit.sent(); failed || len(written) != 1 ||
+					s.made.count() != 1 {
+					t.Errorf("once all is on again it answers %q; it wrote %q and claimed %d plans",
+						text, written, s.made.count())
 				}
-				return nil
-			}})
-			wantRefusal(t, s.bench, s.permit, s.made, "apply_data_change", in,
-				refusal{tt.want, audit.Refused}, true)
-			s.turn(allOn)
-			text, failed := s.call("apply_data_change", in)
-			if _, written := s.permit.sent(); failed || len(written) != 1 || s.made.count() != 1 {
-				t.Errorf("once all is on again it answers %q; it wrote %q and claimed %d plans",
-					text, written, s.made.count())
-			}
+			})
 		})
 	}
 }
@@ -344,22 +362,18 @@ func TestSwitchedOffDuringAnApply(t *testing.T) {
 // organization, right after the first answer of the last check before a write. Neither allows it.
 func TestNoChangeBetweenTwoFiles(t *testing.T) {
 	t.Parallel()
-	s := newSwitched(t)
-	in := s.input("apply_data_change")
-	confirms := 0
-	s.through(subjects{}, hooked{inProcess{s.permit}, func(r *http.Request) *http.Response {
-		if r.URL.Path == "/v2/orgs/active/org" {
-			if confirms++; confirms == 2 {
-				s.turn(turned{false, []string{orgA}})
-				s.mu.Lock()
-				s.next = &turned{true, []string{orgB}}
-				s.mu.Unlock()
-			}
-		}
-		return nil
-	}})
-	wantRefusal(t, s.bench, s.permit, s.made, "apply_data_change", in,
-		refusal{textNotServed, audit.Refused}, true)
+	synctest.Test(t, func(t *testing.T) {
+		s := newSwitched(t)
+		in := s.input("apply_data_change")
+		s.beforeConfirm(func() {
+			s.turn(turned{false, []string{orgA}})
+			s.mu.Lock()
+			s.next = &turned{true, []string{orgB}}
+			s.mu.Unlock()
+		})
+		wantRefusal(t, s.bench, s.permit, s.made, "apply_data_change", in,
+			refusal{textNotServed, audit.Refused}, true)
+	})
 }
 
 // TestAWriteIsFinished turns everything off once the plan is used up. The write is made, read back
@@ -379,17 +393,19 @@ func TestAWriteIsFinished(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := newSwitched(t)
-			s.permit.then = roleAnswers(aRenamedRole)
-			hook(s)
-			out := s.apply(s.plan("update_role", rename), rename)
-			if len(out.Changes) != 1 || len(out.NotConfirmed) > 0 {
-				t.Errorf("the result is %+v", out)
-			}
-			if _, written := s.permit.sent(); !slices.Equal(written, []string{renamed}) ||
-				s.lastRecord()["outcome"] != string(audit.OK) {
-				t.Errorf("it wrote %q, and is recorded as %v", written, s.lastRecord())
-			}
+			synctest.Test(t, func(t *testing.T) {
+				s := newSwitched(t)
+				s.permit.then = roleAnswers(aRenamedRole)
+				hook(s)
+				out := s.apply(s.plan("update_role", rename), rename)
+				if len(out.Changes) != 1 || len(out.NotConfirmed) > 0 {
+					t.Errorf("the result is %+v", out)
+				}
+				if _, written := s.permit.sent(); !slices.Equal(written, []string{renamed}) ||
+					s.lastRecord()["outcome"] != string(audit.OK) {
+					t.Errorf("it wrote %q, and is recorded as %v", written, s.lastRecord())
+				}
+			})
 		})
 	}
 }

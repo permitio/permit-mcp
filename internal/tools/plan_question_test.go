@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"unicode"
 	"uuid"
 
@@ -634,19 +635,22 @@ func TestWhatStaysDoesNotGoAlong(t *testing.T) {
 	} {
 		t.Run(operation, func(t *testing.T) {
 			t.Parallel()
-			b, _ := applyBench(t, &permit{now: tt.now})
-			questions := b.asked(agrees)
-			out := b.plan(operation, tt.arguments)
-			if text, _ := b.call(out.ApplyWith, applyIn(out, tt.arguments)); len(*questions) != 1 {
-				t.Fatalf("the answer is %q after %d questions", text, len(*questions))
-			}
-			question := (*questions)[0].Message
-			for _, what := range tt.stays {
-				if want := "\n" + strings.ToUpper(what[:1]) + what[1:] + " ("; !strings.Contains(
-					question, want) {
-					t.Errorf("the question does not have %q:\n%s", want, question)
+			synctest.Test(t, func(t *testing.T) {
+				b, _ := applyBench(t, &permit{now: tt.now})
+				questions := b.asked(agrees)
+				out := b.plan(operation, tt.arguments)
+				text, _ := b.call(out.ApplyWith, applyIn(out, tt.arguments))
+				if len(*questions) != 1 {
+					t.Fatalf("the answer is %q after %d questions", text, len(*questions))
 				}
-			}
+				question := (*questions)[0].Message
+				for _, what := range tt.stays {
+					want := "\n" + strings.ToUpper(what[:1]) + what[1:] + " ("
+					if !strings.Contains(question, want) {
+						t.Errorf("the question does not have %q:\n%s", want, question)
+					}
+				}
+			})
 		})
 	}
 }
@@ -884,24 +888,26 @@ func TestQuestionNamesEveryPlace(t *testing.T) {
 			fmt.Sprintf(`- {"id":"%s","key":"e%d","name":"E","project":"p%d"}`+"\n",
 				environment, i, i))
 	}
-	b, _ := applyBench(t, &permit{now: now})
-	questions := b.asked(answersWith("decline", nil))
-	in := inOrg(giveAccess, toLee(access...))
-	in["plan_id"] = b.planInOrg(giveAccess, toLee(access...)).PlanID
-	b.call("apply_admin_change", in)
-	if len(*questions) != 1 {
-		t.Fatalf("the person got %d questions", len(*questions))
-	}
-	got := (*questions)[0].Message
-	want = append(want, `"email":"lee@example.com"`)
-	for _, one := range want {
-		if !strings.Contains(got, one) {
-			t.Errorf("the question does not have %q:\n%s", one, got)
+	synctest.Test(t, func(t *testing.T) {
+		b, _ := applyBench(t, &permit{now: now})
+		questions := b.asked(answersWith("decline", nil))
+		in := inOrg(giveAccess, toLee(access...))
+		in["plan_id"] = b.planInOrg(giveAccess, toLee(access...)).PlanID
+		b.call("apply_admin_change", in)
+		if len(*questions) != 1 {
+			t.Fatalf("the person got %d questions", len(*questions))
 		}
-	}
-	if strings.Contains(got, textNotAll) || strings.Contains(got, textIDs) {
-		t.Errorf("the question says that something is missing:\n%s", got)
-	}
+		got := (*questions)[0].Message
+		want = append(want, `"email":"lee@example.com"`)
+		for _, one := range want {
+			if !strings.Contains(got, one) {
+				t.Errorf("the question does not have %q:\n%s", one, got)
+			}
+		}
+		if strings.Contains(got, textNotAll) || strings.Contains(got, textIDs) {
+			t.Errorf("the question says that something is missing:\n%s", got)
+		}
+	})
 }
 
 // TestQuestionSaysWhatIsCleared has values that no change shows, as nothing comes in their place.

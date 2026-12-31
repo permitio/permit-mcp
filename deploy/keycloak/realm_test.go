@@ -230,6 +230,7 @@ func checkClients(f *findings, r realm, scopes []string) {
 			attributes: map[string]string{
 				"access.token.lifespan":            "3600",
 				"access.token.signed.response.alg": "RS256",
+				"pkce.code.challenge.method":       "S256",
 			},
 			// A program on the computer of a user could receive a token at any other kind.
 			redirect: func(u *url.URL) bool {
@@ -382,6 +383,7 @@ func TestCheckFindsMistakes(t *testing.T) {
 		"MCP client with audience": {after(mcp, mappers, apiAudience), "the audiences are"},
 		"forged subject":           {after(top, mappers, forged), "must be Keycloak's"},
 		"no PKCE":                  {after(mcp, `"S256"`, `""`), "mcp-client: attributes"},
+		"dashboard without PKCE":   {after(api, `"S256"`, `""`), "permit-api: attributes"},
 		"full scope": {
 			after(mcp, `"fullScopeAllowed": false,`, ""), "fullScopeAllowed",
 		},

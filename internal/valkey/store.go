@@ -58,16 +58,16 @@ type Store struct {
 // Open returns a Store that uses the Valkey at url. It makes no connection: the first use does,
 // and the first one after a connection was lost. So the server starts while Valkey is down.
 func Open(url logging.Secret) (*Store, error) {
-	return openOver(url, func(
+	return OpenOver(url, func(
 		ctx context.Context, dialer *net.Dialer, address string,
 	) (net.Conn, error) {
 		return dialer.DialContext(ctx, "tcp", address)
 	})
 }
 
-// openOver is Open with dial to connect without TLS. The tests that need fake time have a network
+// OpenOver is Open with dial to connect without TLS. The tests that need fake time have a network
 // in memory.
-func openOver(
+func OpenOver(
 	url logging.Secret, dial func(context.Context, *net.Dialer, string) (net.Conn, error),
 ) (*Store, error) {
 	opt, err := valkey.ParseURL(url.Reveal())

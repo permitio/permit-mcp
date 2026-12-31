@@ -387,12 +387,29 @@ func (r reader) resolved(ctx context.Context) (reader, []alongList, error) {
 // keyShape is what a key at Permit looks like.
 var keyShape = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
+// startsWithDate finds the texts that Permit takes for a date.
+var startsWithDate = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}`)
+
+// comparesTexts reports whether Permit can make a policy from the condition of a set in a rule of a
+// policy guard, whose value is always a text.
+func comparesTexts(set map[string]any) bool {
+	switch text(set["operator"]) {
+	case "equals", "not-equals", "contains", "array_contains":
+		return true
+	case "less-than", "less-than-equals", "greater-than", "greater-than-equals":
+		return startsWithDate.MatchString(text(set["value"]))
+	}
+	return false
+}
+
 // refusedRule returns why this server does not plan a new rule of a policy guard, or nil.
 func refusedRule(rule map[string]any) error {
 	names := []any{rule["resource_key"], rule["action_key"], rule["role_key"]}
+	compares := true
 	for _, field := range []string{"user_set", "resource_set"} {
 		if set, isSet := rule[field].(map[string]any); isSet {
 			names = append(names, set["key"], set["attribute"])
+			compares = compares && comparesTexts(set)
 		}
 	}
 	for _, name := range names {
@@ -406,6 +423,9 @@ func refusedRule(rule map[string]any) error {
 	}
 	if users && rule["resource_set"] != nil && rule["is_allowed"] != false {
 		return errBothSets
+	}
+	if !compares {
+		return errNoText
 	}
 	return nil
 }
