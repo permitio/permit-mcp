@@ -194,6 +194,7 @@ func TestOperationsOfTheAPI(t *testing.T) {
 		}
 	}
 	if with < 60 {
-		t.Errorf("%d operations have a page, want at least 60", with)
+		t.Errorf("%d operations have a page, want at least 60. See whether the links of the docs"+
+			" to the API reference have another form now. If not, lower the floor", with)
 	}
 }
