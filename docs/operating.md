@@ -145,9 +145,10 @@ and to plan and apply while a [switch](#switches) turns changes off.
 
 An update of a role, an action, an action group, a resource type, a resource instance, a tenant or a
 user needs `permit:delete`, whatever it changes, because the permissions, actions or attributes that
-it sends replace all that are there. So does `approve_user_invite`, which can replace the attributes
-of a user who exists already, and `update_implicit_grants_conditions`, which can take a derived role
-away. `assign_permissions_to_role` and `assign_permissions_to_resource_role` only add some, so
+it sends replace all that are there. So does `update_user_invite`, which overwrites the whole invite,
+`approve_user_invite`, which can replace the attributes of a user who exists already, and
+`update_implicit_grants_conditions`, which can take a derived role away.
+`assign_permissions_to_role` and `assign_permissions_to_resource_role` only add some, so
 `permit:policy:write` is enough for them.
 
 `update_condition_set` needs only `permit:policy:write`, although new conditions can end access.

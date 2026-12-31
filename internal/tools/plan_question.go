@@ -14,6 +14,7 @@ import (
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/change"
+	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 )
 
@@ -479,11 +480,9 @@ func (w *questionWriter) text(value string) string {
 		switch letter := letters[count]; {
 		case letter == '\n':
 			shown = append(shown, '\\', 'n')
-		case !unicode.IsPrint(letter), strings.ContainsRune(escaped, letter),
+		case logging.Unseen(letter), strings.ContainsRune(escaped, letter),
 			count == 0 && unicode.IsMark(letter),
-			follows(letters, count, " "), follows(letters, count, halves),
-			unicode.Is(unicode.Other_Default_Ignorable_Code_Point, letter),
-			unicode.Is(unicode.Variation_Selector, letter):
+			follows(letters, count, " "), follows(letters, count, halves):
 			for _, unit := range utf16.AppendRune(nil, letter) {
 				shown = append(shown, []rune(fmt.Sprintf(`\u%04x`, unit))...)
 			}

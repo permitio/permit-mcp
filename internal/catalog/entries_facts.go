@@ -811,14 +811,14 @@ var factsEntries = map[string]Entry{
 	},
 	"update_user_invite": {
 		Exposed: true,
-		Tier:    TierDataWrite,
+		Tier:    TierDelete,
 		Description: "Overwrites one invite. Every field is required, so read it with " +
 			"get_user_invite first.",
 		Fields: factsInviteFields,
 		Effects: "Only a person with the new key can accept the invite from then on, or with the " +
 			"new email when it has no key. Do not set the status approved: it neither creates " +
 			"the user nor assigns the role, and approve_user_invite then refuses the invite.",
-		Change: &Change{Kind: KindUpdate, Access: true, Before: Lookup{Read: "get_user_invite"}},
+		Change: &Change{Kind: KindUpdate, Before: Lookup{Read: "get_user_invite"}},
 	},
 	"delete_user_invite": {
 		Exposed:     true,
