@@ -226,7 +226,7 @@ func TestDocsThatCannotBeReadStopTheStart(t *testing.T) {
 		}
 	}
 	binary := build(t, "-overlay", overlay)
-	settings := newIssuer(t).settings()
+	settings := newIssuer(t, machineNetwork()).settings()
 	settings[config.APIKey] = testAPIKey
 	for command, unset := range map[string]string{"http": config.APIKey, "stdio": ""} {
 		t.Run(command, func(t *testing.T) {
