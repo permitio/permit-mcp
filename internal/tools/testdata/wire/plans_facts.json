@@ -2771,8 +2771,8 @@
           "more": false
         }
       ],
-      "apply_with": "apply_data_change",
-      "scope": "permit:data:write"
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
     }
   },
   {

@@ -82,12 +82,19 @@ var keepWhatIsThere = []string{
 	"assign_group_to_group", "assign_user_to_group",
 }
 
-// replacesParts reports whether a write is an update whose body names parts of the policy or has
-// attributes.
+// replacesParts reports whether a write is an update whose body names parts of the policy, has
+// attributes or has to have every field.
 func (c *Catalog) replacesParts(write Operation) bool {
 	if write.Change == nil ||
 		write.Change.Kind != KindUpdate && write.Change.Kind != KindReplace {
 		return false
+	}
+	for _, body := range c.written(write) {
+		fields, _ := body["properties"].(map[string]any)
+		required, _ := body["required"].([]any)
+		if len(required) > 0 && len(required) == len(fields) {
+			return true
+		}
 	}
 	return len(write.Change.Keys) > 0 ||
 		len(c.schemasAt(c.written(write), []string{"attributes"})) > 0
@@ -95,8 +102,9 @@ func (c *Catalog) replacesParts(write Operation) bool {
 
 // TestOverwritesAreDeletes sees that what replaces an object, and so can take away what the caller
 // left out, needs the scope of a delete. So does an update with attributes or parts of the policy
-// in its body, such as the permissions of a role: they take the place of those that are there. A
-// copy of an environment replaces everything in the other one, which is for administrators.
+// in its body, such as the permissions of a role: they take the place of those that are there. And
+// so does one that has to send every field, such as that of an invite. A copy of an environment
+// replaces everything in the other one, which is for administrators.
 func TestOverwritesAreDeletes(t *testing.T) {
 	t.Parallel()
 	c, err := Default()

@@ -278,7 +278,7 @@ plan. [Tools](#tools) says what each of them does.
 - `list_user_invites`: Lists the invites of an environment: who is invited to which tenant with which role, and whether the invite is approved. Finds them by tenant, by role or by a part of the email, key or name.
   - Scope `permit:read`. Runs with `read`.
 - `update_user_invite`: Overwrites one invite. Every field is required, so read it with get_user_invite first.
-  - Scope `permit:data:write`. Runs with `plan_change`, then [`apply_data_change`](#apply_data_change).
+  - Scope `permit:delete`. Runs with `plan_change`, then [`apply_delete`](#apply_delete).
   - Side effects: Only a person with the new key can accept the invite from then on, or with the new email when it has no key. Do not set the status approved: it neither creates the user nor assigns the role, and approve_user_invite then refuses the invite.
 
 ### Facts: users
