@@ -10,9 +10,9 @@ import (
 // is left of their short forms, such as what's and doesn't. They count nowhere.
 var common = func() map[string]bool {
 	stems := map[string]bool{}
-	for word := range strings.FieldsSeq(`a an and are as at be but by can could do does for
+	for word := range strings.FieldsSeq(`a an and are as at be but by can could did do does for
 		from get got had has have how i if in into is it its make me my need of on or our should
-		so that the their them then there these this to use using want was we what when where
+		so that the their them then there these this to use used using want was we what when where
 		which who why will with would you your
 		s t re ll ve d m aren couldn didn doesn don hadn hasn haven isn shouldn wasn won wouldn`) {
 		stems[withoutEnding(word)] = true
@@ -128,9 +128,12 @@ func isSmall(b byte) bool { return 'a' <= b && b <= 'z' }
 
 // withoutEnding cuts the ending of a plural, and then -ing, -ed or a last e, off a word in lower
 // case. So create, creates, creating and created are the same. What is left need not be a word, as
-// it is only compared with others that were cut the same way.
+// it is only compared with others that were cut the same way. Of the words with three letters only
+// ids loses its s, as most others that end in one are no plurals, such as aws.
 func withoutEnding(word string) string {
 	switch {
+	case word == "ids":
+		return "id"
 	case len(word) > 4 && strings.HasSuffix(word, "ies"):
 		word = word[:len(word)-3] + "y"
 	case len(word) > 3 && strings.HasSuffix(word, "s") && !strings.HasSuffix(word, "ss"):

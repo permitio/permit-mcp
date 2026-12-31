@@ -16,7 +16,7 @@ func TestWords(t *testing.T) {
 		"case":              {"Tenant TENANT tenant", []string{"tenant", "tenant", "tenant"}},
 		"numbers":           {"HTTP 403, v2", []string{"http", "403", "v2"}},
 		"common words":      {"How do I get the tenant that I need?", []string{"tenant"}},
-		"common and ending": {"it needs, uses and wants; does", nil},
+		"common and ending": {"it needs, uses, used and wants; does, did", nil},
 		"short forms of common words": {
 			"What's, where\u2019s, I'm, it'd, we've, you're, that'll; don't, doesn't, didn't," +
 				" isn't, aren't, wasn't, can't, couldn't, won't, wouldn't, shouldn't," +
@@ -80,6 +80,7 @@ func TestEndings(t *testing.T) {
 		{"create", "creates", "creating", "created"},
 		{"name", "names", "naming", "named"},
 		{"mapping", "mappings"},
+		{"ID", "IDs"},
 	} {
 		for _, word := range same {
 			got, want := slices.Collect(words(word)), slices.Collect(words(same[0]))
@@ -89,7 +90,7 @@ func TestEndings(t *testing.T) {
 		}
 	}
 	for _, other := range [][2]string{
-		{"ring", "r"}, {"bed", "b"}, {"pass", "pas"}, {"gas", "ga"},
+		{"ring", "r"}, {"bed", "b"}, {"pass", "pas"}, {"gas", "ga"}, {"AWS", "AW"},
 	} {
 		got, want := slices.Collect(words(other[0])), slices.Collect(words(other[1]))
 		if slices.Equal(got, want) {
