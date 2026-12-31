@@ -483,6 +483,7 @@ func TestSearchKeepsWhatTheServerDoes(t *testing.T) {
 		"list what a user can access":         "", // what_can
 		"what is the scope of my api key":     "", // whoami
 		"get the scope of my api key":         "", // whoami
+		"get api key scope in an environment": "", // whoami
 		"create a policy":                     "",
 		"update the policy":                   "",
 		"assign a role to a user":             "",
