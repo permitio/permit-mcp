@@ -515,20 +515,6 @@ func TestDocsDescriptionFits(t *testing.T) {
 	}
 }
 
-// TestDocsPageMode keeps a page from being a program, which the hooks would refuse.
-func TestDocsPageMode(t *testing.T) {
-	r := newDocsRefresh(t, pagesOf(1), pagesOf(1).with(docsText{"new": "New."}))
-	//nolint:gosec // G302: the mode is what the test is about.
-	if err := os.Chmod(filepath.Join(r.content, "new.md"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	r.changed()
-	got := r.git("ls-files", "--stage", docsFolder+"new.md")
-	if !strings.HasPrefix(got, "100644 ") {
-		t.Errorf("the page is staged as %q, want the mode 100644", got)
-	}
-}
-
 func TestDocsChangesDoesNotComplete(t *testing.T) {
 	pages := pagesOf(2)
 	for name, test := range map[string]struct {

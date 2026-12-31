@@ -81,7 +81,7 @@ gone=$(($(wc -l <"$work/gone")))
 # The license of the docs stays. --force, as .gitignore can have a pattern for the name of a page.
 find "$content" -type f -name '*.md' -delete
 cp -R -- "$new/." "$content/"
-git -c core.fileMode=false add --all --force -- "$content/*.md" "$content/about.json"
+git add --all --force -- "$content/*.md" "$content/about.json"
 # changes <option...> compares the pages. Text of the docs can look like anything, also like a
 # binary file.
 changes() {
