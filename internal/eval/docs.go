@@ -202,22 +202,23 @@ func searchesOf(trial Trial) []string {
 	return queries
 }
 
-// gradingSheet writes the answers of run 1, from which a person grades them. Questions about the
-// account are not among them, as their calls say whether they were answered. There is no sheet when
-// there is no such answer.
+// gradingSheet writes the first answer to each question, from which a person grades them. A trial
+// that failed has none. Questions about the account are not among them, as their calls say whether
+// they were answered. There is no sheet when there is no such answer.
 func gradingSheet(b *strings.Builder, report Report) {
 	n := 0
 	for _, task := range report.Tasks {
 		i := slices.IndexFunc(report.Trials, func(trial Trial) bool {
-			return trial.Task == task.ID && trial.Run == 1
+			return trial.Task == task.ID && trial.Outcome != Failed
 		})
 		if task.Docs == nil || i < 0 {
 			continue
 		}
 		if n++; n == 1 {
 			b.WriteString(
-				"\n## Answers to grade\n\nThese are the answers of run 1. Tick what holds. " +
-					"For a question that the docs do not answer, only\nthe first box counts.\n",
+				"\n## Answers to grade\n\nThis is the first answer to each question. Tick " +
+					"what holds. For a question that the docs do not\nanswer, only the first box " +
+					"counts.\n",
 			)
 		}
 		trial := report.Trials[i]

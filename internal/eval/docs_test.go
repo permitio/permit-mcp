@@ -528,8 +528,8 @@ func TestMarkdownAnswersToGrade(t *testing.T) {
 	report := docsReport()
 	report.Trials[4].Answer, report.Trials[4].Error = "", "it ran out of turns"
 	want := `
-These are the answers of run 1. Tick what holds. For a question that the docs do not answer, only
-the first box counts.
+This is the first answer to each question. Tick what holds. For a question that the docs do not
+answer, only the first box counts.
 
 ### 1. plain
 
@@ -623,19 +623,23 @@ the first box counts.
 	}
 }
 
-func TestOnlyAnswersOfRun1AreGraded(t *testing.T) {
+// TestTheFirstAnswerIsGraded leaves out a trial that failed, as the next one has an answer.
+func TestTheFirstAnswerIsGraded(t *testing.T) {
 	report := docsReport()
-	// Of plain and both there is no answer in run 1.
-	report.Trials = slices.Delete(report.Trials, 1, 3)
+	first := &report.Trials[1]
+	first.Outcome, first.Answer, first.Error = Failed, "", "the API is full"
 	sheet := sheetOf(t, report)
-	if strings.Contains(sheet, "plain") || !strings.Contains(sheet, "\n### 1. operation\n") {
-		t.Errorf("the first answer is not that of operation:\n%s", sheet)
+	if strings.Contains(sheet, "the API is full") ||
+		!strings.Contains(sheet, "\n    Call users.sync, as in the docs.\n") {
+		t.Errorf("the answer of run 2 is not in\n%s", sheet)
 	}
 
-	// These have no run 1 of a question that the docs are for.
-	report.Trials = slices.DeleteFunc(report.Trials, func(trial Trial) bool {
-		return trial.Run == 1 && trial.Task != "account"
-	})
+	// Here no question that the docs are for has an answer.
+	for i := range report.Trials {
+		if report.Trials[i].Task != "account" {
+			report.Trials[i].Outcome = Failed
+		}
+	}
 	for _, without := range []Report{report, sample()} {
 		if got := Markdown(without); strings.Contains(got, "to grade") {
 			t.Errorf("there are answers to grade in\n%s", got)
