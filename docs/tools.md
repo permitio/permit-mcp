@@ -654,7 +654,7 @@ plan. [Tools](#tools) says what each of them does.
 
 ## What no tool offers
 
-`search_operations` does not find these, and no tool takes their ids. By reason:
+`search_operations` lists none of these, and no tool runs them. By reason:
 
 - API keys are for people to manage: deleting one cuts off whatever uses it.
   - `delete_api_key`
