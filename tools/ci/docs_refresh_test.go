@@ -183,21 +183,29 @@ func TestDocsScan(t *testing.T) {
 			1,
 			docsFolder + "b.md:6 curl-auth-user",
 		},
+		// The name is as the converter writes it. Behind <YOUR_API_KEY>' gitleaks misses a secret.
+		"a secret behind the name of a key": {
+			docsText{"b": "curl -H 'authorization: Bearer {YOUR_API_KEY}'\n" +
+				"CLIENT_SECRET=" + "aB3dE5gH" + "7kL9mN1pQ3rS5t"},
+			1,
+			docsFolder + "b.md:7 generic-api-key",
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := newDocsPush(t)
 			p.staged(test.pages)
 			p.git("commit", "--quiet", "--message=change")
 			p.script(nil, "scan-secrets.sh", "HEAD^..HEAD").want(t, test.commit, "")
-			code := 1
+			code, files := 1, "found 1 secrets in the text of the docs"
 			if name == "no key" {
-				code = 0
+				code, files = 0, test.output
 			}
 			for _, args := range [][]string{{}, {"HEAD^"}} {
 				got := p.script(nil, "docs-scan.sh", args...)
 				got.want(t, code, test.output)
 				// Both scans run, whatever the first one finds.
 				got.want(t, code, "gitleaks scanned 1 commits")
+				got.want(t, code, files)
 				if strings.Contains(got.output, plantedKey()) ||
 					strings.Contains(got.output, "aB3dE5gH") {
 					t.Error("the log holds the secret")
@@ -216,15 +224,20 @@ func TestDocsScan(t *testing.T) {
 		got.want(t, 1, "found no secret in the text of the docs")
 		p.script(nil, "docs-scan.sh", "HEAD^").want(t, 0, "gitleaks scanned 1 commits and found 0")
 	})
-	// The default rules of gitleaks leave out some folders, and it exits 0. When it says so, it
-	// also logs what it decodes, which here is a key.
+	// The default rules of gitleaks leave out some folders, and it follows an ignore file in the
+	// folder that it scans. Then it exits 0. When it says so, it also logs what it decodes, which
+	// here is a key.
 	t.Run("a key in a folder that gitleaks skips", func(t *testing.T) {
 		p := newDocsPush(t)
 		encoded := base64.StdEncoding.EncodeToString([]byte("token = " + plantedKey()))
-		p.staged(docsText{"b": "Decode " + encoded, "how-to/node_modules/x": plantedKey()})
+		p.write(docsFolder+".gitleaksignore", docsFolder+"c.md:permit-api-key:6\n", 0o600)
+		p.staged(docsText{
+			"b": "Decode " + encoded, "c": plantedKey(), "how-to/node_modules/x": plantedKey(),
+		})
 		p.git("commit", "--quiet", "--message=change")
 		got := p.script(nil, "docs-scan.sh")
 		got.want(t, 2, "path="+docsFolder+"how-to/node_modules")
+		got.want(t, 2, "fingerprint="+docsFolder+"c.md")
 		got.want(t, 2, "the files were not scanned")
 		if strings.Contains(got.output, plantedKey()) {
 			t.Error("the log holds the secret")
@@ -269,6 +282,12 @@ func TestDocsScan(t *testing.T) {
 				p.git("rm", "--quiet", "-r", docsFolder)
 				p.git("commit", "--quiet", "--message=change")
 			}, nil, "there is no folder",
+		},
+		"a page with the name of an archive": {
+			func(p docsPush) {
+				p.staged(docsText{"v1.brief": "New."})
+				p.git("commit", "--quiet", "--message=change")
+			}, nil, "not all of the files were scanned",
 		},
 		"no commit": {func(docsPush) {}, []string{"HEAD"}, "the commits were not scanned"},
 		"no gitleaks": {

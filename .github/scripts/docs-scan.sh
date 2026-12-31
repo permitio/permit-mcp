@@ -50,6 +50,10 @@ if [[ $status -ne 0 && $status -ne 10 || -s $work/skipped ]]; then
   "$guard" cat "$work/shown"
   fail "the files were not scanned, or not all of them. The log above says why"
 fi
+# gitleaks does not say that it leaves out an archive, or a page named like one, as v1.brief.md is.
+size=$(($(find "$content" -type f -exec cat {} + | wc -c)))
+grep -q " scanned ~$size bytes " "$work/log" ||
+  fail "not all of the files were scanned. They have $size bytes, and gitleaks read less"
 leaks=$(jq -er '[.runs[].results[]] | length' "$work/report.sarif") ||
   fail "the files were not scanned"
 [[ $((status == 10)) -eq $((leaks > 0)) ]] || fail "the report disagrees with the exit code"
@@ -63,6 +67,7 @@ else
 fi
 [[ $scanned -eq 0 && $leaks -eq 0 ]] || {
   echo "::error title=Docs scan::Do not push this copy. Remove a real secret from the docs and" \
-    "revoke it. A sample goes into tools/cmd/docstext/samples.go, then convert the docs again."
+    "revoke it. A sample goes into tools/cmd/docstext/samples.go. Convert the docs again, and" \
+    "replace the commit: when another one follows, the scan still reads this one."
   exit 1
 }
