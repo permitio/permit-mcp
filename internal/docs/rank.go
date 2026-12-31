@@ -166,7 +166,8 @@ func (x *Index) Search(query string) []Result {
 // sdkTopic returns what a page of an SDK is about, and the same for the pages of other SDKs on it.
 // Below the language one SDK has role/create, another one role/CreateRole or role/create-role, so
 // it is each word of that once. The language does not count there either, as in quickstart-java. A
-// page of no SDK, and the first page of one, have none.
+// page of no SDK, and the first page of one, have none. Pages that the SDKs keep in different
+// folders, such as user/assign-role and role/assign-role, count as different topics.
 func sdkTopic(path string) string {
 	below, isSDK := strings.CutPrefix(path, "/sdk/")
 	if !isSDK {
