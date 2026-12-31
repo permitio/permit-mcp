@@ -22,8 +22,8 @@ const maxAlong = 20
 // The notes of plan_change. They are fixed texts with numbers, as those of read are.
 const (
 	noteNothing = "As far as Permit shows it, this changes nothing, so there is no plan to apply."
-	noteUnseen  = "Permit does not show what the fields in not_compared have now, so what is" +
-		" there is replaced without being shown here."
+	noteUnseen  = "What the fields in not_compared have now is replaced," +
+		" and not shown here."
 	noteLongValues = "%d of the changes are too long to show, and have only their path here."
 	noteCutChanges = "%d more changes are not shown, because the result would be too long."
 	noteCutItems   = "%d more items are not shown, because the result would be too long."

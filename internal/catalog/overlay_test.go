@@ -81,8 +81,6 @@ func TestNeverExposed(t *testing.T) {
 var keepWhatIsThere = []string{
 	// They add a member to a group.
 	"assign_group_to_group", "assign_user_to_group",
-	// It sets one setting, which is all that its body has.
-	"update_implicit_grants_conditions",
 }
 
 // replacesParts reports whether a write is an update whose body names parts of the policy or has
@@ -130,35 +128,56 @@ func TestOverwritesAreDeletes(t *testing.T) {
 	}
 }
 
-// takenOfAdministrators are the names of everything that the writes of administrators take, however
+// takenOfAdministrators are the paths of everything that the writes of administrators take, however
 // deep. Permit can add a field to one at any time, and a test fails until somebody has put it here
 // or into Refused. A secret does not belong here, nor who may sign users in, an address that Permit
 // calls, or in whose name something happens.
 var takenOfAdministrators = map[string]string{
-	"associate_policy_guard_scope": "policy_guard_scope_id project_id wait",
-	"copy_environment_async": "custom_branch_name custom_policies description env_id exclude " +
-		"include key name new proj_id resource_sets resources roles scope settings target_env " +
-		"user_sets wait",
-	"create_environment": "custom_branch_name description key name proj_id settings",
-	"create_organization_members": "access_level email environment_id id object_type " +
-		"organization_id permissions project_id",
-	"create_policy_guard_rule": "action_key attribute is_allowed key operator " +
-		"policy_guard_scope_id resource_key resource_set role_key user_set value wait",
-	"create_policy_guard_scope": "key policy_guard_scope_details project_id",
-	"create_project": "custom_branch_name description initial_environments key name settings " +
-		"urn_namespace",
+	"associate_policy_guard_scope": "body.project_id policy_guard_scope_id wait",
+	"copy_environment_async": "body.scope body.scope.custom_policies " +
+		"body.scope.custom_policies.exclude body.scope.custom_policies.include " +
+		"body.scope.resource_sets body.scope.resource_sets.exclude " +
+		"body.scope.resource_sets.include body.scope.resources body.scope.resources.exclude " +
+		"body.scope.resources.include body.scope.roles body.scope.roles.exclude " +
+		"body.scope.roles.include body.scope.user_sets body.scope.user_sets.exclude " +
+		"body.scope.user_sets.include body.target_env body.target_env.new " +
+		"body.target_env.new.custom_branch_name body.target_env.new.description " +
+		"body.target_env.new.key body.target_env.new.name body.target_env.new.settings env_id " +
+		"proj_id wait",
+	"create_environment": "body.custom_branch_name body.description body.key body.name " +
+		"body.settings proj_id",
+	"create_organization_members": "body.email body.id body.permissions " +
+		"body.permissions.access_level body.permissions.environment_id " +
+		"body.permissions.object_type body.permissions.organization_id " +
+		"body.permissions.project_id",
+	"create_policy_guard_rule": "body.action_key body.is_allowed body.resource_key " +
+		"body.resource_set body.resource_set.attribute body.resource_set.key " +
+		"body.resource_set.operator body.resource_set.value body.role_key body.user_set " +
+		"body.user_set.attribute body.user_set.key body.user_set.operator body.user_set.value " +
+		"policy_guard_scope_id wait",
+	"create_policy_guard_scope": "body.key body.policy_guard_scope_details " +
+		"body.policy_guard_scope_details.project_id",
+	"create_project": "body.description body.initial_environments " +
+		"body.initial_environments.custom_branch_name body.initial_environments.description " +
+		"body.initial_environments.key body.initial_environments.name " +
+		"body.initial_environments.settings body.key body.name body.settings " +
+		"body.urn_namespace",
 	"delete_environment":         "env_id proj_id",
 	"delete_organization_member": "member_id",
-	"delete_organization_permissions": "access_level environment_id id object_type " +
-		"organization_id permissions project_id",
-	"delete_policy_guard_rule": "action_key attribute key operator policy_guard_scope_id " +
-		"resource_key resource_set role_key user_set value",
+	"delete_organization_permissions": "body.id body.permissions " +
+		"body.permissions.access_level body.permissions.environment_id " +
+		"body.permissions.object_type body.permissions.organization_id " +
+		"body.permissions.project_id",
+	"delete_policy_guard_rule": "body.action_key body.resource_key body.resource_set " +
+		"body.resource_set.attribute body.resource_set.key body.resource_set.operator " +
+		"body.resource_set.value body.role_key body.user_set body.user_set.attribute " +
+		"body.user_set.key body.user_set.operator body.user_set.value policy_guard_scope_id",
 	"delete_policy_guard_scope":       "policy_guard_scope_id",
 	"delete_project":                  "proj_id",
-	"disassociate_policy_guard_scope": "policy_guard_scope_id project_id",
-	"update_environment": "custom_branch_name description env_id name " +
-		"proj_id settings",
-	"update_project": "description name proj_id settings",
+	"disassociate_policy_guard_scope": "body.project_id policy_guard_scope_id",
+	"update_environment": "body.custom_branch_name body.description body.name body.settings " +
+		"env_id proj_id",
+	"update_project": "body.description body.name body.settings proj_id",
 }
 
 func TestWhatAdministratorsSend(t *testing.T) {
@@ -181,11 +200,12 @@ func TestWhatAdministratorsSend(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var body any
+			var body map[string]any
 			if err := json.Unmarshal(schema, &body); err != nil {
 				t.Fatal(err)
 			}
-			names = append(names, fieldNames(body)...)
+			shared, _ := body["$defs"].(map[string]any)
+			names = append(names, fieldPaths(body, shared, "body.")...)
 		}
 		slices.Sort(names)
 		found[operation.ID] = strings.Join(slices.Compact(names), " ")
@@ -202,23 +222,31 @@ func TestWhatAdministratorsSend(t *testing.T) {
 	}
 }
 
-// fieldNames returns the names of the fields in a schema, and in all the schemas that it has.
-func fieldNames(schema any) []string {
-	var names []string
-	switch schema := schema.(type) {
-	case []any:
-		for _, part := range schema {
-			names = append(names, fieldNames(part)...)
-		}
-	case map[string]any:
-		if fields, ok := schema["properties"].(map[string]any); ok {
-			names = slices.Collect(maps.Keys(fields))
-		}
-		for _, part := range schema {
-			names = append(names, fieldNames(part)...)
+// fieldPaths returns the paths of the fields in a schema, which begin with at. shared are the
+// schemas that it can name.
+func fieldPaths(schema any, shared map[string]any, at string) []string {
+	var paths []string
+	object, isObject := schema.(map[string]any)
+	if !isObject {
+		return nil
+	}
+	if name, ok := object["$ref"].(string); ok {
+		paths = fieldPaths(shared[strings.TrimPrefix(name, "#/$defs/")], shared, at)
+	}
+	fields, _ := object["properties"].(map[string]any)
+	for name, field := range fields {
+		paths = append(append(paths, at+name), fieldPaths(field, shared, at+name+".")...)
+	}
+	for _, word := range []string{"anyOf", "oneOf", "allOf"} {
+		parts, _ := object[word].([]any)
+		for _, part := range parts {
+			paths = append(paths, fieldPaths(part, shared, at)...)
 		}
 	}
-	return names
+	for _, word := range []string{"items", "additionalProperties"} {
+		paths = append(paths, fieldPaths(object[word], shared, at)...)
+	}
+	return paths
 }
 
 // TestTextsNameExposedOperations checks that no text sends a model to an operation it cannot use.

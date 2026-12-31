@@ -10,7 +10,9 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -147,11 +149,37 @@ func TestReleaseBuild(t *testing.T) {
 	r := releaseRepository(t, "v2.0.0-rc.1")
 	ran := filepath.Join(t.TempDir(), "ran")
 	output := filepath.Join(t.TempDir(), "output")
-	env := append(goEnv(t), "RAN="+ran, "GITHUB_OUTPUT="+output)
+	// A go command that records the toolchain that it is told to use.
+	command, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newStubs(t)
+	s.write("go", `#!/bin/sh
+echo "$GOTOOLCHAIN $*" >>"$STUB/calls"
+exec `+command+` "$@"
+`)
+	env := s.env(append(goEnv(t), "GOTOOLCHAIN=auto", "RAN="+ran, "GITHUB_OUTPUT="+output)...)
 	r.script(env, "release-build.sh", "v2.0.0-rc.1", "dist").want(t, 0, "Built the files of v2.0.0")
 	// The code of a dependency could change the files before they are hashed and signed.
-	if _, err := os.Stat(ran); !os.IsNotExist(err) {
+	if _, err = os.Stat(ran); !os.IsNotExist(err) {
 		t.Errorf("the build ran the code of a dependency: %v", err)
+	}
+	// With another Go, the archives of the same commit can be others.
+	toolchain := regexp.MustCompile(`(?m)^toolchain (\S+)$`).
+		FindStringSubmatch(read(t, filepath.Join(r.dir, "go.mod")))
+	var builds, pinned int
+	for line := range strings.Lines(s.calls()) {
+		if strings.Contains(line, " build ") {
+			builds++
+			if len(toolchain) == 2 && strings.HasPrefix(line, toolchain[1]+" ") {
+				pinned++
+			}
+		}
+	}
+	if builds != 7 || pinned != builds {
+		t.Errorf("%d of %d builds use the toolchain of go.mod, want 7 of 7:\n%s", pinned, builds,
+			s.calls())
 	}
 	names := releaseFiles("2.0.0-rc.1")
 	var sums strings.Builder

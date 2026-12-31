@@ -101,7 +101,8 @@ The settings are environment variables. Each is required, unless it has a defaul
 This is what a server that only reads needs. Put it into a file, `.env.permit-mcp`, and replace
 every value that is not that of your provider. Without the first two lines the server uses Permit's
 cloud, and starts all the same. The file holds a secret: let nobody else read it. Git ignores it in
-a checkout of this repository.
+a checkout of this repository. The command below has a shell read the file, so put a value with
+special characters in it, such as `$`, `&` or a space, between single quotes.
 
 ```sh
 PERMIT_API_URL=https://permit.example.com
@@ -150,8 +151,14 @@ member.
 An update of a role, an action, an action group, a resource type, a resource instance, a tenant or a
 user needs `permit:delete`, whatever it changes, because the permissions, actions or attributes that
 it sends replace all that are there. So does `approve_user_invite`, which can replace the attributes
-of a user who exists already. `assign_permissions_to_role` and `assign_permissions_to_resource_role`
-only add some, so `permit:policy:write` is enough for them.
+of a user who exists already, and `update_implicit_grants_conditions`, which can take a derived role
+away. `assign_permissions_to_role` and `assign_permissions_to_resource_role` only add some, so
+`permit:policy:write` is enough for them.
+
+`update_condition_set` needs only `permit:policy:write`, although new conditions can end access.
+`assign_role`, `assign_role_to_user` and `bulk_assign_role` need only `permit:data:write`, because
+they are there to give roles, although a role on a resource instance can end a derived role there
+that is set not to apply next to a direct one.
 
 The [tool reference](tools.md) has the scope of every tool and operation. `tools/list` shows a caller
 only the tools whose scope the token grants, so each apply tool appears once the token has its scope.
@@ -661,7 +668,8 @@ docker build --file Dockerfile --tag permit-mcp bin/image
 ```
 
 `permit-mcp version` in the image names the commit of the checkout. Run the server with the
-[settings](#settings) in a file, `.env.permit-mcp`, of `NAME=value` lines:
+[settings](#settings) in a file, `.env.permit-mcp`, of `NAME=value` lines. Docker takes each value as
+it is, so leave out the quotes that a shell needs:
 
 ```sh
 docker run --rm permit-mcp version

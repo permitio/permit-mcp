@@ -38,7 +38,7 @@ const (
 
 // The texts of a question that are not always there.
 const (
-	textNotAll      = "Not all of it fits here. Where something is missing, it says how much."
+	textNotAll      = "Not all of it fits here. Where something is missing, it says so."
 	textNotLookedUp = "Nobody has looked up what goes along with each object."
 	textIDs         = "Some of it is named by an id. Confirm it only if you know what that is."
 )
@@ -80,7 +80,7 @@ func (q planQuestion) text() string {
 				shown[i] += " is cleared" // No change says so, as nothing comes in its place.
 			}
 		}
-		w.section("Replaced, and Permit does not show what is there now",
+		w.section("Replaced, and what is there now is not shown here",
 			fitInto(shown, &room), len(unseen), false)
 	}
 	room := maxQuestion
@@ -448,9 +448,9 @@ func (w *questionWriter) quoted(value any) string {
 
 const (
 	// escaped are the marks that text escapes, wherever they are: those with a meaning in JSON,
-	// HTML or Markdown, a letter that looks empty, and the quotation marks that look like the ones
-	// of text.
-	escaped = "\"\\<>&[]`\u2800" +
+	// HTML, Markdown or a formula, a letter that looks empty, and the quotation marks that look
+	// like the ones of text.
+	escaped = "\"\\<>&[]`~$\u2800" +
 		"\u201c\u201d\u201e\u201f\u2033\u2036\u02ba\u02dd\u02ee\u05f4\u275d\u275e" +
 		"\u301d\u301e\u301f\u3003\uff02"
 	// halves are the single ones, of which two look like one of these.
@@ -466,10 +466,12 @@ func follows(letters []rune, i int, marks string) bool {
 
 // text returns the start of a text in quotes, and says how much is missing. Whatever customers
 // wrote in it stays between its quotes. A client can show the question as Markdown, so what would
-// end the quotes there or look like their end, or begin a tag, a picture, code or a link with a
-// text of its own, is escaped, like what a person could not see and what would change how the rest
-// is read. So are the spaces after a space, which could move the rest to a line that looks like one
-// of the server. An address can still become a link there, and then says itself where it leads.
+// end the quotes there or look like their end, or begin a tag, a picture, code, a line through the
+// text, a formula or a link with a text of its own, is escaped, like what a person could not see
+// and what would change how the rest is read. So is a mark that would join the first quote, as an
+// accent does, and so are the spaces after a space, which could move the rest to a line that looks
+// like one of the server. An address can still become a link there, and then says itself where it
+// leads.
 func (w *questionWriter) text(value string) string {
 	letters, count := []rune(value), 0
 	var shown []rune
@@ -478,6 +480,7 @@ func (w *questionWriter) text(value string) string {
 		case letter == '\n':
 			shown = append(shown, '\\', 'n')
 		case !unicode.IsPrint(letter), strings.ContainsRune(escaped, letter),
+			count == 0 && unicode.IsMark(letter),
 			follows(letters, count, " "), follows(letters, count, halves),
 			unicode.Is(unicode.Other_Default_Ignorable_Code_Point, letter),
 			unicode.Is(unicode.Variation_Selector, letter):

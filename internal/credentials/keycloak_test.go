@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -99,7 +100,8 @@ func keycloakAnswer(t *testing.T, token string) string {
 
 // keycloakExchange returns the Exchange that the documented variables give. Only the token
 // endpoint of the realm, at its address inside the cluster, can be reached: it answers with
-// status and body, and passes on the form that it got.
+// status and body, and passes on the form that it got. It has to be called in a synctest bubble, or
+// the 10 seconds of the exchange could end while the computer is busy.
 func keycloakExchange(
 	t *testing.T, status int, body string,
 ) (*credentials.Exchange, <-chan url.Values) {
@@ -171,30 +173,32 @@ func keycloakRefuses(
 }
 
 func TestKeycloakExchange(t *testing.T) {
-	minted := keycloakSign(t, keycloakClaims())
-	exchange, forms := keycloakExchange(t, http.StatusOK, keycloakAnswer(t, minted))
-	caller := keycloakCaller(t)
+	synctest.Test(t, func(t *testing.T) {
+		minted := keycloakSign(t, keycloakClaims())
+		exchange, forms := keycloakExchange(t, http.StatusOK, keycloakAnswer(t, minted))
+		caller := keycloakCaller(t)
 
-	token, err := exchange.Token(t.Context(), caller)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if token.Reveal() != minted {
-		t.Error("the credential is not the token of the Permit API")
-	}
-	// Neither a resource nor a scope is sent.
-	want := url.Values{
-		"grant_type":           {"urn:ietf:params:oauth:grant-type:token-exchange"},
-		"client_id":            {keycloakMCPURL},
-		"client_secret":        {keycloakSecret},
-		"subject_token":        {caller.Token.Reveal()},
-		"subject_token_type":   {keycloakAccessToken},
-		"requested_token_type": {keycloakAccessToken},
-		"audience":             {keycloakAPI},
-	}
-	if form := <-forms; !reflect.DeepEqual(form, want) {
-		t.Errorf("the request has the fields %v", form)
-	}
+		token, err := exchange.Token(t.Context(), caller)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if token.Reveal() != minted {
+			t.Error("the credential is not the token of the Permit API")
+		}
+		// Neither a resource nor a scope is sent.
+		want := url.Values{
+			"grant_type":           {"urn:ietf:params:oauth:grant-type:token-exchange"},
+			"client_id":            {keycloakMCPURL},
+			"client_secret":        {keycloakSecret},
+			"subject_token":        {caller.Token.Reveal()},
+			"subject_token_type":   {keycloakAccessToken},
+			"requested_token_type": {keycloakAccessToken},
+			"audience":             {keycloakAPI},
+		}
+		if form := <-forms; !reflect.DeepEqual(form, want) {
+			t.Errorf("the request has the fields %v", form)
+		}
+	})
 }
 
 // TestKeycloakExchangeRefused gives the answers of Keycloak that hold no token.
@@ -231,12 +235,14 @@ func TestKeycloakExchangeRefused(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			body := `{"error":"` + tt.code + `","error_description":"` + tt.description + `"}`
-			exchange, forms := keycloakExchange(t, tt.status, body)
-			keycloakRefuses(t, exchange, tt.want, tt.description)
-			if len(forms) != 1 {
-				t.Error("the request did not reach the token endpoint")
-			}
+			synctest.Test(t, func(t *testing.T) {
+				body := `{"error":"` + tt.code + `","error_description":"` + tt.description + `"}`
+				exchange, forms := keycloakExchange(t, tt.status, body)
+				keycloakRefuses(t, exchange, tt.want, tt.description)
+				if len(forms) != 1 {
+					t.Error("the request did not reach the token endpoint")
+				}
+			})
 		})
 	}
 }

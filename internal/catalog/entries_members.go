@@ -98,9 +98,10 @@ var membersEntries = map[string]Entry{
 			"of it.",
 		Refused: membersNames,
 		Effects: "Removes the access to each named object, whatever access_level the request " +
-			"has; access to other objects stays. The member is not deleted, even when no access " +
-			"is left. API keys that the member created keep working. A member who is signed in " +
-			"cannot change their own access.",
+			"has; access to other objects stays. The member is not deleted, but Permit no longer " +
+			"shows them in the organization when no access is left, and only their email address " +
+			"can then give them access again. API keys that the member created keep working. A " +
+			"member who is signed in cannot change their own access.",
 		Change: &Change{
 			Kind: KindRemove, List: "grants", Objects: &membersAccess,
 			Before: Lookup{

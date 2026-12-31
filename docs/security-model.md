@@ -77,7 +77,9 @@ Each of these can only take something away from what the member or the API key c
   and the memory for the answers of all calls [is limited](operating.md#memory).
 
 The scopes are no line between giving access and taking it away. `permit:data:write` can give a user
-a role. `permit:policy:write` can change the conditions of a user set, and so who is in it.
+a role on an object, which ends the roles that they have there through a derived role rule when the
+rule is set so. It can also make an open invite one for somebody else. `permit:policy:write` can
+change the conditions of a user set, and so who is in it.
 `permit:delete` is for operations that delete an object, take away an assignment, or replace what is
 there as a whole, such as the permissions of a role or the attributes of a user. But `permit:admin`
 alone is enough to delete a whole project or environment with everything in it, to remove a member
@@ -93,9 +95,11 @@ reference](tools.md#what-no-tool-offers). In short, through this server an agent
 - make, replace or delete an API key by itself. Permit makes one with each new environment, and the
   keys of an environment or a project stop working when it is deleted;
 - change a PDP or its configuration, a repository of policy, or which repository a project uses, by
-  itself. Deleting an environment also deletes its PDP configurations, and its branch in the
-  repository when the repository is set up so. An update of an environment can change which branch
-  has its policy;
+  itself. When a project uses a repository, Permit [writes the policy
+  there](https://docs.permit.io/integrations/gitops/overview), so a change of the policy ends up in
+  it. Deleting an environment also deletes its PDP configurations, and its branch in the repository
+  when the repository is set up so. An update of an environment can change which branch has its
+  policy;
 - act as an end user of your application, such as to ask for access or to approve a request;
 - change the settings of an organization, or delete one;
 - start an export of an organization, or read the bodies of past requests, which can hold secrets. It
@@ -119,9 +123,10 @@ what the plan was made from.
 - **It is applied to what was looked up.** The server reads the same things from Permit again, and
   refuses when they are not those of the plan any more. The write goes to the id of the project and
   the environment, or of the policy guard, also when the arguments have a key.
-- **Every change of the object that Permit shows is shown.** There is no plan id when nothing would
-  change, or when some change was too long to show. A delete is the exception, as all of the object
-  goes. Fields that are replaced without Permit showing what they have now are in `not_compared`.
+- **Every change of a field that this server shows is shown.** There is no plan id when nothing
+  would change, or when some change was too long to show. A delete is the exception, as all of the
+  object goes. Fields that are replaced and that it does not show, such as the settings of an
+  environment, are in `not_compared`: look in Permit what they have now.
 - **The result is read back.** The server reads the object after the write, and names what is not as
   planned, or says that it could not read it. When nobody knows whether Permit made the change, the
   result says so, as the change can still come later, and the record has the outcome `unknown`. The
@@ -145,9 +150,10 @@ not the model: a warning when there is one, the operation, where it applies, wha
 changes and what goes along with it. Without a yes nothing is written, and the plan is not used up,
 so the agent can ask again after a no.
 
-A long change does not fit into the form. It then says that something is missing and how much, and a
-yes counts for all of it. The result of `plan_change` has every change of the object, except for a
-delete that is too long to show whole: its `note` says how much is missing.
+A long change does not fit into the form. It then says that something is missing, and how much, or
+only that there is more when Permit does not say how many. A yes counts for all of it. The result of
+`plan_change` has every change of the object, except for a delete that is too long to show whole:
+its `note` says how much is missing.
 
 What happens depends on the change and on the client:
 

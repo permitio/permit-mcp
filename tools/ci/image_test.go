@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -394,11 +395,25 @@ var (
 	otherRef  = "127.0.0.1:5000/permit-mcp@sha256:" + strings.Repeat("b", 64)
 )
 
+// sleepStub records how long a script would wait, and does not wait.
+const sleepStub = `#!/bin/sh
+echo "sleep $*" >>"$STUB/calls"
+`
+
+// waited checks that the scripts waited 5 seconds between the tries of a verifier that answered the
+// fifth time. Without a pause, all of them would fall into the same moment.
+func waited(t *testing.T, calls string) {
+	t.Helper()
+	if got := strings.Count(calls, "sleep 5\n"); got != 4 {
+		t.Errorf("waited %d times for 5 seconds, want 4:\n%s", got, calls)
+	}
+}
+
 func signing(t *testing.T) (repository, stubs) {
 	t.Helper()
 	r := newRepository(t)
 	s := newStubs(t)
-	s.write("sleep", "#!/bin/sh\n")
+	s.write("sleep", sleepStub)
 	r.write("bin/cosign", cosignStub, 0o700)
 	return r, s
 }
@@ -421,6 +436,9 @@ func TestSignWithAThrowawayKey(t *testing.T) {
 			env := s.env("SIGNED="+signedRef, tt.env)
 			r.script(env, "image.sh", "sign", "key", signedRef, otherRef).want(t, tt.code, tt.want)
 			calls := s.calls()
+			if tt.env == "UNANSWERED=4" {
+				waited(t, calls)
+			}
 			// The signing config names no transparency log, so nothing is published.
 			if !strings.Contains(calls, "cosign signing-config create --out") ||
 				!strings.Contains(calls, "--signing-config") || strings.Contains(calls, "rekor") {
@@ -753,7 +771,7 @@ func image(
 			s.write(name, content)
 		}
 	}
-	s.write("sleep", "#!/bin/sh\n")
+	s.write("sleep", sleepStub)
 	r.write("bin/cosign", cosignStub, 0o700)
 	r.write("bin/trivy", trivyStub, 0o700)
 	r.write(".github/scripts/check-image.sh", `#!/usr/bin/env bash
@@ -898,6 +916,9 @@ func TestPublishNeverMovesAVersion(t *testing.T) {
 			}
 			if tt.code != 0 {
 				return
+			}
+			if slices.Contains(tt.env, "UNANSWERED=4") {
+				waited(t, calls)
 			}
 			inOrder(t, calls, "cosign verify --certificate-identity "+
 				"https://github.com/o/r/.github/workflows/ci.yml@refs/tags/v2.0.0 ",

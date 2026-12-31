@@ -66,7 +66,7 @@
       ],
       "not_compared": ["settings"],
       "goes_along": [],
-      "note": "Permit does not show what the fields in not_compared have now, so what is there is replaced without being shown here.",
+      "note": "What the fields in not_compared have now is replaced, and not shown here.",
       "apply_with": "apply_admin_change",
       "scope": "permit:admin"
     }
@@ -116,11 +116,26 @@
             "email_configuration": null
           }
         ]
+      },
+      {
+        "method": "GET",
+        "path": "/v2/projects/shop/repos",
+        "query": {"per_page": ["100"]},
+        "answer": [
+          {
+            "key": "policies",
+            "id": "10600000000040008000000000000001",
+            "status": "valid",
+            "url": "git@git.example.com:shop/policies.git",
+            "main_branch_name": "main",
+            "credentials": {"auth_type": "ssh", "username": "git", "private_key": "planted-key"}
+          }
+        ]
       }
     ],
     "result": {
       "warnings": [
-        "This deletes the project with all its environments and everything in them, and their API keys stop working. It cannot be undone."
+        "This deletes the project with all its environments and everything in them, and their API keys stop working. What is in them is not counted here. It cannot be undone."
       ],
       "outcome": "removed",
       "changes": [
@@ -136,6 +151,18 @@
           "items": [
             {"id": "10300000000040008000000000000001", "key": "dev", "name": "Development"},
             {"id": "10300000000040008000000000000002", "key": "prod", "name": "Production"}
+          ],
+          "more": false
+        },
+        {
+          "what": "connections to policy repositories",
+          "items": [
+            {
+              "id": "10600000000040008000000000000001",
+              "key": "policies",
+              "main_branch_name": "main",
+              "url": "git@git.example.com:shop/policies.git"
+            }
           ],
           "more": false
         }
@@ -211,7 +238,7 @@
       ],
       "not_compared": ["settings"],
       "goes_along": [],
-      "note": "Permit does not show what the fields in not_compared have now, so what is there is replaced without being shown here.",
+      "note": "What the fields in not_compared have now is replaced, and not shown here.",
       "apply_with": "apply_admin_change",
       "scope": "permit:admin"
     }
