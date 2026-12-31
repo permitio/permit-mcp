@@ -18,8 +18,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -38,7 +36,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/permitio/permit-mcp/v2/internal/config"
+	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/plan"
+	"github.com/permitio/permit-mcp/v2/internal/standin"
+	"github.com/permitio/permit-mcp/v2/internal/valkey"
 )
 
 const (
@@ -57,13 +58,45 @@ func getenv(vars map[string]string) func(string) string {
 	return func(name string) string { return vars[name] }
 }
 
+// memoryNetwork returns a network inside this process. In a bubble of synctest, time passes only
+// while everything on it waits, so an answer that comes late cannot use up a limit of the command.
+func memoryNetwork() network {
+	wires := new(standin.Network)
+	return network{
+		listen: wires.Listen,
+		dial:   wires.Dial,
+		valkey: func(url logging.Secret) (*valkey.Store, error) {
+			return valkey.OpenOver(url,
+				func(ctx context.Context, _ *net.Dialer, address string) (net.Conn, error) {
+					return wires.Dial(ctx, "tcp", address)
+				})
+		},
+	}
+}
+
+// serve runs a server on the network until t ends, and returns its URL.
+func serve(t *testing.T, on network, handler http.Handler) string {
+	t.Helper()
+	listener, err := on.listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &httptest.Server{
+		Listener: listener,
+		Config:   &http.Server{Handler: handler, ReadHeaderTimeout: time.Minute},
+	}
+	server.Start()
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
 // issuer is an identity provider that publishes one key.
 type issuer struct {
-	*httptest.Server
+	URL string
 	key *rsa.PrivateKey
 }
 
-func newIssuer(t *testing.T) *issuer {
+func newIssuer(t *testing.T, on network) *issuer {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -78,7 +111,7 @@ func newIssuer(t *testing.T) *issuer {
 		t.Fatal(err)
 	}
 	provider := &issuer{key: key}
-	provider.Server = httptest.NewServer(http.HandlerFunc(
+	provider.URL = serve(t, on, http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/token" {
 				_, _ = w.Write(keys)
@@ -96,7 +129,6 @@ func newIssuer(t *testing.T) *issuer {
 				"issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
 			})
 		}))
-	t.Cleanup(provider.Close)
 	return provider
 }
 
@@ -115,12 +147,11 @@ func (i *issuer) token(t *testing.T, audience, client string) string {
 	return signed
 }
 
-// newPermitAPI returns the URL of a stand-in for the Permit API with two organizations. It serves
-// a member who has a grant in both, by a token that is for the Permit API, and testAPIKey, which
-// is for the first.
-func newPermitAPI(t *testing.T) string {
-	t.Helper()
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+// newPermitAPI returns a stand-in for the Permit API with two organizations. It serves a member who
+// has a grant in both, by a token that is for the Permit API, and testAPIKey, which is for the
+// first.
+func newPermitAPI() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		credential := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		claims := jwt.MapClaims{}
 		_, _, err := jwt.NewParser().ParseUnverified(credential, claims)
@@ -153,27 +184,19 @@ func newPermitAPI(t *testing.T) string {
 			answer = "planted-answer"
 		}
 		_, _ = io.WriteString(w, answer)
-	}))
-	t.Cleanup(api.Close)
-	return api.URL
+	})
 }
 
 // createsDana is the write that creates the user of newUserAPI, as planUser plans it.
 const createsDana = `POST {"first_name":"Danielle","key":"dana"}`
 
-// newUserAPI returns the URL of a stand-in like that of newPermitAPI, whose development environment
-// has no user, and a function that returns the writes that it got. The first one creates the user
-// dana.
-func newUserAPI(t *testing.T) (string, func() []string) {
-	t.Helper()
-	rest, err := url.Parse(newPermitAPI(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	others := httputil.NewSingleHostReverseProxy(rest)
+// newUserAPI returns a stand-in like that of newPermitAPI, whose development environment has no
+// user, and a function that returns the writes that it got. The first one creates the user dana.
+func newUserAPI() (http.Handler, func() []string) {
+	others := newPermitAPI()
 	var mu sync.Mutex
 	var writes []string
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v2/projects/shop/envs/dev":
 			_, _ = fmt.Fprintf(w, `{"id": %q, "project_id": %q, "key": "dev"}`, orgA, projectA)
@@ -197,9 +220,8 @@ func newUserAPI(t *testing.T) (string, func() []string) {
 			return
 		}
 		_, _ = fmt.Fprintf(w, `{"id": %q, "key": "dana", "first_name": "Danielle"}`, projectA)
-	}))
-	t.Cleanup(api.Close)
-	return api.URL, func() []string {
+	})
+	return api, func() []string {
 		mu.Lock()
 		defer mu.Unlock()
 		return slices.Clone(writes)
@@ -270,20 +292,17 @@ func planRole(t *testing.T, client *http.Client) {
 	}
 }
 
-// newPDP returns the URL of a stand-in for the PDP, which allows what is asked with the key of the
+// newPDP returns a stand-in for the PDP, which allows what is asked with the key of the
 // environment.
-func newPDP(t *testing.T) string {
-	t.Helper()
-	pdp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+func newPDP() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/allowed" ||
 			r.Header.Get("Authorization") != "Bearer "+testEnvironmentKey {
 			http.Error(w, "planted-answer", http.StatusUnauthorized)
 			return
 		}
 		_, _ = io.WriteString(w, `{"allow": true, "debug": "planted-answer"}`)
-	}))
-	t.Cleanup(pdp.Close)
-	return pdp.URL
+	})
 }
 
 // callCheck asks one question in the first organization, which the PDP of newPDP allows.
@@ -413,52 +432,65 @@ func newSwitches(t *testing.T, content string) string {
 	return path
 }
 
-// startHTTP runs the http command. It returns the address that the command logs, and a function
-// that ends it as a signal does and returns its exit code and its log.
-func startHTTP(t *testing.T, vars map[string]string) (string, func() (int, string)) {
+// commandLog is what a command writes to its log. The package log of the process writes to that of
+// the command that started last, so a test outside of its bubble can get here too.
+type commandLog struct {
+	mu      sync.Mutex
+	text    strings.Builder
+	serving chan started // gets the line that says where the command serves
+}
+
+type started struct{ Address, URL string }
+
+func (l *commandLog) Write(line []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var at started
+	if json.Unmarshal(line, &at) == nil && at.Address != "" {
+		l.serving <- at
+	}
+	return l.text.Write(line)
+}
+
+func (l *commandLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.text.String()
+}
+
+// startHTTP serves as the http command does. It returns the address that is in the log, and a
+// function that ends the server as a signal does and returns the log and the error.
+func startHTTP(
+	t *testing.T, on network, vars map[string]string,
+) (address string, stop func() (string, error)) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
-	logs, stderr := io.Pipe()
-	code := make(chan int, 1)
-	go func() {
-		code <- run(ctx, []string{"http"}, getenv(vars), strings.NewReader(""), io.Discard, stderr)
-		_ = stderr.Close() // It never fails.
-	}()
-	lines := bufio.NewReader(logs)
-	var begun strings.Builder
-	var started struct{ Address, URL string }
-	// Other lines can come before the one with the address.
-	for started.Address == "" {
-		line, err := lines.ReadString('\n')
-		begun.WriteString(line)
-		if err != nil {
-			t.Fatalf("the command ended before it served: %v, with the log %s", err, &begun)
+	logs := &commandLog{serving: make(chan started, 1)}
+	ended := make(chan error, 1)
+	go func() { ended <- serveHTTP(ctx, getenv(vars), logging.NewOutput(logs), on) }()
+	select {
+	case at := <-logs.serving:
+		if at.URL != testMCPURL {
+			t.Fatalf("the server is at %q", at.URL)
 		}
-		if err = json.Unmarshal([]byte(line), &started); err != nil {
-			t.Fatalf("a line of the log is %q (%v)", line, err)
+		return at.Address, func() (string, error) {
+			cancel()
+			err := <-ended
+			return logs.String(), err
 		}
-	}
-	if started.URL != testMCPURL {
-		t.Fatalf("the server is at %q", started.URL)
-	}
-	rest := make(chan string, 1)
-	go func() {
-		text, _ := io.ReadAll(lines)
-		rest <- string(text)
-	}()
-	return started.Address, func() (int, string) {
-		cancel()
-		return <-code, begun.String() + <-rest
+	case err := <-ended:
+		t.Fatalf("the command ended before it served: %v, with the log %s", err, logs)
+		return "", nil
 	}
 }
 
 // proxy returns a client that reaches address under every name, as clients reach the server
 // through a proxy that ends TLS, and that sends token when there is one.
-func proxy(address, token string) *http.Client {
+func proxy(on network, address, token string) *http.Client {
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return new(net.Dialer).DialContext(ctx, "tcp", address)
+			return on.dial(ctx, "tcp", address)
 		},
 	}
 	return &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
@@ -490,13 +522,21 @@ func connect(t *testing.T, transport mcp.Transport) (*mcp.ClientSession, error) 
 	return session, nil
 }
 
-// TestHTTP runs whoami as a member, and has the spans sent to a collector when the server ends.
+// TestHTTP runs whoami as a member, and has the spans sent to a collector when the server ends. The
+// exporter of the spans opens its own connections, so the collector is on the network, and outside
+// of the bubble, whose clock would stand still for it.
 func TestHTTP(t *testing.T) {
 	var spans strings.Builder // Only the handler uses it until the command has ended.
 	collector := httptest.NewServer(http.HandlerFunc(
 		func(_ http.ResponseWriter, r *http.Request) { _, _ = io.Copy(&spans, r.Body) }))
 	defer collector.Close()
-	provider := newIssuer(t)
+	synctest.Test(t, func(t *testing.T) { testHTTP(t, collector, &spans) })
+}
+
+func testHTTP(t *testing.T, collector *httptest.Server, spans *strings.Builder) {
+	t.Helper()
+	on := memoryNetwork()
+	provider := newIssuer(t, on)
 	settings := provider.settings()
 	for name, value := range map[string]string{
 		"OTEL_EXPORTER_OTLP_ENDPOINT": collector.URL,
@@ -506,10 +546,10 @@ func TestHTTP(t *testing.T) {
 		t.Setenv(name, value) // The exporter reads its variables itself.
 		settings[name] = value
 	}
-	settings[config.APIURL] = newPermitAPI(t)
-	settings[config.PDPURL] = newPDP(t)
+	settings[config.APIURL] = serve(t, on, newPermitAPI())
+	settings[config.PDPURL] = serve(t, on, newPDP())
 	settings[config.SwitchesFile] = newSwitches(t, `{"changes": true, "organizations": ["*"]}`)
-	address, stop := startHTTP(t, settings)
+	address, stop := startHTTP(t, on, settings)
 
 	ask := func(method, url, token, body string) int {
 		t.Helper()
@@ -518,7 +558,7 @@ func TestHTTP(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		response, err := proxy(address, token).Do(request)
+		response, err := proxy(on, address, token).Do(request)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -540,7 +580,7 @@ func TestHTTP(t *testing.T) {
 
 	token := provider.token(t, testMCPURL, "a-client")
 	session, err := connect(t, &mcp.StreamableClientTransport{
-		Endpoint: testMCPURL, HTTPClient: proxy(address, token),
+		Endpoint: testMCPURL, HTTPClient: proxy(on, address, token),
 	})
 	if err != nil {
 		t.Fatalf("a member with a token for the server cannot connect: %v", err)
@@ -573,18 +613,18 @@ func TestHTTP(t *testing.T) {
 
 	other := provider.token(t, testAudience, "a-client")
 	if _, err := connect(t, &mcp.StreamableClientTransport{
-		Endpoint: testMCPURL, HTTPClient: proxy(address, other), MaxRetries: -1,
+		Endpoint: testMCPURL, HTTPClient: proxy(on, address, other), MaxRetries: -1,
 	}); err == nil {
 		t.Error("a token for another audience is accepted")
 	}
 
-	code, logs := stop()
+	logs, failed := stop()
 	collector.Close() // It waits for the handler.
 	if !strings.Contains(spans.String(), "tools/call whoami") {
 		t.Errorf("the server ended without sending the last spans: %q", spans.String())
 	}
-	if code != exitOK {
-		t.Errorf("exit code %d after the signal, want %d; the log is %s", code, exitOK, logs)
+	if failed != nil {
+		t.Errorf("after the signal the command ends with %v; the log is %s", failed, logs)
 	}
 	if strings.Count(logs, `"msg":"the switches are set","changes":true`) != 1 {
 		t.Errorf("the log does not say once how the switches are set: %s", logs)
@@ -632,20 +672,24 @@ func TestHTTP(t *testing.T) {
 
 // TestHTTPWithSwitches runs a server that could change something, with a file that turns that off
 // and lists the first of two organizations. How the file is read again is tested where that is.
-func TestHTTPWithSwitches(t *testing.T) {
-	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
-	provider := newIssuer(t)
+func TestHTTPWithSwitches(t *testing.T) { synctest.Test(t, testHTTPWithSwitches) }
+
+func testHTTPWithSwitches(t *testing.T) {
+	t.Helper()
+	on := memoryNetwork()
+	provider := newIssuer(t, on)
 	settings := provider.settings()
-	apiURL, writes := newUserAPI(t)
-	apiURL, beforeAnswer := intercept(t, apiURL)
-	settings[config.APIURL] = apiURL
-	settings[config.ValkeyURL] = newValkey(t)
+	api, writes := newUserAPI()
+	api, beforeAnswer := intercept(api)
+	settings[config.APIURL] = serve(t, on, api)
+	settings[config.ValkeyURL] = newValkey(t, on)
 	settings[config.PlanKeys] = "planted-key-of-at-least-32-characters"
 	settings[config.SwitchesFile] = newSwitches(t,
 		`{"changes": false, "organizations": ["`+orgA+`"]}`)
-	address, stop := startHTTP(t, settings)
+	address, stop := startHTTP(t, on, settings)
 	session, err := connect(t, &mcp.StreamableClientTransport{
-		Endpoint: testMCPURL, HTTPClient: proxy(address, provider.token(t, testMCPURL, "a-client")),
+		Endpoint:   testMCPURL,
+		HTTPClient: proxy(on, address, provider.token(t, testMCPURL, "a-client")),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -700,63 +744,68 @@ func TestHTTPWithSwitches(t *testing.T) {
 
 	// The switches count until the last call has ended: this one gets its answer from Permit when
 	// the server is shutting down already.
-	var code int
 	var logs string
+	var failed error
 	stopped := make(chan struct{})
 	beforeAnswer(func() {
 		go func() {
 			defer close(stopped)
-			code, logs = stop()
+			logs, failed = stop()
 		}()
-		for ready(address) {
-			time.Sleep(10 * time.Millisecond)
+		synctest.Wait() // Until the server waits for the load balancers to see that it ends.
+		if ready(t, on, address) {
+			t.Error("the server still wants requests while it shuts down")
 		}
 	})
 	callRead(t, session)
 	_ = session.Close() // The server can be gone.
 	<-stopped
-	if code != exitOK || len(writes()) > 0 || strings.Contains(logs, "planted") ||
+	if failed != nil || len(writes()) > 0 || strings.Contains(logs, "planted") ||
 		strings.Count(logs, `"outcome":"refused"`) != 2 {
-		t.Errorf("exit code %d, the writes %q, and the log is %s", code, writes(), logs)
+		t.Errorf("the command ends with %v, the writes %q, and the log is %s",
+			failed, writes(), logs)
 	}
 }
 
-// intercept returns the URL of a server that passes everything on to the one at target, and a
-// function that has it run do before the next request.
-func intercept(t *testing.T, target string) (address string, next func(do func())) {
-	t.Helper()
-	to, err := url.Parse(target)
-	if err != nil {
-		t.Fatal(err)
-	}
+// intercept returns a server that answers as the given one, and a function that has it run do
+// before the next answer.
+func intercept(answers http.Handler) (intercepted http.Handler, next func(do func())) {
 	var waits atomic.Pointer[func()]
-	passOn := httputil.NewSingleHostReverseProxy(to)
-	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if do := waits.Swap(nil); do != nil {
 			(*do)()
 		}
-		passOn.ServeHTTP(w, r)
-	}))
-	t.Cleanup(front.Close)
-	return front.URL, func(do func()) { waits.Store(&do) }
+		answers.ServeHTTP(w, r)
+	}), func(do func()) { waits.Store(&do) }
 }
 
 // ready reports whether the server at address wants to get requests.
-func ready(address string) bool {
-	res, err := http.Get("http://" + address + "/readyz") //nolint:noctx // It is a local server.
+func ready(t *testing.T, on network, address string) bool {
+	t.Helper()
+	request, err := http.NewRequestWithContext(
+		t.Context(), http.MethodGet, "http://"+address+"/readyz", http.NoBody)
 	if err != nil {
+		t.Error(err)
 		return false
 	}
-	_ = res.Body.Close()
-	return res.StatusCode == http.StatusOK
+	response, err := proxy(on, address, "").Do(request)
+	if err != nil {
+		t.Error(err)
+		return false
+	}
+	_ = response.Body.Close()
+	return response.StatusCode == http.StatusOK
 }
 
 // TestHTTPWhileValkeyIsDown has a Valkey that ends every connection. The server starts and reads
 // all the same, and its log says why the limits are not shared. It has plan keys, so it can plan
 // changes, but it makes none, as nobody can tell which plans were used.
-func TestHTTPWhileValkeyIsDown(t *testing.T) {
-	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
-	down, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+func TestHTTPWhileValkeyIsDown(t *testing.T) { synctest.Test(t, testHTTPWhileValkeyIsDown) }
+
+func testHTTPWhileValkeyIsDown(t *testing.T) {
+	t.Helper()
+	on := memoryNetwork()
+	down, err := on.listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -772,18 +821,18 @@ func TestHTTPWhileValkeyIsDown(t *testing.T) {
 			_ = conn.Close()
 		}
 	}()
-	provider := newIssuer(t)
+	provider := newIssuer(t, on)
 	settings := provider.settings()
-	apiURL, writes := newUserAPI(t)
-	settings[config.APIURL] = apiURL
+	api, writes := newUserAPI()
+	settings[config.APIURL] = serve(t, on, api)
 	settings[config.ValkeyURL] = "valkey://user:planted-password@" + down.Addr().String()
 	settings[config.PlanKeys] = "planted-key-of-at-least-32-characters"
-	address, stop := startHTTP(t, settings)
+	address, stop := startHTTP(t, on, settings)
 	if connections.Load() != 0 {
 		t.Error("the server connects to Valkey before it has something to ask")
 	}
 
-	member := proxy(address, provider.token(t, testMCPURL, "a-client"))
+	member := proxy(on, address, provider.token(t, testMCPURL, "a-client"))
 	session, err := connect(t, &mcp.StreamableClientTransport{
 		Endpoint: testMCPURL, HTTPClient: member,
 	})
@@ -800,18 +849,18 @@ func TestHTTPWhileValkeyIsDown(t *testing.T) {
 	if err := session.Close(); err != nil {
 		t.Error(err)
 	}
-	code, logs := stop()
-	if code != exitOK || !strings.Contains(logs, "a shared limit cannot be counted") ||
+	logs, failed := stop()
+	if failed != nil || !strings.Contains(logs, "a shared limit cannot be counted") ||
 		!strings.Contains(logs, "no answer from Valkey") || strings.Contains(logs, "planted") {
-		t.Errorf("exit code %d, and the log is %s", code, logs)
+		t.Errorf("the command ends with %v, and the log is %s", failed, logs)
 	}
 }
 
 // newValkey returns the URL of a stand-in for Valkey that says yes to every claim and counts
 // nothing, which is all that a server needs to apply one plan.
-func newValkey(t *testing.T) string {
+func newValkey(t *testing.T, on network) string {
 	t.Helper()
-	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	listener, err := on.listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -853,8 +902,8 @@ func newValkey(t *testing.T) string {
 }
 
 // gatewayToken returns a token like the one that the Permit MCP Gateway sends beside that of a
-// person, and the URL where the key that signed it is published.
-func gatewayToken(t *testing.T) (token, keysURL string) {
+// person, and a server that publishes the key that signed it.
+func gatewayToken(t *testing.T) (token string, published http.Handler) {
 	t.Helper()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -867,9 +916,8 @@ func gatewayToken(t *testing.T) (token, keysURL string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	published := httptest.NewServer(http.HandlerFunc(
-		func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(keys) }))
-	t.Cleanup(published.Close)
+	published = http.HandlerFunc(
+		func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(keys) })
 	now := time.Now()
 	signing := jwt.NewWithClaims(jwt.SigningMethodEdDSA, jwt.MapClaims{
 		"iss": "agent-security-gateway", "sub": "pat", "aud": testMCPURL,
@@ -882,32 +930,35 @@ func gatewayToken(t *testing.T) (token, keysURL string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return token, published.URL
+	return token, published
 }
 
 // TestHTTPThroughAGateway has a client like the Permit MCP Gateway: of 2025-11-25, without any
 // capabilities, and with the token of the gateway beside that of the person on every request.
-func TestHTTPThroughAGateway(t *testing.T) {
-	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
-	provider := newIssuer(t)
-	ofGateway, keysURL := gatewayToken(t)
+func TestHTTPThroughAGateway(t *testing.T) { synctest.Test(t, testHTTPThroughAGateway) }
+
+func testHTTPThroughAGateway(t *testing.T) {
+	t.Helper()
+	on := memoryNetwork()
+	provider := newIssuer(t, on)
+	ofGateway, published := gatewayToken(t)
 	settings := provider.settings()
-	apiURL, writes := newUserAPI(t)
-	settings[config.APIURL] = apiURL
-	settings[config.ValkeyURL] = newValkey(t)
+	api, writes := newUserAPI()
+	settings[config.APIURL] = serve(t, on, api)
+	settings[config.ValkeyURL] = newValkey(t, on)
 	settings[config.PlanKeys] = "planted-key-of-at-least-32-characters"
-	settings[config.GatewayJWKSURL] = keysURL
+	settings[config.GatewayJWKSURL] = serve(t, on, published)
 	var replicas [2]string
-	var stop [2]func() (int, string)
+	var stop [2]func() (string, error)
 	for i := range replicas {
-		replicas[i], stop[i] = startHTTP(t, settings)
+		replicas[i], stop[i] = startHTTP(t, on, settings)
 	}
 
 	// through returns a client that sends the token of the person, when there is one, and that of
 	// the gateway when asked to. Its requests go to the replica with this number.
 	var replica atomic.Int32
 	through := func(person string, gateway bool) *http.Client {
-		to := [2]*http.Client{proxy(replicas[0], person), proxy(replicas[1], person)}
+		to := [2]*http.Client{proxy(on, replicas[0], person), proxy(on, replicas[1], person)}
 		return &http.Client{Transport: roundTripper(func(r *http.Request) (*http.Response, error) {
 			r = r.Clone(r.Context())
 			if gateway {
@@ -952,20 +1003,10 @@ func TestHTTPThroughAGateway(t *testing.T) {
 		t.Errorf("the tools are %q", names)
 	}
 	callRead(t, session)
-	plans := 0
-	for range 30 {
-		replica.Store(0)
-		apply := planUser(t, session)
-		plans++
-		replica.Store(1) // Which did not make the plan.
-		text, failed := apply()
-		if strings.Contains(text, "whether the plan was used before") {
-			continue // The computer is too slow for Valkey. The next plan has all of its time.
-		}
-		if failed || !strings.Contains(text, `"after":"Danielle"`) {
-			t.Errorf("the plan is not applied: %s", text)
-		}
-		break
+	apply := planUser(t, session)
+	replica.Store(1) // Which did not make the plan.
+	if text, failed := apply(); failed || !strings.Contains(text, `"after":"Danielle"`) {
+		t.Errorf("the plan is not applied: %s", text)
 	}
 	if got := writes(); !slices.Equal(got, []string{createsDana}) {
 		t.Errorf("the Permit API got the writes %q", got)
@@ -978,9 +1019,9 @@ func TestHTTPThroughAGateway(t *testing.T) {
 	var ended sync.WaitGroup
 	for i := range replicas {
 		ended.Go(func() {
-			code, logs := stop[i]()
-			if code != exitOK {
-				t.Errorf("exit code %d after the signal; the log is %s", code, logs)
+			logs, err := stop[i]()
+			if err != nil {
+				t.Errorf("after the signal the command ends with %v; the log is %s", err, logs)
 			}
 			for _, secret := range []string{
 				person, ofGateway, testAPIKey, "eyJ", "planted", "dana@",
@@ -993,43 +1034,29 @@ func TestHTTPThroughAGateway(t *testing.T) {
 		})
 	}
 	ended.Wait()
-	if want := [2]int{1 + plans, 1}; records != want {
+	if want := [2]int{2, 1}; records != want {
 		t.Errorf("the replicas have %d records, want %d", records, want)
 	}
 }
 
-// checkGatewayRecords returns how many records of calls the log has, without those that ran out of
-// time at Valkey. Each has to say what the keys and the token of gatewayToken make valid. Only when
-// the log says that the keys came too late, on a slow computer, may the token be unchecked.
+// checkGatewayRecords returns how many records of calls the log has. Each has to say what the keys
+// and the token of gatewayToken make valid.
 func checkGatewayRecords(t *testing.T, logs string) int {
 	t.Helper()
-	records, late := 0, false
+	records := 0
 	for line := range strings.Lines(logs) {
 		record := map[string]any{}
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			t.Errorf("%v: %s", err, line)
 		}
-		late = late || record["msg"] == "could not fetch the signing keys" &&
-			strings.Contains(line, context.DeadlineExceeded.Error())
-		reason, _ := record["reason"].(string)
-		if strings.Contains(reason, "the claim of a plan") &&
-			!strings.Contains(reason, context.DeadlineExceeded.Error()) &&
-			!strings.Contains(reason, os.ErrDeadlineExceeded.Error()) {
-			t.Errorf("a claim did not fail for a lack of time: %s", line)
-		}
-		if record["msg"] != "tool call" || record["outcome"] == "unavailable" {
+		if record["msg"] != "tool call" {
 			continue
 		}
 		records++
-		wanted := map[string]any{
+		for name, want := range map[string]string{
 			"gateway": "valid", "gateway_host": "gateway.example.test", "gateway_person": "pat",
-			"gateway_token_id": "gateway-token-1",
-		}
-		if late && record["gateway"] == "unchecked" {
-			wanted = map[string]any{}
-		}
-		wanted["member"], wanted["outcome"] = "member", "ok"
-		for name, want := range wanted {
+			"gateway_token_id": "gateway-token-1", "member": "member", "outcome": "ok",
+		} {
 			if record[name] != want {
 				t.Errorf("%s is %v, want %s: %s", name, record[name], want, line)
 			}
@@ -1054,9 +1081,10 @@ func testStdio(t *testing.T) {
 			_, _ = io.Copy(&spans, r.Body)
 		}))
 	defer collector.Close()
-	apiURL, writes := newUserAPI(t)
+	api, writes := newUserAPI()
 	vars := map[string]string{
-		config.APIKey: testAPIKey, config.APIURL: apiURL, config.PDPURL: newPDP(t),
+		config.APIKey: testAPIKey, config.APIURL: serve(t, machineNetwork(), api),
+		config.PDPURL:                 serve(t, machineNetwork(), newPDP()),
 		"OTEL_EXPORTER_OTLP_ENDPOINT": collector.URL,
 		"OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
 		"OTEL_EXPORTER_OTLP_HEADERS":  "x-key=planted-key",
@@ -1186,7 +1214,7 @@ func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 // TestStdioNeedsNoReaderOfItsLog has a client that does not read stderr, which is a pipe to it.
 func TestStdioNeedsNoReaderOfItsLog(t *testing.T) {
-	api := newPermitAPI(t)
+	api := serve(t, machineNetwork(), newPermitAPI())
 	vars := map[string]string{
 		config.APIKey: testAPIKey, config.APIURL: api, config.PDPURL: api,
 	}
@@ -1263,7 +1291,7 @@ func (w *firstWrite) Write(p []byte) (int, error) {
 }
 
 func TestServeRefusesItsSettings(t *testing.T) {
-	provider := newIssuer(t)
+	provider := newIssuer(t, machineNetwork())
 	taken, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
