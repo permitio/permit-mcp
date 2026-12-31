@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -356,9 +357,10 @@ func (r reader) resolved(ctx context.Context) (reader, []alongList, error) {
 	case "approve_user_invite":
 		return r.approval(ctx, body)
 	case "create_policy_guard_rule", "delete_policy_guard_rule", "delete_policy_guard_scope":
-		if r.write.ID == "create_policy_guard_rule" && body["is_allowed"] != false &&
-			body["user_set"] != nil && body["resource_set"] != nil {
-			return r, nil, errBothSets
+		if r.write.ID == "create_policy_guard_rule" {
+			if err := refusedRule(body); err != nil {
+				return r, nil, err
+			}
 		}
 		covers, err := r.guarded(ctx)
 		if err == nil && r.write.ID == "create_policy_guard_rule" {
@@ -380,6 +382,33 @@ func (r reader) resolved(ctx context.Context) (reader, []alongList, error) {
 		return r.forItem(asShown(body)), nil, nil
 	}
 	return r, nil, nil
+}
+
+// keyShape is what a key at Permit looks like.
+var keyShape = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// refusedRule returns why this server does not plan a new rule of a policy guard, or nil.
+func refusedRule(rule map[string]any) error {
+	names := []any{rule["resource_key"], rule["action_key"], rule["role_key"]}
+	for _, field := range []string{"user_set", "resource_set"} {
+		if set, isSet := rule[field].(map[string]any); isSet {
+			names = append(names, set["key"], set["attribute"])
+		}
+	}
+	for _, name := range names {
+		if name != nil && !keyShape.MatchString(text(name)) {
+			return errNoKey
+		}
+	}
+	switch {
+	case rule["is_allowed"] == false || rule["resource_set"] == nil:
+		return nil
+	case rule["user_set"] != nil:
+		return errBothSets
+	case rule["role_key"] == nil:
+		return errForNobody
+	}
+	return nil
 }
 
 // withDefault returns the body with what Permit takes for a field that is left out and that says
