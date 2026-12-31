@@ -119,6 +119,9 @@ func TestSearchFindsWhatAQuestionIsAbout(t *testing.T) {
 		"show a tenant": {"get_tenant", 1},
 		// The best match comes first, although read does not run it.
 		"how do I delete a user": {"delete_user", 1},
+		// Only their descriptions speak of invites. The list of open ones may come first.
+		"invite a team member": {"create_organization_members", 2},
+		"cancel an invite":     {"delete_organization_member", 1},
 	} {
 		for _, b := range []*bench{reads, writes} {
 			ids, _ := search(t, b, query)

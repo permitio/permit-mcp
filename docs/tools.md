@@ -336,12 +336,12 @@ plan. [Tools](#tools) says what each of them does.
 
 ### Members
 
-- `create_organization_members`: Gives a person access to the active organization or to projects or environments of it, or changes the level of that access. Name a member by id, and by email only a person who is not a member yet. delete_organization_permissions takes access away.
+- `create_organization_members`: Gives a person access to the active organization or to projects or environments of it, or changes the level of that access. Somebody without a Permit account gets an invite by e-mail. Name a member by id, and by email only a person who is not a member yet. delete_organization_permissions takes access away.
   - Scope `permit:admin`. Runs with `plan_change`, then [`apply_admin_change`](#apply_admin_change).
   - Side effects: Sets the access level on each object that is named, also when that lowers it; access to other objects stays. A pending invite gets the highest level that is named. For an email address that Permit does not know it also creates the member and sends an invite by e-mail. A person with a Permit account gets the access without an invite or an e-mail. A server with an API key cannot invite an address that Permit does not know: Permit then asks for the name and the address of the person who invites, and answers 400 without changing anything. A member who is signed in cannot change their own access.
   - Warning: This gives a person access to Permit itself, or changes the level of the access that they have.
   - Warning when `body.email` is given: Permit shows no member of this organization with this email address. A person who has a Permit account gets the access at once and without an e-mail. For anybody else, Permit creates a member and sends an invite to the address.
-- `delete_organization_member`: Removes a member, named by id or email address, from the active organization. delete_organization_permissions takes away only a part of the access.
+- `delete_organization_member`: Removes a member, named by id or email address, from the active organization. It is also the way to cancel an open invite, which then gives no access but stays in the list. delete_organization_permissions takes away only a part of the access.
   - Scope `permit:admin`. Runs with `plan_change`, then [`apply_admin_change`](#apply_admin_change).
   - Side effects: Takes away all access of the member to the organization, its projects and environments. The person's Permit account and access to other organizations stay. API keys that the member created keep working. A pending invite stays in the list, but gives no access any more. A member who is signed in cannot remove themselves.
 - `delete_organization_permissions`: Takes away a member's access to the objects that are named: the organization, projects or environments. delete_organization_member takes away all of it.
