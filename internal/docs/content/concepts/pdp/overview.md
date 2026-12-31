@@ -627,7 +627,7 @@ Check whether a subject can perform an action on a resource:
 ```bash
 curl -X POST http://localhost:7766/access/v1/evaluation \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <YOUR_API_KEY>" \
+  -H "Authorization: Bearer {YOUR_API_KEY}" \
   -d '{
     "subject": { "type": "user", "id": "alice@example.com" },
     "action": { "name": "read" },
@@ -652,7 +652,7 @@ Evaluate several access requests in one call. Fields set at the top level, such 
 ```bash
 curl -X POST http://localhost:7766/access/v1/evaluations \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <YOUR_API_KEY>" \
+  -H "Authorization: Bearer {YOUR_API_KEY}" \
   -d '{
     "subject": {
       "type": "user",
@@ -681,7 +681,7 @@ Find the subjects that can perform an action on a resource:
 ```bash
 curl -X POST http://localhost:7766/access/v1/search/subject \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <YOUR_API_KEY>" \
+  -H "Authorization: Bearer {YOUR_API_KEY}" \
   -d '{
     "subject": {"type": "user"},
     "action": {"name": "read"},
@@ -702,7 +702,7 @@ Find the resources a subject can access with a given action:
 ```bash
 curl -X POST http://localhost:7766/access/v1/search/resource \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <YOUR_API_KEY>" \
+  -H "Authorization: Bearer {YOUR_API_KEY}" \
   -d '{
     "subject": { "type": "user", "id": "alice@example.com" },
     "action": {"name": "read"},
@@ -719,7 +719,7 @@ Find the actions a subject can perform on a resource:
 ```bash
 curl -X POST http://localhost:7766/access/v1/search/action \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer <YOUR_API_KEY>" \
+  -H "Authorization: Bearer {YOUR_API_KEY}" \
   -d '{
     "subject": {"type": "user", "id": "alice@example.com"},
     "resource": {

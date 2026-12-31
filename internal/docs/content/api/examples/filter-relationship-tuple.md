@@ -18,7 +18,7 @@ In each request on this page, replace:
 | --- | --- |
 | `{project_id}` | Your project ID or key |
 | `{env_id}` | Your environment ID or key |
-| `API_SECRET_KEY` | Your environment API key |
+| `{API_SECRET_KEY}` | Your environment API key |
 
 ## List all relationship tuples
 
@@ -26,7 +26,7 @@ Send a `GET` request to `/v2/facts/{project_id}/{env_id}/relationship_tuples`. U
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/relationship_tuples?page=1&per_page=10' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with an array of relationship tuple objects:
@@ -95,7 +95,7 @@ The following request returns the tuples whose subject is the `Folder:documents`
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/relationship_tuples?subject=Folder:documents&page=1&per_page=10' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 ### Filter by object
@@ -104,7 +104,7 @@ The following request returns the tuples whose object is the `File:my_pdf` resou
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/relationship_tuples?object=File:my_pdf&page=1&per_page=10' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 ### Filter by relation
@@ -113,7 +113,7 @@ The following request returns the tuples with the `parent` relation. You can pas
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/relationship_tuples?relation=parent&page=1&per_page=10' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 ### Filter by object type
@@ -122,7 +122,7 @@ The following request returns the tuples whose object is a `File` resource insta
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/relationship_tuples?object_type=File&page=1&per_page=10' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 ### Filter by subject type
@@ -131,7 +131,7 @@ The following request returns the tuples whose subject is a `Folder` resource in
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/relationship_tuples?subject_type=Folder&page=1&per_page=10' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 ### Filter by tenant
@@ -140,7 +140,7 @@ The following request returns the tuples in the `default` tenant:
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/relationship_tuples?tenant=default&page=1&per_page=10' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 ## Verify the filter

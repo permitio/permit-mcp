@@ -17,7 +17,7 @@ In each request on this page, replace:
 | `{project_id}` | Your project ID or key |
 | `{env_id}` | Your environment ID or key |
 | `tenant_id` | Your tenant ID or key (tenant requests only) |
-| `API_SECRET_KEY` | Your environment API key |
+| `{API_SECRET_KEY}` | Your environment API key |
 
 ## User filter parameters
 
@@ -35,7 +35,7 @@ Send a `GET` request to `/v2/facts/{project_id}/{env_id}/users`:
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/users?page=1&per_page=10' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with a paginated result. The `data` array holds the user objects, and `total_count` and `page_count` describe the pages:
@@ -81,7 +81,7 @@ Pass the `search` query parameter. The following request searches for `key@permi
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/users?search=key@permit.io&page=1&per_page=3' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with the users that match the search:
@@ -127,7 +127,7 @@ Send the request to the tenant users endpoint, `/v2/facts/{project_id}/{env_id}/
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/tenants/tenant_id/users?search=key@permit.io&page=1&per_page=3' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with the users of the tenant that match the search:
@@ -183,9 +183,9 @@ Pass the `role` query parameter with a role key. The `role` parameter works on b
 
 ```bash
 #curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/tenants/tenant_id/users?search=key@permit.io&role=board&page=1&per_page=3' \
-#  -H 'authorization: Bearer <API_SECRET_KEY>'
+#  -H 'authorization: Bearer {API_SECRET_KEY}'
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/users?search=key@permit.io&role=board&page=1&per_page=3' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with the users that have the `board` role and match the search:

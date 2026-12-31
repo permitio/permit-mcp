@@ -338,7 +338,7 @@ The following request creates one user. Replace `{proj_id}` and `{env_id}` with 
 ```bash
 curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/users' \
   --request POST \
-  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Authorization: Bearer {YOUR_API_KEY}' \
   --header 'Content-Type: application/json' \
   --data '{
   "key": "user|892179821739812389327",

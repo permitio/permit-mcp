@@ -14,11 +14,11 @@ When `rebac_disabled` is `true` in the environment settings, Permit generates th
 
 ## Disable ReBAC for an environment
 
-1. Send a `PATCH` request to `https://api.permit.io/v2/projects/{proj_id}/envs/{env_id}` with `settings.rebac_disabled` set to `true`. In the following command, replace `<project-id>`, `<env-id>`, and `API_SECRET_KEY` with your project ID or key, environment ID or key, and API key.
+1. Send a `PATCH` request to `https://api.permit.io/v2/projects/{proj_id}/envs/{env_id}` with `settings.rebac_disabled` set to `true`. In the following command, replace `<project-id>`, `<env-id>`, and `{API_SECRET_KEY}` with your project ID or key, environment ID or key, and API key.
 
    ```bash
    curl --location --request PATCH 'https://api.permit.io/v2/projects/<project-id>/envs/<env-id>' \
-   --header 'authorization: Bearer <API_SECRET_KEY>' \
+   --header 'authorization: Bearer {API_SECRET_KEY}' \
    --header 'Content-Type: application/json' \
    --data '{
        "settings": {

@@ -17,7 +17,7 @@ The example on this page makes sure only the `admin` role can create documents i
 
 | Placeholder | Replace with |
 | --- | --- |
-| `API_SECRET_KEY` | Your organization API key. |
+| `{API_SECRET_KEY}` | Your organization API key. |
 | `{policy_guard_scope_id}` | The scope's `id` from the create response, or the scope's `key` (for example `policy_guard_acme`). |
 | `c3b6f5d7-8b1e-4c6d-9e9f-8c9d6f8e0c8f` in `project_id` | The ID of your project. |
 
@@ -36,7 +36,7 @@ A scope holds a unique `key` and the list of projects that the Policy Guard appl
 
 ```bash
 curl -X POST 'https://api.permit.io/v2/policy_guards/scopes' \
--H 'authorization: Bearer <API_SECRET_KEY>' \
+-H 'authorization: Bearer {API_SECRET_KEY}' \
 -H 'Content-Type: application/json' \
 --data-raw '{
     "key": "policy_guard_acme",
@@ -56,7 +56,7 @@ Send `GET /v2/policy_guards/scopes/{policy_guard_scope_id}` to confirm the scope
 
 ```bash
 curl 'https://api.permit.io/v2/policy_guards/scopes/{policy_guard_scope_id}' \
--H 'authorization: Bearer <API_SECRET_KEY>'
+-H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The response has the same fields as the create response. To list all scopes in the organization, send `GET /v2/policy_guards/scopes`.
@@ -67,7 +67,7 @@ Send `POST /v2/policy_guards/scopes/{policy_guard_scope_id}/associate` with the 
 
 ```bash
 curl -X POST 'https://api.permit.io/v2/policy_guards/scopes/{policy_guard_scope_id}/associate' \
--H 'authorization: Bearer <API_SECRET_KEY>' \
+-H 'authorization: Bearer {API_SECRET_KEY}' \
 -H 'Content-Type: application/json' \
 --data-raw '{
     "project_id": "c3b6f5d7-8b1e-4c6d-9e9f-8c9d6f8e0c8f"
@@ -91,7 +91,7 @@ Send `POST /v2/policy_guards/scopes/{policy_guard_scope_id}/rules` to add a rule
 
 ```bash
 curl -X POST 'https://api.permit.io/v2/policy_guards/scopes/{policy_guard_scope_id}/rules' \
--H 'authorization: Bearer <API_SECRET_KEY>' \
+-H 'authorization: Bearer {API_SECRET_KEY}' \
 -H 'Content-Type: application/json' \
 --data-raw '{
     "resource_key": "documents",
@@ -109,7 +109,7 @@ Attribute-based access control (ABAC) rules use a user set, a resource set, or b
 
 ```bash
 curl -X POST 'https://api.permit.io/v2/policy_guards/scopes/{policy_guard_scope_id}/rules' \
--H 'authorization: Bearer <API_SECRET_KEY>' \
+-H 'authorization: Bearer {API_SECRET_KEY}' \
 -H 'Content-Type: application/json' \
 --data-raw '{
     "resource_key": "documents",
@@ -141,7 +141,7 @@ Send `GET /v2/policy_guards/scopes/{policy_guard_scope_id}/rules` to see every r
 
 ```bash
 curl 'https://api.permit.io/v2/policy_guards/scopes/{policy_guard_scope_id}/rules' \
--H 'authorization: Bearer <API_SECRET_KEY>'
+-H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 ## Remove rules, projects, and scopes
@@ -152,7 +152,7 @@ Send `DELETE /v2/policy_guards/scopes/{policy_guard_scope_id}/rules` with the sa
 
 ```bash
 curl -X DELETE 'https://api.permit.io/v2/policy_guards/scopes/{policy_guard_scope_id}/rules' \
--H 'authorization: Bearer <API_SECRET_KEY>' \
+-H 'authorization: Bearer {API_SECRET_KEY}' \
 -H 'Content-Type: application/json' \
 --data-raw '{
     "resource_key": "documents",
@@ -169,7 +169,7 @@ Send `DELETE /v2/policy_guards/scopes/{policy_guard_scope_id}/disassociate` with
 
 ```bash
 curl -X DELETE 'https://api.permit.io/v2/policy_guards/scopes/{policy_guard_scope_id}/disassociate' \
--H 'authorization: Bearer <API_SECRET_KEY>' \
+-H 'authorization: Bearer {API_SECRET_KEY}' \
 -H 'Content-Type: application/json' \
 --data-raw '{
     "project_id": "c3b6f5d7-8b1e-4c6d-9e9f-8c9d6f8e0c8f"
@@ -184,7 +184,7 @@ Send `DELETE /v2/policy_guards/scopes/{policy_guard_scope_id}` to delete the sco
 
 ```bash
 curl -X DELETE 'https://api.permit.io/v2/policy_guards/scopes/{policy_guard_scope_id}' \
--H 'authorization: Bearer <API_SECRET_KEY>'
+-H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 ## Next steps

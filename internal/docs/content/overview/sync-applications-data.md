@@ -300,7 +300,7 @@ int main() {
 ```bash
 curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/users/john@permit.io' \
   --request PUT \
-  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Authorization: Bearer {YOUR_API_KEY}' \
   --header 'Content-Type: application/json' \
   --data '{
   "key": "john@permit.io",
@@ -465,7 +465,7 @@ std::cout << tenant.key << '\n';  // acme-corp
 ```bash
 curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/tenants' \
   --request POST \
-  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Authorization: Bearer {YOUR_API_KEY}' \
   --header 'Content-Type: application/json' \
   --data '{
   "key": "acme-corp",
@@ -602,7 +602,7 @@ std::cout << assignment.role << ' ' << assignment.tenant.value_or("") << '\n';  
 ```bash
 curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/role_assignments' \
   --request POST \
-  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Authorization: Bearer {YOUR_API_KEY}' \
   --header 'Content-Type: application/json' \
   --data '{
   "user": "john@permit.io",
@@ -804,7 +804,7 @@ client.role_assignments().assign(dashboard_viewer);
 ```bash
 curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/role_assignments' \
   --request POST \
-  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Authorization: Bearer {YOUR_API_KEY}' \
   --header 'Content-Type: application/json' \
   --data '{
   "user": "john@permit.io",
@@ -952,7 +952,7 @@ std::cout << instance.resource << ' ' << instance.key << '\n';  // repository re
 ```bash
 curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/resource_instances' \
   --request POST \
-  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Authorization: Bearer {YOUR_API_KEY}' \
   --header 'Content-Type: application/json' \
   --data '{
   "key": "react",
@@ -1108,7 +1108,7 @@ std::cout << tuple.subject << ' ' << tuple.relation << ' ' << tuple.object_key <
 ```bash
 curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/relationship_tuples' \
   --request POST \
-  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Authorization: Bearer {YOUR_API_KEY}' \
   --header 'Content-Type: application/json' \
   --data '{
   "subject": "organization:acme-corp",

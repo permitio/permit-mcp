@@ -33,12 +33,12 @@ The setting applies to one environment. Other environments in the same project a
 The following request sets the default actions to `read` and `write`. Before you run the request:
 
 - Replace `{project_id}` and `{env_id}` with your project and environment IDs or keys.
-- Replace `permit_env_api_key` with your environment API key.
+- Replace `{permit_env_api_key}` with your environment API key.
 - Edit the `default_resource_actions` list to the actions you want.
 
 ```bash
 curl --location --request PATCH 'https://api.permit.io/v2/projects/{project_id}/envs/{env_id}' \
---header 'authorization: Bearer <permit_env_api_key>' \
+--header 'authorization: Bearer {permit_env_api_key}' \
 --header 'Content-Type: application/json' \
 --data-raw '{"settings":{"default_resource_actions":["read","write"]}}'
 ```

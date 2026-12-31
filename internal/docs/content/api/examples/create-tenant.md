@@ -18,7 +18,7 @@ In each request on this page, replace:
 | --- | --- |
 | `{project_id}` | Your project ID or key |
 | `{env_id}` | Your environment ID or key |
-| `API_SECRET_KEY` | Your environment API key |
+| `{API_SECRET_KEY}` | Your environment API key |
 
 ## Create a tenant
 
@@ -33,7 +33,7 @@ Send a `POST` request to the [Create Tenant API](https://api.permit.io/v2/redoc#
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/tenants' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"key":"new-tenant-name","name":"New Tenant Name","description":"New tenant description"}'
 ```
@@ -71,7 +71,7 @@ The following request searches for tenants that match `default`:
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/tenants?search=default&include_total_count=true&page=1&per_page=100' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with the matching tenants:

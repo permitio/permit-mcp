@@ -73,7 +73,7 @@ All paths start with `https://api.permit.io/v2/schema/{proj_id}/{env_id}`.
 
 This procedure sets up the marketing team example: members of the `marketing` group get the `editor` role on the `training_video` instance of `social_media`.
 
-In every command, replace `API_SECRET_KEY` with your environment API key, and `{proj_id}` and `{env_id}` with your project and environment keys or IDs. The samples use the tenant `default`. Use one tenant key of your own in every call.
+In every command, replace `{API_SECRET_KEY}` with your environment API key, and `{proj_id}` and `{env_id}` with your project and environment keys or IDs. The samples use the tenant `default`. Use one tenant key of your own in every call.
 
 ### 1. Create the group
 
@@ -81,7 +81,7 @@ Send a POST request with the group instance key, the resource type key, and the 
 
 ```bash
 curl 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups' \
- -H 'authorization: Bearer <API_SECRET_KEY>' \
+ -H 'authorization: Bearer {API_SECRET_KEY}' \
  -H 'Content-Type: application/json' \
  --data-raw '{"group_instance_key": "marketing", "group_resource_type_key": "teams", "group_tenant": "default"}'
 ```
@@ -92,7 +92,7 @@ Create the `social_media` resource with the actions the group's members need. A 
 
 ```bash
 curl 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/resources' \
- -H 'authorization: Bearer <API_SECRET_KEY>' \
+ -H 'authorization: Bearer {API_SECRET_KEY}' \
  -H 'Content-Type: application/json' \
  --data-raw '{"key": "social_media", "name": "social media", "actions": {"view": {"name": "view"}, "edit": {"name": "edit"}}}'
 ```
@@ -101,7 +101,7 @@ Create the `training_video` resource instance. Resource instances are facts obje
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/resource_instances' \
- -H 'authorization: Bearer <API_SECRET_KEY>' \
+ -H 'authorization: Bearer {API_SECRET_KEY}' \
  -H 'Content-Type: application/json' \
  --data-raw '{"key": "training_video", "tenant": "default", "resource":"social_media"}'
 ```
@@ -112,7 +112,7 @@ The role you assign to a group must be a role of the target resource type. `perm
 
 ```bash
 curl 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/resources/social_media/roles' \
- -H 'authorization: Bearer <API_SECRET_KEY>' \
+ -H 'authorization: Bearer {API_SECRET_KEY}' \
  -H 'Content-Type: application/json' \
  --data-raw '{"key": "editor", "name": "editor", "permissions": ["view", "edit"]}'
 ```
@@ -123,7 +123,7 @@ Send a POST request to `/groups/{group_instance_key}/roles` with the resource ty
 
 ```bash
 curl 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/teams:marketing/roles' \
- -H 'authorization: Bearer <API_SECRET_KEY>' \
+ -H 'authorization: Bearer {API_SECRET_KEY}' \
  -H 'Content-Type: application/json' \
  --data-raw '{"resource": "social_media", "resource_instance": "training_video", "role": "editor", "tenant": "default"}'
 ```
@@ -141,7 +141,7 @@ The body needs a `tenant` field, but Permit doesn't use it. Permit always adds t
 ```bash
 curl -X PUT \
 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/teams:marketing/users/{user_id}' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"tenant": "default"}'
 ```
@@ -163,7 +163,7 @@ List the roles of the group. The response includes the `editor` role on `social_
 ```bash
 curl -X GET \
 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/teams:marketing/roles' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 List the users of the group. The response includes the users you added in step 5.
@@ -171,7 +171,7 @@ List the users of the group. The response includes the users you added in step 5
 ```bash
 curl -X GET \
 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/teams:marketing/users' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 Then run `permit.check()` for a user you added in step 5, the `edit` action, and the `social_media:training_video` instance, in the `default` tenant. The check returns `true`, because the user's `member` role on `teams:marketing` derives the `editor` role on that instance, and `editor` grants `edit`. A check for an action the `editor` role doesn't grant returns `false`. See [Check permissions](/how-to/enforce-permissions/check/).
@@ -190,7 +190,7 @@ Create the `support` group:
 
 ```bash
 curl 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"group_instance_key": "support", "group_tenant": "default"}'
 ```
@@ -199,7 +199,7 @@ Create the `org1` group:
 
 ```bash
 curl 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"group_instance_key": "org1", "group_tenant": "default"}'
 ```
@@ -211,7 +211,7 @@ Send a PUT request to `/groups/{group_instance_key}/assign_group`. The path name
 ```bash
 curl -X PUT \
   'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/group:support/assign_group' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"group_instance_key": "org1"}'
 ```
@@ -316,7 +316,7 @@ List the child groups of a group:
 ```bash
 curl -X GET \
 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/group:support/children' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 List the parent groups of a group:
@@ -324,7 +324,7 @@ List the parent groups of a group:
 ```bash
 curl -X GET \
 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/group:org1/parents' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The child list of one group includes the other group, and the parent list of the other group includes the first group.
@@ -338,7 +338,7 @@ List the groups in an environment as a flat, paginated list, without their hiera
 ```bash
 curl -X GET \
 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/direct' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 To filter the list, add the `tenant`, `resource`, or `search` query parameter. Use `page` and `per_page` (up to 100) to page through results.
@@ -350,7 +350,7 @@ Get one group by its group instance key, for example `teams:marketing`:
 ```bash
 curl -X GET \
 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/direct/teams:marketing' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The response holds the group resource type key, the group instance key, the tenant, and the group ID.

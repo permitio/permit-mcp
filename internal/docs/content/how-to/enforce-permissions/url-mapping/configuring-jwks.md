@@ -78,7 +78,7 @@ When a user logs in to Permit Elements with the `frontendOnly` method, or approv
 
 ```bash
 curl -X PATCH 'https://api.permit.io/v2/projects/{proj_id}/envs/{env_id}' \
--H 'authorization: Bearer <API_SECRET_KEY>' \
+-H 'authorization: Bearer {API_SECRET_KEY}' \
 -H 'Content-Type: application/json' \
 -d '{"jwks": {"url": "<YOUR_JWKS_URL>", "user_key_claim": "<CLAIM_NAME>"}}'
 ```

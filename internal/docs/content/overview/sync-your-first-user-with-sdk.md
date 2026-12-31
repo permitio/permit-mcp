@@ -52,7 +52,7 @@ The `POST` request fails with HTTP `409` if a user with the same key already exi
 ```bash
 curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/users' \
   --request POST \
-  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Authorization: Bearer {YOUR_API_KEY}' \
   --header 'Content-Type: application/json' \
   --data '{
   "key": "user|123456789",
@@ -296,7 +296,7 @@ If you created the user without `role_assignments`, assign a role in a separate 
 ```bash
 curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/users/user%7C123456789/roles' \
   --request POST \
-  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Authorization: Bearer {YOUR_API_KEY}' \
   --header 'Content-Type: application/json' \
   --data '{
   "role": "admin",
@@ -411,7 +411,7 @@ Create a tenant with the key `marketing` and the name `Marketing`:
 ```bash
 curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/tenants' \
   --request POST \
-  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Authorization: Bearer {YOUR_API_KEY}' \
   --header 'Content-Type: application/json' \
   --data '{
   "key": "marketing",
@@ -533,7 +533,7 @@ Don't use the tenant's users endpoint (`POST /v2/facts/{proj_id}/{env_id}/tenant
 ```bash
 curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/users/user%7C123456789/roles' \
   --request POST \
-  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Authorization: Bearer {YOUR_API_KEY}' \
   --header 'Content-Type: application/json' \
   --data '{
   "role": "manager",

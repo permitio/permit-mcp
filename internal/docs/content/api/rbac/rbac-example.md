@@ -24,7 +24,7 @@ In every command on this page, replace these placeholders:
 
 | Placeholder | Replace with |
 | --- | --- |
-| `API_SECRET_KEY` | Your environment API key |
+| `{API_SECRET_KEY}` | Your environment API key |
 | `{project_id}` | Your project ID or project key |
 | `{env_id}` | Your environment ID or environment key |
 
@@ -35,33 +35,33 @@ The following commands create the `admin` and `operator` roles, create the `task
 ```bash
 # create an admin role
 curl 'https://api.permit.io/v2/schema/{project_id}/{env_id}/roles' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"key":"admin","name":"admin","description":""}'
 
 # create an operator role
 curl 'https://api.permit.io/v2/schema/{project_id}/{env_id}/roles' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"key":"operator","name":"operator","description":""}'
 
 
 # create a task resource with create, read, update, toggle and delete actions
 curl 'https://api.permit.io/v2/schema/{project_id}/{env_id}/resources' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"key":"task","name":"task","actions":{"create":{"name":"create"},"read":{"name":"read"},"update":{"name":"update"},"toggle":{"name":"toggle"},"delete":{"name":"delete"}},"attributes":{}}'
 
 
 # create a role permission for admin
 curl 'https://api.permit.io/v2/schema/{project_id}/{env_id}/roles/admin/permissions' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"permissions":["task:create","task:read","task:update","task:toggle","task:delete"]}'
 
 # assign permissions to the operator role
 curl 'https://api.permit.io/v2/schema/{project_id}/{env_id}/roles/operator/permissions' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"permissions":["task:read","task:toggle"]}'
 ```
@@ -79,13 +79,13 @@ The following commands create two users: one for the admin role and one for the 
 ```bash
 # create the first user (assigned to the admin role below)
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/users' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"key":"unique_id_for_admin_username","email":"admin@domain.com","first_name":"","last_name":""}'
 
 # create another user
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/users' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"key":"unique_id_for_username","email":"user@domain.com","first_name":"","last_name":""}'
 ```
@@ -99,13 +99,13 @@ The following commands assign the `admin` role to the first user and the `operat
 ```bash
 # assign the admin user to the admin role
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/role_assignments' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"role":"admin","tenant":"default","user":"unique_id_for_admin_username"}'
 
 # assign the operator role to the second user
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/role_assignments' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"role":"operator","tenant":"default","user":"unique_id_for_username"}'
 ```

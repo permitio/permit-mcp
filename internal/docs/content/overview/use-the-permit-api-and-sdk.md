@@ -316,7 +316,7 @@ In the cURL request, replace `{proj_id}` and `{env_id}` with the project and env
 ```bash
 curl 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/roles' \
   --request POST \
-  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Authorization: Bearer {YOUR_API_KEY}' \
   --header 'Content-Type: application/json' \
   --data '{
   "key": "manager",

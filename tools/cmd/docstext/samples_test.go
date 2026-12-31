@@ -31,9 +31,19 @@ func TestSamples(t *testing.T) {
 		docs string
 		want string // or nothing when it stays
 	}{
-		{"the name of a key", header("API_SECRET_KEY"), header("<API_SECRET_KEY>")},
-		{"another name of a key", header("YOUR_API_KEY"), header("<YOUR_API_KEY>")},
-		{"the name of a variable", header("permit_env_api_key"), header("<permit_env_api_key>")},
+		{"the name of a key", header("API_SECRET_KEY"), header("{API_SECRET_KEY}")},
+		{"another name of a key", header("YOUR_API_KEY"), header("{YOUR_API_KEY}")},
+		{"the name of a variable", header("permit_env_api_key"), header("{permit_env_api_key}")},
+		{
+			"a name in single quotes",
+			"-H 'authorization: Bearer " + "API_SECRET_KEY' \\",
+			"-H 'authorization: Bearer {API_SECRET_KEY}' \\",
+		},
+		{
+			"a name in the text",
+			"replace `API_SECRET_KEY` and `permit_env_api_key`",
+			"replace `{API_SECRET_KEY}` and `{permit_env_api_key}`",
+		},
 		{"a name in brackets", header("<YOUR_API_KEY>"), ""},
 		{"a name that is a variable of the shell", header("$PDP_API_KEY"), ""},
 		{"a key that begins like a name", header("API_SECRET_KEY7q"), ""},
@@ -51,7 +61,11 @@ func TestSamples(t *testing.T) {
 		},
 		{"the logins in Node.js", `["session-of-john", "session-of-jane"]`, `["john", "jane"]`},
 		{"the password in Python", "-u 'john:only-for-this-test'", "-u 'john:pw'"},
-		{"names that hold a login", "demo-johnson, john-tokens, not-only-for-this-tests", ""},
+		{
+			"names that hold a login",
+			"demo-johnson, john-tokens, bigjohn-token, only-for-this-tests, readonly-for-this-test",
+			"",
+		},
 
 		{
 			"a function that looks like a key",

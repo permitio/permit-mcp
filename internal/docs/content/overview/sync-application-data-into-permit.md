@@ -257,7 +257,7 @@ int main() {
 ```bash
 curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/users/user%7C123456789' \
   --request PUT \
-  --header 'Authorization: Bearer <YOUR_API_KEY>' \
+  --header 'Authorization: Bearer {YOUR_API_KEY}' \
   --header 'Content-Type: application/json' \
   --data '{
   "key": "user|123456789",

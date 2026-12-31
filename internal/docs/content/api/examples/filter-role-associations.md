@@ -18,7 +18,7 @@ In each request on this page, replace:
 | --- | --- |
 | `{project_id}` or `{project}` | Your project ID or key |
 | `{env_id}` or `{environment}` | Your environment ID or key |
-| `API_SECRET_KEY` | Your environment API key |
+| `{API_SECRET_KEY}` | Your environment API key |
 
 ## List role assignments
 
@@ -26,7 +26,7 @@ Send a `GET` request to `/v2/facts/{project_id}/{env_id}/role_assignments`. Use 
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/role_assignments?page=1&per_page=10' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with an array of role assignment objects. A `resource_instance` of `null` means the role applies across the tenant (a top-level role).
@@ -70,7 +70,7 @@ Use the `user` and `tenant` query parameters. The following request returns the 
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/role_assignments?user=bob&tenant=default' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with the matching role assignments:
@@ -99,7 +99,7 @@ The following request returns the role assignments of `alice` and `bob` in the `
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/role_assignments?user=alice&user=bob&tenant=default' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 ## Filter by role
@@ -108,7 +108,7 @@ Use the `role` query parameter. The following request returns the assignments of
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/role_assignments?role=admin&role=editor' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with the matching role assignments:
@@ -154,7 +154,7 @@ Use the `resource_instance` query parameter, in the format `resource_type:instan
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/role_assignments?resource_instance=document:photo' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with the role assignments on that instance:
@@ -189,7 +189,7 @@ Use the `resource` query parameter to get the role assignments on all instances 
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/role_assignments?resource=document' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with the role assignments on `document` instances:
@@ -241,7 +241,7 @@ The following request returns the roles whose `color` attribute is `red` and who
 
 ```bash
 curl 'https://api.permit.io/v2/schema/{project}/{environment}/roles?attr_color=red&attr_access_level=high' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 | Query parameter | Matches roles where |

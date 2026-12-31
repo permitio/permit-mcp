@@ -11,7 +11,7 @@ To copy the IDs from the dashboard instead, see [Get the project ID](/manage-you
 
 - An environment API key ([Get your API key](/overview/get-api-key/)). Copy the API key of an environment in the project you want the IDs for.
 
-In each request on this page, replace `API_SECRET_KEY` with your environment API key.
+In each request on this page, replace `{API_SECRET_KEY}` with your environment API key.
 
 ## Get the project ID or key
 
@@ -21,7 +21,7 @@ Send a `GET` request to the [List Projects API](https://api.permit.io/v2/redoc#t
 
 ```bash
 curl 'https://api.permit.io/v2/projects' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with an array of project objects:
@@ -55,7 +55,7 @@ Send a `GET` request to the [List Environments API](https://api.permit.io/v2/red
 
 ```bash
 curl 'https://api.permit.io/v2/projects/project_id_or_key/envs' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with an array of environment objects:

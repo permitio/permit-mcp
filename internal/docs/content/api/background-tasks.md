@@ -36,11 +36,11 @@ For the request body of each endpoint, see the [Environments section of the API 
 
 ## Start a background task
 
-Send the request to the `/async` endpoint. This example copies the `staging` environment of the `default` project into a new environment with the key `prod`. Replace `API_SECRET_KEY` with your API key.
+Send the request to the `/async` endpoint. This example copies the `staging` environment of the `default` project into a new environment with the key `prod`. Replace `{API_SECRET_KEY}` with your API key.
 
 ```bash
 curl --location 'https://api.permit.io/v2/projects/default/envs/staging/copy/async' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data '{
   "target_env": {
@@ -70,7 +70,7 @@ Call the result endpoint with the `task_id` from the start response:
 
 ```bash
 curl --location 'https://api.permit.io/v2/projects/default/envs/staging/copy/async/{task_id}/result' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 While the task runs, `status` is `processing`. When the task finishes, `status` is `success` and `result` holds the created object. For Copy Environment, `result` is the new environment:
@@ -113,7 +113,7 @@ Both the start request and the result request accept `wait`:
 
 ```bash
 curl --location 'https://api.permit.io/v2/projects/default/envs/staging/copy/async?wait=60' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data '{
   "target_env": {

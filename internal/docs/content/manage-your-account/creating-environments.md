@@ -76,7 +76,7 @@ To turn on default role creation, set `settings.enable_default_roles` to `true` 
 
 ```bash
 curl 'https://api.permit.io/v2/projects/{project_id}/envs' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"key":"new-env-name","name":"New Env Name", "settings": {"enable_default_roles": true}}'
 ```
@@ -85,12 +85,12 @@ To turn off default role creation explicitly, set `settings.enable_default_roles
 
 ```bash
 curl 'https://api.permit.io/v2/projects/{project_id}/envs' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data-raw '{"key":"new-env-name","name":"New Env Name", "settings": {"enable_default_roles": false}}'
 ```
 
-In these samples, replace `{project_id}` with your project ID or key and `API_SECRET_KEY` with your organization-level or project-level API key.
+In these samples, replace `{project_id}` with your project ID or key and `{API_SECRET_KEY}` with your organization-level or project-level API key.
 
 ## Copy and merge environments
 
@@ -113,7 +113,7 @@ Send a `POST` request to `/v2/projects/{project_id}/envs/{env_id}/copy`, where `
 
 ```bash
 curl --location 'https://api.permit.io/v2/projects/{project_id}/envs/{env_id}/copy' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data '{
   "target_env": {
@@ -133,7 +133,7 @@ Copying a large environment can take time. The background Copy Environment API (
 
 ```bash
 curl --location 'https://api.permit.io/v2/projects/default/envs/staging/copy/async' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data '{
   "target_env": {
@@ -218,7 +218,7 @@ Set `scope` in the copy request body to **exclude** or **include** specific obje
 
 ```bash
 curl --location 'https://api.permit.io/v2/projects/{project_id}/envs/{env_id}/copy' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data '{
   "target_env": {
@@ -266,7 +266,7 @@ When you merge into an existing environment, set `"delete_target_only_condition_
 
 ```bash
 curl --location 'https://api.permit.io/v2/projects/{project_id}/envs/{env_id}/copy' \
-  -H 'authorization: Bearer <API_SECRET_KEY>' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
   -H 'Content-Type: application/json' \
   --data '{
   "target_env": {

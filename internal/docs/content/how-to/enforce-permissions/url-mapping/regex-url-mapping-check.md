@@ -38,7 +38,7 @@ Create regex mapping rules with the proxy configs endpoint of the Permit API, or
 curl --location 'https://api.permit.io/v2/facts/{project_id}/{env_id}/proxy_configs' \
 --header 'Content-Type: application/json' \
 --header 'Accept: application/json' \
---header 'Authorization: Bearer <YOUR_PERMIT_KEY>' \
+--header 'Authorization: Bearer {YOUR_PERMIT_KEY}' \
 --data '{
   "name": "Users API",
   "key": "users_api",

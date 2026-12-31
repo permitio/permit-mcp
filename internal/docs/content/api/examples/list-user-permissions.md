@@ -23,7 +23,7 @@ In each request on this page, replace:
 | `user_id_or_key` | The user ID or key |
 | `tenant_id` | The tenant ID or key. If you don't use tenants, use `default`. |
 | `role_id_or_key` | A role ID or key from the user object, such as `admin` or `board` |
-| `API_SECRET_KEY` | Your environment API key |
+| `{API_SECRET_KEY}` | Your environment API key |
 
 ## 1. Get the roles of the user
 
@@ -35,7 +35,7 @@ Send a `GET` request to `https://api.permit.io/v2/facts/{project_id}/{env_id}/us
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/users/user_id_or_key' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with the user object:
@@ -85,7 +85,7 @@ If you don't know the exact user key, search the users of the environment with t
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/users?search=key@permit.io&page=1&per_page=3' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with the matching users, each with a `roles` array:
@@ -131,7 +131,7 @@ To get only the users that have roles in one tenant, search the tenant users end
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{project_id}/{env_id}/tenants/tenant_id/users?search=key@permit.io&page=1&per_page=3' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with the matching users of the tenant:
@@ -187,7 +187,7 @@ A user can have several roles. For each role in the `roles` array of the user, g
 
 ```bash
 curl 'https://api.permit.io/v2/schema/{project_id}/{env_id}/roles/role_id_or_key' \
-  -H 'authorization: Bearer <API_SECRET_KEY>'
+  -H 'authorization: Bearer {API_SECRET_KEY}'
 ```
 
 The API responds with the role object. The `permissions` array lists the permissions of the role in the `resource:action` format. The `extends` array lists the keys of roles that this role inherits all permissions from. Get each extended role the same way.

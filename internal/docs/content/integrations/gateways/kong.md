@@ -60,7 +60,7 @@ http {
 
         location /kong {
             proxy_pass http://PDP_HOST:7766/kong;
-            proxy_set_header Authorization "Bearer <YOUR_PERMIT_API_KEY>";
+            proxy_set_header Authorization "Bearer {YOUR_PERMIT_API_KEY}";
         }
     }
 }
