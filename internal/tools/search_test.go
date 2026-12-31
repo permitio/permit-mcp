@@ -240,8 +240,8 @@ func neverRuns(id string) string {
 		" no other one for it, leave it to a person: search_docs may say how they do it."
 }
 
-// TestSearchSaysWhatIsNeverRun has operations that are not exposed. The note names the one that
-// fits better than every other operation, if it has two words of the query, and no list has one.
+// TestSearchSaysWhatIsNeverRun has operations that are not exposed. The note names one if the
+// question has all words of its id, and no other operation fits as well. No list has one.
 func TestSearchSaysWhatIsNeverRun(t *testing.T) {
 	old := hidden("list_groups", "/b")
 	old.definition.Deprecated = true
@@ -255,7 +255,7 @@ func TestSearchSaysWhatIsNeverRun(t *testing.T) {
 		"nothing else matches": {
 			offered: shown("list_users", "/a", "Lists."),
 			never:   []catalogOperation{hidden("get_secret_key", "/b")},
-			query:   "the secret key",
+			query:   "get the secret key",
 			note:    neverRuns("get_secret_key"),
 		},
 		"it has more words of the query": {
@@ -268,7 +268,7 @@ func TestSearchSaysWhatIsNeverRun(t *testing.T) {
 		"it has the words in its id": {
 			offered: shown("tag", "/a", "Adds a key."),
 			never:   []catalogOperation{hidden("add_a_key", "/b")},
-			query:   "add key",
+			query:   "add a key",
 			want:    []string{"tag"},
 			note:    neverRuns("add_a_key"),
 		},
@@ -295,6 +295,67 @@ func TestSearchSaysWhatIsNeverRun(t *testing.T) {
 			query: "get my API key",
 			note:  neverRuns("get_api_key"),
 		},
+		"the question has another form of a word": {
+			offered: shown("end_shop_member", "/a", "Ends."),
+			never:   []catalogOperation{hidden("end_shop", "/b")},
+			query:   "end shops",
+			want:    []string{"end_shop_member"},
+			note:    neverRuns("end_shop"),
+		},
+		"it fits only a part of the question, and no other one fits more": {
+			offered: shown("create_shop", "/a", "Adds."),
+			never:   []catalogOperation{hidden("create_api_key", "/b")},
+			query:   "create an API key for the shop",
+			want:    []string{"create_shop"},
+			note:    neverRuns("create_api_key"),
+		},
+		// The question does not say that it is about requests. A tool answers it: who_can.
+		"its id says more than the question": {
+			offered: shown("list_roles", "/a", "Lists what gives rights."),
+			never:   []catalogOperation{hidden("list_access_requests", "/b")},
+			query:   "list who has access",
+			want:    []string{"list_roles"},
+		},
+		"another one has the word that it lacks": {
+			offered: shown("delete_shop_invite", "/a", "Ends."),
+			never:   []catalogOperation{hidden("delete_shop", "/b")},
+			query:   "delete an invite of the shop",
+			want:    []string{"delete_shop_invite"},
+		},
+		"another one has as many words of the query": {
+			offered: shown("list_shop_invites", "/a", "Lists."),
+			never:   []catalogOperation{hidden("delete_shop", "/b")},
+			query:   "delete shop invite",
+			want:    []string{"list_shop_invites"},
+		},
+		"the question names another one in full too": {
+			offered: shown("add_key", "/a", "Adds."),
+			never:   []catalogOperation{hidden("add_a_key", "/b")},
+			query:   "add a key",
+			want:    []string{"add_key"},
+		},
+		"there is another way to it": {
+			offered: shown("copy_environment_async", "/a", "Copies."),
+			never:   []catalogOperation{hidden("copy_environment", "/b")},
+			query:   "copy environment",
+			want:    []string{"copy_environment_async"},
+		},
+		"the question names two in full": {
+			offered: shown("list_users", "/a", "Lists."),
+			never: []catalogOperation{
+				hidden("add_shop_key", "/b"), hidden("shop_key", "/c"),
+			},
+			query: "add a shop key",
+			note:  neverRuns("add_shop_key"),
+		},
+		"two in full, and one has a word in its path only": {
+			offered: shown("list_users", "/a", "Lists."),
+			never: []catalogOperation{
+				hidden("get_shop_key", "/tag"), hidden("get_shop_key_tag", "/b"),
+			},
+			query: "get the tag of a shop key",
+			note:  neverRuns("get_shop_key_tag"),
+		},
 		"another one fits as well": {
 			offered: shown("set_api_key", "/a", "Sets."),
 			never:   []catalogOperation{hidden("add_api_key", "/b")},
@@ -320,11 +381,10 @@ func TestSearchSaysWhatIsNeverRun(t *testing.T) {
 			query:   "list groups",
 			want:    []string{"list_direct_groups"},
 		},
-		// A tool answers this question: who_can.
 		"it has one word of the query": {
-			offered: shown("list_roles", "/a", "Lists what gives access."),
-			never:   []catalogOperation{hidden("approve_access_request", "/b")},
-			query:   "who has access",
+			offered: shown("list_roles", "/a", "Lists the data of roles."),
+			never:   []catalogOperation{hidden("get_all_data", "/b")},
+			query:   "get all data",
 			want:    []string{"list_roles"},
 		},
 		"it does not match": {
@@ -361,25 +421,77 @@ func TestSearchSaysBoth(t *testing.T) {
 
 // TestSearchForEveryOperation searches the catalog of the Permit API for the words of each id. A
 // note for one that is offered would keep an agent from what it can run. One that is never run has
-// a note, unless it is deprecated or its id says too little.
+// a note that names it, unless it is deprecated, there is another way or its id says too little.
 func TestSearchForEveryOperation(t *testing.T) {
-	c, err := catalog.Default()
+	c, err := defaultCatalog()
 	if err != nil {
 		t.Fatal(err)
 	}
-	asked := &call{registry: &registry{deps: Deps{Catalog: c}}}
-	for _, operation := range c.Operations() {
-		query := strings.ReplaceAll(operation.ID, "_", " ")
-		out, err := runSearchOperations(t.Context(), asked, searchInput{Query: query})
-		if err != nil {
-			t.Fatal(err)
-		}
-		noted := strings.Contains(out.Note, "never runs")
-		needed := !operation.Exposed && !operation.Deprecated && len(queryWords(query)) > 1
-		if noted && operation.Exposed || !noted && needed {
-			t.Errorf("%s (exposed: %t) has the note %q", operation.ID, operation.Exposed, out.Note)
+	for _, id := range covered {
+		if operation, ok := c.Operation(id); !ok || operation.Exposed {
+			t.Errorf("%s is no operation that is never run", id)
 		}
 	}
+	for _, operation := range c.Operations() {
+		query := strings.ReplaceAll(operation.ID, "_", " ")
+		want := ""
+		if !operation.Exposed && !operation.Deprecated && len(queryWords(query)) > 1 &&
+			!slices.Contains(covered, operation.ID) {
+			want = operation.ID
+		}
+		if got := noted(t, c, query); got != want {
+			t.Errorf("the note for the words of %s names %q, want %q", operation.ID, got, want)
+		}
+	}
+}
+
+// TestSearchKeepsWhatTheServerDoes asks the catalog of the Permit API what people ask. The first
+// questions are for what an operation or a tool of this server does, so no note may say that it is
+// for a person. The others have a note.
+func TestSearchKeepsWhatTheServerDoes(t *testing.T) {
+	c, err := defaultCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for query, want := range map[string]string{
+		"list who has access":                 "", // who_can
+		"list what a user can access":         "", // what_can
+		"what is the scope of my api key":     "", // whoami
+		"create a policy":                     "",
+		"update the policy":                   "",
+		"assign a role to a user":             "",
+		"invite a team member":                "",
+		"invite members to my organization":   "",
+		"cancel an invite":                    "",
+		"delete an organization invite":       "",
+		"update member permissions":           "",
+		"update an organization member":       "",
+		"copy an environment":                 "",
+		"update pdp config":                   "",
+		"validate an api key":                 "",
+		"how do I delete my organization":     "delete_organization",
+		"create an api key":                   "create_api_key",
+		"list the api keys":                   "list_api_keys",
+		"rotate the api key":                  "rotate_api_key",
+		"approve an access request of a user": "approve_access_request",
+	} {
+		if got := noted(t, c, query); got != want {
+			t.Errorf("the note for %q names %q, want %q", query, got, want)
+		}
+	}
+}
+
+// noted returns the operation that the note of a search says is never run, or "".
+func noted(t *testing.T, c *catalog.Catalog, query string) string {
+	t.Helper()
+	asked := &call{registry: &registry{deps: Deps{Catalog: c}}}
+	out, err := runSearchOperations(t.Context(), asked, searchInput{Query: query})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, after, _ := strings.Cut(out.Note, "The operation that fits best is ")
+	id, _, _ := strings.Cut(after, ", which this server never runs.")
+	return id
 }
 
 func TestSearchUsesTwentyWords(t *testing.T) {

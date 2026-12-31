@@ -74,16 +74,15 @@ type match struct {
 	// words is how many words of the query it has, and points where it has them. Of equal ones,
 	// those that read come first: later is 1 for one that needs a plan, and 2 when no tool runs it.
 	words, points, later, idLength int
-	// said is how many words of the whole question the id has, also those that queryWords leaves
-	// out.
-	said int
+	// said tells that the question has every word of the id, also those that queryWords leaves out.
+	said bool
 }
 
-// compareFit says which of two operations fits a query better, whatever tool runs them. Of equal
-// ones, it is the one whose id says less that is not in the question.
-func compareFit(a, b match) int {
-	return cmp.Or(cmp.Compare(b.words, a.words), cmp.Compare(b.points, a.points),
-		cmp.Compare(a.idLength, b.idLength), cmp.Compare(b.said, a.said))
+// covered are operations that are never run while the server has another way to what a question for
+// them is about: an operation that it offers, or the tool whoami.
+var covered = []string{
+	"cancel_invite", "copy_environment", "get_api_key_scope", "get_elements_config",
+	"invite_members_to_organization", "update_organization_member",
 }
 
 func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutput, error) {
@@ -98,21 +97,26 @@ func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutp
 		asked[word] = true
 	}
 	var matches []match
-	// never is the best match of those that are not exposed. One that is deprecated has a
-	// successor, from which a note about it would lead away.
+	// never is the one that fits best, of those that are not exposed and that the question names
+	// in full. An id that says more is about something else: "list who has access" is no request
+	// to list access requests. One that is deprecated has a successor, from which a note about it
+	// would lead away, as a note about those in covered would.
 	var never match
 	for _, operation := range c.registry.deps.Catalog.Operations() {
 		found := matchOperation(operation, query)
 		if found.words == 0 {
 			continue
 		}
-		for _, word := range words(operation.ID) {
-			if asked[word] {
-				found.said++
-			}
-		}
+		found.said = !slices.ContainsFunc(words(operation.ID), func(word string) bool {
+			return !asked[word] && !slices.ContainsFunc(query, func(start string) bool {
+				return begins(word, start)
+			})
+		})
 		if !operation.Exposed {
-			if !operation.Deprecated && (never.words == 0 || compareFit(found, never) < 0) {
+			better := cmp.Or(cmp.Compare(found.words, never.words),
+				cmp.Compare(found.points, never.points)) > 0
+			if found.said && better && !operation.Deprecated &&
+				!slices.Contains(covered, operation.ID) {
 				never = found
 			}
 			continue
@@ -126,10 +130,12 @@ func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutp
 		matches = append(matches, found)
 	}
 	var notes []string
-	// One word is too little to say that nothing else will do: "who has access" is no request to
-	// approve one.
+	// One word is too little to say that nothing else will do. Nor is there a note when an offered
+	// one has as many words of the query, and either the question names it in full too, or the
+	// query has a word that is not in never: "delete an organization invite" is not about the
+	// organization.
 	if never.words > 1 && !slices.ContainsFunc(matches, func(offered match) bool {
-		return compareFit(offered, never) <= 0
+		return offered.words >= never.words && (offered.said || never.words < len(query))
 	}) {
 		notes = append(notes, fmt.Sprintf(noteNeverRun, never.operation.ID))
 	}
@@ -201,17 +207,20 @@ func queryWords(query string) []string {
 	return found
 }
 
+// begins reports whether a word of an operation fits one of a query, which is the start of it. One
+// or two letters have to be the whole word: "in" says nothing of an instance.
+func begins(text, word string) bool {
+	return text == word || len(word) > 2 && strings.HasPrefix(text, word)
+}
+
 // matchOperation says how well an operation fits the words of a query. A word counts where it is
-// worth most, and only there. It fits a word that starts with it, unless it has one or two letters:
-// "in" says nothing of an instance.
+// worth most, and only there.
 func matchOperation(operation catalog.Operation, query []string) match {
 	id := words(operation.ID)
 	found := match{operation: operation, idLength: len(id)}
 	description, path := words(operation.Description), words(operation.Path)
 	for _, word := range query {
-		starts := func(text string) bool {
-			return text == word || len(word) > 2 && strings.HasPrefix(text, word)
-		}
+		starts := func(text string) bool { return begins(text, word) }
 		var points int
 		switch {
 		case slices.ContainsFunc(id, starts):
