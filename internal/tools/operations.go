@@ -29,8 +29,8 @@ func (c *call) operation(id string) (catalog.Operation, error) {
 	c.record.Operation = found.ID
 	if !found.Exposed {
 		return catalog.Operation{}, inputError("This server never runs this operation. Call" +
-			" search_operations to look for another one. If there is none, leave it to a person:" +
-			" search_docs may say how they do it.")
+			" search_operations to look for another one. If no other operation or tool of this" +
+			" server does it, leave it to a person: search_docs may say how they do it.")
 	}
 	return found, nil
 }

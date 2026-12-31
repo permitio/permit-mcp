@@ -24,7 +24,8 @@ func permitAPI(t *testing.T) []catalog.Definition {
 const (
 	saysNoOperation = "There is no operation with this id. Call search_operations to find one."
 	saysNeverRun    = "This server never runs this operation. Call search_operations to look for" +
-		" another one. If there is none, leave it to a person: search_docs may say how they do it."
+		" another one. If no other operation or tool of this server does it, leave it to a person:" +
+		" search_docs may say how they do it."
 )
 
 // TestOperationIsExposed has an operation that is exposed, one that is not and one that does not
