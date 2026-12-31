@@ -400,13 +400,12 @@ func refusedRule(rule map[string]any) error {
 			return errNoKey
 		}
 	}
-	switch {
-	case rule["is_allowed"] == false || rule["resource_set"] == nil:
-		return nil
-	case rule["user_set"] != nil:
+	users := rule["user_set"] != nil
+	if users == (rule["role_key"] != nil) {
+		return errOneOfTwo
+	}
+	if users && rule["resource_set"] != nil && rule["is_allowed"] != false {
 		return errBothSets
-	case rule["role_key"] == nil:
-		return errForNobody
 	}
 	return nil
 }

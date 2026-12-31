@@ -577,8 +577,8 @@ func TestPlanOfARuleWithBothSets(t *testing.T) {
 	})
 }
 
-// TestPlanChecksTheRule has rules that name something by what is no key, ones that allow an action
-// to nobody, and ones that can be planned.
+// TestPlanChecksTheRule has rules that name something by what is no key, ones that are not about
+// either a role or a user set, and ones that can be planned.
 func TestPlanChecksTheRule(t *testing.T) {
 	t.Parallel()
 	const (
@@ -587,6 +587,7 @@ func TestPlanChecksTheRule(t *testing.T) {
 		oddKey = `, "resource_set": {"key": "the eu", "attribute": "country",` +
 			` "operator": "equals", "value": "eu"}`
 		viewers, inEU = `, "role_key": "viewer"`, `, "resource_set": ` + inTheEU
+		inUS          = `, "user_set": ` + inTheUS
 	)
 	for name, tt := range map[string]struct {
 		allowed, names, more string
@@ -599,13 +600,17 @@ func TestPlanChecksTheRule(t *testing.T) {
 		"an empty role":                 {"true", ofDocuments, `, "role_key": ""`, errNoKey},
 		"a resource with an instance":   {"true", anOddResource, viewers, errNoKey},
 		"an action of a resource":       {"true", anOddAction, viewers, errNoKey},
-		"resources for nobody":          {"true", ofDocuments, inEU, errForNobody},
-		"resources for no role": {
-			"true", ofDocuments, `, "role_key": null` + inEU, errForNobody,
-		},
-		"resources for a role":           {"true", ofDocuments, viewers + inEU, nil},
-		"resources that nobody may read": {"false", ofDocuments, inEU, nil},
-		"every kind of letter":           {"true", ofDocuments, `, "role_key": "a-Z_0"`, nil},
+		"a rule for nobody":             {"true", ofDocuments, "", errOneOfTwo},
+		"a role of null":                {"true", ofDocuments, `, "role_key": null`, errOneOfTwo},
+		"resources for nobody":          {"true", ofDocuments, inEU, errOneOfTwo},
+		"resources denied to nobody":    {"false", ofDocuments, inEU, errOneOfTwo},
+		"a role and users":              {"true", ofDocuments, viewers + inUS, errOneOfTwo},
+		"denied to a role and users":    {"false", ofDocuments, viewers + inUS, errOneOfTwo},
+		"a role":                        {"true", ofDocuments, `, "role_key": "a-Z_0"`, nil},
+		"users":                         {"true", ofDocuments, inUS, nil},
+		"resources for a role":          {"true", ofDocuments, viewers + inEU, nil},
+		"resources denied to a role":    {"false", ofDocuments, viewers + inEU, nil},
+		"resources denied to users":     {"false", ofDocuments, inUS + inEU, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -771,6 +776,8 @@ func TestPlanFindsTheRule(t *testing.T) {
 				text, failed = b.call(toolPlan, create)
 				want := tt.want
 				switch {
+				case name == "with a role of null":
+					want = errOneOfTwo
 				case tt.id != "":
 					want = errExists
 				case name == "none":
