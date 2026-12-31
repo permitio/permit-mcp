@@ -340,7 +340,7 @@ To see that an edit has arrived, look for its line in the log of each replica:
   has `changes`, in `organizations` how many ids are listed, and in `every_organization` whether the
   list is `["*"]`.
 - `the switches cannot be read, so the last ones hold`, at the level Warn, when the file is missing or
-  wrong. It has the `reason`, and comes once for each reason.
+  wrong. It has the `reason`, and comes once for each edit that is wrong.
 
 A server whose log has neither line has no switches, such as when the name of the setting is misspelt.
 

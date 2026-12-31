@@ -294,15 +294,30 @@ func TestTheLastOnesHoldWhileTheFileIsWrong(t *testing.T) {
 	})
 }
 
+// TestEachWrongEditIsLogged has edits that are wrong for the same reason. Whoever corrects a file
+// has to see that the correction is wrong too.
+func TestEachWrongEditIsLogged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := place(t)
+		put(t, path, onlyA)
+		_, logs := open(t, path)
+		logs.want(t, setA)
+		for _, content := range []string{"", "planted", `{"changes": true}`} {
+			put(t, path, content)
+			readAgain()
+			readAgain()
+			logs.want(t, warning(notTheFields))
+		}
+	})
+}
+
 func TestEachNewReasonIsLogged(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		path := place(t)
 		put(t, path, onlyA)
 		_, logs := open(t, path)
-		for _, content := range []string{"", "planted", `{"changes": true}`} {
-			put(t, path, content)
-			readAgain()
-		}
+		put(t, path, "")
+		readAgain()
 		remove(t, path)
 		readAgain()
 		readAgain()
