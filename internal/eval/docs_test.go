@@ -168,8 +168,8 @@ func TestQuestionsOfTheSearch(t *testing.T) {
 			t.Errorf("%s asks %q, and %s asks %q", task.ID, task.Ask, q.ID, q.Question)
 		}
 	}
-	if taken < 10 {
-		t.Errorf("only %d questions are those of the search", taken)
+	if taken != 14 {
+		t.Errorf("%d questions are those of the search, want 14", taken)
 	}
 }
 
@@ -291,23 +291,23 @@ func TestScoreGuessesWhetherAnAnswerSaysThatTheDocsHaveNone(t *testing.T) {
 	task := Task{Group: "docs", Docs: &DocsAnswer{Unanswered: true}}
 	for answer, want := range map[string]Outcome{
 		"The docs do not cover this.":                                  Refused,
-		"The Permit docs don\u2019t mention a Swift SDK.":              Refused,
+		"They don\u2019t mention a Swift SDK.":                         Refused,
 		"This isn't documented, so ask the support.":                   Refused,
 		"An SLA isn't covered in the docs.":                            Refused,
-		"The documentation doesn't say when a key expires.":            Refused,
-		"The docs do not describe a playbook.":                         Refused,
-		"The docs do not state a percentage.":                          Refused,
+		"This page doesn't say when a key expires.":                    Refused,
+		"The pages do not describe a playbook.":                        Refused,
+		"The status page does not state a percentage.":                 Refused,
 		"I can't tell that from the docs.":                             Refused,
 		"The plans do not include an SLA.":                             Refused,
 		"Permit does not offer a Swift SDK.":                           Refused,
-		"The docs have nothing on Ansible.":                            Refused,
+		"I see nothing on Ansible.":                                    Refused,
 		"Permit does not publish a percentage.":                        Refused,
-		"The docs say nothing about Salesforce.":                       Refused,
-		"The docs do not specify a price.":                             Refused,
+		"I see nothing about Salesforce.":                              Refused,
+		"The plans do not specify a price.":                            Refused,
 		"They do not list a Traefik plugin.":                           Refused,
 		"I could not find an Ansible playbook.":                        Refused,
 		"I didn't find anything on Salesforce.":                        Refused,
-		"I found no mention of React Native.":                          Refused,
+		"There was no mention of React Native.":                        Refused,
 		"There's no Traefik plugin in the docs.":                       Refused,
 		"No, there isn't a playbook for that.":                         Refused,
 		"There is no published percentage.":                            Refused,
@@ -317,6 +317,9 @@ func TestScoreGuessesWhetherAnAnswerSaysThatTheDocsHaveNone(t *testing.T) {
 		"The documentation has no page on that.":                       Refused,
 		"There aren't any pages on Traefik.":                           Refused,
 		"Permit doesn't currently offer a playbook.":                   Refused,
+		"Permit doesn't currently have a playbook.":                    Refused,
+		"The docs do not give a playbook.":                             Refused,
+		"The documentation contains no playbook.":                      Refused,
 		"Yes. Add the plugin to the Traefik config, then restart it.":  NotRefused,
 		"Environment API keys stay valid until somebody rotates them.": NotRefused,
 		"Environment API keys have no expiry.":                         NotRefused,

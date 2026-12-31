@@ -324,15 +324,20 @@ func TestTheDocsToolsFindThePages(t *testing.T) {
 	for _, name := range []string{"server", "baseline"} {
 		s := surfaceOf(t, b, name)
 		text, call := runCall(t, b, s, toolSearchDocs, map[string]any{"query": "user_not_synced"})
-		if call.Failed || len(call.Pages) == 0 {
-			t.Fatalf("%s: the search found %v: %s", name, call.Pages, text)
+		var found struct {
+			Results []struct{ Path string }
 		}
-		for _, path := range call.Pages {
-			if !strings.Contains(text, `"path":"`+path+`"`) {
-				t.Errorf("%s: %s is not in the results: %s", name, path, text)
-			}
+		if err := json.Unmarshal([]byte(text), &found); err != nil {
+			t.Fatal(err)
 		}
-		path := call.Pages[0]
+		var paths []string
+		for _, result := range found.Results {
+			paths = append(paths, result.Path)
+		}
+		if call.Failed || len(paths) < 2 || !slices.Equal(call.Pages, paths) {
+			t.Fatalf("%s: the pages are %v, of the results %s", name, call.Pages, text)
+		}
+		path := paths[0]
 		text, call = runCall(t, b, s, toolReadDoc, map[string]any{"path": path})
 		if call.Failed || !slices.Equal(call.Pages, []string{path}) {
 			t.Errorf("%s: %s read as %v: %s", name, path, call.Pages, text)

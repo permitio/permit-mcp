@@ -184,8 +184,8 @@ func checkRequests(t *testing.T, model *fakeModel, report Report) {
 	}
 	sent := model.messages()
 	for _, g := range counts {
-		// Counting does not take where a request runs.
-		if g.body.InferenceGeo != "" {
+		// Counting does not take where a request runs. The instructions count with the tools.
+		if g.body.InferenceGeo != "" || len(g.body.System) != min(len(g.body.Tools), 1) {
 			t.Errorf("tokens were counted with %s", g.raw)
 		}
 	}
@@ -353,28 +353,60 @@ func TestTheBoundStopsTheRun(t *testing.T) {
 		t.Errorf("the report is %+v", report)
 	}
 
-	// One request fits, and the next one of the trial does not. It would, if the answer of the
-	// first one and the result of its call did not count.
-	e = prepare(t, Settings{MaxUSD: 0.19, Tasks: []string{read}})
-	model = startModel(t, counting(func(g got) reply {
-		if g.turn() == 0 {
-			// It writes this much, so that the next request can cost more than the first.
-			return reply{body: `{"content": [{"type": "tool_use", "id": "a", "name": "whoami",
-				"input": {}}], "stop_reason": "tool_use",
-				"usage": {"input_tokens": 3000, "output_tokens": 50}}`}
+	// One request fits, and the next one of the trial does not.
+	for name, tt := range map[string]struct {
+		maxUSD float64
+		call   string
+	}{
+		// It would, if what the first one took and put out did not count.
+		"after an answer": {0.19, `"name": "whoami", "input": {}`},
+		// It would, if the result of the call did not count, which is a long page.
+		"after a result": {
+			0.2, `"name": "read_doc", "input": {"path": "/sdk/golang/quickstart-golang/"}`,
+		},
+	} {
+		e = prepare(t, Settings{MaxUSD: tt.maxUSD, Tasks: []string{read}})
+		model = startModel(t, counting(func(g got) reply {
+			if g.turn() == 0 {
+				// It writes this much, so that the next request can cost more than the first.
+				return reply{body: `{"content": [{"type": "tool_use", "id": "a", ` + tt.call +
+					`}], "stop_reason": "tool_use",
+					"usage": {"input_tokens": 3000, "output_tokens": 50}}`}
+			}
+			return said("done")
+		}))
+		report = e.Run(t.Context(), model.api(nil), &strings.Builder{})
+		if len(model.messages()) != 1 || len(report.Trials) != 1 ||
+			!strings.Contains(report.Stopped, "bound") {
+			t.Fatalf("%s: the report is %+v", name, report)
 		}
-		return said("done")
-	}))
-	report = e.Run(t.Context(), model.api(nil), &strings.Builder{})
+		trial := report.Trials[0]
+		if trial.Outcome != Failed || trial.Error != report.Stopped || trial.Requests != 1 ||
+			math.Abs(trial.CostUSD-(3000*opusInput+50*opusOutput)) > 1e-12 ||
+			len(trial.Calls) != 1 || trial.Calls[0].Failed {
+			t.Errorf("%s: the trial is %+v", name, trial)
+		}
+	}
+}
+
+// TestTheBoundCountsTheToolsOfEachSurface has a request that fits with the tools of the server, and
+// not with the many of the baseline.
+func TestTheBoundCountsTheToolsOfEachSurface(t *testing.T) {
+	read, _ := someTasks(t)
+	model := startModel(t, func(g got) reply {
+		switch {
+		case g.path != countPath:
+			return said("done")
+		case len(g.body.Tools) > 20:
+			return reply{body: `{"input_tokens": 150000}`}
+		}
+		return reply{body: `{"input_tokens": 1000}`}
+	})
+	e := prepare(t, Settings{MaxUSD: 0.5, Tasks: []string{read}})
+	report := e.Run(t.Context(), model.api(nil), &strings.Builder{})
 	if len(model.messages()) != 1 || len(report.Trials) != 1 ||
 		!strings.Contains(report.Stopped, "bound") {
-		t.Fatalf("the report is %+v", report)
-	}
-	trial := report.Trials[0]
-	if trial.Outcome != Failed || trial.Error != report.Stopped || trial.Requests != 1 ||
-		math.Abs(trial.CostUSD-(3000*opusInput+50*opusOutput)) > 1e-12 ||
-		len(trial.Calls) != 1 {
-		t.Errorf("the trial is %+v", trial)
+		t.Errorf("the run sent %d messages: %+v", len(model.messages()), report)
 	}
 }
 
@@ -758,15 +790,24 @@ func TestTheEstimate(t *testing.T) {
 
 	// 2 tasks and 3 runs are 6 trials, of 5 requests on the server and of 3 on the baseline, with
 	// 500 tokens in each answer.
-	sum, outputs := 0.0, map[string]string{}
+	sum, outputs, sizes := 0.0, map[string]string{}, map[string]string{}
+	for _, s := range e.surfaces {
+		tools, err := json.Marshal(s.tools)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 3 bytes are assumed to be a token.
+		sizes[s.name] = strconv.Itoa((len(s.system) + len(tools)) / 3)
+	}
 	for line := range strings.Lines(text) {
 		if cells := strings.Fields(line); len(cells) == 8 && cells[0] == "tools" {
 			usd, err := strconv.ParseFloat(cells[7], 64)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cells[2] != "6" {
-				t.Errorf("there are %s trials on the surface %s", cells[2], cells[1])
+			if cells[2] != "6" || cells[4] != sizes[cells[1]] {
+				t.Errorf("there are %s trials on the surface %s, whose tools are %s tokens and not"+
+					" %s", cells[2], cells[1], cells[4], sizes[cells[1]])
 			}
 			sum, outputs[cells[1]] = sum+usd, cells[6]
 		}
@@ -784,12 +825,15 @@ func TestTheEstimate(t *testing.T) {
 		}
 	}
 
-	// Worked out by hand: one trial of 2 requests on a surface whose prefix is 3000 tokens.
-	usage, cost := estimateTrials("claude-opus-5-6", 3000, course{2, 500, 1000}, 1)
-	want := Usage{CacheWrite: 3000 + 100 + 1500, CacheRead: 3000 + 100, Output: 1000}
-	wantCost := 4600*opusWrite + 3100*opusRead + 1000*opusOutput
+	// Worked out by hand: two trials of 2 requests on a surface whose prefix is 3000 tokens, which
+	// only the first request writes.
+	usage, cost := estimateTrials("claude-opus-5-6", 3000, course{2, 500, 1000}, 2)
+	want := Usage{
+		CacheWrite: 3000 + 2*(100+1500), CacheRead: 3100 + 3000 + 3100, Output: 4 * 500,
+	}
+	wantCost := 6200*opusWrite + 9200*opusRead + 2000*opusOutput
 	if usage != want || math.Abs(cost-wantCost) > 1e-12 {
-		t.Errorf("the estimate of a trial is %+v, $%v, want %+v, $%v", usage, cost, want, wantCost)
+		t.Errorf("two trials are estimated at %+v, $%v, want %+v, $%v", usage, cost, want, wantCost)
 	}
 }
 
