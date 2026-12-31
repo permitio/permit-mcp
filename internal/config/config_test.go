@@ -538,8 +538,9 @@ func TestAllowedClientsAreRefused(t *testing.T) {
 }
 
 // TestGetenv has settings that are set and empty, as a template leaves them whose value is missing.
-// The server must not take the list of apps, or the switch of MCP, for one that is not set: every
-// app, or every organization, would get in. An empty value of any other setting is none.
+// The server must not take the list of apps, the switch of MCP or the file of switches for one that
+// is not set: every app, every organization or whoever is blocked would get in. An empty value of
+// any other setting is none.
 func TestGetenv(t *testing.T) {
 	vars := valid()
 	vars[config.AllowedClients], vars[config.ValkeyURL], vars[config.AllowPlainHTTP] = "", "", ""
@@ -564,5 +565,14 @@ func TestGetenv(t *testing.T) {
 	delete(vars, config.RequireEnabled)
 	if got, err := config.HTTP(read); err != nil || got.RequireEnabled {
 		t.Errorf("without the switch: %t, %v", got.RequireEnabled, err)
+	}
+	vars[config.SwitchesFile] = ""
+	if _, err := config.HTTP(read); err == nil ||
+		err.Error() != config.SwitchesFile+" must be the path of a file" {
+		t.Errorf("with an empty path the error is %v", err)
+	}
+	delete(vars, config.SwitchesFile)
+	if got, err := config.HTTP(read); err != nil || got.SwitchesFile != "" {
+		t.Errorf("without the file: %q, %v", got.SwitchesFile, err)
 	}
 }

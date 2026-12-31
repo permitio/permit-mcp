@@ -672,6 +672,56 @@ func TestAConfigMapOfKubernetes(t *testing.T) {
 	})
 }
 
+// TestNoAnswerMixesTwoFiles has callers who ask without a pause whether Dana may change something,
+// while the file changes. Each file forbids it for another reason than the others, so that only a
+// mix of two of them allows it.
+func TestNoAnswerMixesTwoFiles(t *testing.T) {
+	type file struct {
+		text  string
+		holds func(*switches.File) bool
+	}
+	files := []file{
+		{
+			`{"changes": false, "organizations": ["*"]}`,
+			func(f *switches.File) bool { return !f.Changes() },
+		},
+		{
+			`{"changes": true, "organizations": ["` + idB + `"]}`,
+			func(f *switches.File) bool { return !f.Serves(orgA) },
+		},
+		{
+			`{"changes": true, "organizations": ["*"], "blocked": {"members": ["dana"]}}`,
+			func(f *switches.File) bool { return f.Blocks("dana", uuid.Nil()) },
+		},
+	}
+	synctest.Test(t, func(t *testing.T) {
+		path := place(t)
+		put(t, path, files[0].text)
+		opened, _ := open(t, path)
+		// In each round every file takes the place of every other one.
+		for range 5 {
+			for _, next := range []int{1, 0, 2, 1, 2, 0} {
+				put(t, path, files[next].text)
+				var wg sync.WaitGroup
+				for range 8 {
+					wg.Go(func() {
+						time.Sleep(10 * time.Second) // Until the moment in which it is read.
+						for !files[next].holds(opened) {
+							for range 100 {
+								if opened.MayChange(orgA, "dana", uuid.Nil()) {
+									t.Error("an answer is of no file")
+									return
+								}
+							}
+						}
+					})
+				}
+				wg.Wait()
+			}
+		}
+	})
+}
+
 // TestAnswersWhileTheFileChanges has callers who ask at the moment in which the file is read. Each
 // file lists one organization that all of them list, and one of its own.
 func TestAnswersWhileTheFileChanges(t *testing.T) {

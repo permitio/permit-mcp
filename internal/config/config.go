@@ -106,15 +106,22 @@ func (s HTTPSettings) Secrets() []logging.Secret {
 	return append(secrets, s.PlanKeys...)
 }
 
-// Getenv returns a function like os.Getenv that reads with lookup, which is like os.LookupEnv. For
-// AllowedClients or RequireEnabled that is set and empty it returns a comma, which HTTP refuses: it
-// is a list without an app, and neither true nor false. With os.Getenv that would look as if it
-// were not set, and the server would accept every app, or serve every organization.
+// setEmpty is what Getenv returns for a setting that limits who gets in and is set and empty. HTTP
+// refuses it: it is a list without an app, neither true nor false, and not taken for a path.
+const setEmpty = ","
+
+// Getenv returns a function like os.Getenv that reads with lookup, which is like os.LookupEnv. With
+// os.Getenv, AllowedClients, RequireEnabled or SwitchesFile that is set and empty would look as if
+// it were not set, and the server would accept every app, serve every organization, or start with
+// nothing switched off and nobody blocked.
 func Getenv(lookup func(string) (string, bool)) func(string) string {
 	return func(name string) string {
 		value, set := lookup(name)
-		if set && value == "" && (name == AllowedClients || name == RequireEnabled) {
-			return ","
+		if set && value == "" {
+			switch name {
+			case AllowedClients, RequireEnabled, SwitchesFile:
+				return setEmpty
+			}
 		}
 		return value
 	}
@@ -197,7 +204,7 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 		},
 		ValkeyURL:    e.valkeyURL(),
 		PlanKeys:     e.planKeys(),
-		SwitchesFile: e.value(SwitchesFile),
+		SwitchesFile: e.path(SwitchesFile),
 
 		RequireEnabled: e.isTrue(RequireEnabled),
 	}
@@ -244,6 +251,14 @@ func (e *env) value(name string) string {
 	value := e.get(name)
 	if value != strings.TrimSpace(value) {
 		e.problem(name, "has white space around it")
+	}
+	return value
+}
+
+func (e *env) path(name string) string {
+	value := e.value(name)
+	if value == setEmpty {
+		e.problem(name, "must be the path of a file")
 	}
 	return value
 }

@@ -91,7 +91,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_ALLOWED_CLIENTS` | `http` | Optional: the only apps whose access tokens the server accepts, such as [the one of a gateway](#only-through-the-gateway), as their client ids at the issuer, separated by commas. Without it the server accepts the tokens of every app. The server does not start when the list is set and empty, or has an empty entry or one that is no client id, such as `*` |
 | `PERMIT_MCP_CONNECT_URL` | `http` | Required with `PERMIT_MCP_ALLOWED_CLIENTS`, and refused without it: the address where people connect their apps instead, such as `https://example.agent.security/mcp/permit`. Whoever comes another way is told so |
 | `PERMIT_MCP_PLAN_KEYS` | `http` | Optional: [turns on changes](#turning-on-changes). One or two keys that plans are signed with, of at least 32 characters each, separated by a comma, the current one first. Every replica needs the same ones. They are secrets: make them at random, such as with `openssl rand -base64 32`. `stdio` needs no setting for changes: it can always make them, as far as its API key may |
-| `PERMIT_MCP_SWITCHES_FILE` | `http` | Optional: the path of a JSON file with [switches](#switches) that turn off changes, say which organizations may use the server, and block an organization or a member, without a restart. Without it changes are not turned off, and every organization and member may use the server |
+| `PERMIT_MCP_SWITCHES_FILE` | `http` | Optional: the path of a JSON file with [switches](#switches) that turn off changes, say which organizations may use the server, and block an organization or a member, without a restart. Without it changes are not turned off, and every organization and member may use the server. The server does not start when it is set and empty |
 | `PERMIT_MCP_REQUIRE_ENABLED` | `http` | `true` serves only the organizations that have [MCP turned on](#only-where-mcp-is-turned-on) at Permit. The default is `false`: every organization is served, as far as the [switches](#switches) say so. The server does not start when it is set and empty, or is neither `true` nor `false` |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. The URL must use https like the others when `OTEL_EXPORTER_OTLP_HEADERS` is set or a segment of its path has 16 characters or more, as either can hold a key. The log shows `[redacted]` in place of the value of a header with `key`, `token`, `secret` or `auth` in its name, if it has 8 characters or more, and in place of any other value, or segment of the path of the URL, of 16 characters or more. Without a collector no trace leaves the server |
@@ -372,8 +372,9 @@ member, while everybody else goes on:
 Each of the two lists can be left out. No field besides these is allowed, so that a typing mistake
 cannot open the server. The file can have up to 64 KiB.
 
-The server reads the file when it starts, and does not start when the file is missing or wrong. Then it
-reads it again every 10 seconds. When the file is missing or wrong then, the last good one holds.
+The server reads the file when it starts, and does not start when the file is missing or wrong, or when
+the setting is there and empty. Then it reads it again every 10 seconds. When the file is missing or
+wrong then, the last good one holds.
 
 ### What a caller sees
 
