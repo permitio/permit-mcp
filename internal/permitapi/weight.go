@@ -15,10 +15,10 @@ const weightOfValue, weightOfObject = 40, 300
 // caller gets it, in the buffer of the decoder, and in the texts of the decoded value.
 const copies = 4
 
-// Weight returns about how much memory a JSON text takes while it is decoded and after that: its
-// own size for each of the copies, and more for each value. One of 4 MiB with small objects takes
-// 200 MiB. That is what stays, give or take a twentieth. While a list of zeros or empty texts
-// grows, it can take a fifth more for a moment.
+// Weight returns about how much memory a JSON text takes at most, while it is decoded and after
+// that: its own size for each of the copies, and more for each value. One of 4 MiB with small
+// objects takes 200 MiB. Less can stay: empty objects weigh four times what they take. While a list
+// of zeros or empty texts grows, it can take a fifth more for a moment.
 func Weight(text []byte) int64 {
 	total, quoted := copies*len(text), false
 	for i := 0; i < len(text); i++ {
