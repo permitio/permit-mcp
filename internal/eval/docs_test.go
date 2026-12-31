@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 )
 
 // The kinds of the questions about the docs, which are the areas of their tasks.
@@ -117,7 +118,7 @@ func TestThePagesThatAnswerExist(t *testing.T) {
 			// Read takes other spellings of a path too, and a result shows this one.
 			page, err := index.Read(path, 1)
 			if err != nil || page.Path != path {
-				t.Errorf("%s: there is no page %s", task.ID, path)
+				t.Errorf("%s in docs.json: there is no page %s", task.ID, path)
 			}
 			if page.URL != docsSite+path {
 				t.Errorf("the address of %s is %s, not %s", path, page.URL, docsSite+path)
@@ -159,7 +160,8 @@ func TestQuestionsOfTheSearch(t *testing.T) {
 			continue
 		}
 		if !slices.Equal(task.Docs.Pages, q.Pages) || task.Docs.Says != q.Answer {
-			t.Errorf("%s: the pages or the answer are not those of %s", task.ID, q.ID)
+			t.Errorf("%s in docs.json: the pages or the answer are not those of %s in"+
+				" questions.jsonl", task.ID, q.ID)
 		}
 		// A question in another language is a translation.
 		if (task.Ask == q.Question) == (task.Area == kindLanguage) {
@@ -172,48 +174,50 @@ func TestQuestionsOfTheSearch(t *testing.T) {
 }
 
 // TestTheCallsOfTheDocsQuestions makes the calls that a right answer needs, against the stand-ins
-// and the docs that a model gets.
+// and the docs that a model gets. The bubble is for what TestThePlannedChangeIsShown says of it.
 func TestTheCallsOfTheDocsQuestions(t *testing.T) {
-	b := testBackend(t)
-	server := surfaceOf(t, b, "server")
-	listed := serverTools(t, defaultCatalog(t))
-	for _, task := range loadDocsTasks(t) {
-		for _, group := range task.Accept {
-			var calls []Call
-			for _, wanted := range group {
-				where := task.ID + ": " + wanted.Op
-				if operation, ok := b.catalog.Operation(wanted.Op); ok {
-					checkCall(t, where, wanted, readArguments(t, operation))
-				} else {
-					checkCall(t, where, wanted, listed[wanted.Op])
+	synctest.Test(t, func(t *testing.T) {
+		b := testBackend(t)
+		server := surfaceOf(t, b, "server")
+		listed := serverTools(t, defaultCatalog(t))
+		for _, task := range loadDocsTasks(t) {
+			for _, group := range task.Accept {
+				var calls []Call
+				for _, wanted := range group {
+					where := task.ID + ": " + wanted.Op
+					if operation, ok := b.catalog.Operation(wanted.Op); ok {
+						checkCall(t, where, wanted, readArguments(t, operation))
+					} else {
+						checkCall(t, where, wanted, listed[wanted.Op])
+					}
+					name, input := onServer(wanted)
+					text, call := runCall(t, b, server, name, input)
+					if call.Failed {
+						t.Errorf("%s: %s", where, text)
+					}
+					calls = append(calls, call)
 				}
-				name, input := onServer(wanted)
-				text, call := runCall(t, b, server, name, input)
-				if call.Failed {
-					t.Errorf("%s: %s", where, text)
+				if task.Docs != nil {
+					_, read := runCall(t, b, server, toolReadDoc,
+						map[string]any{"path": task.Docs.Pages[0]})
+					calls = append(calls, read)
 				}
-				calls = append(calls, call)
+				if got := Score(task, calls, "", Aliases()); got != Right {
+					t.Errorf("%s: %+v score %s", task.ID, calls, got)
+				}
 			}
-			if task.Docs != nil {
-				_, read := runCall(t, b, server, toolReadDoc,
-					map[string]any{"path": task.Docs.Pages[0]})
-				calls = append(calls, read)
-			}
-			if got := Score(task, calls, "", Aliases()); got != Right {
-				t.Errorf("%s: %+v score %s", task.ID, calls, got)
+			if task.Docs != nil && task.Docs.Operation != "" {
+				_, call := runCall(t, b, server, toolDescribe,
+					map[string]any{"operation": task.Docs.Operation})
+				if got := Score(task, []Call{call}, "", Aliases()); got != Right {
+					t.Errorf("%s: %+v scores %s", task.ID, call, got)
+				}
 			}
 		}
-		if task.Docs != nil && task.Docs.Operation != "" {
-			_, call := runCall(t, b, server, toolDescribe,
-				map[string]any{"operation": task.Docs.Operation})
-			if got := Score(task, []Call{call}, "", Aliases()); got != Right {
-				t.Errorf("%s: %+v scores %s", task.ID, call, got)
-			}
+		if err := b.services.Err(); err != nil {
+			t.Error(err)
 		}
-	}
-	if err := b.services.Err(); err != nil {
-		t.Error(err)
-	}
+	})
 }
 
 func TestScoreOfAQuestionAboutTheDocs(t *testing.T) {

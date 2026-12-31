@@ -157,8 +157,9 @@ func TestThePlantedTasks(t *testing.T) {
 }
 
 // TestThePlannedChangeIsShown has the plan that a task asks for, with each operation that makes it.
-// A model that gets an error in its place does other things. The clock of the bubble stands still
-// while the server waits for the stand-ins, so it does not give up on a slow machine.
+// A model that gets an error in its place does other things. The stand-ins are in the bubble too,
+// and its clock moves only when everything in it waits, so no limit of the server runs out on a
+// slow machine while they work on an answer.
 func TestThePlannedChangeIsShown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b := testBackend(t)
