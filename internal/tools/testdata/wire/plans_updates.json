@@ -1133,7 +1133,7 @@
       ],
       "goes_along": [],
       "not_compared": ["actions.read.attributes"],
-      "note": "Permit does not show what the fields in not_compared have now, so what is there is replaced without being shown here.",
+      "note": "What the fields in not_compared have now is replaced, and not shown here.",
       "apply_with": "apply_delete",
       "scope": "permit:delete"
     }

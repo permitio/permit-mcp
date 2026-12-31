@@ -966,6 +966,12 @@ func checkGatewayRecords(t *testing.T, logs string) int {
 		}
 		late = late || record["msg"] == "could not fetch the signing keys" &&
 			strings.Contains(line, context.DeadlineExceeded.Error())
+		reason, _ := record["reason"].(string)
+		if strings.Contains(reason, "the claim of a plan") &&
+			!strings.Contains(reason, context.DeadlineExceeded.Error()) &&
+			!strings.Contains(reason, os.ErrDeadlineExceeded.Error()) {
+			t.Errorf("a claim did not fail for a lack of time: %s", line)
+		}
 		if record["msg"] != "tool call" || record["outcome"] == "unavailable" {
 			continue
 		}

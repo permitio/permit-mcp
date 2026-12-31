@@ -35,6 +35,8 @@ var (
 	exampleKey = regexp.MustCompile(`^(permit_key_FAKE\w*|\$\{(env:)?PERMIT_API_KEY\})$`)
 	setting    = regexp.MustCompile(`^([A-Z_]+)=(\S*)$`)
 	comment    = regexp.MustCompile(`(?m)(^|\s)#`)
+	// spaced is a setting that neither a shell nor Docker takes.
+	spaced = regexp.MustCompile(`^PERMIT_\w*(\s+=|=\s)`)
 )
 
 // split returns the lines of a page, with those of its code blocks left empty, and the blocks. A
@@ -149,6 +151,7 @@ func checkJSON(text string) []string {
 	var client struct {
 		Servers map[string]struct {
 			Command string            `json:"command"`
+			URL     string            `json:"url"`
 			Args    []string          `json:"args"`
 			Env     map[string]string `json:"env"`
 		} `json:"mcpServers"`
@@ -159,7 +162,10 @@ func checkJSON(text string) []string {
 	var found []string
 	for _, server := range client.Servers {
 		if server.Command == "" {
-			continue // It runs elsewhere.
+			if server.URL == "" { // Otherwise it runs elsewhere.
+				found = append(found, "a server has neither a command nor a url")
+			}
+			continue
 		}
 		if !slices.Equal(server.Args, []string{"stdio"}) {
 			found = append(found, "the client starts the server not with stdio alone")
@@ -194,9 +200,14 @@ var base = map[string]string{
 // settings, and is read over the base.
 func checkSettings(text string) []string {
 	settings := map[string]string{}
+	var found []string
 	for line := range strings.Lines(text) {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if spaced.MatchString(line) {
+			found = append(found, "a setting has a space beside its =: "+line)
 			continue
 		}
 		m := setting.FindStringSubmatch(line)
@@ -207,9 +218,8 @@ func checkSettings(text string) []string {
 	}
 	names := slices.Sorted(maps.Keys(settings))
 	if !slices.ContainsFunc(names, isPermit) {
-		return nil
+		return found
 	}
-	var found []string
 	if key := settings[config.PlanKeys]; key != "" {
 		// Whoever forgets to replace it must not run a server whose key everyone can read.
 		if len(key) >= 32 {
@@ -327,6 +337,9 @@ func TestCheck(t *testing.T) {
 		"no key":           {client("stdio", ""), "PERMIT_API_KEY is neither"},
 		"other command":    {client("http", `"PERMIT_API_KEY": "permit_key_FAKE"`), "not with"},
 		"over HTTP":        {"```json\n{\"mcpServers\": {\"a\": {\"url\": \"b\"}}}\n```", ""},
+		"no way to it": {
+			"```json\n{\"mcpServers\": {\"a\": {\"cmd\": \"b\"}}}\n```", "neither a command",
+		},
 
 		"some settings":    {"```sh\nPERMIT_MCP_LISTEN=0.0.0.0:8080\n```", ""},
 		"refused setting":  {"```sh\nPERMIT_MCP_ISSUER=a\n```", "refuses these settings"},
@@ -334,6 +347,7 @@ func TestCheck(t *testing.T) {
 		"not all settings": {"```sh\nPERMIT_MCP_URL=https://a.example/mcp\n```", "is not set"},
 		"without the URL":  {"```sh\nPERMIT_MCP_CLIENT_SECRET=a\n```", "PERMIT_MCP_URL is not set"},
 		"with a comment":   {"```sh\n# a\n\nPERMIT_MCP_HOST=\n```", "not read PERMIT_MCP_HOST"},
+		"with a space":     {"```sh\nPERMIT_MCP_LISTEN = a\n```", "a space beside its ="},
 		"a script":         {"```sh\nPERMIT_MCP_ISSUER=a\necho done\n```", ""},
 		"comment of shell": {"```sh\necho ${#a}\necho a  # b\n```", "docs/page.md:1: zsh"},
 		"a plan key": {

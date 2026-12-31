@@ -6,7 +6,8 @@ import (
 )
 
 // TestEffectsSayWhatGivesAccess holds what a person has to know about a write of data and no plan
-// shows: that attributes give access through the conditions of sets, and roles through derivations.
+// shows: that attributes give access through the conditions of sets, and roles through derivations,
+// and that a role can take the place of a derived one. A new user has none that could end.
 func TestEffectsSayWhatGivesAccess(t *testing.T) {
 	t.Parallel()
 	c, err := Default()
@@ -30,6 +31,20 @@ func TestEffectsSayWhatGivesAccess(t *testing.T) {
 			!strings.Contains(operation.Effects, "role derivations") {
 			t.Errorf("%q is about roles, and its effects do not say that others come from them: %s",
 				operation.ID, operation.Effects)
+		}
+		direct := ""
+		switch {
+		case operation.Change.Before.Read == "list_role_assignments_detailed":
+			direct = factsDirectRole
+			if operation.Change.Kind == KindDelete {
+				direct = factsNoDirectRole
+			}
+		case operation.ID == "approve_user_invite",
+			takes("role_assignments") && operation.Change.Kind == KindReplace:
+			direct = factsDirectRole
+		}
+		if !strings.Contains(operation.Effects, direct) {
+			t.Errorf("the effects of %q do not say %q: %s", operation.ID, direct, operation.Effects)
 		}
 	}
 	const (

@@ -448,6 +448,7 @@ var schemaEntries = map[string]Entry{
 					With: map[string]any{"resource_instance": From("before.id")},
 					Show: factsAssignmentKeys,
 				},
+				factsInvitesTo("before.group_tenant"),
 				{
 					What: "instances of its type, with this one: when it is the only one, the " +
 						"member role of the type is deleted too",
@@ -1000,7 +1001,7 @@ var schemaEntries = map[string]Entry{
 	},
 	"update_implicit_grants_conditions": {
 		Exposed: true,
-		Tier:    TierPolicyWrite,
+		Tier:    TierDelete,
 		Description: "Sets whether the derived role rules of a role skip an instance on which " +
 			"the user already has a role directly. create_implicit_grant and " +
 			"delete_implicit_grant change the rules.",
@@ -1098,9 +1099,10 @@ var schemaEntries = map[string]Entry{
 		Description: "Deletes a role that users have in a whole tenant. delete_resource_role " +
 			"deletes a role of a resource type, and unassign_role takes a role away from one user.",
 		Effects: "Also deletes all assignments of the role, its permissions, the derived role " +
-			"rules that give it or that start from it, the user set that matches its users with " +
-			"the sets below it and their rules, its permission levels in Elements, and the " +
-			"invites with it. Roles that extend it lose the permissions that they have from it.",
+			"rules that give it or that start from it, the user set that Permit makes for its " +
+			"users, whose key is __autogen_ with that of the role, with the sets below it and " +
+			"their rules, its permission levels in Elements, and the invites with it. Roles that " +
+			"extend it lose the permissions that they have from it.",
 		Change: &Change{
 			Kind:   KindDelete,
 			Before: Lookup{Read: "get_role"},
@@ -1114,6 +1116,21 @@ var schemaEntries = map[string]Entry{
 				{
 					What: "invites with the role", Read: "list_user_invites",
 					With: map[string]any{"role": From("before.id")},
+				},
+				{
+					// A plan looks up that user set, which is the object here and not the role, and
+					// adds the rules of all these sets.
+					What: "condition sets below the user set that Permit makes for the role",
+					Read: "get_condition_set_descendants",
+					With: map[string]any{"condition_set_id": From("before.id")},
+					Show: schemaConditionSetNames,
+				},
+				{
+					What: "resource types, with what their roles lose: derived role rules that " +
+						"start from the role, and the role among those that they extend. " +
+						"__tenant has the environment roles",
+					Read: "list_resources", Scan: true,
+					With: map[string]any{"include_built_in": true},
 				},
 			},
 		},

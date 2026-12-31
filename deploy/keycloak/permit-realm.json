@@ -150,12 +150,12 @@
     },
     {
       "name": "permit:data:write",
-      "description": "Change data in Permit",
+      "description": "Add data in Permit",
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true",
         "display.on.consent.screen": "true",
-        "consent.screen.text": "Change data in Permit, such as users and role assignments"
+        "consent.screen.text": "Add data in Permit, such as users and role assignments"
       },
       "protocolMappers": []
     },
@@ -172,12 +172,12 @@
     },
     {
       "name": "permit:delete",
-      "description": "Delete and take away in Permit",
+      "description": "Delete, replace and take away in Permit",
       "protocol": "openid-connect",
       "attributes": {
         "include.in.token.scope": "true",
         "display.on.consent.screen": "true",
-        "consent.screen.text": "Delete things in Permit, and take access away"
+        "consent.screen.text": "Delete or replace things in Permit, such as users and roles, which can give access or take it away"
       },
       "protocolMappers": []
     },
@@ -188,7 +188,7 @@
       "attributes": {
         "include.in.token.scope": "true",
         "display.on.consent.screen": "true",
-        "consent.screen.text": "Administer Permit, such as projects, environments and members"
+        "consent.screen.text": "Administer Permit: create, change and delete projects and environments, and say who is a member"
       },
       "protocolMappers": []
     }

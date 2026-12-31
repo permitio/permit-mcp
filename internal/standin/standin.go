@@ -1,6 +1,6 @@
 // Package standin stands in for the three services that the server talks to: the Permit API, the
-// PDP and the identity provider. They run in this process, for tests and evaluation runs, which
-// reach no real service.
+// PDP and the identity provider. They run in this process and on no network of the machine, for
+// tests and evaluation runs, which reach no real service.
 //
 // A request that nothing expects fails. Every request is recorded, and a credential that the
 // stand-ins gave out is written as its kind, never as its value.
@@ -73,6 +73,8 @@ type Request struct {
 // Services are the three stand-ins.
 type Services struct {
 	api, pdp, idp *httptest.Server
+	// client reaches all three.
+	client *http.Client
 	// secret is the client secret of the server at the identity provider.
 	secret string
 
@@ -103,9 +105,11 @@ type route struct {
 func Start() *Services {
 	s := &Services{given: map[string]credential{}, answers: map[route]Answer{}}
 	s.secret = s.give(ClientSecret, "")
-	s.api = httptest.NewServer(s.handler(API))
-	s.pdp = httptest.NewServer(s.handler(PDP))
-	s.idp = httptest.NewServer(s.handler(IDP))
+	services := network{}
+	s.api = services.serve("api.standin.test", s.handler(API))
+	s.pdp = services.serve("pdp.standin.test", s.handler(PDP))
+	s.idp = services.serve("idp.standin.test", s.handler(IDP))
+	s.client = services.client()
 	return s
 }
 
