@@ -6,14 +6,15 @@ import (
 	"unicode"
 )
 
-// common has the words that say nothing about what a text is about, without their endings. They
-// count nowhere.
+// common has the words that say nothing about what a text is about, without their endings, and what
+// is left of their short forms, such as what's and doesn't. They count nowhere.
 var common = func() map[string]bool {
 	stems := map[string]bool{}
-	for word := range strings.FieldsSeq(`a an and are as at be but by can could do does for from get
-		got had has have how i if in into is it its make me my need of on or our should so that the
-		their them then there these this to use using want was we what when where which who why will
-		with would you your`) {
+	for word := range strings.FieldsSeq(`a an and are as at be but by can could do does for
+		from get got had has have how i if in into is it its make me my need of on or our should
+		so that the their them then there these this to use using want was we what when where
+		which who why will with would you your
+		s t re ll ve d m aren couldn didn doesn don hadn hasn haven isn shouldn wasn won wouldn`) {
 		stems[withoutEnding(word)] = true
 	}
 	return stems

@@ -17,6 +17,13 @@ func TestWords(t *testing.T) {
 		"numbers":           {"HTTP 403, v2", []string{"http", "403", "v2"}},
 		"common words":      {"How do I get the tenant that I need?", []string{"tenant"}},
 		"common and ending": {"it needs, uses and wants; does", nil},
+		"short forms of common words": {
+			"What's, where\u2019s, I'm, it'd, we've, you're, that'll; don't, doesn't, didn't," +
+				" isn't, aren't, wasn't, can't, couldn't, won't, wouldn't, shouldn't," +
+				" hasn't, haven't, hadn't",
+			nil,
+		},
+		"an apostrophe": {"the user's tenant", []string{"user", "tenant"}},
 		"camel case": {
 			"checkAllTenants", []string{"checkalltenant", "check", "all", "tenant"},
 		},
@@ -38,7 +45,7 @@ func TestWords(t *testing.T) {
 		},
 		"both":             {"get_userKey", []string{"get_userkey", "user", "key"}},
 		"underscores":      {"__init__ _id", []string{"init", "id"}},
-		"other characters": {"a-b/c.d:e", []string{"b", "c", "d", "e"}},
+		"other characters": {"a-b/c.f:e", []string{"b", "c", "f", "e"}},
 		"another script":   {"Роли किताब Größen", []string{"роли", "किताब", "größen"}},
 		"broken text":      {"user\xff\xfetenant", []string{"user", "tenant"}},
 		"a link": {
