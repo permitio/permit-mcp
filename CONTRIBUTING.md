@@ -156,8 +156,9 @@ real secret is revoked, never accepted.
 ## The text of the docs
 
 `internal/docs/content/` holds the pages of [docs.permit.io](https://docs.permit.io), a Markdown file
-for each, as two commands write them. Do not edit a page there: correct it in
-[permitio/docs](https://github.com/permitio/docs), and take the text again once the site shows it:
+for each but those that only list others, as two commands write them. Do not edit a page there:
+correct it in [permitio/docs](https://github.com/permitio/docs), and take the text again once the
+site shows it:
 
 ```sh
 download=$(mktemp -d)
@@ -166,10 +167,12 @@ download=$(mktemp -d)
 ```
 
 `docs-download.sh` leaves nothing out: it fails when a page cannot be downloaded. `docstext` writes
-nothing when a page cannot be converted, such as one without an article or with an invisible
-character. It writes some sample keys and logins differently than the site, as scans for secrets
-report them: `samples.go` lists them. The same download gives the same files, so the diff is what
-changed on the site.
+nothing when a page cannot be converted, such as one without an article, with an invisible character
+or with a table cell over two columns. It leaves out what `hidden`, `aria-hidden`, `display:none` or
+`visibility:hidden` in the HTML hides. It does not read the CSS, so text that is hidden in another
+way is in the file. It writes some sample keys and logins differently than the site, as scans for
+secrets report them: `samples.go` lists them. The same download gives the same files, so the diff is
+what changed on the site.
 
 `docs-refresh.yml` runs both every Monday, or when started by hand on `main`. When a page is new,
 changed or gone, it commits the text to the branch `ci/docs-refresh`, which starts anew from `main`

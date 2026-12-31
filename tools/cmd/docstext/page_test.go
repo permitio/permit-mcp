@@ -190,12 +190,19 @@ func TestRefusedPages(t *testing.T) {
 	}{
 		{
 			name: "without an article", html: "<!doctype html><title>x</title><p>Page not found",
-			want: "it has no article",
+			want: "it has 0 articles",
 		},
 		{
 			name: "with the text outside an article",
 			html: `<div class="theme-doc-markdown markdown"><h1>T</h1>` + enough + `</div>`,
-			want: "it has no article",
+			want: "it has 0 articles",
+		},
+		{
+			name: "with a hidden article before its own",
+			html: strings.Replace(page("T", enough), "<article>",
+				"<article hidden><div class=theme-doc-markdown><h1>X</h1>"+enough+
+					"</div></article><article>", 1),
+			want: "it has 2 articles",
 		},
 		{
 			name: "without a title", html: strings.Replace(page("T", enough), "<h1>T</h1>", "", 1),
@@ -232,6 +239,11 @@ func TestRefusedPages(t *testing.T) {
 			want: "it has 2 tabs and 1 tab panels",
 		},
 		{
+			name: "with a tab without a name",
+			html: page("T", enough+tabs([]string{"<img src=go.svg alt=Go>"}, "<p>a")),
+			want: "it has a tab without a name",
+		},
+		{
 			name: "with a panel without tabs", html: page("T", enough+"<div role=tabpanel>a</div>"),
 			want: "it has 0 tabs and 1 tab panels",
 		},
@@ -240,6 +252,31 @@ func TestRefusedPages(t *testing.T) {
 			html: page("T", enough+tabs([]string{"Node.js", "Go"}, "<p>a")+
 				tabs([]string{"Node.js"}, "<p>a", "<p>b")),
 			want: "it has 2 tabs and 1 tab panels",
+		},
+		{
+			name: "with a line break in a link",
+			html: page("T", enough+`<a href="http://localhost:<port>/&#10;&#10;## Next">a</a>`),
+			want: `it has a link to "http://localhost:<port>/\n\n## Next"`,
+		},
+		{
+			name: "with a link that holds another one",
+			html: page("T", enough+`<a href="/how-to/sync-users/#a)[b](https://x.example/">a</a>`),
+			want: `it has a link to "/how-to/sync-users/#a)[b](https://x.example/"`,
+		},
+		{
+			name: "with a cell over two columns",
+			html: page("T", enough+"<table><tr><th colspan=2>a<tr><td>b<td>c</table>"),
+			want: `it has a table cell with colspan="2"`,
+		},
+		{
+			name: "with a cell over two rows",
+			html: page("T", enough+"<table><tr><td rowspan=2>a<td>b<tr><td>c</table>"),
+			want: `it has a table cell with rowspan="2"`,
+		},
+		{
+			name: "with a code block in a cell",
+			html: page("T", enough+"<table><tr><td><pre>a:\n  b</pre></table>"),
+			want: "it has a code block in a table",
 		},
 	}
 	for _, tt := range tests {

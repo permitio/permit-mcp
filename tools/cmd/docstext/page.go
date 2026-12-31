@@ -46,11 +46,14 @@ func (w writer) write(content []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	article := articleOf(page)
-	if article == nil {
-		return "", errors.New("it has no article")
+	article, err := articleOf(page)
+	if err != nil {
+		return "", err
 	}
 	clean(article)
+	if err := w.check(article); err != nil {
+		return "", err
+	}
 	if err := nameTabs(article); err != nil {
 		return "", err
 	}
@@ -94,11 +97,37 @@ func isList(page *html.Node) bool {
 	})) > 0
 }
 
-// articleOf is the element of the page that holds what its source says, or nil.
-func articleOf(page *html.Node) *html.Node {
+// articleOf is the element of the page that holds what its source says.
+func articleOf(page *html.Node) (*html.Node, error) {
+	var found []*html.Node
 	for _, a := range all(page, tag("article")) {
-		if found := all(a, class("theme-doc-markdown")); len(found) > 0 {
-			return found[0]
+		found = append(found, all(a, class("theme-doc-markdown"))...)
+	}
+	if len(found) != 1 {
+		return nil, fmt.Errorf("it has %d articles", len(found))
+	}
+	return found[0], nil
+}
+
+// linkAddress is an address that Markdown takes whole. A space ends one, and so does a bracket that
+// none before it opens.
+var linkAddress = regexp.MustCompile(`^([^\s()]|\([^\s()]*\))*$`)
+
+// check returns an error for what the Markdown would show as something else.
+func (w writer) check(article *html.Node) error {
+	for _, link := range all(article, tag("a")) {
+		if address := w.address(link); !linkAddress.MatchString(address) {
+			return fmt.Errorf("it has a link to %q", address)
+		}
+	}
+	for _, cell := range all(article, tag("td", "th")) {
+		for _, name := range []string{"colspan", "rowspan"} {
+			if n := attribute(cell, name); n != "" && n != "1" {
+				return fmt.Errorf("it has a table cell with %s=%q", name, n)
+			}
+		}
+		if len(all(cell, tag("pre"))) > 0 {
+			return errors.New("it has a code block in a table")
 		}
 	}
 	return nil
@@ -228,7 +257,11 @@ func nameTabs(article *html.Node) error {
 			return fmt.Errorf("it has %d tabs and %d tab panels", len(tabs), len(panels))
 		}
 		for i, panel := range panels {
-			panel.InsertBefore(bold(plain(tabs[i])), panel.FirstChild)
+			name := plain(tabs[i])
+			if name == "" {
+				return errors.New("it has a tab without a name")
+			}
+			panel.InsertBefore(bold(name), panel.FirstChild)
 		}
 		list.Parent.RemoveChild(list)
 		named += len(panels)
