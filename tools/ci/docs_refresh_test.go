@@ -18,7 +18,8 @@ const (
 	refreshBranch = "refs/heads/ci/docs-refresh"
 	refreshTitle  = "Update the copy of the docs to 2027-01-04"
 	lookForPull   = "gh pr list --repo o/r --head ci/docs-refresh --base main --state all" +
-		" --limit 1000 --json number,state,headRefOid,isCrossRepository,reviewDecision\n"
+		" --limit 1000 --json number,state,headRefOid,isCrossRepository,reviewDecision," +
+		"latestReviews\n"
 	openPull = "gh api --method POST repos/o/r/pulls -f title=" + refreshTitle +
 		" -f head=ci/docs-refresh -f base=main -F body=@description.md --jq .number\n"
 	editPull = "gh api --method PATCH repos/o/r/pulls/7 -f title=" + refreshTitle +
@@ -32,6 +33,12 @@ const (
 		`"reviewDecision":"REVIEW_REQUIRED"}`
 	approved = `{"number":7,"state":"OPEN","headRefOid":"SEEN","isCrossRepository":false,` +
 		`"reviewDecision":"APPROVED"}`
+	// Somebody else asked for changes. The approval counts again once that review is dismissed.
+	approvedByOne = `{"number":7,"state":"OPEN","headRefOid":"SEEN","isCrossRepository":false,` +
+		`"reviewDecision":"CHANGES_REQUESTED","latestReviews":[{"state":"APPROVED"},` +
+		`{"state":"CHANGES_REQUESTED"}]}`
+	refused = `{"number":7,"state":"OPEN","headRefOid":"SEEN","isCrossRepository":false,` +
+		`"reviewDecision":"CHANGES_REQUESTED","latestReviews":[{"state":"CHANGES_REQUESTED"}]}`
 	merged = `{"number":4,"state":"MERGED","headRefOid":"SEEN","isCrossRepository":false,` +
 		`"reviewDecision":"APPROVED"}`
 	closed = `{"number":3,"state":"CLOSED","headRefOid":"SEEN","isCrossRepository":false,` +
@@ -146,6 +153,15 @@ func (p docsPush) branch(more func()) {
 	p.git("push", "--quiet", "origin", "HEAD:"+refreshBranch)
 	p.git("fetch", "--quiet", "origin")
 	p.git("switch", "--quiet", "trunk")
+}
+
+// merge puts a refresh on the branch and on main. The checkout is that of a re-run: at the commit
+// of the first run, which actions/checkout also sets origin/main to.
+func (p docsPush) merge() {
+	p.t.Helper()
+	p.branch(nil)
+	p.git("push", "--quiet", "origin", "refs/remotes/origin/ci/docs-refresh:refs/heads/main")
+	p.git("update-ref", "refs/remotes/origin/main", "HEAD")
 }
 
 // question changes a file outside of the copy, as somebody does when a page that answers a question
@@ -422,7 +438,15 @@ func TestDocsPush(t *testing.T) {
 		// The approval would stay, and nobody has read the new text.
 		"an approved pull request": {
 			prepare: lastWeek, pulls: approved, code: 1,
-			output: "is approved already. Merge it", calls: lookForPull, stays: true,
+			output: "approved pull request 7", calls: lookForPull, stays: true,
+		},
+		"a pull request that one approved and one refused": {
+			prepare: lastWeek, pulls: approvedByOne, code: 1,
+			output: "approved pull request 7", calls: lookForPull, stays: true,
+		},
+		"a pull request that somebody refused": {
+			prepare: lastWeek, pulls: refused,
+			output: "updated pull request 7", calls: lookForPull + signIn + editPull,
 		},
 		"somebody's change on the pull request": {
 			prepare: withQuestion, pulls: ours, code: 1,
@@ -482,6 +506,11 @@ func TestDocsPush(t *testing.T) {
 				p.remote.git("update-ref", refreshBranch, "refs/heads/main")
 			},
 			code: 2, output: "could not be pushed", calls: lookForPull + signIn, stays: true,
+		},
+		// A re-run starts from the commit of the first run.
+		"a re-run after the merge": {
+			prepare: docsPush.merge, pulls: merged, code: 1,
+			output: "a re-run starts from the old one", stays: true,
 		},
 		"no app": {args: []string{"push"}, output: "Pushed", calls: lookForPull + signIn},
 		"no app, and somebody's change": {
@@ -572,12 +601,14 @@ func TestDocsLeftOver(t *testing.T) {
 		output   string
 		calls    string
 	}{
-		"no branch": {noBranch: true, output: "has nothing that is left", calls: lookForPull},
+		"no branch": {
+			noBranch: true, output: "has no text of the docs that is left", calls: lookForPull,
+		},
 		"a pull request that was merged": {
-			pulls: merged, output: "has nothing that is left", calls: lookForPull,
+			pulls: merged, output: "has no text of the docs that is left", calls: lookForPull,
 		},
 		"a pull request that was closed": {
-			pulls: closed, output: "has nothing that is left", calls: lookForPull,
+			pulls: closed, output: "has no text of the docs that is left", calls: lookForPull,
 		},
 		"an open pull request": {
 			pulls: ours, code: 1, output: "Close pull request 7", calls: lookForPull,
@@ -621,6 +652,21 @@ func TestDocsLeftOver(t *testing.T) {
 			}
 		})
 	}
+	// As when somebody merged the same text by hand. Only the day differs.
+	t.Run("a branch with the text of main", func(t *testing.T) {
+		p := newDocsPush(t)
+		p.branch(func() { p.copyOf("2027-01-01", docsText{"a": "Text."}) })
+		for _, pulls := range []string{"", ours} {
+			p.pulls(pulls)
+			p.refresh(nil, "unchanged").want(t, 0, "has no text of the docs that is left")
+		}
+	})
+	t.Run("a re-run after the merge", func(t *testing.T) {
+		p := newDocsPush(t)
+		p.merge()
+		p.pulls(merged)
+		p.refresh(nil, "unchanged").want(t, 1, "a re-run starts from the old one")
+	})
 }
 
 func TestDocsRefreshWorkflow(t *testing.T) {

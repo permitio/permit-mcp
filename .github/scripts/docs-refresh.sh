@@ -12,18 +12,19 @@
 #                       text than main, as somebody could merge that.
 #
 # The scan comes before the push, as this repository is public, and as CI of release/v1 scans every
-# branch. The branch starts anew from main each time. Nothing is pushed when its open pull request
-# is approved, as the approval would stay for text that nobody read, or when somebody changed other
-# files on the branch, such as a question whose answer moved. GitHub keeps the branch after a merge,
-# so one that is where a merged or closed pull request left it is done with, whatever it has.
+# branch. The branch starts anew from main each time. Nothing is pushed when somebody approved its
+# open pull request, as the approval would stay for text that nobody read, or when somebody changed
+# other files on the branch, such as a question whose answer moved. GitHub keeps the branch after a
+# merge, so one that is where a merged or closed pull request left it is done with, whatever it has.
+# A re-run starts from the main of the first run, so it stops when main has another copy by now.
 #
-# commit needs what docs-scan.sh needs. push and unchanged need gh, GITHUB_REPOSITORY, the
-# remote-tracking branches of origin, and GH_TOKEN. For push it has to write contents, and pull
-# requests with DESCRIPTION. For unchanged it has to read pull requests. This script merges, closes
-# and approves nothing.
+# commit needs what docs-scan.sh needs. push and unchanged need gh, GITHUB_REPOSITORY, the remote
+# origin with its remote-tracking branches, and GH_TOKEN. For push it has to write contents, and
+# pull requests with DESCRIPTION. For unchanged it has to read pull requests. This script merges,
+# closes and approves nothing.
 #
 # Exit codes: 0 when it is done; 1 on a secret, or when a person has to do something about the
-# branch or its pull request first; 2 when it did not complete.
+# branch or its pull request, or to start a new run; 2 when it did not complete.
 set -Eeuo pipefail
 
 fail() {
@@ -59,34 +60,45 @@ commit() {
   .github/scripts/docs-scan.sh HEAD^ || exit $?
 }
 
-# look sets `seen` to the commit of the branch, `number` and `decision` to those of its open pull
-# request, and `in_use` to true unless the branch is not there or done with.
+# look <commit> stops when main has another copy of the docs than <commit>, where this run started.
+# It sets `seen` to the commit of the branch, `number` to that of its open pull request, `approved`
+# to true when somebody approved that, and `in_use` to true unless the branch is not there or done
+# with.
 look() {
   local pull
   [[ -n ${GH_TOKEN:-} ]] || fail "GH_TOKEN is not set"
   [[ -n $repo ]] || fail "GITHUB_REPOSITORY is not set"
+  # In a re-run, actions/checkout sets origin/main to the commit of the first run too.
+  git -C "$root" fetch --quiet origin refs/heads/main || fail "main could not be fetched"
+  if ! git -C "$root" diff --quiet "$1" FETCH_HEAD -- "$content"; then
+    echo "::error title=Docs refresh::Nothing was pushed, as main has another copy of the docs by" \
+      "now. Start a new run with Run workflow, as a re-run starts from the old one."
+    exit 1
+  fi
   gh pr list --repo "$repo" --head "$branch" --base main --state all --limit 1000 \
-    --json number,state,headRefOid,isCrossRepository,reviewDecision >"$work/all.json" ||
+    --json number,state,headRefOid,isCrossRepository,reviewDecision,latestReviews \
+    >"$work/all.json" ||
     fail "the pull requests could not be listed"
   # A fork can have a branch of the same name.
   jq 'map(select(.isCrossRepository | not))' "$work/all.json" >"$work/pulls.json"
   pull=$(jq -c 'map(select(.state == "OPEN"))[0] // {}' "$work/pulls.json")
   number=$(jq -r '.number // empty' <<<"$pull")
-  decision=$(jq -r '.reviewDecision // empty' <<<"$pull")
+  # The decision hides an approval while somebody else asks for changes.
+  approved=$(jq 'any(.reviewDecision, .latestReviews[]?.state; . == "APPROVED")' <<<"$pull")
   seen=$(git -C "$root" for-each-ref --format='%(objectname)' "refs/remotes/origin/$branch")
   in_use=$(jq --arg seen "$seen" --arg number "$number" \
     '$seen != "" and ($number != "" or all(.[]; .headRefOid != $seen))' "$work/pulls.json")
 }
 
 push() {
-  local description=$1 repo=${GITHUB_REPOSITORY:-} number decision seen in_use title
+  local description=$1 repo=${GITHUB_REPOSITORY:-} number approved seen in_use title
   [[ -z $description || -f $description ]] || fail "there is no file $description"
   [[ -z $description || $description == /* ]] || description=$PWD/$description
   cd -- "$root"
-  look
-  if [[ $decision == APPROVED ]]; then
-    echo "::error title=Docs refresh::Nothing was pushed, as pull request $number is approved" \
-      "already. Merge it, and start this workflow again."
+  look HEAD^
+  if [[ $approved == true ]]; then
+    echo "::error title=Docs refresh::Nothing was pushed, as somebody approved pull request" \
+      "$number already. Merge or close it, and start a new run."
     exit 1
   fi
   if [[ $in_use == true ]]; then
@@ -95,11 +107,11 @@ push() {
       "$guard" cat "$work/others"
       if [[ -n $number ]]; then
         echo "::error title=Docs refresh::Nothing was pushed, as pull request $number also" \
-          "changes the files in the log above. Merge or close it, and start this workflow again."
+          "changes the files in the log above. Merge or close it, and start a new run."
       else
         echo "::error title=Docs refresh::Nothing was pushed, as the branch $branch also" \
           "changes the files in the log above. Open a pull request with it and merge that, or" \
-          "delete the branch, and start this workflow again."
+          "delete the branch, and start a new run."
       fi
       exit 1
     fi
@@ -125,10 +137,11 @@ push() {
 }
 
 unchanged() {
-  local repo=${GITHUB_REPOSITORY:-} number decision seen in_use
-  look
-  if [[ $in_use != true ]]; then
-    echo "The branch $branch has nothing that is left to merge."
+  local repo=${GITHUB_REPOSITORY:-} number approved seen in_use
+  look HEAD
+  # The same text can come to main another way. about.json differs then, as it has the day.
+  if [[ $in_use != true ]] || git -C "$root" diff --quiet HEAD "$seen" -- "$content/*.md"; then
+    echo "The branch $branch has no text of the docs that is left to merge."
   elif [[ -n $number ]]; then
     echo "::error title=Docs refresh::The docs are as on main again, and pull request $number" \
       "still has another text. Close pull request $number."

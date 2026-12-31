@@ -50,9 +50,10 @@ jobs:
       - name: Say what to do about a page that cannot be converted
         if: failure() && steps.text.outcome == 'failure'
         run: >-
-          echo "::error title=Docs refresh::No page was changed. The step before this one names each
-          page that docstext cannot convert, and why. Correct it in permitio/docs, or, when nothing
-          is wrong with it, change tools/cmd/docstext. Then start this workflow again."
+          echo "::error title=Docs refresh::No page was changed. When the step before this one names
+          pages that docstext cannot convert, correct them in permitio/docs, or, when nothing is
+          wrong with them, change tools/cmd/docstext. Then start a new run, as a re-run has the old
+          code."
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: docs-text

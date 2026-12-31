@@ -189,15 +189,16 @@ the run. Nothing merges it by itself. To review it, read its description, not ev
 - For each page that is gone, look where its text went.
 
 Merge the pull request before the next Monday. The next run replaces the pages on the branch, also
-one that somebody changed there. It fails and pushes nothing when the pull request is approved, as
-the approval would stay for text that nobody read. It does the same when somebody changed files
-outside of `internal/docs/content/` on the branch, until its pull request is merged or closed. When
-the docs are as on `main` again, it fails until the pull request with the other text is closed, or
-the branch without one is deleted.
+one that somebody changed there. It fails and pushes nothing when somebody approved the pull
+request, as the approval would stay for text that nobody read. It does the same when somebody
+changed files outside of `internal/docs/content/` on the branch, until its pull request is merged or
+closed. When the docs are as on `main` again, it fails until the pull request with the other text is
+closed, or the branch without one is deleted.
 
-A failed run posts to Slack, and its log says what to do. It also fails when more than 5% of the
-pages are gone. If that was on purpose, raise the limit in `docs-changes.sh` with a pull request,
-start the workflow, and lower it again.
+A failed run posts to Slack, and its log says what to do. Start a new run after that: a re-run has
+the text and the scripts that `main` had at the first one. A run also fails when more than 5% of the
+pages are gone. If that was on purpose, raise the limit in `docs-changes.sh` and in `TestDocsGone`
+with a pull request, start a new run, and lower it again.
 
 When you commit the text by hand, look for secrets before you push it, as this repository is public:
 
