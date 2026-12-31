@@ -24,7 +24,7 @@ const reviewed = `{"name":"release","can_admins_bypass":false,"protection_rules"
 	`{"type":"branch_policy"}]}`
 
 // releaseCheck runs release-check.sh in the checkout of a tag. The commit of the tag is on main,
-// unless the tag is named in offMain.
+// unless it is offMain: then it comes after the one on main, which has the tag v2.0.2.
 func releaseCheck(
 	t *testing.T, programs releasePrograms, tag, environment string, offMain bool, env ...string,
 ) (result, string) {
@@ -34,6 +34,7 @@ func releaseCheck(
 	r.commit()
 	r.git("update-ref", "refs/remotes/origin/main", "HEAD")
 	if offMain {
+		r.git("tag", "v2.0.2")
 		r.commit()
 	}
 	r.git("tag", tag)
@@ -69,27 +70,27 @@ func TestReleaseCheck(t *testing.T) {
 		},
 		{
 			name: "no image repository", tag: "v2.0.0", environment: reviewed,
-			env: []string{"IMAGE_REPOSITORY="}, code: 1, want: "variable IMAGE_REPOSITORY",
+			env: []string{"IMAGE_REPOSITORY="}, code: 1, want: "IMAGE_REPOSITORY in ci.yml",
 		},
 		{
 			name: "an image repository with a tag", tag: "v2.0.0", environment: reviewed,
 			env:  []string{"IMAGE_REPOSITORY=ghcr.io/o/permit-mcp:latest"},
-			code: 1, want: "variable IMAGE_REPOSITORY",
+			code: 1, want: "IMAGE_REPOSITORY in ci.yml",
 		},
 		{
 			name: "a registry without a login", tag: "v2.0.0", environment: reviewed,
 			env:  []string{"IMAGE_REPOSITORY=registry.example.test/o/permit-mcp"},
-			code: 1, want: "variable IMAGE_REPOSITORY",
+			code: 1, want: "IMAGE_REPOSITORY in ci.yml",
 		},
 		{
 			name: "a host that starts like GitHub's registry", tag: "v2.0.0", environment: reviewed,
 			env:  []string{"IMAGE_REPOSITORY=ghcr.io.example.test/o/permit-mcp"},
-			code: 1, want: "variable IMAGE_REPOSITORY",
+			code: 1, want: "IMAGE_REPOSITORY in ci.yml",
 		},
 		{
 			name: "an image without an owner", tag: "v2.0.0", environment: reviewed,
 			env:  []string{"IMAGE_REPOSITORY=ghcr.io/permit-mcp"},
-			code: 1, want: "variable IMAGE_REPOSITORY",
+			code: 1, want: "IMAGE_REPOSITORY in ci.yml",
 		},
 		{name: "no environment", tag: "v2.0.0", code: 1, want: "no environment release"},
 		{
@@ -169,5 +170,7 @@ func TestReleaseCheckNeedsATag(t *testing.T) {
 		t.Errorf("GitHub was asked:\n%s", calls)
 	}
 	got, _ = releaseCheck(t, programs, "v2.0.0", reviewed, false, "GITHUB_REF=refs/tags/v2.0.1")
-	got.want(t, 2, "could not run")
+	got.want(t, 2, "there is no tag v2.0.1")
+	got, _ = releaseCheck(t, programs, "v2.0.0", reviewed, true, "GITHUB_REF=refs/tags/v2.0.2")
+	got.want(t, 2, "the checkout is not the commit of v2.0.2")
 }

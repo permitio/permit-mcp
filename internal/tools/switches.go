@@ -18,6 +18,11 @@ type Switches interface {
 	// Blocks reports whether a member may not use the server at all. login is the sub of their
 	// token, and id is theirs at Permit, or the nil UUID as long as Permit has not said it.
 	Blocks(login string, id uuid.UUID) bool
+	// MayChange reports whether this member may change something in the organization: changes are
+	// on, the organization is served, and they are not blocked. It answers from one state, as an
+	// edit between two questions could make a change possible that the switches allow neither
+	// before nor after it.
+	MayChange(organization uuid.UUID, login string, id uuid.UUID) bool
 }
 
 // What a caller is told when a switch is off.
@@ -105,10 +110,18 @@ func (c *call) serves(session *permitapi.Session) error {
 // mayChange returns an error unless the caller may change something in the organization of session
 // now.
 func (c *call) mayChange(session *permitapi.Session) error {
+	login := ""
+	if c.caller != nil {
+		login = c.caller.Subject
+	}
+	switches := c.registry.deps.Switches
+	may := switches == nil ||
+		switches.MayChange(session.Organization().ID, login, c.record.MemberID)
+	// This says why not, and also asks what is no switch: whether MCP is on for the organization.
 	if err := c.serves(session); err != nil {
 		return err
 	}
-	if c.registry.changesAreOff() {
+	if !may {
 		return errChangesOff
 	}
 	return nil

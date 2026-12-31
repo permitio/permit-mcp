@@ -15,16 +15,19 @@ Scripts tested this on Keycloak 26.8.4:
 - The file was imported into a new Keycloak. The commands below also added its scopes and clients to a
   realm that existed, with `docker exec` instead of `kubectl exec`.
 - In both realms, a member signed in, and their token was exchanged the way the MCP server does it.
-- Keycloak refused a sign-in at `mcp-client` without PKCE or to another address, the device flow,
-  self-registration, and an exchange with a wrong secret or for another audience.
+- Keycloak refused a sign-in at `mcp-client` without PKCE or to another address, one at `permit-api`
+  without PKCE, the device flow, self-registration, and an exchange with a wrong secret or for another
+  audience.
 - A refresh token worked only once, also one of `offline_access`. In the realm that existed, it worked
   twice until **Revoke Refresh Token** was on.
 - A client that was added to the imported realm for something else got no token for the MCP server.
 - Ways around the server were tested on the realm that this one is made from.
 
+The MCP server also ran with this realm, the Permit API and a PDP, all on one computer (PER-21789).
+
 This was not tested yet:
 
-- The MCP server and the Permit API with this realm. Try the whole setup on a test system first.
+- An on-prem installation of Permit with this realm. Try the whole setup on a test system first.
 - A real MCP client app, and how it finds the sign-in page of a Keycloak that is served under a path, as
   in `https://permit.example.com/auth`.
 - Any other version of Keycloak. Use 26.8.2 or later.
@@ -37,7 +40,7 @@ This was not tested yet:
 | --- | --- |
 | `mcp-client` | The MCP clients of your members. It is public, so it has no secret, and has to use PKCE. Members are asked once before it gets access |
 | `https://mcp.example.com/mcp` | The MCP server. It can exchange tokens, and nobody can sign in with it. Its client id is the URL of the MCP server |
-| `permit-api` | The Permit API and its dashboard. An exchange has to name an existing client as the audience, and this is it |
+| `permit-api` | The Permit API and its dashboard. It is public too, and has to use PKCE. An exchange has to name an existing client as the audience, and this is it |
 
 and with these client scopes:
 
@@ -178,6 +181,7 @@ kcadm get clients -r "$REALM" | jq --arg url "$MCP_URL" --arg api "$API_CLIENT" 
       ([.["included.client.audience"], .["included.custom.audience"]] | index($api))))
   | {clientId, redirectUris, directAccessGrantsEnabled, implicitFlowEnabled,
      deviceFlow: (.attributes["oauth2.device.authorization.grant.enabled"] // "false"),
+     pkce: .attributes["pkce.code.challenge.method"],
      defaultClientScopes, optionalClientScopes}'
 ```
 
@@ -186,6 +190,8 @@ kcadm get clients -r "$REALM" | jq --arg url "$MCP_URL" --arg api "$API_CLIENT" 
   `implicitFlowEnabled` and `deviceFlow`, and only https URLs of the dashboard. If not, correct that
   first: a program could get a token for the Permit API there without the MCP server, such as with a
   member's password.
+- `mcp-client` and the dashboard's client have to have `S256` for `pkce`. If the dashboard's has not, see
+  [the rules](#rules-that-keep-it-safe).
 
 Then [get the secret](#the-secret-of-the-mcp-server).
 
@@ -295,6 +301,10 @@ the settings of the realm decide who can get one without the MCP server.
 - **The dashboard's client has only https URLs of the dashboard as redirect URIs**: no `localhost`, no
   wildcard. **Direct access grants**, **Implicit flow** and **OAuth 2.0 Device Authorization Grant** are
   off. Any program could use its public client id otherwise.
+- **The dashboard's client has to use PKCE**, as the file sets: **Proof Key for Code Exchange Code
+  Challenge Method** is `S256`. Without it, whoever gets hold of a code from a sign-in can have a token for
+  the Permit API. Permit's dashboard sends `S256`. In a realm that existed before, set it for the
+  dashboard's client, and check on a test system that people can still sign in.
 - **A refresh token works only once.** The file sets that. In a realm that existed before, turn on
   **Revoke Refresh Token** in **Realm settings** > **Tokens**, with 0 for **Refresh Token Max Reuse**.
   Otherwise, whoever copies the refresh token of an MCP client can use it unnoticed, beside the client.
@@ -359,8 +369,8 @@ To open it, in the admin console:
    ```
 
    Leave `auto-configure` on: without it, registration is refused. The policy covers **every** public
-   client of the realm, the dashboard's too. Check on a test system that the dashboard uses PKCE with
-   S256. If it does not, nobody can sign in to it any more.
+   client of the realm, the dashboard's too. Permit's dashboard uses PKCE with S256. Check on a test
+   system that yours does: if it does not, nobody can sign in to it any more.
 
 ## When it does not work
 

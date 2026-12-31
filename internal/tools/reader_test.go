@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 )
@@ -42,11 +43,12 @@ func TestWeightCoversWhatDecodingTakes(t *testing.T) {
 	}
 }
 
-// TestAPlanTakesNoMoreThanItHolds compares the most memory that is in use while a plan is made of a
-// long answer with what the plan holds of the budget. It measures in a process of its own, which
-// stops while its garbage is collected. A collector that works beside the program counts all that
-// is made meanwhile as in use, and on a busy computer that can be more than the plan itself.
-func TestAPlanTakesNoMoreThanItHolds(t *testing.T) {
+// TestACallTakesNoMoreThanItHolds compares the most memory that is in use while a plan is made of a
+// long answer, or one is read, with what the call holds of the budget. It measures in a process of
+// its own, which stops while its garbage is collected. A collector that works beside the program
+// counts all that is made meanwhile as in use, and on a busy computer that can be more than the
+// plan itself.
+func TestACallTakesNoMoreThanItHolds(t *testing.T) {
 	const stops = "GODEBUG=gcstoptheworld=1"
 	if !slices.Contains(os.Environ(), stops) {
 		//nolint:gosec // G702: the test binary runs itself.
@@ -84,45 +86,68 @@ func TestAPlanTakesNoMoreThanItHolds(t *testing.T) {
 			return fmt.Sprintf(`"%x":{"key":"%x"}`, i, i)
 		}) + "}",
 	})
+	// Each of these takes 6 bytes where the server writes it as JSON.
+	escaped := func(character string) planned {
+		return roleAnswers(strings.Replace(aRole, `"Editor"`,
+			`"`+strings.Repeat(character, 2_000_000/len(character))+`"`, 1))
+	}
+	const look = `{"role_id":"editor"}`
 	for name, tt := range map[string]struct {
 		answers              planned
 		operation, arguments string
 	}{
-		"short permissions": {role(`"d:%x"`), "update_role", renaming},
-		"long permissions":  {role(`"document:action-%06d"`), "update_role", renaming},
+		"a read of a long text":     {escaped("a"), "get_role", look},
+		"a read of signs":           {escaped("<"), "get_role", look},
+		"a read of line separators": {escaped("\u2028"), "get_role", look},
+		"short permissions":         {role(`"d:%x"`), "update_role", renaming},
+		"long permissions":          {role(`"document:action-%06d"`), "update_role", renaming},
 		"another list of permissions": {
 			role(`"d:%x"`), "update_role",
 			`{"role_id":"editor","body":{"permissions":["doc:read"]}}`,
 		},
 		"actions": {resource, "update_resource", `{"resource_id":"doc","body":{"name":"Paper"}}`},
 	} {
-		b, _ := planBench(t, false, tt.answers)
-		b.session()
-		runtime.GC()
-		before, took, held := live(), int64(0), int64(0)
-		done := make(chan string, 1)
-		go func() {
-			text, failed := b.call(toolPlan, planIn(tt.operation, tt.arguments))
-			if !failed {
-				text = ""
+		synctest.Test(t, func(t *testing.T) {
+			b, _ := planBench(t, false, tt.answers)
+			b.session()
+			runtime.GC()
+			before, took, held := live(), int64(0), int64(0)
+			for _, answer := range tt.answers {
+				// The loop below can miss the moment at which it holds this.
+				held = max(held, permitapi.Weight([]byte(answer)))
 			}
-			done <- text
-		}()
-		for planning := true; planning; {
-			select {
-			case text := <-done:
-				if planning = false; text != "" {
-					t.Errorf("%s: it answers %.200s", name, text)
+			done := make(chan string, 1)
+			go func() {
+				tool := toolPlan
+				if tt.arguments == look {
+					tool = toolRead
 				}
-			default:
-				took, held = max(took, live()-before), max(held, b.registry.budget.Held())
-				runtime.Gosched()
+				text, failed := b.call(tool, planIn(tt.operation, tt.arguments))
+				if !failed {
+					text = ""
+				}
+				done <- text
+			}()
+			for planning := true; planning; {
+				select {
+				case text := <-done:
+					if planning = false; text != "" {
+						t.Errorf("%s: it answers %.200s", name, text)
+					}
+				default:
+					took, held = max(took, live()-before), max(held, b.registry.budget.Held())
+					runtime.Gosched()
+				}
 			}
-		}
-		t.Logf("%s: it took %d KiB and held %d KiB", name, took>>10, held>>10)
-		if took > held {
-			t.Errorf("%s: it took %d bytes and held %d", name, took, held)
-		}
+			t.Logf("%s: it took %d KiB and held %d KiB", name, took>>10, held>>10)
+			most := held
+			if tt.arguments == look {
+				most += held / 6 // A buffer that doubles: see permitapi.Weight.
+			}
+			if took > most {
+				t.Errorf("%s: it took %d bytes and held %d", name, took, held)
+			}
+		})
 	}
 }
 

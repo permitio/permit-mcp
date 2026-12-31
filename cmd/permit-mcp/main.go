@@ -63,7 +63,7 @@ func run(
 	var err error
 	switch args[0] {
 	case "http":
-		err = serveHTTP(ctx, getenv, out)
+		err = serveHTTP(ctx, getenv, out, machineNetwork())
 	case "stdio":
 		// The client gets the log over a pipe. When it does not read that, its calls go on.
 		queue := logging.NewQueue(stderr)

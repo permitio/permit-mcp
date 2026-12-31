@@ -132,7 +132,8 @@ var policyGuardsEntries = map[string]Entry{
 		Tier:    TierRead,
 		Description: "Lists the rules of a policy guard scope. Each allows or denies an action " +
 			"on a resource to a role or a user set in all environments of the projects in the " +
-			"scope, and protects what it names from changes there.",
+			"scope, and protects what it names from changes there. One that denies and has a " +
+			"set takes no access away.",
 		Fields: []string{
 			"id", "role_key", "resource_key", "action_key", "is_allowed",
 			"user_set.key", "user_set.attribute", "user_set.operator", "user_set.value",
@@ -147,8 +148,13 @@ var policyGuardsEntries = map[string]Entry{
 			"resource to a role or a user set in all environments of its projects. That can go " +
 			"on after the answer, whose status is then processing. Its result cannot be asked " +
 			"for later. All names in a rule have to be keys, also the attribute of a set: " +
-			"country and not user.country. A rule that allows an action cannot have both " +
-			"user_set and resource_set here, and one with a resource_set needs a role_key.",
+			"country and not user.country. The value of a set is a text, so its operator is " +
+			"equals, not-equals, contains, or array_contains for an attribute that is a list. " +
+			"With a date as the value, less-than, less-than-equals, greater-than and " +
+			"greater-than-equals work too. A rule needs a role_key or a user_set, and not " +
+			"both. One that allows an action cannot have both user_set and resource_set here. " +
+			"One that denies and has a set takes no access away: it protects what it names " +
+			"from changes.",
 		Fields: policyGuardsTaskFields,
 		Effects: "Applies all rules of the scope again in every environment of its projects: " +
 			"creates the resources, actions, roles and condition sets that they name and that " +
@@ -161,10 +167,11 @@ var policyGuardsEntries = map[string]Entry{
 			Warnings: []Warning{
 				{When: "body.user_set", Text: "An environment that has a user set with this key " +
 					"keeps it with its own conditions, not those in user_set, and the rule is " +
-					"about that set."},
+					"about that set. A rule that denies takes no access away from a user set."},
 				{When: "body.resource_set", Text: "An environment that has a resource set with " +
 					"this key keeps it with its own conditions, not those in resource_set, and " +
-					"the rule is about that set."},
+					"the rule is about that set. A rule that denies takes away no access to " +
+					"a resource set."},
 			},
 		},
 	},

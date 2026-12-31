@@ -191,6 +191,10 @@ func (c *call) log(ctx context.Context, outcome audit.Outcome, err error) {
 	status, answered := errors.AsType[*permitapi.StatusError](err)
 	failed, decided := errors.AsType[*permitapi.PDPError](err)
 	switch {
+	case outcome == audit.Limited && errors.Is(err, limits.ErrNoRoom):
+		// It is this server that has no room, whoever the answer was to come from. A call that was
+		// canceled while it waited for room has another outcome.
+		reason = limits.ErrNoRoom.Error()
 	case answered && (outcome == audit.Failed || outcome == audit.Limited):
 		reason = status.Error() // It has the status and nothing else.
 	case decided && outcome == audit.Limited:
@@ -199,7 +203,7 @@ func (c *call) log(ctx context.Context, outcome audit.Outcome, err error) {
 	case outcome == audit.Failed:
 		// Nothing is known of such an error, and its text could hold what the call was about.
 		reason = fmt.Sprintf("%T", root(err))
-	case outcome == audit.Unavailable, outcome == audit.Unknown, errors.Is(err, limits.ErrNoRoom),
+	case outcome == audit.Unavailable, outcome == audit.Unknown,
 		errors.Is(err, permitapi.ErrCredentialRefused), errors.Is(err, permitapi.ErrSignInFirst):
 		// These errors promise to hold no secret and nothing of the account.
 	default:

@@ -17,12 +17,14 @@ import (
 func TestWeight(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]int64{
-		`0`:        1 * copies,
-		`[0,0]`:    5*copies + 2*weightOfValue,
-		`{"a":0}`:  7*copies + weightOfObject + weightOfValue,
-		`",:[{"`:   6 * copies,
-		`"\",[{"`:  7 * copies,
-		`["\\",0]`: 8*copies + 2*weightOfValue,
+		`0`:          1 * copies,
+		`[0,0]`:      5*copies + 2*weightOfValue,
+		`{"a":0}`:    7*copies + weightOfObject + weightOfValue,
+		`",:[{"`:     6 * copies,
+		`"\",[{"`:    7 * copies,
+		`["\\",0]`:   8*copies + 2*weightOfValue,
+		`"a<>&"`:     6*copies + 3*weightOfEscape,
+		"\"\u2028\"": 5*copies + weightOfEscape,
 	} {
 		if got := Weight([]byte(text)); got != want {
 			t.Errorf("%s weighs %d, want %d", text, got, want)
@@ -129,17 +131,19 @@ func TestAReadWithoutRoom(t *testing.T) {
 
 func TestAWriteTakesNoRoom(t *testing.T) {
 	t.Parallel()
-	b := limits.NewBudget(1)
-	ctx, end := b.Begin(t.Context())
-	defer end()
-	api, session := recording(t, replying(200, heavy))
-	if err := write(ctx, session); err != nil {
-		t.Error(err)
-	}
-	api.checkArrived(t, 1)
-	if held := b.Held(); held != 0 {
-		t.Errorf("it took %d bytes", held)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		b := limits.NewBudget(1)
+		ctx, end := b.Begin(t.Context())
+		defer end()
+		api, session := recordingInMemory(t, replying(200, heavy))
+		if err := write(ctx, session); err != nil {
+			t.Error(err)
+		}
+		api.checkArrived(t, 1)
+		if held := b.Held(); held != 0 {
+			t.Errorf("it took %d bytes", held)
+		}
+	})
 }
 
 // TestADecisionWithoutRoom has a budget in which no answer fits, for one reason or the other.
@@ -177,21 +181,25 @@ func TestADecisionHoldsWhatItsAnswerWeighs(t *testing.T) {
 	t.Parallel()
 	const text = `{"allow": true}`
 	for status, want := range map[int]int64{200: Weight([]byte(text)), 500: 0} {
-		b := limits.NewBudget(maxAnswerBytes)
-		decider, _ := servePDP(t, func(w http.ResponseWriter, _ *http.Request) {
-			if held := b.Held(); held != maxAnswerBytes {
-				t.Errorf("%d bytes are taken while a question is under way", held)
+		synctest.Test(t, func(t *testing.T) {
+			b := limits.NewBudget(maxAnswerBytes)
+			answer := func(w http.ResponseWriter, _ *http.Request) {
+				if held := b.Held(); held != maxAnswerBytes {
+					t.Errorf("%d bytes are taken while a question is under way", held)
+				}
+				w.WriteHeader(status)
+				_, _ = io.WriteString(w, text)
 			}
-			w.WriteHeader(status)
-			_, _ = io.WriteString(w, text)
+			pdp := httptest.NewTestServer(t, http.HandlerFunc(answer))
+			ctx, end := b.Begin(t.Context())
+			_, err := newDecider(t, pdp).Check(ctx, Question{})
+			if (err == nil) != (status == 200) {
+				t.Error(err)
+			}
+			if held := b.Held(); held != want {
+				t.Errorf("%d bytes are taken after a %d, want %d", held, status, want)
+			}
+			end()
 		})
-		ctx, end := b.Begin(t.Context())
-		if _, err := decider.Check(ctx, Question{}); (err == nil) != (status == 200) {
-			t.Error(err)
-		}
-		if held := b.Held(); held != want {
-			t.Errorf("%d bytes are taken after a %d, want %d", held, status, want)
-		}
-		end()
 	}
 }

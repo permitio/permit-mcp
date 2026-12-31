@@ -61,12 +61,13 @@ About the commands:
   need emulation. Its key is made for the run, and no transparency log records it.
 - `image.sh save <file>` is for a private pipeline that runs a server for internal use. It builds and
   checks the image of the checkout in the same way, and writes the registry that holds it to a tar
-  file. It pushes and signs nothing, and its last line has the commit and the digest of the image.
+  file. It pushes and signs nothing, refuses a changed checkout, and prints a line with the commit
+  and the digest of the image.
 
-A push to `main` publishes no image and signs none until the variable `IMAGE_REPOSITORY` is
-[set](#set-up-once). From then on it does both, once `CI` passed. The public transparency log of
-Sigstore then keeps each signature, with the repository, the ref and the commit, and nobody can take
-it out. A tag of 2.x runs the same checks and then a [release](#releases).
+A push to `main` publishes no image and signs none while `IMAGE_REPOSITORY` in `ci.yml` is empty. Once
+it [names an image](#set-up-once), such a push does both, after `CI` passed. The public transparency
+log of Sigstore then keeps each signature, with the repository, the ref and the commit, and nobody can
+take it out. A tag of 2.x runs the same checks and then a [release](#releases).
 
 ### What clients see
 
@@ -311,14 +312,15 @@ these jobs, each only when the one before it succeeded:
 
 | Job | What it does |
 | --- | --- |
-| Check the tag | Fails when the tag is not such a version or its commit is not on `main`, when `IMAGE_REPOSITORY` does not name an image in GitHub's registry, and when the environment `release` is missing, asks no reviewer, or lets admins or whoever pushed the tag go past them |
+| Check the tag | Fails when the tag is not such a version or its commit is not on `main`, when `IMAGE_REPOSITORY` in `ci.yml` does not name an image in GitHub's registry, and when the environment `release` is missing, asks no reviewer, or lets admins or whoever pushed the tag go past them |
 | Build the binaries | Builds the archives for Linux, macOS and Windows on amd64 and arm64, an SBOM and the checksums. The run keeps them as the artifact `release`. Fails when a program does not carry the version of the tag, and runs none of them |
 | Publish the image of the release | **Waits for a reviewer** of the environment `release`. Then builds, checks, publishes and signs the image, with the tag as its tag. Fails while only those who sign in can pull it |
 | Publish the release | Fails when the artifact is not what the build made. Signs the checksums, attests where the files were built, puts everything into a draft release, reads it back and publishes it last, as the latest one when no higher version is public |
 | Check the published release | Downloads the files and pulls the image as a user would, with a token that can only read, and checks all of it, and that nobody can change the release any more |
 
-The first two publish nothing, but a pushed tag is public by itself: `go install` takes the version
-from it before anyone approves. So push a tag only once `CI` passed on `main` for its commit.
+The first two publish nothing, but whoever is signed in to GitHub can download the artifact, which is
+not signed, before anyone approves. A pushed tag is public by itself too: `go install` takes the
+version from it. So push a tag only once `CI` passed on `main` for its commit.
 
 ### Set up once
 
@@ -341,14 +343,13 @@ An admin of the repository does this before the first tag:
       steps, each push to `main` publishes an image that anyone can run, and no reviewer is asked.
    2. An owner of the organization checks that its members may create public packages (Settings of
       the organization, Packages, Package Creation).
-   3. Set the variable `IMAGE_REPOSITORY` (Settings, Secrets and variables, Actions) to
-      `ghcr.io/permitio/permit-mcp`.
-   4. Merge a pull request that takes out what is wrong from then on: "not published anywhere yet" in
+   3. Merge a pull request that sets `IMAGE_REPOSITORY` in `ci.yml` to `ghcr.io/permitio/permit-mcp`,
+      and takes out what is wrong from then on: "not published anywhere yet" in
       [docs/operating.md](docs/operating.md#container-image) and "does not exist yet" in the
-      [README](README.md#verifying-a-release). `image-publish` then
-      publishes the image of that commit of `main`, first as `sha-<commit>-<run>-<attempt>` and, once
-      it is signed, as `sha-<commit>`, with the whole hash of the commit.
-   5. Pull it without a login:
+      [README](README.md#verifying-a-release). `image-publish` then publishes the image of that
+      commit of `main`, first as `sha-<commit>-<run>-<attempt>` and, once it is signed, as
+      `sha-<commit>`, with the whole hash of the commit.
+   4. Pull it without a login:
 
       ```sh
       docker logout ghcr.io
@@ -369,6 +370,11 @@ takes a run of `ci.yml` at its tag. Step 3 limits who can push that tag, and the
 `main` what `ci.yml` does there. A release accepts no image without that signature, and nor should a
 user: [verify it](README.md#verifying-a-release), and run the image by its digest.
 
+Nor does the environment protect the page of the releases. While the run of a tag waits for its
+reviewer, whoever can push to this repository can publish a release for that tag by hand, with other
+files, and with immutable releases nobody can change it afterwards. The run stops at such a release,
+but only after it published the image of the version.
+
 ### Make a release
 
 1. Wait for `CI` to pass on `main`, and tag its newest commit:
@@ -384,8 +390,10 @@ user: [verify it](README.md#verifying-a-release), and run the image by its diges
    For 2.0.0, that later commit changes what this file, the README, [SECURITY.md](SECURITY.md) and
    [docs/operating.md](docs/operating.md#container-image) say of 2.0: each archive holds the README
    of its commit, and a published release cannot change.
-2. When the binaries are built, a reviewer looks at the run and approves it, or rejects it. GitHub
-   fails a run that nobody approved within 30 days.
+2. When the binaries are built, a reviewer first looks at the
+   [releases](https://github.com/permitio/permit-mcp/releases): if there is one for the tag already,
+   someone made it by hand, and the run is rejected. Otherwise the reviewer looks at the run and
+   approves it, or rejects it. GitHub fails a run that nobody approved within 30 days.
 3. When the last job passed, edit the notes of the release: GitHub allows that at any time.
 
 If a job fails, choose **Re-run failed jobs**. That goes on with the draft that is there. Nothing that

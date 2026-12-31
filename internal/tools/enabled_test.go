@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
@@ -103,32 +104,34 @@ func TestMCPIsOff(t *testing.T) {
 	for _, tool := range inOrganization() {
 		t.Run(tool, func(t *testing.T) {
 			t.Parallel()
-			s, o := newEnabled(t)
-			in := s.input(tool)
-			charged := s.charged()
-			for name, end := range notOn {
-				o.turn(orgA, end)
-				o.reset(nil)
-				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-					refusal{refusedBy(tool, mcpOffText), audit.Refused}, false)
-				record := s.lastRecord()
-				if record["organization"] != orgA || record["member_id"] != memberID {
-					t.Errorf("%s: the record is %v", name, record)
+			synctest.Test(t, func(t *testing.T) {
+				s, o := newEnabled(t)
+				in := s.input(tool)
+				charged := s.charged()
+				for name, end := range notOn {
+					o.turn(orgA, end)
+					o.reset(nil)
+					wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+						refusal{refusedBy(tool, mcpOffText), audit.Refused}, false)
+					record := s.lastRecord()
+					if record["organization"] != orgA || record["member_id"] != memberID {
+						t.Errorf("%s: the record is %v", name, record)
+					}
+					if o.asked != 1 {
+						t.Errorf("%s: Permit was asked for it %d times", name, o.asked)
+					}
 				}
-				if o.asked != 1 {
-					t.Errorf("%s: Permit was asked for the organization %d times", name, o.asked)
+				if s.asked.Load() > 0 || len(*s.questions) > 0 || s.charged() != charged {
+					t.Errorf("the PDP got %d questions, the person %d, and %d calls were charged",
+						s.asked.Load(), len(*s.questions), s.charged()-charged)
 				}
-			}
-			if s.asked.Load() > 0 || len(*s.questions) > 0 || s.charged() != charged {
-				t.Errorf("the PDP got %d questions and the person %d, and %d calls were charged",
-					s.asked.Load(), len(*s.questions), s.charged()-charged)
-			}
 
-			// It counts from the next call.
-			o.turn(orgA, endOn)
-			if text, failed := s.call(tool, in); failed {
-				t.Errorf("once MCP is on again it answers %q", text)
-			}
+				// It counts from the next call.
+				o.turn(orgA, endOn)
+				if text, failed := s.call(tool, in); failed {
+					t.Errorf("once MCP is on again it answers %q", text)
+				}
+			})
 		})
 	}
 }
@@ -137,25 +140,27 @@ func TestMCPIsOff(t *testing.T) {
 // MCP on. The switch does not choose for them.
 func TestMCPIsOffInOneOfTwo(t *testing.T) {
 	t.Parallel()
-	_, choose := explain(new(permitapi.ChooseOrganizationError), false)
-	s, o := newEnabled(t)
-	for on, off := range map[string]string{orgA: orgB, orgB: orgA} {
-		o.turn(on, endOn)
-		o.turn(off, endOff)
-		for _, tool := range []string{toolRead, toolPlan} {
-			in := s.input(tool)
-			in["organization_id"] = off
-			wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-				refusal{mcpOffText, audit.Refused}, false)
-			in["organization_id"] = on
-			if text, failed := s.call(tool, in); failed || !strings.Contains(text, on) {
-				t.Errorf("%s where MCP is on answers %q", tool, text)
+	synctest.Test(t, func(t *testing.T) {
+		_, choose := explain(new(permitapi.ChooseOrganizationError), false)
+		s, o := newEnabled(t)
+		for on, off := range map[string]string{orgA: orgB, orgB: orgA} {
+			o.turn(on, endOn)
+			o.turn(off, endOff)
+			for _, tool := range []string{toolRead, toolPlan} {
+				in := s.input(tool)
+				in["organization_id"] = off
+				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+					refusal{mcpOffText, audit.Refused}, false)
+				in["organization_id"] = on
+				if text, failed := s.call(tool, in); failed || !strings.Contains(text, on) {
+					t.Errorf("%s where MCP is on answers %q", tool, text)
+				}
+				delete(in, "organization_id")
+				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+					refusal{choose, audit.InvalidInput}, false)
 			}
-			delete(in, "organization_id")
-			wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-				refusal{choose, audit.InvalidInput}, false)
 		}
-	}
+	})
 }
 
 // unreadable are answers that do not say whether MCP is on.
@@ -165,22 +170,26 @@ var unreadable = map[string]string{
 	"cut off":  `, "mcp_enabled": true`,
 }
 
+// unreachable is how a tool refuses after such an answer.
+var unreachable = refusal{"Permit cannot be reached at the moment.", audit.Unavailable}
+
 // TestTheSwitchOfMCPCannotBeRead has no tool do anything then.
 func TestTheSwitchOfMCPCannotBeRead(t *testing.T) {
 	t.Parallel()
 	for _, tool := range inOrganization() {
 		t.Run(tool, func(t *testing.T) {
 			t.Parallel()
-			s, o := newEnabled(t)
-			in := s.input(tool)
-			for name, end := range unreadable {
-				o.turn(orgA, end)
-				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-					refusal{"Permit cannot be reached at the moment.", audit.Unavailable}, false)
-				if s.asked.Load() > 0 {
-					t.Errorf("%s: the PDP got %d questions", name, s.asked.Load())
+			synctest.Test(t, func(t *testing.T) {
+				s, o := newEnabled(t)
+				in := s.input(tool)
+				for name, end := range unreadable {
+					o.turn(orgA, end)
+					wantRefusal(t, s.bench, s.permit, s.made, tool, in, unreachable, false)
+					if s.asked.Load() > 0 {
+						t.Errorf("%s: the PDP got %d questions", name, s.asked.Load())
+					}
 				}
-			}
+			})
 		})
 	}
 }
@@ -194,35 +203,38 @@ func TestMCPTurnedOffDuringAnApply(t *testing.T) {
 		ends[name] = refusal{mcpOffText, audit.Refused}
 	}
 	for name := range unreadable {
-		ends[name] = refusal{"Permit cannot be reached at the moment.", audit.Unavailable}
+		ends[name] = unreachable
 	}
 	for name, want := range ends {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			end, off := notOn[name]
-			if !off {
-				end = unreadable[name]
-			}
-			s, o := newEnabled(t)
-			in := s.input("apply_data_change")
-			// The first of these answers opens the session, and the second is that of Confirm.
-			o.reset(func(asked int) {
-				if asked == 2 {
-					o.turn(orgA, end)
+			synctest.Test(t, func(t *testing.T) {
+				end, off := notOn[name]
+				if !off {
+					end = unreadable[name]
+				}
+				s, o := newEnabled(t)
+				in := s.input("apply_data_change")
+				// The first of these answers opens the session, and the second is that of Confirm.
+				o.reset(func(asked int) {
+					if asked == 2 {
+						o.turn(orgA, end)
+					}
+				})
+				wantRefusal(t, s.bench, s.permit, s.made, "apply_data_change", in, want, true)
+				if o.asked != 2 {
+					t.Errorf("Permit was asked for the organization %d times", o.asked)
+				}
+
+				o.reset(nil)
+				o.turn(orgA, endOn)
+				text, failed := s.call("apply_data_change", in)
+				if _, written := s.permit.sent(); failed || len(written) != 1 ||
+					s.made.count() != 1 {
+					t.Errorf("once MCP is on again it answers %q; it wrote %q and claimed %d plans",
+						text, written, s.made.count())
 				}
 			})
-			wantRefusal(t, s.bench, s.permit, s.made, "apply_data_change", in, want, true)
-			if o.asked != 2 {
-				t.Errorf("Permit was asked for the organization %d times", o.asked)
-			}
-
-			o.reset(nil)
-			o.turn(orgA, endOn)
-			text, failed := s.call("apply_data_change", in)
-			if _, written := s.permit.sent(); failed || len(written) != 1 || s.made.count() != 1 {
-				t.Errorf("once MCP is on again it answers %q; it wrote %q and claimed %d plans",
-					text, written, s.made.count())
-			}
 		})
 	}
 }
@@ -250,24 +262,26 @@ func TestTheFirstReasonIsTold(t *testing.T) {
 		} {
 			t.Run(name+", "+when, func(t *testing.T) {
 				t.Parallel()
-				s, o := newEnabled(t)
-				in, during := s.input(tool), when == "during an apply"
-				off := func() {
-					s.block(tt.blocked)
-					s.turn(tt.to)
-					o.turn(orgA, endOff)
-				}
-				if during {
-					o.reset(func(asked int) {
-						if asked == 2 {
-							off()
-						}
-					})
-				} else {
-					off()
-				}
-				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-					refusal{tt.want, audit.Refused}, during)
+				synctest.Test(t, func(t *testing.T) {
+					s, o := newEnabled(t)
+					in, during := s.input(tool), when == "during an apply"
+					off := func() {
+						s.block(tt.blocked)
+						s.turn(tt.to)
+						o.turn(orgA, endOff)
+					}
+					if during {
+						o.reset(func(asked int) {
+							if asked == 2 {
+								off()
+							}
+						})
+					} else {
+						off()
+					}
+					wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+						refusal{tt.want, audit.Refused}, during)
+				})
 			})
 		}
 	}
@@ -280,19 +294,21 @@ func TestWithoutTheScopeMCPIsNotAskedFor(t *testing.T) {
 	for _, tool := range append(slices.Collect(maps.Keys(tierWrites)), toolPlan) {
 		t.Run(tool, func(t *testing.T) {
 			t.Parallel()
-			s, o := newEnabled(t)
-			in := s.input(tool)
-			o.turn(orgA, endOff)
-			o.reset(nil)
-			s.caller = member("dana", oauth.ScopeRead)
-			wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-				refusal{"permit:", audit.MissingScope}, false)
-			s.turn(turned{false, []string{orgA, orgB}})
-			wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-				refusal{textChangesOff, audit.Refused}, false)
-			if o.asked != 0 {
-				t.Errorf("Permit was asked for the organization %d times", o.asked)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				s, o := newEnabled(t)
+				in := s.input(tool)
+				o.turn(orgA, endOff)
+				o.reset(nil)
+				s.caller = member("dana", oauth.ScopeRead)
+				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+					refusal{"permit:", audit.MissingScope}, false)
+				s.turn(turned{false, []string{orgA, orgB}})
+				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+					refusal{textChangesOff, audit.Refused}, false)
+				if o.asked != 0 {
+					t.Errorf("Permit was asked for the organization %d times", o.asked)
+				}
+			})
 		})
 	}
 }
@@ -303,12 +319,14 @@ func TestMCPNeedNotBeOn(t *testing.T) {
 	for _, tool := range inOrganization() {
 		t.Run(tool, func(t *testing.T) {
 			t.Parallel()
-			s, o := newEnabled(t)
-			s.registry.deps.RequireEnabled = false
-			o.turn(orgA, endOff)
-			if text, failed := s.call(tool, s.input(tool)); failed {
-				t.Errorf("it answers %q", text)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				s, o := newEnabled(t)
+				s.registry.deps.RequireEnabled = false
+				o.turn(orgA, endOff)
+				if text, failed := s.call(tool, s.input(tool)); failed {
+					t.Errorf("it answers %q", text)
+				}
+			})
 		})
 	}
 }
@@ -345,45 +363,48 @@ func TestWhoamiWhereMCPIsOff(t *testing.T) {
 	for name, end := range notOn {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			a := twoOrganizations()
-			a.ends = map[string]string{orgA: endOn, orgB: end}
-			want := map[string]any{orgA: true, orgB: false}
+			synctest.Test(t, func(t *testing.T) {
+				a := twoOrganizations()
+				a.ends = map[string]string{orgA: endOn, orgB: end}
+				want := map[string]any{orgA: true, orgB: false}
 
-			result, b := whoamiWhereMCPIsOn(t, a, map[string]any{"organization_id": orgB})
-			expect(t, result, map[string]string{
-				"member": danaAsMember, "organization_id": `null`, "projects": `null`,
-				"note": `"` + mcpOffNote + `"`,
+				result, b := whoamiWhereMCPIsOn(t, a, map[string]any{"organization_id": orgB})
+				expect(t, result, map[string]string{
+					"member": danaAsMember, "organization_id": `null`, "projects": `null`,
+					"note": `"` + mcpOffNote + `"`,
+				})
+				if got := switchesOf(result); !maps.Equal(got, want) {
+					t.Errorf("it says %v of MCP", got)
+				}
+				// The member, the organization and the list of them.
+				if got := a.requests.Load(); got != 3 {
+					t.Errorf("%d requests", got)
+				}
+				if got := b.lastRecord(); got["outcome"] != "ok" || got["organization"] != orgB {
+					t.Errorf("the record is %v", got)
+				}
+
+				result, _ = whoamiWhereMCPIsOn(t, a, map[string]any{"organization_id": orgA})
+				projects, _ := result["projects"].([]any)
+				if got := switchesOf(result); !maps.Equal(got, want) || len(projects) != 2 ||
+					result["note"] != nil {
+					t.Errorf("where MCP is on it says %v", result)
+				}
+
+				// The one that has MCP on is not chosen for them.
+				result, _ = whoamiWhereMCPIsOn(t, a, struct{}{})
+				if got := switchesOf(result); !maps.Equal(got, want) ||
+					result["note"] != noteChoose {
+					t.Errorf("without an organization it says %v", result)
+				}
+
+				// A server without the setting says nothing of it.
+				result, text := ask(t, a, false, map[string]any{"organization_id": orgB})
+				if strings.Contains(text, "mcp") || strings.Contains(text, "MCP") ||
+					result["organization_id"] != orgB {
+					t.Errorf("without the setting it says %s", text)
+				}
 			})
-			if got := switchesOf(result); !maps.Equal(got, want) {
-				t.Errorf("it says %v of MCP", got)
-			}
-			// The member, the organization and the list of them.
-			if got := a.requests.Load(); got != 3 {
-				t.Errorf("%d requests", got)
-			}
-			if got := b.lastRecord(); got["outcome"] != "ok" || got["organization"] != orgB {
-				t.Errorf("the record is %v", got)
-			}
-
-			result, _ = whoamiWhereMCPIsOn(t, a, map[string]any{"organization_id": orgA})
-			projects, _ := result["projects"].([]any)
-			if got := switchesOf(result); !maps.Equal(got, want) || len(projects) != 2 ||
-				result["note"] != nil {
-				t.Errorf("where MCP is on it says %v", result)
-			}
-
-			// The one that has MCP on is not chosen for them.
-			result, _ = whoamiWhereMCPIsOn(t, a, struct{}{})
-			if got := switchesOf(result); !maps.Equal(got, want) || result["note"] != noteChoose {
-				t.Errorf("without an organization it says %v", result)
-			}
-
-			// A server without the setting says nothing of it.
-			result, text := ask(t, a, false, map[string]any{"organization_id": orgB})
-			if strings.Contains(text, "mcp") || strings.Contains(text, "MCP") ||
-				result["organization_id"] != orgB {
-				t.Errorf("without the setting it says %s", text)
-			}
 		})
 	}
 }
@@ -397,26 +418,28 @@ func TestNoToolButWhoamiWorksForASuperuserWhereMCPIsOff(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			a := &account{
-				me: strings.Replace(meWith(grantOf("org", "read", orgA, "", "")),
-					`"is_superuser": false`, `"is_superuser": true`, 1),
-				projects: map[string][]string{orgA: {projectA}},
-				ends:     map[string]string{orgA: end},
-			}
-			result, b := whoamiWhereMCPIsOn(t, a, struct{}{})
-			on := name == "on"
-			if got := switchesOf(result); !maps.Equal(got, map[string]any{orgA: on}) ||
-				(result["projects"] != nil) != on || (result["note"] == mcpOffNote) == on {
-				t.Errorf("it says %v", result)
-			}
-			if got := a.listed.Load(); got != 0 {
-				t.Errorf("Permit was asked %d times for all organizations there are", got)
-			}
-			add(b.registry, planted(opens))
-			if text, failed := b.call("planted", input{}); failed == on ||
-				!on && text != mcpOffText {
-				t.Errorf("another tool answers %q", text)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				a := &account{
+					me: strings.Replace(meWith(grantOf("org", "read", orgA, "", "")),
+						`"is_superuser": false`, `"is_superuser": true`, 1),
+					projects: map[string][]string{orgA: {projectA}},
+					ends:     map[string]string{orgA: end},
+				}
+				result, b := whoamiWhereMCPIsOn(t, a, struct{}{})
+				on := name == "on"
+				if got := switchesOf(result); !maps.Equal(got, map[string]any{orgA: on}) ||
+					(result["projects"] != nil) != on || (result["note"] == mcpOffNote) == on {
+					t.Errorf("it says %v", result)
+				}
+				if got := a.listed.Load(); got != 0 {
+					t.Errorf("Permit was asked %d times for all organizations there are", got)
+				}
+				add(b.registry, planted(opens))
+				if text, failed := b.call("planted", input{}); failed == on ||
+					!on && text != mcpOffText {
+					t.Errorf("another tool answers %q", text)
+				}
+			})
 		})
 	}
 }
@@ -425,88 +448,92 @@ func TestNoToolButWhoamiWorksForASuperuserWhereMCPIsOff(t *testing.T) {
 // id: those of a superuser that it does not look up, and one in which a member has no access.
 func TestWhoamiLeavesOutTheSwitchThatItDoesNotKnow(t *testing.T) {
 	t.Parallel()
-	const lookedUp = 20
-	var grants, ids []string
-	for i := range lookedUp + 2 {
-		ids = append(ids, fmt.Sprintf("%08x-0000-4000-8000-000000000000", i+1))
-		grants = append(grants, grantOf("org", "read", ids[i], "", ""))
-	}
-	b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
-		id, one := strings.CutPrefix(r.URL.Path, "/v2/orgs/")
-		switch {
-		case r.URL.Path == "/v2/members/me":
-			_, _ = io.WriteString(w, strings.Replace(meWith(grants...),
-				`"is_superuser": false`, `"is_superuser": true`, 1))
-		case one:
-			//nolint:gosec // G705: a test reads it, not a browser.
-			_, _ = fmt.Fprintf(w, `{"id": %q, "key": "k", "name": "n"%s`, id, endOn)
-		default:
-			http.NotFound(w, r)
+	synctest.Test(t, func(t *testing.T) {
+		const lookedUp = 20
+		var grants, ids []string
+		for i := range lookedUp + 2 {
+			ids = append(ids, fmt.Sprintf("%08x-0000-4000-8000-000000000000", i+1))
+			grants = append(grants, grantOf("org", "read", ids[i], "", ""))
+		}
+		b := newBench(t, false, func(w http.ResponseWriter, r *http.Request) {
+			id, one := strings.CutPrefix(r.URL.Path, "/v2/orgs/")
+			switch {
+			case r.URL.Path == "/v2/members/me":
+				_, _ = io.WriteString(w, strings.Replace(meWith(grants...),
+					`"is_superuser": false`, `"is_superuser": true`, 1))
+			case one:
+				//nolint:gosec // G705: a test reads it, not a browser.
+				_, _ = fmt.Fprintf(w, `{"id": %q, "key": "k", "name": "n"%s`, id, endOn)
+			default:
+				http.NotFound(w, r)
+			}
+		})
+		b.registry.deps.RequireEnabled = true
+		result, _ := b.whoami(struct{}{})
+		got := switchesOf(result)
+		for i, id := range ids {
+			value, there := got[id]
+			if !there || i < lookedUp && value != true || i >= lookedUp && value != nil {
+				t.Errorf("organization %d has %v (there: %t)", i, value, there)
+			}
+		}
+
+		a := &account{
+			me: meWith(
+				grantOf("org", "read", orgA, "", ""), grantOf("org", "no_access", orgB, "", "")),
+			organizations: "a", ends: map[string]string{orgA: endOn},
+		}
+		result, _ = whoamiWhereMCPIsOn(t, a, struct{}{})
+		if got := switchesOf(result); !maps.Equal(got, map[string]any{orgA: true, orgB: nil}) {
+			t.Errorf("with no access to the second one it says %v", got)
 		}
 	})
-	b.registry.deps.RequireEnabled = true
-	result, _ := b.whoami(struct{}{})
-	got := switchesOf(result)
-	for i, id := range ids {
-		value, there := got[id]
-		if !there || i < lookedUp && value != true || i >= lookedUp && value != nil {
-			t.Errorf("organization %d has %v (there: %t)", i, value, there)
-		}
-	}
-
-	a := &account{
-		me: meWith(
-			grantOf("org", "read", orgA, "", ""), grantOf("org", "no_access", orgB, "", "")),
-		organizations: "a", ends: map[string]string{orgA: endOn},
-	}
-	result, _ = whoamiWhereMCPIsOn(t, a, struct{}{})
-	if got := switchesOf(result); !maps.Equal(got, map[string]any{orgA: true, orgB: nil}) {
-		t.Errorf("with no access to the second one it says %v", got)
-	}
 }
 
 // TestNoToolTurnsMCPOn has a catalog with the operations of the switch, about which the only
 // entries that a catalog takes are those that do not offer them.
 func TestNoToolTurnsMCPOn(t *testing.T) {
 	t.Parallel()
-	s, _ := newEnabled(t)
-	file := catalog.File{Operations: []catalog.Definition{
-		{ID: "get_organization_mcp", Method: http.MethodGet, Path: "/v2/orgs/{org_id}/mcp"},
-		{ID: "set_organization_mcp", Method: http.MethodPut, Path: "/v2/orgs/{org_id}/mcp"},
-	}}
-	c, err := catalog.New(file, map[string]catalog.Entry{
-		"get_organization_mcp": {Tier: catalog.TierRead, Reason: "a test"},
-		"set_organization_mcp": {Tier: catalog.TierAdmin, Reason: "a test"},
+	synctest.Test(t, func(t *testing.T) {
+		s, _ := newEnabled(t)
+		file := catalog.File{Operations: []catalog.Definition{
+			{ID: "get_organization_mcp", Method: http.MethodGet, Path: "/v2/orgs/{org_id}/mcp"},
+			{ID: "set_organization_mcp", Method: http.MethodPut, Path: "/v2/orgs/{org_id}/mcp"},
+		}}
+		c, err := catalog.New(file, map[string]catalog.Entry{
+			"get_organization_mcp": {Tier: catalog.TierRead, Reason: "a test"},
+			"set_organization_mcp": {Tier: catalog.TierAdmin, Reason: "a test"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.registry.deps.Catalog = c
+		add(s.registry, searchOperations())
+		add(s.registry, describeOperation())
+		for _, query := range []string{"mcp", "set organization mcp", "/v2/orgs/{org_id}/mcp"} {
+			if ids, _ := search(t, s.bench, query); len(ids) > 0 {
+				t.Errorf("%q finds %q", query, ids)
+			}
+		}
+		const unknown = "There is no operation with this id."
+		for _, operation := range []string{"get_organization_mcp", "set_organization_mcp"} {
+			in := map[string]any{
+				"operation": operation, "organization_id": orgA,
+				"arguments": map[string]any{"body": map[string]any{"enabled": true}},
+			}
+			for _, tool := range []string{toolRead, toolPlan} {
+				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+					refusal{unknown, audit.InvalidInput}, false)
+			}
+			in["plan_id"] = "planted"
+			for tool := range tierWrites {
+				wantRefusal(t, s.bench, s.permit, s.made, tool, in,
+					refusal{unknown, audit.InvalidInput}, false)
+			}
+			text, failed := s.call("describe_operation", map[string]any{"operation": operation})
+			if !failed || !strings.Contains(text, unknown) {
+				t.Errorf("describe_operation answers %q", text)
+			}
+		}
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.registry.deps.Catalog = c
-	add(s.registry, searchOperations())
-	add(s.registry, describeOperation())
-	for _, query := range []string{"mcp", "set organization mcp", "/v2/orgs/{org_id}/mcp"} {
-		if ids, _ := search(t, s.bench, query); len(ids) > 0 {
-			t.Errorf("%q finds %q", query, ids)
-		}
-	}
-	const unknown = "There is no operation with this id."
-	for _, operation := range []string{"get_organization_mcp", "set_organization_mcp"} {
-		in := map[string]any{
-			"operation": operation, "organization_id": orgA,
-			"arguments": map[string]any{"body": map[string]any{"enabled": true}},
-		}
-		for _, tool := range []string{toolRead, toolPlan} {
-			wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-				refusal{unknown, audit.InvalidInput}, false)
-		}
-		in["plan_id"] = "planted"
-		for tool := range tierWrites {
-			wantRefusal(t, s.bench, s.permit, s.made, tool, in,
-				refusal{unknown, audit.InvalidInput}, false)
-		}
-		text, failed := s.call("describe_operation", map[string]any{"operation": operation})
-		if !failed || !strings.Contains(text, unknown) {
-			t.Errorf("describe_operation answers %q", text)
-		}
-	}
 }

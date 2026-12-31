@@ -229,9 +229,10 @@ func TestAPlanIsChallengedForItsOperation(t *testing.T) {
 // changesOff are switches with which every organization is served and nothing can be changed.
 type changesOff struct{}
 
-func (changesOff) Changes() bool                 { return false }
-func (changesOff) Serves(uuid.UUID) bool         { return true }
-func (changesOff) Blocks(string, uuid.UUID) bool { return false }
+func (changesOff) Changes() bool                               { return false }
+func (changesOff) Serves(uuid.UUID) bool                       { return true }
+func (changesOff) Blocks(string, uuid.UUID) bool               { return false }
+func (changesOff) MayChange(uuid.UUID, string, uuid.UUID) bool { return false }
 
 // TestNoChallengeWhileChangesAreOff has a member who may only read call the tools that change
 // something. The client must not ask its user for a scope that no call can use.
@@ -270,6 +271,9 @@ type blocks string
 func (blocks) Changes() bool                           { return true }
 func (blocks) Serves(uuid.UUID) bool                   { return true }
 func (b blocks) Blocks(login string, _ uuid.UUID) bool { return login == string(b) }
+func (b blocks) MayChange(_ uuid.UUID, login string, id uuid.UUID) bool {
+	return !b.Blocks(login, id)
+}
 
 // inputFor returns an input that fits the schema of the tool: what it requires, each of its type.
 func inputFor(t *testing.T, tool *mcp.Tool) string {

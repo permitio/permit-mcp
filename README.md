@@ -8,8 +8,8 @@
 
 This is a [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server for
 [Permit.io](https://permit.io), written in Go. With it, an AI agent such as Claude Code works with your
-Permit workspace as you: it reads your policy, users and environments, asks who may do what, and
-changes them after a plan that you can read first.
+Permit workspace: it reads your policy, users and environments, asks who may do what, and changes
+them after a plan that you can read first.
 
 It speaks the versions 2026-07-28 and 2025-11-25 of the protocol. There are two ways to run it:
 
@@ -132,8 +132,9 @@ Put this into `~/.copilot/mcp-config.json`. See
 Ask the agent "Which Permit environments can you reach?". It calls the tool `whoami`, which shows the
 organization, projects and environments of the key.
 
-- When the server does not start, or the log of the client says `PERMIT_API_KEY is not set`, the
-  client did not get the variable.
+- When the log of the client says `PERMIT_API_KEY is not set`, the client did not get the variable.
+- When the server does not start for another reason, that log names the setting that is missing or
+  wrong.
 - When a tool answers that Permit does not accept the API key, the key is wrong, or the client passed
   on the name of the variable instead of its value.
 
@@ -316,6 +317,7 @@ detector and the coverage gate:
 | `internal/plan` | Signs the ids of planned changes, and checks them |
 | `internal/audit` | The audit record and the trace of each call of a tool |
 | `internal/limits` | Bounds how many calls a caller or an organization can make, in one replica or in all together |
+| `internal/switches` | Reads the file with which whoever runs the server turns off changes and limits the organizations |
 | `internal/valkey` | Keeps in Valkey what the replicas share: the counts of the limits, and the ids of used plans. A server that runs alone keeps those ids in memory |
 | `internal/permitapi` | The only package that sends requests to the Permit API and the PDP. A session checks the member and the organization first |
 | `internal/credentials` | The credential for a call to the Permit API: an API key, or a token that the identity provider gives in exchange for the caller's |

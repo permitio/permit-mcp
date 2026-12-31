@@ -105,7 +105,7 @@ type route struct {
 func Start() *Services {
 	s := &Services{given: map[string]credential{}, answers: map[route]Answer{}}
 	s.secret = s.give(ClientSecret, "")
-	services := network{}
+	services := new(Network)
 	s.api = services.serve("api.standin.test", s.handler(API))
 	s.pdp = services.serve("pdp.standin.test", s.handler(PDP))
 	s.idp = services.serve("idp.standin.test", s.handler(IDP))

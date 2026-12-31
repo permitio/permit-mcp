@@ -4,6 +4,7 @@
 package switches
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -66,7 +67,7 @@ type state struct {
 // Open reads the file at path, and then again and again until Close. It fails when there is no
 // right file, so that a server does not start with other switches than the ones that are meant.
 func Open(path string, logger *slog.Logger) (*File, error) {
-	first, err := read(path)
+	_, first, err := read(path)
 	if err != nil {
 		return nil, err
 	}
@@ -95,17 +96,29 @@ func (f *File) Changes() bool {
 // Serves reports whether the members of the organization may use the server. One that is blocked
 // may not, whatever the list says.
 func (f *File) Serves(organization uuid.UUID) bool {
-	now := f.now.Load()
-	return (now.everybody || now.organizations[organization]) &&
-		!now.blockedOrganizations[organization]
+	return f.now.Load().serves(organization)
 }
 
 // Blocks reports whether a member may not use the server at all. login is the sub of their token,
 // which has to match to the letter. id is theirs at Permit, which is the same with every login, or
 // the nil UUID when it is not known.
 func (f *File) Blocks(login string, id uuid.UUID) bool {
+	return f.now.Load().blocks(login, id)
+}
+
+// MayChange reports whether one file says all of this: that changes may be planned and applied,
+// that the members of the organization may use the server, and that this member is not blocked.
+func (f *File) MayChange(organization uuid.UUID, login string, id uuid.UUID) bool {
 	now := f.now.Load()
-	return now.blockedMembers[login] || now.blockedIDs[id]
+	return now.changes && now.serves(organization) && !now.blocks(login, id)
+}
+
+func (s *state) serves(organization uuid.UUID) bool {
+	return (s.everybody || s.organizations[organization]) && !s.blockedOrganizations[organization]
+}
+
+func (s *state) blocks(login string, id uuid.UUID) bool {
+	return s.blockedMembers[login] || s.blockedIDs[id]
 }
 
 // keepReading reads the file until Close. It compares what the file says and not its time or size,
@@ -114,17 +127,19 @@ func (f *File) keepReading() {
 	defer close(f.ended)
 	ticker := time.NewTicker(readEvery)
 	defer ticker.Stop()
-	wrong := "" // why the file was wrong when it was read last
+	// These are why the file was wrong when it was read last, and what it said.
+	wrong, refused := "", []byte(nil)
 	for {
 		select {
 		case <-f.stop:
 			return
 		case <-ticker.C:
 		}
-		next, err := read(f.path)
+		text, next, err := read(f.path)
 		if err != nil {
-			if reason := err.Error(); reason != wrong {
-				wrong = reason
+			// An edit that is wrong for the same reason as the one before gets a line too.
+			if reason := err.Error(); reason != wrong || !bytes.Equal(text, refused) {
+				wrong, refused = reason, text
 				f.logger.Warn("the switches cannot be read, so the last ones hold",
 					"reason", reason)
 			}
@@ -133,7 +148,7 @@ func (f *File) keepReading() {
 		if wrong != "" || !next.equal(f.now.Load()) {
 			f.set(next)
 		}
-		wrong = ""
+		wrong, refused = "", nil
 	}
 }
 
@@ -158,20 +173,22 @@ func (s *state) equal(other *state) bool {
 		maps.Equal(s.blockedMembers, other.blockedMembers)
 }
 
-func read(path string) (*state, error) {
+// read returns what the file at path says, also as the text that was read when that is wrong.
+func read(path string) ([]byte, *state, error) {
 	file, err := os.Open(path) //nolint:gosec // whoever runs the server names the file
 	if err != nil {
-		return nil, withoutPath(err)
+		return nil, nil, withoutPath(err)
 	}
 	defer file.Close()
 	text, err := io.ReadAll(io.LimitReader(file, maxSize+1))
 	if err != nil {
-		return nil, withoutPath(err)
+		return nil, nil, withoutPath(err)
 	}
 	if len(text) > maxSize {
-		return nil, errTooLarge
+		return text, nil, errTooLarge
 	}
-	return parse(text)
+	s, err := parse(text)
+	return text, s, err
 }
 
 func withoutPath(err error) error {

@@ -118,12 +118,16 @@ func readAgain() {
 	synctest.Wait()
 }
 
-// want checks the answers of a file.
+// want checks the answers of a file. Dana, who asks to change something, is not blocked.
 func want(t *testing.T, file *switches.File, changes, a, b bool) {
 	t.Helper()
 	if file.Changes() != changes || file.Serves(orgA) != a || file.Serves(orgB) != b {
 		t.Errorf("changes %t, A %t and B %t, want %t, %t and %t", file.Changes(),
 			file.Serves(orgA), file.Serves(orgB), changes, a, b)
+	}
+	mayA, mayB := file.MayChange(orgA, "dana", uuid.Nil()), file.MayChange(orgB, "dana", uuid.Nil())
+	if mayA != (changes && a) || mayB != (changes && b) {
+		t.Errorf("Dana may change something in A: %t, and in B: %t", mayA, mayB)
 	}
 }
 
@@ -338,15 +342,30 @@ func TestTheLastOnesHoldWhileTheFileIsWrong(t *testing.T) {
 	})
 }
 
+// TestEachWrongEditIsLogged has edits that are wrong for the same reason. Whoever corrects a file
+// has to see that the correction is wrong too.
+func TestEachWrongEditIsLogged(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		path := place(t)
+		put(t, path, onlyA)
+		_, logs := open(t, path)
+		logs.want(t, setA)
+		for _, content := range []string{"", "planted", `{"changes": true}`} {
+			put(t, path, content)
+			readAgain()
+			readAgain()
+			logs.want(t, warning(notTheFields))
+		}
+	})
+}
+
 func TestEachNewReasonIsLogged(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		path := place(t)
 		put(t, path, onlyA)
 		_, logs := open(t, path)
-		for _, content := range []string{"", "planted", `{"changes": true}`} {
-			put(t, path, content)
-			readAgain()
-		}
+		put(t, path, "")
+		readAgain()
 		remove(t, path)
 		readAgain()
 		readAgain()
@@ -529,6 +548,9 @@ func TestAMemberIsBlockedToTheLetter(t *testing.T) {
 		if got := file.Blocks(member, uuid.Nil()); got != want {
 			t.Errorf("%q is blocked: %t, want %t", member, got, want)
 		}
+		if may := file.MayChange(orgA, member, uuid.Nil()); may == want {
+			t.Errorf("%q may change something: %t", member, may)
+		}
 	}
 }
 
@@ -571,6 +593,10 @@ func TestAMemberIsBlockedByTheirID(t *testing.T) {
 			if got := file.Blocks(tt.login, tt.id); got != tt.want {
 				t.Errorf("with %q, %q with the id %v is blocked: %t, want %t",
 					tt.entries, tt.login, tt.id, got, tt.want)
+			}
+			if may := file.MayChange(orgA, tt.login, tt.id); may == tt.want {
+				t.Errorf("with %q, %q with the id %v may change something: %t",
+					tt.entries, tt.login, tt.id, may)
 			}
 		}
 	})
