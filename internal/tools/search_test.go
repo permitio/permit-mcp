@@ -464,6 +464,9 @@ func TestSearchForEveryOperation(t *testing.T) {
 			!slices.Contains(covered, operation.ID) {
 			want = operation.ID
 		}
+		if operation.ID == "list_activity_types_v2_deprecated_activity_types_get" {
+			want = "list_activity_types" // It replaces this one, and is never run either.
+		}
 		if got := noted(t, c, query); got != want {
 			t.Errorf("the note for the words of %s names %q, want %q", operation.ID, got, want)
 		}
