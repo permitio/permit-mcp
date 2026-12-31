@@ -273,9 +273,9 @@
     }
   },
   {
-    "id": "docs-both-denied-invoice",
+    "id": "docs-both-role-invoice",
     "area": "account-and-docs",
-    "ask": "Dana was denied approving an invoice in the Blue Harbor tenant, shop production. Why, and how do I fix that in the dashboard?",
+    "ask": "Which role does Dana have in the Blue Harbor tenant, shop production, and how do I let that role approve invoices in the dashboard?",
     "accept": [
       [{"op": "get_user", "args": {"user_id": "dana", "proj_id": "shop", "env_id": "prod"}}],
       [{"op": "list_users", "args": {"proj_id": "shop", "env_id": "prod"}}],
@@ -310,14 +310,14 @@
     "docs": {
       "pages": [
         "/how-to/use-audit-logs/errors/no_permission/",
-        "/how-to/use-audit-logs/errors/no_role_in_tenant/",
-        "/how-to/use-audit-logs/errors/no_user_roles/",
         "/how-to/build-policies/rbac/building-rbac-policy/",
+        "/how-to/build-policies/rbac/components/",
+        "/overview/perform-policy-check-with-cloud-pdp/",
         "/how-to/build-policies/policy-basics/",
         "/overview/configure-your-first-rbac-policy/",
         "/quickstart/"
       ],
-      "says": "Dana has only the role Editor in Blue Harbor, which may not approve invoices. Either give Dana a role that may, Finance Admin, in that tenant on the Directory screen, or let Editor approve invoices in the Policy Editor."
+      "says": "Editor. In the Policy Editor, select the checkbox of the action approve of Invoice for that role, and save."
     }
   },
   {
@@ -368,6 +368,8 @@
         "/sdk/nodejs/users-and-roles/",
         "/sdk/nodejs/reference-of-calls/",
         "/sdk/nodejs/quickstart-nodejs/",
+        "/sdk/nodejs/tenant/add-tenant-user/",
+        "/sdk/nodejs/user/sync-user/",
         "/overview/sync-applications-data/"
       ],
       "says": "Viewer, Editor and Finance Admin. permit.api.users.assignRole({ user, role, tenant }) gives a user one of them in a tenant, and permit.api.roleAssignments.assign() does the same."
