@@ -194,7 +194,8 @@ func (c *call) log(ctx context.Context, outcome audit.Outcome, err error) {
 	case outcome == audit.Failed:
 		// Nothing is known of such an error, and its text could hold what the call was about.
 		reason = fmt.Sprintf("%T", root(err))
-	case outcome == audit.Unavailable, outcome == audit.Unknown, errors.Is(err, limits.ErrNoRoom),
+	case outcome == audit.Unavailable, outcome == audit.Unknown,
+		outcome == audit.Limited && errors.Is(err, limits.ErrNoRoom), // and not canceled meanwhile
 		errors.Is(err, permitapi.ErrCredentialRefused), errors.Is(err, permitapi.ErrSignInFirst):
 		// These errors promise to hold no secret and nothing of the account.
 	default:

@@ -298,6 +298,9 @@ func TestACallCanceledWhileItWaitsForRoom(t *testing.T) {
 		if got := b.lastRecord()["outcome"]; got != string(audit.Canceled) {
 			t.Errorf("it is recorded as %v", got)
 		}
+		if strings.Contains(b.logs.String(), `"a tool call failed"`) {
+			t.Errorf("the log calls it a failure:\n%s", b.logs)
+		}
 	})
 }
 
