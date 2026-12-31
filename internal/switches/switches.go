@@ -82,8 +82,18 @@ func (f *File) Changes() bool {
 
 // Serves reports whether the members of the organization may use the server.
 func (f *File) Serves(organization uuid.UUID) bool {
+	return f.now.Load().serves(organization)
+}
+
+// MayChange reports whether one file says both: that changes may be planned and applied, and that
+// the members of the organization may use the server.
+func (f *File) MayChange(organization uuid.UUID) bool {
 	now := f.now.Load()
-	return now.everybody || now.organizations[organization]
+	return now.changes && now.serves(organization)
+}
+
+func (s *state) serves(organization uuid.UUID) bool {
+	return s.everybody || s.organizations[organization]
 }
 
 // keepReading reads the file until Close. It compares what the file says and not its time or size,

@@ -125,6 +125,10 @@ func want(t *testing.T, file *switches.File, changes, a, b bool) {
 		t.Errorf("changes %t, A %t and B %t, want %t, %t and %t", file.Changes(),
 			file.Serves(orgA), file.Serves(orgB), changes, a, b)
 	}
+	if file.MayChange(orgA) != (changes && a) || file.MayChange(orgB) != (changes && b) {
+		t.Errorf("A may change something: %t, and B: %t", file.MayChange(orgA),
+			file.MayChange(orgB))
+	}
 }
 
 func TestOpen(t *testing.T) {
