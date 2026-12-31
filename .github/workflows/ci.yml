@@ -1,7 +1,7 @@
 # Every check of a pull request, and of a push to main or of a v2 tag. The job named CI is the one
 # check that the ruleset requires. A new job goes into its needs, and EXPECTED_JOBS changes to
 # match; tools/ci/workflows_test.go fails otherwise. The jobs after it run for a push only: main
-# gets its image published, once IMAGE_REPOSITORY is set, and a v2 tag is released.
+# gets its image published, once IMAGE_REPOSITORY names one, and a v2 tag is released.
 # CONTRIBUTING.md has the command of each check.
 name: CI
 
@@ -15,6 +15,12 @@ on:
   workflow_dispatch:
 
 permissions: {}
+
+# Where the images go. While this is empty, none is published or signed, and no tag is released.
+# ghcr.io/permitio/permit-mcp turns that on, after the steps of CONTRIBUTING.md ("Set up once"). It
+# is no variable of the repository, as whoever can push could change that one without a review.
+env:
+  IMAGE_REPOSITORY: ""
 
 # A new push to a pull request cancels the older run. Runs of main and of tags are never cancelled,
 # and a tag on a commit of main has a run of its own.
@@ -238,6 +244,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+    outputs:
+      image-repository: ${{ env.IMAGE_REPOSITORY }}  # the condition of a job cannot read env
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -250,16 +258,16 @@ jobs:
           EXPECTED_JOBS: 8
         run: .github/scripts/ci-aggregate.sh
 
-  # A push to main, once CI passed and the variable IMAGE_REPOSITORY names a repository: builds the
-  # image from the commit again, checks and scans it, publishes it and signs it with the identity of
-  # this workflow, which cosign records in a public transparency log. No reviewer is asked, so that
-  # the package can be made public before the first release. Without the variable nothing is signed.
+  # A push to main, once CI passed and IMAGE_REPOSITORY names a repository: builds the image from the
+  # commit again, checks and scans it, publishes it and signs it with the identity of this workflow,
+  # which cosign records in a public transparency log. No reviewer is asked, so that the package can
+  # be made public before the first release. While IMAGE_REPOSITORY is empty nothing is signed.
   image-publish:
     name: Sign and publish the image
     needs: ci
     if: >-
       !cancelled() && needs.ci.result == 'success' && github.event_name == 'push' &&
-      github.ref == 'refs/heads/main' && vars.IMAGE_REPOSITORY != ''
+      github.ref == 'refs/heads/main' && needs.ci.outputs.image-repository != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -280,15 +288,11 @@ jobs:
           .github/scripts/fetch-tool.sh buildx
           .github/scripts/fetch-tool.sh cosign
           .github/scripts/fetch-tool.sh trivy
-      # The token of the job goes to GitHub's registry and to no host that the variable names.
       - name: Sign in to the registry
-        if: startsWith(vars.IMAGE_REPOSITORY, 'ghcr.io/')
         env:
           REGISTRY_TOKEN: ${{ github.token }}
         run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$REGISTRY_TOKEN"
       - name: Build, check, publish and sign
-        env:
-          IMAGE_REPOSITORY: ${{ vars.IMAGE_REPOSITORY }}
         run: .github/scripts/image.sh publish "$IMAGE_REPOSITORY"
 
   # The release of a v2 tag, once CI passed for it. Each job runs only when the one before it
@@ -314,7 +318,6 @@ jobs:
       - name: Check that the tag may be released
         env:
           GH_TOKEN: ${{ github.token }}
-          IMAGE_REPOSITORY: ${{ vars.IMAGE_REPOSITORY }}
         run: .github/scripts/release-check.sh
 
   # The archives, the SBOM and the checksums, kept with the run. This job can sign and publish
@@ -377,19 +380,13 @@ jobs:
           .github/scripts/fetch-tool.sh buildx
           .github/scripts/fetch-tool.sh cosign
           .github/scripts/fetch-tool.sh trivy
-      # The token of the job goes to GitHub's registry and to no host that the variable names.
       - name: Sign in to the registry
-        if: startsWith(vars.IMAGE_REPOSITORY, 'ghcr.io/')
         env:
           REGISTRY_TOKEN: ${{ github.token }}
         run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$REGISTRY_TOKEN"
       - name: Build, check, publish and sign
-        env:
-          IMAGE_REPOSITORY: ${{ vars.IMAGE_REPOSITORY }}
         run: .github/scripts/image.sh publish "$IMAGE_REPOSITORY"
       - name: Check that anyone can pull the image
-        env:
-          IMAGE_REPOSITORY: ${{ vars.IMAGE_REPOSITORY }}
         run: .github/scripts/release-verify.sh image "$GITHUB_REF_NAME" "$IMAGE_REPOSITORY"
 
   # Signs what release-build made, puts it into a draft and publishes the draft last. It builds and
@@ -449,7 +446,6 @@ jobs:
       - name: Check the release
         env:
           GH_TOKEN: ${{ github.token }}  # gh does nothing without one
-          IMAGE_REPOSITORY: ${{ vars.IMAGE_REPOSITORY }}
         run: .github/scripts/release-verify.sh "$GITHUB_REF_NAME" "$IMAGE_REPOSITORY"
 
   # Tells Slack when CI or the image does not pass for a push to main. The image is skipped until it

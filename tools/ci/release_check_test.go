@@ -70,27 +70,27 @@ func TestReleaseCheck(t *testing.T) {
 		},
 		{
 			name: "no image repository", tag: "v2.0.0", environment: reviewed,
-			env: []string{"IMAGE_REPOSITORY="}, code: 1, want: "variable IMAGE_REPOSITORY",
+			env: []string{"IMAGE_REPOSITORY="}, code: 1, want: "IMAGE_REPOSITORY in ci.yml",
 		},
 		{
 			name: "an image repository with a tag", tag: "v2.0.0", environment: reviewed,
 			env:  []string{"IMAGE_REPOSITORY=ghcr.io/o/permit-mcp:latest"},
-			code: 1, want: "variable IMAGE_REPOSITORY",
+			code: 1, want: "IMAGE_REPOSITORY in ci.yml",
 		},
 		{
 			name: "a registry without a login", tag: "v2.0.0", environment: reviewed,
 			env:  []string{"IMAGE_REPOSITORY=registry.example.test/o/permit-mcp"},
-			code: 1, want: "variable IMAGE_REPOSITORY",
+			code: 1, want: "IMAGE_REPOSITORY in ci.yml",
 		},
 		{
 			name: "a host that starts like GitHub's registry", tag: "v2.0.0", environment: reviewed,
 			env:  []string{"IMAGE_REPOSITORY=ghcr.io.example.test/o/permit-mcp"},
-			code: 1, want: "variable IMAGE_REPOSITORY",
+			code: 1, want: "IMAGE_REPOSITORY in ci.yml",
 		},
 		{
 			name: "an image without an owner", tag: "v2.0.0", environment: reviewed,
 			env:  []string{"IMAGE_REPOSITORY=ghcr.io/permit-mcp"},
-			code: 1, want: "variable IMAGE_REPOSITORY",
+			code: 1, want: "IMAGE_REPOSITORY in ci.yml",
 		},
 		{name: "no environment", tag: "v2.0.0", code: 1, want: "no environment release"},
 		{
