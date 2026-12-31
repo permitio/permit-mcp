@@ -296,8 +296,9 @@ func TestDependabot(t *testing.T) {
 	}
 }
 
-// TestImageJobs keeps that the image is checked on a runner of each architecture, and that only a
-// push to main publishes it without a reviewer, after CI passed.
+// TestImageJobs keeps that the image is checked on a runner of each architecture, that only a push
+// to main publishes it without a reviewer, after CI passed, and that nothing is signed in
+// Sigstore's public log before IMAGE_REPOSITORY says where the image goes.
 func TestImageJobs(t *testing.T) {
 	found := workflows(t)
 	image := found["ci.yml"].Jobs["image"]
@@ -315,7 +316,9 @@ func TestImageJobs(t *testing.T) {
 
 	// A publish that times out counts as cancelled, not as failed.
 	notify := found["ci.yml"].Jobs["notify"].If
-	if !strings.Contains(notify, "needs.image-publish.result != 'success'") {
+	if !strings.Contains(
+		notify, `!contains(fromJSON('["success", "skipped"]'), needs.image-publish.result)`,
+	) {
 		t.Errorf("notify runs if %q, which misses a publish that did not succeed", notify)
 	}
 
@@ -326,15 +329,9 @@ func TestImageJobs(t *testing.T) {
 	}
 	// The image of a tag is that of release-image, which waits for a reviewer.
 	want := "!cancelled() && needs.ci.result == 'success' && github.event_name == 'push' && " +
-		"github.ref == 'refs/heads/main'"
+		"github.ref == 'refs/heads/main' && vars.IMAGE_REPOSITORY != ''"
 	if publish.If != want {
 		t.Errorf("image-publish runs if %q, want %q", publish.If, want)
-	}
-	for _, s := range publish.Steps {
-		names := strings.Contains(s.Run, "IMAGE_REPOSITORY")
-		if names && s.If != "vars.IMAGE_REPOSITORY != ''" {
-			t.Errorf("a step publishes if %q, want only once IMAGE_REPOSITORY is set", s.If)
-		}
 	}
 }
 

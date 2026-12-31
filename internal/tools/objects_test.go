@@ -577,6 +577,56 @@ func TestPlanOfARuleWithBothSets(t *testing.T) {
 	})
 }
 
+// TestPlanChecksTheRule has rules that name something by what is no key, ones that allow an action
+// to nobody, and ones that can be planned.
+func TestPlanChecksTheRule(t *testing.T) {
+	t.Parallel()
+	const (
+		oddUsers = `, "user_set": {"key": "us", "attribute": "user.country",` +
+			` "operator": "equals", "value": "us"}`
+		oddKey = `, "resource_set": {"key": "the eu", "attribute": "country",` +
+			` "operator": "equals", "value": "eu"}`
+		viewers, inEU = `, "role_key": "viewer"`, `, "resource_set": ` + inTheEU
+	)
+	for name, tt := range map[string]struct {
+		allowed, names, more string
+		want                 error
+	}{
+		"an attribute with a prefix":    {"true", ofDocuments, oddUsers, errNoKey},
+		"one of a rule that denies":     {"false", ofDocuments, oddUsers, errNoKey},
+		"a set with a space in its key": {"true", ofDocuments, viewers + oddKey, errNoKey},
+		"a role on a resource":          {"true", ofDocuments, `, "role_key": "a:b"`, errNoKey},
+		"an empty role":                 {"true", ofDocuments, `, "role_key": ""`, errNoKey},
+		"a resource with an instance":   {"true", anOddResource, viewers, errNoKey},
+		"an action of a resource":       {"true", anOddAction, viewers, errNoKey},
+		"resources for nobody":          {"true", ofDocuments, inEU, errForNobody},
+		"resources for no role": {
+			"true", ofDocuments, `, "role_key": null` + inEU, errForNobody,
+		},
+		"resources for a role":           {"true", ofDocuments, viewers + inEU, nil},
+		"resources that nobody may read": {"false", ofDocuments, inEU, nil},
+		"every kind of letter":           {"true", ofDocuments, `, "role_key": "a-Z_0"`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				guard := asPermit(`{"id": "` + guardID + `", "key": "guard"}`)
+				b, _ := applyBench(t, &permit{now: planned{
+					guardAt:                          guard,
+					rulesAt + "?per_page=100":        `[]`,
+					rulesAt + "?page=1&per_page=100": `[]`,
+				}})
+				text, failed := b.call(toolPlan, inOrg(createRule,
+					`{"policy_guard_scope_id": "guard", "body": {"is_allowed": `+tt.allowed+
+						", "+tt.names+tt.more+`}}`))
+				if failed != (tt.want != nil) || failed && text != tt.want.Error() {
+					t.Errorf("the plan is %q, want %v", text, tt.want)
+				}
+			})
+		})
+	}
+}
+
 // TestAnAddressIsOnlyInTheResult plans and applies changes that name a person by the address, and
 // has Permit refuse one. The address is personal data.
 func TestAnAddressIsOnlyInTheResult(t *testing.T) {
@@ -636,9 +686,13 @@ func TestAnAddressIsOnlyInTheResult(t *testing.T) {
 const (
 	rulesAt = guardAt + "/rules"
 	// ofViewers is a rule about viewers who read documents, in a body and in an answer.
-	ofViewers = `"resource_key": "document", "action_key": "read", "role_key": "viewer"`
-	inTheUS   = `{"key": "us", "attribute": "country", "operator": "equals", "value": "us"}`
-	inTheEU   = `{"key": "eu", "attribute": "country", "operator": "equals", "value": "eu"}`
+	ofViewers     = `"resource_key": "document", "action_key": "read", "role_key": "viewer"`
+	ofDocuments   = `"resource_key": "document", "action_key": "read"`
+	anOddResource = `"resource_key": "document:1", "action_key": "read"`
+	anOddAction   = `"resource_key": "document", "action_key": "document:read"`
+
+	inTheUS = `{"key": "us", "attribute": "country", "operator": "equals", "value": "us"}`
+	inTheEU = `{"key": "eu", "attribute": "country", "operator": "equals", "value": "eu"}`
 )
 
 // aRule is a policy guard rule in an answer. fields come after those of every rule.
@@ -652,10 +706,8 @@ func TestPlanFindsTheRule(t *testing.T) {
 	plain := aRule("plain", ofViewers+`, "resource_set": null`)
 	withUS := aRule("us", ofViewers+`, "resource_set": `+inTheUS)
 	withEU := aRule("eu", ofViewers+`, "resource_set": `+inTheEU)
-	ofUsers := aRule("users",
-		`"resource_key": "document", "action_key": "read", "user_set": `+inTheUS)
+	ofUsers := aRule("users", ofDocuments+`, "user_set": `+inTheUS)
 	other := aRule("other", `"resource_key": "folder", "action_key": "read", "role_key": "viewer"`)
-	const ofNoRole = `"resource_key": "document", "action_key": "read"`
 	for name, tt := range map[string]struct {
 		rules []string
 		body  string
@@ -673,10 +725,10 @@ func TestPlanFindsTheRule(t *testing.T) {
 		},
 		"without a role": {
 			rules: []string{plain, ofUsers},
-			body:  ofNoRole + `, "user_set": ` + inTheUS, id: "users",
+			body:  ofDocuments + `, "user_set": ` + inTheUS, id: "users",
 		},
 		"with a role of null": {
-			rules: []string{plain, ofUsers}, body: ofNoRole + `, "role_key": null`, id: "users",
+			rules: []string{plain, ofUsers}, body: ofDocuments + `, "role_key": null`, id: "users",
 		},
 		"on another page": {
 			rules: append(manyRules(maxPageSize), plain), body: ofViewers, id: "plain",

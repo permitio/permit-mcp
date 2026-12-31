@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -73,33 +73,36 @@ func TestOnlyListedAppsGetIn(t *testing.T) {
 		},
 		{
 			"an app that is not listed, whose token has ended",
-			jwt.MapClaims{"azp": "app-three", "exp": time.Now().Add(-time.Hour).Unix()},
+			jwt.MapClaims{"azp": "app-three", "exp": 1},
 			http.StatusUnauthorized,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			env := newEnvironment(t, listing("app-one", "app-two"))
-			token := env.goodToken()
-			maps.Copy(token.claims, tt.claims)
-			signed := token.sign(t)
-			answer, reached := env.call(t, "Bearer "+signed)
-			if answer.Code != tt.status || (reached != nil) != (tt.status == http.StatusAccepted) {
-				t.Fatalf("the answer is %d %q", answer.Code, answer.Body)
-			}
-			env.checkSecrecy(t, signed, answer)
-			challenge := answer.Header().Values("WWW-Authenticate")
-			switch tt.status {
-			case http.StatusForbidden:
-				if got := answer.Body.String(); len(challenge) > 0 ||
-					got != elsewhere+"the app of the access token is not on the list\n" {
-					t.Errorf("the challenge is %q and the text %q", challenge, got)
+			synctest.Test(t, func(t *testing.T) {
+				env := newEnvironment(t, listing("app-one", "app-two"))
+				token := env.goodToken()
+				maps.Copy(token.claims, tt.claims)
+				signed := token.sign(t)
+				answer, reached := env.call(t, "Bearer "+signed)
+				if answer.Code != tt.status ||
+					(reached != nil) != (tt.status == http.StatusAccepted) {
+					t.Fatalf("the answer is %d %q", answer.Code, answer.Body)
 				}
-			case http.StatusUnauthorized:
-				if got := answer.Body.String(); len(challenge) != 1 ||
-					got != elsewhere+"invalid token\n" {
-					t.Errorf("the challenge is %q and the text %q", challenge, got)
+				env.checkSecrecy(t, signed, answer)
+				challenge := answer.Header().Values("WWW-Authenticate")
+				switch tt.status {
+				case http.StatusForbidden:
+					if got := answer.Body.String(); len(challenge) > 0 ||
+						got != elsewhere+"the app of the access token is not on the list\n" {
+						t.Errorf("the challenge is %q and the text %q", challenge, got)
+					}
+				case http.StatusUnauthorized:
+					if got := answer.Body.String(); len(challenge) != 1 ||
+						got != elsewhere+"invalid token\n" {
+						t.Errorf("the challenge is %q and the text %q", challenge, got)
+					}
 				}
-			}
+			})
 		})
 	}
 }
@@ -107,34 +110,38 @@ func TestOnlyListedAppsGetIn(t *testing.T) {
 // TestAListedAppIsAskedForScopes has a listed app whose token lacks the scope to read. More scopes
 // do help it, and it is at the right address.
 func TestAListedAppIsAskedForScopes(t *testing.T) {
-	env := newEnvironment(t, listing(leak+"-client"))
-	token := env.goodToken()
-	token.claims["scope"] = "openid"
-	answer, _ := env.call(t, "Bearer "+token.sign(t))
-	if got := answer.Header().Get("WWW-Authenticate"); answer.Code != http.StatusForbidden ||
-		got != `Bearer error="insufficient_scope", `+challengeParameters ||
-		answer.Body.String() != "insufficient scope\n" {
-		t.Errorf("the answer is %d %q with the challenge %q", answer.Code, answer.Body, got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		env := newEnvironment(t, listing(leak+"-client"))
+		token := env.goodToken()
+		token.claims["scope"] = "openid"
+		answer, _ := env.call(t, "Bearer "+token.sign(t))
+		if got := answer.Header().Get("WWW-Authenticate"); answer.Code != http.StatusForbidden ||
+			got != `Bearer error="insufficient_scope", `+challengeParameters ||
+			answer.Body.String() != "insufficient scope\n" {
+			t.Errorf("the answer is %d %q with the challenge %q", answer.Code, answer.Body, got)
+		}
+	})
 }
 
 // TestAListIsOfOneIssuer has an app at the second issuer with the id of a listed one at the first.
 // An issuer hands out its ids without looking at those of another.
 func TestAListIsOfOneIssuer(t *testing.T) {
-	config := listing("app-one")
-	config.Issuers[1].Clients = []string{"app-two"}
-	env := newEnvironment(t, config)
-	token := env.goodToken()
-	token.method, token.key, token.header["kid"] = jwt.SigningMethodES256, env.ec, ecKeyID
-	token.claims["iss"] = otherIssuer
-	for client, want := range map[string]int{
-		"app-one": http.StatusForbidden, "app-two": http.StatusAccepted,
-	} {
-		token.claims["azp"] = client
-		if answer, _ := env.call(t, "Bearer "+token.sign(t)); answer.Code != want {
-			t.Errorf("%s: the answer is %d %q", client, answer.Code, answer.Body)
+	synctest.Test(t, func(t *testing.T) {
+		config := listing("app-one")
+		config.Issuers[1].Clients = []string{"app-two"}
+		env := newEnvironment(t, config)
+		token := env.goodToken()
+		token.method, token.key, token.header["kid"] = jwt.SigningMethodES256, env.ec, ecKeyID
+		token.claims["iss"] = otherIssuer
+		for client, want := range map[string]int{
+			"app-one": http.StatusForbidden, "app-two": http.StatusAccepted,
+		} {
+			token.claims["azp"] = client
+			if answer, _ := env.call(t, "Bearer "+token.sign(t)); answer.Code != want {
+				t.Errorf("%s: the answer is %d %q", client, answer.Code, answer.Body)
+			}
 		}
-	}
+	})
 }
 
 // TestNoTokenNamesTheAddress sends no token. The answer still makes a client sign in, and says
@@ -165,23 +172,25 @@ func TestNoTokenNamesTheAddress(t *testing.T) {
 // TestTheLogNamesARefusedApp checks what an alert searches for: one line for a refusal, with the
 // app, of which no more is written than fits.
 func TestTheLogNamesARefusedApp(t *testing.T) {
-	env := newEnvironment(t, listing("app-one"))
-	token := env.goodToken()
-	for client, want := range map[string]string{
-		"app-three":              "app-three",
-		strings.Repeat("a", 999): strings.Repeat("a", 256),
-	} {
-		env.log.Reset()
-		token.claims["azp"] = client
-		signed := token.sign(t)
-		answer, _ := env.call(t, "Bearer "+signed)
-		if got := strings.Count(env.log.String(), `"level":"INFO","msg":"refused an access token",`+
-			`"reason":"oauth: the app of the token is not on the list","client":"`+want+`"}`,
-		); got != 1 {
-			t.Errorf("the log is %s", env.log)
+	synctest.Test(t, func(t *testing.T) {
+		env := newEnvironment(t, listing("app-one"))
+		token := env.goodToken()
+		for client, want := range map[string]string{
+			"app-three":              "app-three",
+			strings.Repeat("a", 999): strings.Repeat("a", 256),
+		} {
+			env.log.Reset()
+			token.claims["azp"] = client
+			signed := token.sign(t)
+			answer, _ := env.call(t, "Bearer "+signed)
+			line := `"level":"INFO","msg":"refused an access token",` +
+				`"reason":"oauth: the app of the token is not on the list","client":"` + want + `"}`
+			if strings.Count(env.log.String(), line) != 1 {
+				t.Errorf("the log is %s", env.log)
+			}
+			env.checkSecrecy(t, signed, answer)
 		}
-		env.checkSecrecy(t, signed, answer)
-	}
+	})
 }
 
 // TestTheLogSaysHowManyAppsAreListed looks at what is logged when a server starts, by which

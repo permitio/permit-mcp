@@ -59,10 +59,14 @@ About the commands:
   signs the image, in a registry and a builder that it removes when it ends. It starts and checks
   the image of Docker's own platform, or of the one that you name, such as `linux/amd64`, which can
   need emulation. Its key is made for the run, and no transparency log records it.
+- `image.sh save <file>` is for a private pipeline that runs a server for internal use. It builds and
+  checks the image of the checkout in the same way, and writes the registry that holds it to a tar
+  file. It pushes and signs nothing, and its last line has the commit and the digest of the image.
 
-A push to `main` also signs the image with the identity of the workflow, once `CI` passed. The public
-transparency log of Sigstore keeps that signature, with the repository, the ref and the commit. The
-image is published nowhere yet. A tag of 2.x runs the same checks and then a [release](#releases).
+A push to `main` publishes no image and signs none until the variable `IMAGE_REPOSITORY` is
+[set](#set-up-once). From then on it does both, once `CI` passed. The public transparency log of
+Sigstore then keeps each signature, with the repository, the ref and the commit, and nobody can take
+it out. A tag of 2.x runs the same checks and then a [release](#releases).
 
 ### What clients see
 
@@ -339,9 +343,9 @@ An admin of the repository does this before the first tag:
       the organization, Packages, Package Creation).
    3. Set the variable `IMAGE_REPOSITORY` (Settings, Secrets and variables, Actions) to
       `ghcr.io/permitio/permit-mcp`.
-   4. Merge a pull request that takes out what is wrong from then on: "published nowhere yet" in this
-      file, "not published anywhere yet" in [docs/operating.md](docs/operating.md#container-image) and
-      "does not exist yet" in the [README](README.md#verifying-a-release). `image-publish` then
+   4. Merge a pull request that takes out what is wrong from then on: "not published anywhere yet" in
+      [docs/operating.md](docs/operating.md#container-image) and "does not exist yet" in the
+      [README](README.md#verifying-a-release). `image-publish` then
       publishes the image of that commit of `main`, first as `sha-<commit>-<run>-<attempt>` and, once
       it is signed, as `sha-<commit>`, with the whole hash of the commit.
    5. Pull it without a login:

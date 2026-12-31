@@ -42,6 +42,11 @@ const (
 		" this cannot be planned.")
 	errBothSets = inputError("A rule that allows an action cannot have both user_set and" +
 		" resource_set here, see PER-23008.")
+	errForNobody = inputError("A rule that allows an action on a resource_set needs a role_key" +
+		" here, see PER-22093.")
+	errNoKey = inputError("The names in a rule have to be keys: letters from A to Z, digits," +
+		" dashes and underscores. That is so for the resource, the action, the role, and the key" +
+		" and attribute of a set. Write an attribute without \"user.\" or \"resource.\".")
 	errOddID = inputError("Write an id with 32 characters from 0 to 9 and a to f, with or without" +
 		" dashes.")
 )
