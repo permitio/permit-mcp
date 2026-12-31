@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -46,6 +47,10 @@ func parseQuestions(data []byte) ([]question, error) {
 		if err := decoder.Decode(&q); err != nil {
 			return nil, fmt.Errorf("line %d: %w", line, err)
 		}
+		// Decode leaves what comes after the question, which would be one that nobody misses.
+		if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+			return nil, fmt.Errorf("line %d has more than one question", line)
+		}
 		if q.ID == "" {
 			return nil, fmt.Errorf("line %d: the question has no id", line)
 		}
@@ -79,7 +84,7 @@ func parseQuestions(data []byte) ([]question, error) {
 // judge asks a search every question twice, as written and with its query. The search returns the
 // paths of the pages that it finds, the best first. The summary has the scores and each question
 // without a labelled page among the first results. The faults are the labelled pages that are gone
-// and the scores below their floors.
+// and the scores below their floors. A page that is there but lost its answer is no fault.
 func judge(
 	questions []question, exists func(path string) bool, search func(words string) []string,
 	asWritten, withQuery floors,
@@ -153,6 +158,9 @@ func TestSearchAnswersTheQuestions(t *testing.T) {
 		page, err := index.Read(path, 1)
 		return err == nil && page.Path == path
 	}
+	if exists(strings.ToUpper(questions[0].Pages[0])) {
+		t.Error("another spelling of a path is a page")
+	}
 	search := func(words string) []string { return paths(index.Search(words)) }
 	// Two below the scores of the text of 2026-12-29, which are 71 and 63 as written, and 83 and 78
 	// with the query.
@@ -160,7 +168,7 @@ func TestSearchAnswersTheQuestions(t *testing.T) {
 		floors{all: 69, first: 61}, floors{all: 81, first: 76})
 	t.Log(summary)
 	for _, fault := range faults {
-		t.Error(fault)
+		t.Errorf("%s: %s", questionsFile, fault)
 	}
 }
 
@@ -192,9 +200,11 @@ func TestParseQuestionsRefusesAFaultySet(t *testing.T) {
 		"no answer":                 {`"2"`, `""`, "a02"},
 		"no page":                   {`["/two/","/2/"]`, `[]`, "a02"},
 		"a page twice":              {`"/2/"`, `"/two/"`, "a02"},
-		"a page that is no path":    {`"/2/"`, `"/2"`, `"/2"`},
+		"no slash at the end":       {`"/2/"`, `"/2"`, `"/2"`},
+		"no slash at the beginning": {`"/2/"`, `"2/"`, `"2/"`},
 		"a field that is unknown":   {`"answer":"2"`, `"answer":"2","page":"/2/"`, "line 2"},
-		"no JSON":                   {`{"id":"a02"`, `"id":"a02"`, "line 2"},
+		"no JSON":                   {`{"id":"a02"`, `"id":"a02"`, "cannot unmarshal"},
+		"two questions on one line": {"\n{", "{", "line 1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			set := strings.Replace(twoQuestions, tt.old, tt.new, 1)
