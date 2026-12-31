@@ -203,8 +203,11 @@ func isBlock(n *html.Node) bool {
 func plain(n *html.Node) string {
 	var b strings.Builder
 	for d := range n.Descendants() {
-		if d.Type == html.TextNode {
+		switch {
+		case d.Type == html.TextNode:
 			b.WriteString(d.Data)
+		case d.Data == "br":
+			b.WriteByte(' ')
 		}
 	}
 	return collapse(spaces(b.String()))
@@ -452,13 +455,16 @@ func (w writer) admonition(n *html.Node, kind string) []string {
 		if !class("pm-admonition__heading")(c) {
 			continue
 		}
-		if class("pm-admonition__heading--custom")(c) {
-			heading = kind + ": " + w.line(c)
+		if text := w.line(c); text != "" && !strings.EqualFold(text, kind) {
+			heading = kind + ": " + text
 		}
 		n.RemoveChild(c)
 	}
 	return quote(append([]string{"**" + heading + "**"}, w.blocks(n)...))
 }
+
+// languageName is what the name of a language looks like. A backtick in it would break the fence.
+var languageName = regexp.MustCompile(`^[A-Za-z0-9+#.-]*$`)
 
 func fenced(n *html.Node) string {
 	var b strings.Builder
@@ -469,6 +475,9 @@ func fenced(n *html.Node) string {
 	}
 	code := strings.TrimRight(strings.Join(lines, "\n"), "\n")
 	language, _ := classWith(n, "language-")
+	if !languageName.MatchString(language) {
+		language = ""
+	}
 	fence := strings.Repeat("`", max(3, longestTicks(code)+1))
 	return fence + language + "\n" + code + "\n" + fence
 }
@@ -563,6 +572,12 @@ func (w writer) phrase(n *html.Node) string {
 		return mark("**", text, "**")
 	case "em", "i":
 		return mark("*", text, "*")
+	case "del", "s":
+		return mark("~~", text, "~~")
+	case "sup":
+		return mark("^", text, "")
+	case "sub":
+		return mark("_", text, "")
 	case "a":
 		if address := w.address(n); address != "" {
 			return mark("[", strings.ReplaceAll(text, "\n", " "), "]("+address+")")

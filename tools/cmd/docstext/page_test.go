@@ -171,7 +171,7 @@ func TestEachKindOfLink(t *testing.T) {
 }
 
 func TestTitle(t *testing.T) {
-	html := page("Use\n<code>permit.check()</code> &amp; more", "<p>"+filler)
+	html := page("Use\n<code>permit.check()</code><br/>&amp; more", "<p>"+filler)
 	exit, got, stderr := converted(t, html)
 	want := "path: /page/\ntitle: Use permit.check() & more\n\n# Use permit.check() & more\n\n" +
 		filler + "\n"

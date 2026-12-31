@@ -52,6 +52,16 @@ Press Enter now.
 ==>
 **Short answer:** the *PDP* runs `permit.check()`.
 
+=== text that is struck out, and small text
+<p>The PDP <del>has no ABAC</del> has ABAC, for 10<sup>6</sup> users in log<sub>2</sub> n. <s>Soon.</s>
+==>
+The PDP ~~has no ABAC~~ has ABAC, for 10^6 users in log_2 n. ~~Soon.~~
+
+=== a line break in code
+<p>Give <code>read<br/>write</code>.
+==>
+Give `read write`.
+
 === spaces stay outside the marks
 <p>Click<strong> Save </strong>now, or <strong> </strong>wait.
 ==>
@@ -135,6 +145,13 @@ done()
 ```sh
 npm install
 npm start
+```
+
+=== a language that is no name
+<pre class="language-sh`x">ls</pre>
+==>
+```
+ls
 ```
 
 === a fence in code
@@ -254,10 +271,24 @@ Ports
 >
 > Really.
 
+=== a note with a sign for a heading
+<div class="theme-admonition theme-admonition-tip"><div class=pm-admonition__heading><svg></svg></div><p>Keep it.</p></div>
+==>
+> **Tip**
+>
+> Keep it.
+
 === a note without a kind
 <div class="theme-admonition theme-admonition-"><p>Keep it.</p></div>
 ==>
 Keep it.
+
+=== a note with a heading of its own, and no class that says so
+<div class="theme-admonition theme-admonition-danger"><div class=pm-admonition__heading>Never in production</div><p>Keep it.</p></div>
+==>
+> **Danger: Never in production**
+>
+> Keep it.
 
 === a note with a heading of its own, code and a list
 <div class="theme-admonition theme-admonition-tip alert alert--success"><div class="pm-admonition__heading pm-admonition__heading--custom"><span class=pm-admonition__icon></span>Keep the <code>.env</code> file</div><div class=pm-admonition__content><div class="language-bash codeBlockContainer_Yzw1 theme-code-block"><div class=pm-code-block__content><pre tabindex=0 class="prism-code language-bash codeBlock_usIu thin-scrollbar"><code class=codeBlockLines_K2_H><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>ls</span><br/></div><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block></span><br/></div><div class=token-line style=color:#1a1a1f><span class="token plain" style=display:inline-block>pwd</span><br/></div></code></pre></div></div><ul><li>One<li>Two</ul></div></div>
