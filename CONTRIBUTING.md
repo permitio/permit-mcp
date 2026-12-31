@@ -61,7 +61,8 @@ About the commands:
   need emulation. Its key is made for the run, and no transparency log records it.
 - `image.sh save <file>` is for a private pipeline that runs a server for internal use. It builds and
   checks the image of the checkout in the same way, and writes the registry that holds it to a tar
-  file. It pushes and signs nothing, and its last line has the commit and the digest of the image.
+  file. It pushes and signs nothing, refuses a changed checkout, and prints a line with the commit
+  and the digest of the image.
 
 A push to `main` publishes no image and signs none until the variable `IMAGE_REPOSITORY` is
 [set](#set-up-once). From then on it does both, once `CI` passed. The public transparency log of
@@ -405,8 +406,9 @@ these jobs, each only when the one before it succeeded:
 | Publish the release | Fails when the artifact is not what the build made. Signs the checksums, attests where the files were built, puts everything into a draft release, reads it back and publishes it last, as the latest one when no higher version is public |
 | Check the published release | Downloads the files and pulls the image as a user would, with a token that can only read, and checks all of it, and that nobody can change the release any more |
 
-The first two publish nothing, but a pushed tag is public by itself: `go install` takes the version
-from it before anyone approves. So push a tag only once `CI` passed on `main` for its commit.
+The first two publish nothing, but whoever is signed in to GitHub can download the artifact, which is
+not signed, before anyone approves. A pushed tag is public by itself too: `go install` takes the
+version from it. So push a tag only once `CI` passed on `main` for its commit.
 
 ### Set up once
 
@@ -433,9 +435,9 @@ An admin of the repository does this before the first tag:
       `ghcr.io/permitio/permit-mcp`.
    4. Merge a pull request that takes out what is wrong from then on: "not published anywhere yet" in
       [docs/operating.md](docs/operating.md#container-image) and "does not exist yet" in the
-      [README](README.md#verifying-a-release). `image-publish` then
-      publishes the image of that commit of `main`, first as `sha-<commit>-<run>-<attempt>` and, once
-      it is signed, as `sha-<commit>`, with the whole hash of the commit.
+      [README](README.md#verifying-a-release). `image-publish` then publishes the image of that
+      commit of `main`, first as `sha-<commit>-<run>-<attempt>` and, once it is signed, as
+      `sha-<commit>`, with the whole hash of the commit.
    5. Pull it without a login:
 
       ```sh

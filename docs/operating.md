@@ -312,13 +312,15 @@ reads it again every 10 seconds. When the file is missing or wrong then, the las
   on.
 - **The organization is not listed.** Every tool that works in an organization refuses, and says that
   the server is not open to this one. It does not say which ones are listed. `whoami` still shows the
-  caller's organizations with their ids, so that they can ask you for access, but no projects.
+  caller's organizations with their ids, so that they can ask you for access, and what they have been
+  granted there, but it lists no projects.
   `search_operations`, `describe_operation`, `search_docs` and `read_doc` work in no organization, so
   they still answer.
 - **One of several organizations is listed.** A member of several still has to say which one a call is
   for. The server does not take the listed one by itself, as an edit of the list would then move their
   calls to another organization without telling them. In the listed one, `read` can list all
-  organizations of the member (`list_organizations`), with the plan and the limits of each.
+  organizations of the member, with the plan and the limits of each (`list_organizations`), and what
+  the member has been granted in them (`get_authenticated_member`).
 
 A call asks for the organization when it begins. An apply asks for both switches once more, right
 before it uses up its plan. After that no switch stops it: the write is sent, finished and read back.
@@ -341,7 +343,7 @@ To see that an edit has arrived, look for its line in the log of each replica:
   has `changes`, in `organizations` how many ids are listed, and in `every_organization` whether the
   list is `["*"]`.
 - `the switches cannot be read, so the last ones hold`, at the level Warn, when the file is missing or
-  wrong. It has the `reason`, and comes once for each reason.
+  wrong. It has the `reason`, and comes once for each edit that is wrong.
 
 A server whose log has neither line has no switches, such as when the name of the setting is misspelt.
 
@@ -403,16 +405,23 @@ the memory for answers. A change is refused only before it is sent, and its plan
 After that, the result says that Permit made the change and that it could not be read back. When
 there is often no room, give each replica more memory, or run more of them.
 
+An apply tool holds the answers from before the change until it ends, beside those that it reads
+after it. So with 1 GiB, a change of an object whose answers take more than about 75 MiB is made and
+cannot be read back, also when the server does nothing else. More memory helps there too.
+
 The calls of one organization get no more once they hold three times what would still be free. So
 one organization alone can take three quarters, and some stays free for the others. This holds for
 every organization: one whose own large calls overlap can be refused too. Only a call that is alone
-in its organization can take more, and a call counts for its organization once the server has asked
-Permit who the member is. While several organizations make many large calls, a plan that reads a lot
-can still be refused.
+in its organization can take more, and two such calls with very long answers can take all. A call
+counts for its organization once the server has asked Permit who the member is. While Permit is slow
+to answer that, many calls of one organization can take all the room, and the calls of others are
+refused until it has answered. While several organizations make many large calls, a plan that reads
+a lot can still be refused.
 
 Members of the same organization share what it gets. One with many large calls at the same time can
-take all of that, and then most changes of the others in that organization can be refused. The
-[records of the calls](#logs-and-traces) show which member that is.
+take all of that, and so can one plan with very long answers. Until they end, other calls in that
+organization can be refused, small reads too. The [records of the calls](#logs-and-traces) show
+which member that is.
 
 ## Logs and traces
 

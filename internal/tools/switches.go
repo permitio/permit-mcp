@@ -14,6 +14,9 @@ type Switches interface {
 	Changes() bool
 	// Serves reports whether the members of the organization may use the server.
 	Serves(organization uuid.UUID) bool
+	// MayChange reports whether both hold. It answers from one state, as an edit between two
+	// questions could make a change possible that the switches allow neither before nor after it.
+	MayChange(organization uuid.UUID) bool
 }
 
 // What a caller is told when a switch is off.
@@ -57,13 +60,14 @@ func (r *registry) serves(session *permitapi.Session) error {
 // mayChange returns an error unless the server may change something in the organization of session
 // now.
 func (r *registry) mayChange(session *permitapi.Session) error {
+	switches := r.deps.Switches
+	if switches == nil || switches.MayChange(session.Organization().ID) {
+		return nil
+	}
 	if err := r.serves(session); err != nil {
 		return err
 	}
-	if r.changesAreOff() {
-		return errChangesOff
-	}
-	return nil
+	return errChangesOff
 }
 
 // changesAreOff reports whether changes are turned off now.

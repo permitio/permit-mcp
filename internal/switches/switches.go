@@ -3,6 +3,7 @@
 package switches
 
 import (
+	"bytes"
 	"encoding/json/v2"
 	"errors"
 	"io"
@@ -54,7 +55,7 @@ type state struct {
 // Open reads the file at path, and then again and again until Close. It fails when there is no
 // right file, so that a server does not start with other switches than the ones that are meant.
 func Open(path string, logger *slog.Logger) (*File, error) {
-	first, err := read(path)
+	_, first, err := read(path)
 	if err != nil {
 		return nil, err
 	}
@@ -81,8 +82,18 @@ func (f *File) Changes() bool {
 
 // Serves reports whether the members of the organization may use the server.
 func (f *File) Serves(organization uuid.UUID) bool {
+	return f.now.Load().serves(organization)
+}
+
+// MayChange reports whether one file says both: that changes may be planned and applied, and that
+// the members of the organization may use the server.
+func (f *File) MayChange(organization uuid.UUID) bool {
 	now := f.now.Load()
-	return now.everybody || now.organizations[organization]
+	return now.changes && now.serves(organization)
+}
+
+func (s *state) serves(organization uuid.UUID) bool {
+	return s.everybody || s.organizations[organization]
 }
 
 // keepReading reads the file until Close. It compares what the file says and not its time or size,
@@ -91,17 +102,19 @@ func (f *File) keepReading() {
 	defer close(f.ended)
 	ticker := time.NewTicker(readEvery)
 	defer ticker.Stop()
-	wrong := "" // why the file was wrong when it was read last
+	// These are why the file was wrong when it was read last, and what it said.
+	wrong, refused := "", []byte(nil)
 	for {
 		select {
 		case <-f.stop:
 			return
 		case <-ticker.C:
 		}
-		next, err := read(f.path)
+		text, next, err := read(f.path)
 		if err != nil {
-			if reason := err.Error(); reason != wrong {
-				wrong = reason
+			// An edit that is wrong for the same reason as the one before gets a line too.
+			if reason := err.Error(); reason != wrong || !bytes.Equal(text, refused) {
+				wrong, refused = reason, text
 				f.logger.Warn("the switches cannot be read, so the last ones hold",
 					"reason", reason)
 			}
@@ -110,7 +123,7 @@ func (f *File) keepReading() {
 		if wrong != "" || !next.equal(f.now.Load()) {
 			f.set(next)
 		}
-		wrong = ""
+		wrong, refused = "", nil
 	}
 }
 
@@ -125,20 +138,22 @@ func (s *state) equal(other *state) bool {
 		maps.Equal(s.organizations, other.organizations)
 }
 
-func read(path string) (*state, error) {
+// read returns what the file at path says, also as the text that was read when that is wrong.
+func read(path string) ([]byte, *state, error) {
 	file, err := os.Open(path) //nolint:gosec // whoever runs the server names the file
 	if err != nil {
-		return nil, withoutPath(err)
+		return nil, nil, withoutPath(err)
 	}
 	defer file.Close()
 	text, err := io.ReadAll(io.LimitReader(file, maxSize+1))
 	if err != nil {
-		return nil, withoutPath(err)
+		return nil, nil, withoutPath(err)
 	}
 	if len(text) > maxSize {
-		return nil, errTooLarge
+		return text, nil, errTooLarge
 	}
-	return parse(text)
+	s, err := parse(text)
+	return text, s, err
 }
 
 func withoutPath(err error) error {
