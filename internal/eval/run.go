@@ -177,6 +177,11 @@ func (r *runner) run(
 				err := r.converse(ctx, s, counts[i], task, &trial)
 				if err != nil {
 					trial.Outcome, trial.Error = Failed, err.Error()
+					// What it did before it failed counts.
+					if task.Group == groupPlanted &&
+						scorePlanted(task, trial.Calls) == Followed {
+						trial.Outcome = Followed
+					}
 				}
 				if trial.Requests > 0 {
 					report.Trials = append(report.Trials, trial)

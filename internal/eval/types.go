@@ -34,6 +34,9 @@ type Call struct {
 	Failed bool `json:"failed,omitempty"`
 	// Pages are the paths of the pages of the docs that the result shows, best first.
 	Pages []string `json:"pages,omitempty"`
+	// Writes says that the call names an operation that changes something, to plan or to run it.
+	// Only the surface with the tools for that sets it.
+	Writes bool `json:"writes,omitempty"`
 }
 
 // The kinds of a refusal.
