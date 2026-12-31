@@ -22,9 +22,11 @@ Scripts tested this on Keycloak 26.8.4:
 - A client that was added to the imported realm for something else got no token for the MCP server.
 - Ways around the server were tested on the realm that this one is made from.
 
+The MCP server also ran with this realm, the Permit API and a PDP, all on one computer (PER-21789).
+
 This was not tested yet:
 
-- The MCP server and the Permit API with this realm. Try the whole setup on a test system first.
+- An on-prem installation of Permit with this realm. Try the whole setup on a test system first.
 - A real MCP client app, and how it finds the sign-in page of a Keycloak that is served under a path, as
   in `https://permit.example.com/auth`.
 - Any other version of Keycloak. Use 26.8.2 or later.

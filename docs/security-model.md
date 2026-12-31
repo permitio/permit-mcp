@@ -68,8 +68,8 @@ Each of these can only take something away from what the member or the API key c
 
 The scopes are no line between giving access and taking it away. `permit:data:write` can give a user
 a role on an object, which ends the roles that they have there through a derived role rule when the
-rule is set so. It can also make an open invite one for somebody else. `permit:policy:write` can
-change the conditions of a user set, and so who is in it.
+rule is set so. `permit:policy:write` can change the conditions of a user set or a resource set, and
+so who has access.
 `permit:delete` is for operations that delete an object, take away an assignment, or replace what is
 there as a whole, such as the permissions of a role or the attributes of a user. But `permit:admin`
 alone is enough to delete a whole project or environment with everything in it, to remove a member
