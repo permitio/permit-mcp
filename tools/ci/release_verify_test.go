@@ -255,7 +255,7 @@ func verifyPrograms(t *testing.T) (repository, stubs) {
 	s.write("curl", releaseCurlStub)
 	s.write("gh", releaseGhStub)
 	s.write("docker", releaseDockerStub)
-	s.write("sleep", "#!/bin/sh\n")
+	s.write("sleep", sleepStub)
 	return r, s
 }
 
@@ -543,6 +543,9 @@ func TestReleaseVerify(t *testing.T) {
 			env := verifyEnv(programs, append([]string{"STUB=" + release.dir}, tt.env...)...)
 			got := r.script(env, "release-verify.sh", verifyTag, verifyImage)
 			got.want(t, tt.code, tt.want)
+			if slices.Contains(tt.env, "UNANSWERED=4") {
+				waited(t, release.calls())
+			}
 			final := tt.code == 1 && !p.changeable
 			if said := strings.Contains(got.output, cannotChange); said != final {
 				t.Errorf("says that the version cannot change: %v:\n%s", said, got.output)
@@ -582,8 +585,14 @@ func TestReleaseVerifyImage(t *testing.T) {
 			if strings.Contains(got.output, cannotChange) {
 				t.Errorf("says that a version is published:\n%s", got.output)
 			}
-			for line := range strings.Lines(s.calls()) {
-				if !strings.HasPrefix(line, "buildx imagetools inspect ") {
+			calls := s.calls()
+			failed := tt.code != 0
+			if failed {
+				waited(t, calls)
+			}
+			for line := range strings.Lines(calls) {
+				if !strings.HasPrefix(line, "buildx imagetools inspect ") &&
+					(!failed || line != "sleep 5\n") {
 					t.Errorf("called: %s", line)
 				}
 			}

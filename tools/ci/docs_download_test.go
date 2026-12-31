@@ -16,11 +16,6 @@ import (
 	"time"
 )
 
-// sleepStub records how long the script waits, and does not wait.
-const sleepStub = `#!/usr/bin/env bash
-echo "sleep $*" >>"$STUB/calls"
-`
-
 // docsSite is a stand-in for the published docs. It redirects a path with a capital to the same one
 // without, as the site does.
 type docsSite struct {

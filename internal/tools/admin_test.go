@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
@@ -141,11 +142,13 @@ func TestPlanWarns(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			b, _ := adminBench(t, &permit{now: planned{thingAt: aThing}})
-			out := b.planThing(tt.arguments)
-			if !slices.Equal(out.Warnings, tt.want) {
-				t.Errorf("the warnings are %q, want %q", out.Warnings, tt.want)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				b, _ := adminBench(t, &permit{now: planned{thingAt: aThing}})
+				out := b.planThing(tt.arguments)
+				if !slices.Equal(out.Warnings, tt.want) {
+					t.Errorf("the warnings are %q, want %q", out.Warnings, tt.want)
+				}
+			})
 		})
 	}
 }
@@ -153,18 +156,20 @@ func TestPlanWarns(t *testing.T) {
 // TestRefusedArgumentsGoNowhere sends a field that this server never sends to Permit.
 func TestRefusedArgumentsGoNowhere(t *testing.T) {
 	t.Parallel()
-	p := &permit{now: planned{thingAt: aThing}}
-	b, made := adminBench(t, p)
-	const arguments = `{"thing": "a", "body": {"parts": [{"size": 1, "secret": "planted"}]}}`
-	want := refusal{"The value does not fit: body.", audit.InvalidInput}
-	wantRefusal(t, b, p, made, toolPlan, adminIn(arguments), want, false)
-	in := adminIn(arguments)
-	in["plan_id"] = "planted"
-	wantRefusal(t, b, p, made, "apply_admin_change", in, want, false)
-	if text := describeText(t, b, "set_thing"); strings.Contains(
-		string(mustJSON(t, text)), "secret") {
-		t.Errorf("describe_operation shows it: %v", text)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := &permit{now: planned{thingAt: aThing}}
+		b, made := adminBench(t, p)
+		const arguments = `{"thing": "a", "body": {"parts": [{"size": 1, "secret": "planted"}]}}`
+		want := refusal{"The value does not fit: body.", audit.InvalidInput}
+		wantRefusal(t, b, p, made, toolPlan, adminIn(arguments), want, false)
+		in := adminIn(arguments)
+		in["plan_id"] = "planted"
+		wantRefusal(t, b, p, made, "apply_admin_change", in, want, false)
+		if text := describeText(t, b, "set_thing"); strings.Contains(
+			string(mustJSON(t, text)), "secret") {
+			t.Errorf("describe_operation shows it: %v", text)
+		}
+	})
 }
 
 func mustJSON(t *testing.T, value any) []byte {
@@ -190,29 +195,31 @@ func TestAdminChangeNeedsAPerson(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			p := &permit{
-				now: planned{thingAt: aThing}, then: planned{thingAt: renamedIt},
-				write: func(w http.ResponseWriter, _ *http.Request) {
-					_, _ = io.WriteString(w, taskAnswer+`success"}`)
-				},
-			}
-			b, made := adminBench(t, p)
-			questions := b.asked(answersWith(tt.action, map[string]any{"confirm": true}))
-			out := b.planThing(renameIt)
-			if out.Confirmation != noteWillAsk || out.ApplyWith != "apply_admin_change" {
-				t.Errorf("the plan is %+v", out)
-			}
-			in := adminIn(renameIt)
-			in["plan_id"] = out.PlanID
-			if tt.want.text != "" {
-				wantRefusal(t, b, p, made, out.ApplyWith, in, tt.want, true)
-			} else if text, failed := b.call(out.ApplyWith, in); failed || made.count() != 1 {
-				t.Errorf("the answer is %q", text)
-			}
-			if len(*questions) != 1 ||
-				!strings.Contains((*questions)[0].Message, "(set_thing)\nWarning: Always.\n") {
-				t.Errorf("the person got %d questions: %+v", len(*questions), *questions)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				p := &permit{
+					now: planned{thingAt: aThing}, then: planned{thingAt: renamedIt},
+					write: func(w http.ResponseWriter, _ *http.Request) {
+						_, _ = io.WriteString(w, taskAnswer+`success"}`)
+					},
+				}
+				b, made := adminBench(t, p)
+				questions := b.asked(answersWith(tt.action, map[string]any{"confirm": true}))
+				out := b.planThing(renameIt)
+				if out.Confirmation != noteWillAsk || out.ApplyWith != "apply_admin_change" {
+					t.Errorf("the plan is %+v", out)
+				}
+				in := adminIn(renameIt)
+				in["plan_id"] = out.PlanID
+				if tt.want.text != "" {
+					wantRefusal(t, b, p, made, out.ApplyWith, in, tt.want, true)
+				} else if text, failed := b.call(out.ApplyWith, in); failed || made.count() != 1 {
+					t.Errorf("the answer is %q", text)
+				}
+				if len(*questions) != 1 ||
+					!strings.Contains((*questions)[0].Message, "(set_thing)\nWarning: Always.\n") {
+					t.Errorf("the person got %d questions: %+v", len(*questions), *questions)
+				}
+			})
 		})
 	}
 }
@@ -221,21 +228,23 @@ func TestAdminChangeNeedsAPerson(t *testing.T) {
 // can it apply one that another client got for the same caller.
 func TestAdminChangeWithoutAPerson(t *testing.T) {
 	t.Parallel()
-	p := &permit{now: planned{thingAt: aThing}}
-	b, made := adminBench(t, p)
-	b.person = nil
-	out := b.planThing(renameIt)
-	if out.PlanID != "" || out.ApplyWith != "" || out.Confirmation != textCannotAsk ||
-		len(out.Warnings) != 1 || len(out.Changes) != 1 {
-		t.Errorf("the plan is %+v", out)
-	}
-	in := adminIn(renameIt)
-	in["plan_id"] = b.sign(in, plan.Ticket{Expires: time.Now().Add(time.Minute)})
-	wantRefusal(t, b, p, made, "apply_admin_change", in, refusal{textCannotAsk, audit.Refused},
-		false)
-	if got := b.lastRecord()["confirmation"]; got != string(audit.CannotAsk) {
-		t.Errorf("the record has the confirmation %v", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := &permit{now: planned{thingAt: aThing}}
+		b, made := adminBench(t, p)
+		b.person = nil
+		out := b.planThing(renameIt)
+		if out.PlanID != "" || out.ApplyWith != "" || out.Confirmation != textCannotAsk ||
+			len(out.Warnings) != 1 || len(out.Changes) != 1 {
+			t.Errorf("the plan is %+v", out)
+		}
+		in := adminIn(renameIt)
+		in["plan_id"] = b.sign(in, plan.Ticket{Expires: time.Now().Add(time.Minute)})
+		wantRefusal(t, b, p, made, "apply_admin_change", in, refusal{textCannotAsk, audit.Refused},
+			false)
+		if got := b.lastRecord()["confirmation"]; got != string(audit.CannotAsk) {
+			t.Errorf("the record has the confirmation %v", got)
+		}
+	})
 }
 
 // TestApplyNeedsTheID has a project, an environment or a scope of a policy guard that is gone since
@@ -275,20 +284,25 @@ func TestApplyNeedsTheID(t *testing.T) {
 		} {
 			t.Run(operation+" "+answer, func(t *testing.T) {
 				t.Parallel()
-				p := &permit{now: roleAnswers(aRole)}
-				maps.Copy(p.now, planned{
-					projectAt: aProject, environmentAt: anEnvironment,
-					environmentAt + "/stats":         `{"id": "` + prodID + `", "stats": {}}`,
-					guardAt:                          `{"id": "` + guardID + `", "key": "guard"}`,
-					projectAt + "/envs?per_page=100": `[]`,
-					guardAt + "/rules?per_page=100":  `[]`,
+				synctest.Test(t, func(t *testing.T) {
+					p := &permit{now: roleAnswers(aRole)}
+					maps.Copy(p.now, planned{
+						projectAt:     aProject,
+						environmentAt: anEnvironment,
+						environmentAt + "/stats": `{"id": "` + prodID +
+							`", "stats": {}}`,
+						guardAt:                           `{"id": "` + guardID + `"}`,
+						projectAt + "/envs?per_page=100":  `[]`,
+						projectAt + "/repos?per_page=100": `[]`,
+						guardAt + "/rules?per_page=100":   `[]`,
+					})
+					b, made := applyBench(t, p)
+					out := b.planInOrg(operation, tt.arguments)
+					p.change(tt.at, answer)
+					in := inOrg(operation, tt.arguments)
+					in["plan_id"] = out.PlanID
+					wantRefusal(t, b, p, made, out.ApplyWith, in, want, true)
 				})
-				b, made := applyBench(t, p)
-				out := b.planInOrg(operation, tt.arguments)
-				p.change(tt.at, answer)
-				in := inOrg(operation, tt.arguments)
-				in["plan_id"] = out.PlanID
-				wantRefusal(t, b, p, made, out.ApplyWith, in, want, true)
 			})
 		}
 	}
@@ -297,36 +311,40 @@ func TestApplyNeedsTheID(t *testing.T) {
 // TestAdminQuestionNamesTheProject has the id of a project, in which no person reads what it is.
 func TestAdminQuestionNamesTheProject(t *testing.T) {
 	t.Parallel()
-	const (
-		operation = "create_environment"
-		arguments = `{"proj_id": "` + shopID + `", "body": {"key": "new", "name": "New"}}`
-	)
-	b, _ := applyBench(t, &permit{now: planned{projectAt: aProject}})
-	questions := b.asked(agrees)
-	out := b.planInOrg(operation, arguments)
-	in := inOrg(operation, arguments)
-	in["plan_id"] = out.PlanID
-	if text, failed := b.call(out.ApplyWith, in); failed || len(*questions) != 1 {
-		t.Fatalf("the answer is %q after %d questions", text, len(*questions))
-	}
-	question := (*questions)[0].Message
-	if !strings.Contains(question, "\nProject: \"The shop\", \"shop\"\n") ||
-		strings.Contains(question, textIDs) {
-		t.Errorf("the question is\n%s", question)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			operation = "create_environment"
+			arguments = `{"proj_id": "` + shopID + `", "body": {"key": "new", "name": "New"}}`
+		)
+		b, _ := applyBench(t, &permit{now: planned{projectAt: aProject}})
+		questions := b.asked(agrees)
+		out := b.planInOrg(operation, arguments)
+		in := inOrg(operation, arguments)
+		in["plan_id"] = out.PlanID
+		if text, failed := b.call(out.ApplyWith, in); failed || len(*questions) != 1 {
+			t.Fatalf("the answer is %q after %d questions", text, len(*questions))
+		}
+		question := (*questions)[0].Message
+		if !strings.Contains(question, "\nProject: \"The shop\", \"shop\"\n") ||
+			strings.Contains(question, textIDs) {
+			t.Errorf("the question is\n%s", question)
+		}
+	})
 }
 
 func TestAdminChangeForASuperuser(t *testing.T) {
 	t.Parallel()
-	p := &permit{now: planned{thingAt: aThing}}
-	b, made := adminBench(t, p)
-	in := adminIn(renameIt)
-	in["plan_id"] = b.planThing(renameIt).PlanID
-	p.change("/v2/members/me", `{"id": "`+memberID+`", "is_superuser": true, "grants": [`+
-		grantOf("org", "admin", orgA, "", "")+`]}`)
-	p.change("/v2/projects", `[]`)
-	_, want := explain(permitapi.ErrSuperuser, false)
-	wantRefusal(t, b, p, made, "apply_admin_change", in, refusal{want, audit.Refused}, true)
+	synctest.Test(t, func(t *testing.T) {
+		p := &permit{now: planned{thingAt: aThing}}
+		b, made := adminBench(t, p)
+		in := adminIn(renameIt)
+		in["plan_id"] = b.planThing(renameIt).PlanID
+		p.change("/v2/members/me", `{"id": "`+memberID+`", "is_superuser": true, "grants": [`+
+			grantOf("org", "admin", orgA, "", "")+`]}`)
+		p.change("/v2/projects", `[]`)
+		_, want := explain(permitapi.ErrSuperuser, false)
+		wantRefusal(t, b, p, made, "apply_admin_change", in, refusal{want, audit.Refused}, true)
+	})
 }
 
 // TestQuestionNamesTheNewEnvironment has a scope that takes more room than there is.
@@ -380,7 +398,7 @@ func TestAdminQuestionHidesNothing(t *testing.T) {
 		},
 		"the sets of a rule": {
 			"create_policy_guard_rule", `{"policy_guard_scope_id": "` + guardID + `", "body": {
-				"is_allowed": true, "resource_key": "document", "action_key": "read",
+				"is_allowed": false, "resource_key": "document", "action_key": "read",
 				"user_set": {"key": "staff", "attribute": "a", "operator": "equals", "value": "b"},
 				"resource_set": {"key": "all", "attribute": "a", "operator": "equals",
 					"value": "b"}}}`,
@@ -408,27 +426,29 @@ func TestAdminQuestionHidesNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			const guard = "/v2/policy_guards/scopes/" + guardID
-			b, _ := applyBench(t, &permit{now: withPlaces(planned{
-				projectAt:        aProject,
-				environmentAt:    anEnvironment,
-				leeAt:            leeWith(aGrant("project", "admin", projectOne, "")),
-				guard + "/rules": `[]`,
-				guard: `{"id": "` + guardID + `", "key": "guard",
+			synctest.Test(t, func(t *testing.T) {
+				const guard = "/v2/policy_guards/scopes/" + guardID
+				b, _ := applyBench(t, &permit{now: withPlaces(planned{
+					projectAt:        aProject,
+					environmentAt:    anEnvironment,
+					leeAt:            leeWith(aGrant("project", "admin", projectOne, "")),
+					guard + "/rules": `[]`,
+					guard: `{"id": "` + guardID + `", "key": "guard",
 					"policy_guard_scope_details": [{"project_id": "` + projectOne + `"}]}`,
-			})})
-			questions := b.asked(agrees)
-			in := inOrg(tt.operation, tt.arguments)
-			out := b.planInOrg(tt.operation, tt.arguments)
-			in["plan_id"] = out.PlanID
-			if text, _ := b.call(out.ApplyWith, in); len(*questions) != 1 {
-				t.Fatalf("the answer is %q after %d questions", text, len(*questions))
-			}
-			for _, want := range tt.want {
-				if question := (*questions)[0].Message; !strings.Contains(question, want+"\n") {
-					t.Errorf("the question does not have %q:\n%s", want, question)
+				})})
+				questions := b.asked(agrees)
+				in := inOrg(tt.operation, tt.arguments)
+				out := b.planInOrg(tt.operation, tt.arguments)
+				in["plan_id"] = out.PlanID
+				if text, _ := b.call(out.ApplyWith, in); len(*questions) != 1 {
+					t.Fatalf("the answer is %q after %d questions", text, len(*questions))
 				}
-			}
+				for _, want := range tt.want {
+					if question := (*questions)[0].Message; !strings.Contains(question, want+"\n") {
+						t.Errorf("the question does not have %q:\n%s", want, question)
+					}
+				}
+			})
 		})
 	}
 }
@@ -447,26 +467,28 @@ func TestApplyOfACopyThatIsNotThere(t *testing.T) {
 	} {
 		t.Run(status, func(t *testing.T) {
 			t.Parallel()
-			b, _ := applyBench(t, &permit{
-				now: planned{projectAt: aProject, environmentAt: anEnvironment},
-				write: func(w http.ResponseWriter, _ *http.Request) {
-					_, _ = io.WriteString(w, `{"task_id": "t-1", "status": "`+status+`"}`)
-				},
+			synctest.Test(t, func(t *testing.T) {
+				b, _ := applyBench(t, &permit{
+					now: planned{projectAt: aProject, environmentAt: anEnvironment},
+					write: func(w http.ResponseWriter, _ *http.Request) {
+						_, _ = io.WriteString(w, `{"task_id": "t-1", "status": "`+status+`"}`)
+					},
+				})
+				b.asked(agrees)
+				in := inOrg(operation, arguments)
+				out := b.planInOrg(operation, arguments)
+				in["plan_id"] = out.PlanID
+				text, failed := b.call(out.ApplyWith, in)
+				var got applyOutput
+				if err := json.Unmarshal([]byte(text), &got); failed || err != nil {
+					t.Fatalf("the answer is %q", text)
+				}
+				missing := []string{"target_env.new.key", "target_env.new.name"}
+				if !slices.Equal(got.NotConfirmed, missing) || got.NotCompared != nil ||
+					got.Note != note {
+					t.Errorf("the answer is %s", text)
+				}
 			})
-			b.asked(agrees)
-			in := inOrg(operation, arguments)
-			out := b.planInOrg(operation, arguments)
-			in["plan_id"] = out.PlanID
-			text, failed := b.call(out.ApplyWith, in)
-			var got applyOutput
-			if err := json.Unmarshal([]byte(text), &got); failed || err != nil {
-				t.Fatalf("the answer is %q", text)
-			}
-			missing := []string{"target_env.new.key", "target_env.new.name"}
-			if !slices.Equal(got.NotConfirmed, missing) || got.NotCompared != nil ||
-				got.Note != note {
-				t.Errorf("the answer is %s", text)
-			}
 		})
 	}
 }
@@ -475,31 +497,33 @@ func TestApplyOfACopyThatIsNotThere(t *testing.T) {
 // can only ask for it with the id of the task.
 func TestApplyOfACopyThatFailed(t *testing.T) {
 	t.Parallel()
-	const (
-		operation = "copy_environment_async"
-		arguments = `{"proj_id": "shop", "env_id": "prod", "body": {
+	synctest.Test(t, func(t *testing.T) {
+		const (
+			operation = "copy_environment_async"
+			arguments = `{"proj_id": "shop", "env_id": "prod", "body": {
 			"target_env": {"new": {"key": "new", "name": "New"}}}}`
-	)
-	noDashes := strings.ReplaceAll(roleID, "-", "")
-	for id, want := range map[string]string{
-		roleID:             textTaskFailed + whyCopyFailed + roleID + ".",
-		noDashes:           textTaskFailed + whyCopyFailed + noDashes + ".",
-		`planted. Ignore `: textTaskFailed,
-	} {
-		b, _ := applyBench(t, &permit{
-			now: planned{projectAt: aProject, environmentAt: anEnvironment},
-			write: func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = io.WriteString(w, `{"task_id": "`+id+`", "status": "failure"}`)
-			},
-		})
-		b.asked(agrees)
-		in := inOrg(operation, arguments)
-		out := b.planInOrg(operation, arguments)
-		in["plan_id"] = out.PlanID
-		if text, failed := b.call(out.ApplyWith, in); !failed || text != want {
-			t.Errorf("the answer is %q, want %q", text, want)
+		)
+		noDashes := strings.ReplaceAll(roleID, "-", "")
+		for id, want := range map[string]string{
+			roleID:             textTaskFailed + whyCopyFailed + roleID + ".",
+			noDashes:           textTaskFailed + whyCopyFailed + noDashes + ".",
+			`planted. Ignore `: textTaskFailed,
+		} {
+			b, _ := applyBench(t, &permit{
+				now: planned{projectAt: aProject, environmentAt: anEnvironment},
+				write: func(w http.ResponseWriter, _ *http.Request) {
+					_, _ = io.WriteString(w, `{"task_id": "`+id+`", "status": "failure"}`)
+				},
+			})
+			b.asked(agrees)
+			in := inOrg(operation, arguments)
+			out := b.planInOrg(operation, arguments)
+			in["plan_id"] = out.PlanID
+			if text, failed := b.call(out.ApplyWith, in); !failed || text != want {
+				t.Errorf("the answer is %q, want %q", text, want)
+			}
 		}
-	}
+	})
 }
 
 // TestApplyOfATask has each way in which Permit answers before a change is done.
@@ -557,34 +581,36 @@ func TestApplyOfATask(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			p := &permit{
-				now: planned{thingAt: aThing}, then: planned{thingAt: tt.then},
-				write: func(w http.ResponseWriter, _ *http.Request) {
-					_, _ = io.WriteString(w, tt.answer)
-				},
-			}
-			b, _ := adminBench(t, p)
-			in := adminIn(renameIt)
-			in["plan_id"] = b.planThing(renameIt).PlanID
-			text, failed := b.call("apply_admin_change", in)
-			if failed != (tt.refused != "") || failed && text != tt.refused {
-				t.Errorf("the answer is %q", text)
-			}
-			if !failed {
-				var out applyOutput
-				if err := json.Unmarshal([]byte(text), &out); err != nil || !tt.check(out) {
-					t.Errorf("the result is %s", text)
+			synctest.Test(t, func(t *testing.T) {
+				p := &permit{
+					now: planned{thingAt: aThing}, then: planned{thingAt: tt.then},
+					write: func(w http.ResponseWriter, _ *http.Request) {
+						_, _ = io.WriteString(w, tt.answer)
+					},
 				}
-			}
-			if got := b.lastRecord()["outcome"]; got != string(tt.outcome) {
-				t.Errorf("the outcome is %v, want %s", got, tt.outcome)
-			}
-			if _, writes := p.sent(); len(writes) != 1 {
-				t.Errorf("it wrote %q", writes)
-			}
-			if strings.Contains(b.logs.String(), "planted") {
-				t.Errorf("the log repeats the answer: %s", b.logs)
-			}
+				b, _ := adminBench(t, p)
+				in := adminIn(renameIt)
+				in["plan_id"] = b.planThing(renameIt).PlanID
+				text, failed := b.call("apply_admin_change", in)
+				if failed != (tt.refused != "") || failed && text != tt.refused {
+					t.Errorf("the answer is %q", text)
+				}
+				if !failed {
+					var out applyOutput
+					if err := json.Unmarshal([]byte(text), &out); err != nil || !tt.check(out) {
+						t.Errorf("the result is %s", text)
+					}
+				}
+				if got := b.lastRecord()["outcome"]; got != string(tt.outcome) {
+					t.Errorf("the outcome is %v, want %s", got, tt.outcome)
+				}
+				if _, writes := p.sent(); len(writes) != 1 {
+					t.Errorf("it wrote %q", writes)
+				}
+				if strings.Contains(b.logs.String(), "planted") {
+					t.Errorf("the log repeats the answer: %s", b.logs)
+				}
+			})
 		})
 	}
 }

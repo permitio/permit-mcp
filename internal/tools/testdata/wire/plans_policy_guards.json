@@ -351,6 +351,22 @@
       {
         "method": "GET",
         "path": "/v2/policy_guards/scopes/guard/rules",
+        "query": {"per_page": ["100"]},
+        "answer": [
+          {
+            "is_allowed": true,
+            "resource_key": "document",
+            "role_key": "viewer",
+            "action_key": "read",
+            "scope_id": "10000000000040008000000000000001",
+            "organization_id": "aaaaaaaa00004000800000000000000a",
+            "id": "99999999000040008000000000000003"
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v2/policy_guards/scopes/guard/rules",
         "query": {"page": ["1"], "per_page": ["100"]},
         "answer": [
           {
@@ -378,6 +394,19 @@
           "what": "the projects that the policy guard covers",
           "items": [
             {"id": "10200000-0000-4000-8000-000000000001", "key": "shop", "name": "Shop"}
+          ],
+          "more": false
+        },
+        {
+          "what": "the other rules of the policy guard, which Permit applies again",
+          "items": [
+            {
+              "action_key": "read",
+              "id": "99999999000040008000000000000003",
+              "is_allowed": true,
+              "resource_key": "document",
+              "role_key": "viewer"
+            }
           ],
           "more": false
         }
@@ -425,6 +454,22 @@
       {
         "method": "GET",
         "path": "/v2/policy_guards/scopes/guard/rules",
+        "query": {"per_page": ["100"]},
+        "answer": [
+          {
+            "is_allowed": true,
+            "resource_key": "document",
+            "role_key": "viewer",
+            "action_key": "read",
+            "scope_id": "10000000000040008000000000000001",
+            "organization_id": "aaaaaaaa00004000800000000000000a",
+            "id": "99999999000040008000000000000003"
+          }
+        ]
+      },
+      {
+        "method": "GET",
+        "path": "/v2/policy_guards/scopes/guard/rules",
         "query": {"page": ["1"], "per_page": ["100"]},
         "answer": [
           {
@@ -452,6 +497,19 @@
           "what": "the projects that the policy guard covers",
           "items": [
             {"id": "10200000-0000-4000-8000-000000000001", "key": "shop", "name": "Shop"}
+          ],
+          "more": false
+        },
+        {
+          "what": "the other rules of the policy guard, which Permit applies again",
+          "items": [
+            {
+              "action_key": "read",
+              "id": "99999999000040008000000000000003",
+              "is_allowed": true,
+              "resource_key": "document",
+              "role_key": "viewer"
+            }
           ],
           "more": false
         }

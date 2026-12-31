@@ -207,7 +207,8 @@ Then [get the secret](#the-secret-of-the-mcp-server).
 
 Keycloak made it. In the admin console it is under **Clients**, the client with the URL of the MCP
 server, **Credentials**. **Regenerate** there makes a new one. Or print it, in the shell of
-[step 1](#add-to-a-realm-that-exists):
+[step 1](#add-to-a-realm-that-exists). After an import, first set `REALM=permit` there, and `MCP_URL` to
+the URL of the MCP server:
 
 ```sh
 ID=$(kcadm get clients -r "$REALM" -q clientId="$MCP_URL" --fields id --format csv --noquotes)
@@ -318,6 +319,7 @@ Some MCP clients can register at Keycloak instead of using `mcp-client`. Keycloa
 shipped, and it is safer to leave it so. If you open it, anyone who can reach Keycloak can:
 
 - make clients with any name, which members then see when they are asked for access;
+- make a client that gets tokens for the MCP server for itself, where no member signed in or was asked;
 - turn on the device flow for them, with which a member can be talked into signing in for someone else;
 - fill the realm up to its limit of 200 clients, so that nobody else can register.
 

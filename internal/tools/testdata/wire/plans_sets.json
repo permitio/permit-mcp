@@ -490,6 +490,75 @@
       },
       {
         "method": "GET",
+        "path": "/v2/facts/shop/prod/user_invites",
+        "query": {
+          "tenant": [
+            "acme"
+          ],
+          "page": [
+            "1"
+          ],
+          "per_page": [
+            "100"
+          ]
+        },
+        "answer": {
+          "data": [
+            {
+              "id": "10c00000-0000-4000-8000-000000000001",
+              "email": "kim@example.com",
+              "first_name": "Kim",
+              "last_name": "Lee",
+              "key": "kim",
+              "status": "pending",
+              "role_id": "10600000-0000-4000-8000-000000000001",
+              "tenant_id": "10700000-0000-4000-8000-000000000001",
+              "resource_instance_id": "10b00000000040008000000000000001",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z",
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "99999999-0000-4000-8000-000000000006",
+              "environment_id": "99999999-0000-4000-8000-000000000007"
+            },
+            {
+              "id": "10c00000-0000-4000-8000-000000000002",
+              "email": "kim@example.com",
+              "first_name": "Kim",
+              "last_name": "Lee",
+              "key": "kim",
+              "status": "pending",
+              "role_id": "10600000-0000-4000-8000-000000000001",
+              "tenant_id": "10700000-0000-4000-8000-000000000001",
+              "resource_instance_id": "10b00000-0000-4000-8000-0000000000ff",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z",
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "99999999-0000-4000-8000-000000000006",
+              "environment_id": "99999999-0000-4000-8000-000000000007"
+            },
+            {
+              "id": "10c00000-0000-4000-8000-000000000003",
+              "email": "kim@example.com",
+              "first_name": "Kim",
+              "last_name": "Lee",
+              "key": "kim",
+              "status": "pending",
+              "role_id": "10600000-0000-4000-8000-000000000001",
+              "tenant_id": "10700000-0000-4000-8000-000000000001",
+              "resource_instance_id": null,
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z",
+              "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+              "project_id": "99999999-0000-4000-8000-000000000006",
+              "environment_id": "99999999-0000-4000-8000-000000000007"
+            }
+          ],
+          "total_count": 3,
+          "page_count": 1
+        }
+      },
+      {
+        "method": "GET",
         "path": "/v2/facts/shop/prod/resource_instances",
         "query": {"resource": ["team"], "include_total_count": ["true"], "per_page": ["100"]},
         "answer": {
@@ -564,6 +633,26 @@
               "tenant": {"id": "10700000000040008000000000000001", "key": "acme"},
               "resource_instance": {"id": "10b00000000040008000000000000001", "key": "rnd", "resource": "team"},
               "created_at": "2026-01-02T03:04:05Z"
+            }
+          ],
+          "more": false
+        },
+        {
+          "what": "invites to it",
+          "total_count": 1,
+          "items": [
+            {
+              "id": "10c00000-0000-4000-8000-000000000001",
+              "email": "kim@example.com",
+              "first_name": "Kim",
+              "last_name": "Lee",
+              "key": "kim",
+              "status": "pending",
+              "role_id": "10600000-0000-4000-8000-000000000001",
+              "tenant_id": "10700000-0000-4000-8000-000000000001",
+              "resource_instance_id": "10b00000000040008000000000000001",
+              "created_at": "2026-01-02T03:04:05Z",
+              "updated_at": "2026-02-03T04:05:06Z"
             }
           ],
           "more": false
@@ -1264,8 +1353,8 @@
       "outcome": "changed",
       "changes": [{"path": "granted_to.when.no_direct_roles_on_object", "before": true, "after": false}],
       "goes_along": [],
-      "apply_with": "apply_policy_change",
-      "scope": "permit:policy:write"
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
     }
   },
   {
@@ -1305,8 +1394,8 @@
       "outcome": "changed",
       "changes": [{"path": "granted_to.when.no_direct_roles_on_object", "after": true}],
       "goes_along": [],
-      "apply_with": "apply_policy_change",
-      "scope": "permit:policy:write"
+      "apply_with": "apply_delete",
+      "scope": "permit:delete"
     }
   },
   {

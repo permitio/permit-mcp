@@ -108,13 +108,13 @@ func firstDifference(got, want []byte) string {
 }
 
 // signedIn sends the public host of the tests and a token with every request of a client.
-type signedIn struct{}
+type signedIn struct{ http.RoundTripper }
 
-func (signedIn) RoundTrip(r *http.Request) (*http.Response, error) {
+func (c signedIn) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(context.WithoutCancel(r.Context()))
 	r.Host = publicHost
 	r.Header.Set("Authorization", token)
-	return http.DefaultTransport.RoundTrip(r)
+	return c.RoundTripper.RoundTrip(r)
 }
 
 // connectWithEveryScope connects a client to a server, with a token that grants every scope.
@@ -132,7 +132,8 @@ func connectWithEveryScope(t *testing.T) *mcp.ClientSession {
 	t.Cleanup(listening.Close)
 	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
 	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{
-		Endpoint: listening.URL + "/mcp", HTTPClient: &http.Client{Transport: signedIn{}},
+		Endpoint:             listening.URL + "/mcp",
+		HTTPClient:           &http.Client{Transport: signedIn{listening.Client().Transport}},
 		DisableStandaloneSSE: true,
 	}, nil)
 	if err != nil {

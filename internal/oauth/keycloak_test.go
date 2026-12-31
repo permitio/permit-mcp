@@ -13,6 +13,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -59,7 +60,8 @@ func keycloakKey(id, use, alg string, key *rsa.PrivateKey) map[string]string {
 }
 
 // keycloakServer returns the resource server that the documented variables give, with its log.
-// Only the key set of the realm, at its address inside the cluster, can be fetched.
+// Only the key set of the realm, at its address inside the cluster, can be fetched. It has to be
+// called in a synctest bubble, or the 5 seconds for that could end while the computer is busy.
 func keycloakServer(t *testing.T) (*oauth.ResourceServer, *bytes.Buffer) {
 	t.Helper()
 	signing, encryption := keycloakKeys()
@@ -157,18 +159,20 @@ func TestKeycloakToken(t *testing.T) {
 		"a list with account too":   []string{keycloakMCPURL, "account"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			server, log := keycloakServer(t)
-			claims := keycloakClaims()
-			claims["aud"] = audience
-			answer, caller := keycloakCall(t, server, claims)
-			if caller == nil {
-				t.Fatalf("the answer is %d %q; the log is %s", answer.Code, answer.Body, log)
-			}
-			if caller.Issuer != keycloakIssuer || caller.Subject != memberSubject ||
-				caller.ClientID != "mcp-client" ||
-				!slices.Equal(caller.Scopes, []string{"openid", oauth.ScopeRead}) {
-				t.Errorf("the caller is %+v", caller)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				server, log := keycloakServer(t)
+				claims := keycloakClaims()
+				claims["aud"] = audience
+				answer, caller := keycloakCall(t, server, claims)
+				if caller == nil {
+					t.Fatalf("the answer is %d %q; the log is %s", answer.Code, answer.Body, log)
+				}
+				if caller.Issuer != keycloakIssuer || caller.Subject != memberSubject ||
+					caller.ClientID != "mcp-client" ||
+					!slices.Equal(caller.Scopes, []string{"openid", oauth.ScopeRead}) {
+					t.Errorf("the caller is %+v", caller)
+				}
+			})
 		})
 	}
 }
