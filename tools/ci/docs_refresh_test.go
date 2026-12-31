@@ -708,17 +708,16 @@ func TestDocsRefreshWorkflow(t *testing.T) {
 		return found
 	}
 	message := regexp.MustCompile(`^echo "[^"$` + "`" + `\\]*"$`)
-	// Each command that a job runs, in order, with the condition of its step. There is no other, so
-	// nothing merges the pull request, and only the first job reads the site of the docs.
+	// Each command and action that a job runs, in order, with the condition of its step. There is
+	// no other, so nothing merges the pull request, and only the first job reads the site.
 	runs := func(j job) []string {
 		var found []string
 		for _, s := range j.Steps {
+			what, _, _ := strings.Cut(s.Uses, "@")
 			if s.Run != "" {
-				found = append(found, message.ReplaceAllString(strings.TrimSpace(s.Run), "echo")+
-					" if "+s.If)
-			} else if strings.Contains(s.Uses, "create-github-app-token@") {
-				found = append(found, "token if "+s.If)
+				what = message.ReplaceAllString(strings.TrimSpace(s.Run), "echo")
 			}
+			found = append(found, what+" if "+s.If)
 		}
 		return found
 	}
@@ -739,10 +738,12 @@ func TestDocsRefreshWorkflow(t *testing.T) {
 		t.Errorf("convert reads what other sites wrote, and has %q", found)
 	}
 	if got, want := runs(convert), []string{
+		"actions/checkout if ", "actions/setup-go if ",
 		scripts + `docs-download.sh "$RUNNER_TEMP/download" if `,
 		scripts + `guard.sh go -C tools run ./cmd/docstext "$RUNNER_TEMP/download" ` +
 			`"$RUNNER_TEMP/content" if `,
 		"echo if failure() && steps.text.outcome == 'failure'",
+		"actions/upload-artifact if ",
 	}; !slices.Equal(got, want) {
 		t.Errorf("convert runs\n%q, want\n%q", got, want)
 	}
@@ -757,12 +758,13 @@ func TestDocsRefreshWorkflow(t *testing.T) {
 		t.Errorf("propose has the environment %q and %v", propose.Environment, permissions(propose))
 	}
 	if got, want := runs(propose), []string{
-		scripts + "fetch-tool.sh gitleaks if ",
+		"actions/checkout if ", scripts + "fetch-tool.sh gitleaks if ",
+		"actions/download-artifact if ",
 		scripts + `docs-changes.sh "$RUNNER_TEMP/content" "$RUNNER_TEMP/description.md" if `,
 		scripts + "docs-refresh.sh commit if " + changed,
 		// An excerpt can have a secret, so the public summary comes after the scan.
 		`cat "$RUNNER_TEMP/description.md" >>"$GITHUB_STEP_SUMMARY" if ` + changed,
-		"token if " + withApp,
+		"actions/create-github-app-token if " + withApp,
 		scripts + `docs-refresh.sh push "$RUNNER_TEMP/description.md" if ` + withApp,
 		scripts + "docs-refresh.sh push if " + noApp,
 		scripts + "docs-refresh.sh unchanged if steps.changes.outputs.changed == 'false'",
