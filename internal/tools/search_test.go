@@ -332,6 +332,13 @@ func TestSearchSaysWhatIsNeverRun(t *testing.T) {
 			want:    []string{"delete_shop_member"},
 			note:    neverRuns("delete_shop"),
 		},
+		"another one has as many words of the query, but in its description": {
+			offered: shown("create_rule", "/a", "Adds a rule. Its names are keys of a shop."),
+			never:   []catalogOperation{hidden("create_api_key", "/b")},
+			query:   "create an API key for the shop",
+			want:    []string{"create_rule"},
+			note:    neverRuns("create_api_key"),
+		},
 		"another one has as many words of the query": {
 			offered: shown("list_shop_invites", "/a", "Lists."),
 			never:   []catalogOperation{hidden("delete_shop", "/b")},
@@ -349,6 +356,14 @@ func TestSearchSaysWhatIsNeverRun(t *testing.T) {
 			never:   []catalogOperation{hidden("copy_environment", "/b")},
 			query:   "copy environment",
 			want:    []string{"copy_environment_async"},
+		},
+		"there is another way to what fits better": {
+			offered: shown("list_api_tags", "/a", "Lists."),
+			never: []catalogOperation{
+				hidden("get_api_key", "/b"), hidden("get_api_key_scope", "/c"),
+			},
+			query: "get the scope of my API key",
+			want:  []string{"list_api_tags"},
 		},
 		"the question names two in full": {
 			offered: shown("list_users", "/a", "Lists."),
@@ -467,6 +482,7 @@ func TestSearchKeepsWhatTheServerDoes(t *testing.T) {
 		"list who has access":                 "", // who_can
 		"list what a user can access":         "", // what_can
 		"what is the scope of my api key":     "", // whoami
+		"get the scope of my api key":         "", // whoami
 		"create a policy":                     "",
 		"update the policy":                   "",
 		"assign a role to a user":             "",
@@ -482,7 +498,9 @@ func TestSearchKeepsWhatTheServerDoes(t *testing.T) {
 		"how do I delete my organization":     "delete_organization",
 		"delete my organization acme":         "delete_organization",
 		"create an api key":                   "create_api_key",
+		"create an api key for a project":     "create_api_key",
 		"list the api keys":                   "list_api_keys",
+		"list the api keys of my project":     "list_api_keys",
 		"rotate the api key":                  "rotate_api_key",
 		"approve an access request of a user": "approve_access_request",
 	} {

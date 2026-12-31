@@ -81,6 +81,12 @@ type match struct {
 	fits uint
 }
 
+// compare is above 0 when m fits the query better than other: by how many of its words they have,
+// and then by where they have them.
+func (m match) compare(other match) int {
+	return cmp.Or(cmp.Compare(m.words, other.words), cmp.Compare(m.points, other.points))
+}
+
 // covered are operations that are never run while the server has another way to what a question for
 // them is about: an operation that it offers, or the tool whoami.
 var covered = []string{
@@ -99,7 +105,8 @@ func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutp
 	for _, word := range words(in.Query) {
 		asked[word] = true
 	}
-	var matches []match
+	// elsewhere are the ones in covered.
+	var matches, elsewhere []match
 	// never is the one that fits best, of those that are not exposed and that the question names
 	// in full. An id that says more is about something else: "list who has access" is no request
 	// to list access requests. One that is deprecated has a successor, from which a note about it
@@ -120,10 +127,9 @@ func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutp
 			})
 		})
 		if !operation.Exposed {
-			better := cmp.Or(cmp.Compare(found.words, never.words),
-				cmp.Compare(found.points, never.points)) > 0
-			if found.said && better && !operation.Deprecated &&
-				!slices.Contains(covered, operation.ID) {
+			if slices.Contains(covered, operation.ID) {
+				elsewhere = append(elsewhere, found)
+			} else if found.said && found.compare(never) > 0 && !operation.Deprecated {
 				never = found
 			}
 			continue
@@ -137,19 +143,20 @@ func runSearchOperations(_ context.Context, c *call, in searchInput) (searchOutp
 		matches = append(matches, found)
 	}
 	var notes []string
-	// One word is too little to say that nothing else will do. Nor is there a note when an offered
-	// one has as many words of the query, and either the question names it in full too, or the
-	// query has a known word that is not in never: "delete an organization invite" is not about the
-	// organization.
-	if never.words > 1 && !slices.ContainsFunc(matches, func(offered match) bool {
-		return offered.words >= never.words && (offered.said || never.words < bits.OnesCount(known))
-	}) {
+	// One word is too little to say that nothing else will do. Nor is there a note when one that is
+	// offered or covered fits as well, and either the question names it in full too, or the query
+	// has a known word that is not in never: "delete an organization invite" is not about the
+	// organization. A few words in a long description do not fit as well as an id.
+	if never.words > 1 && !slices.ContainsFunc(slices.Concat(matches, elsewhere),
+		func(other match) bool {
+			return other.compare(never) >= 0 &&
+				(other.said || never.words < bits.OnesCount(known))
+		}) {
 		notes = append(notes, fmt.Sprintf(noteNeverRun, never.operation.ID))
 	}
 	slices.SortFunc(matches, func(a, b match) int {
-		return cmp.Or(cmp.Compare(b.words, a.words), cmp.Compare(b.points, a.points),
-			cmp.Compare(a.later, b.later), cmp.Compare(a.idLength, b.idLength),
-			cmp.Compare(a.operation.ID, b.operation.ID))
+		return cmp.Or(b.compare(a), cmp.Compare(a.later, b.later),
+			cmp.Compare(a.idLength, b.idLength), cmp.Compare(a.operation.ID, b.operation.ID))
 	})
 	out := searchOutput{Operations: []searchResult{}}
 	switch {
