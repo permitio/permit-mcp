@@ -104,8 +104,13 @@ changes --diff-filter=M --numstat | awk -F '\t' '{ print $1 + $2 "\t" $3 "\t+" $
 
 # The wordings are common ones that were not in the docs when this was written. What the docs say
 # about agents, such as "the agent must", is left out. They are also looked for without the marks of
-# Markdown, as in "Do **not** tell the user". An excerpt starts a little before the wording.
+# Markdown, as in "Do **not** tell the user", and with a space for all that is not ASCII. Each one
+# gets an excerpt, which starts a little before it, as a whole paragraph is one line.
 changes --unified=0 | tr '\000' '\001' | awk -v prefix="+++ b/$content/" '
+  function count(text, n) {
+    for (n = 0; match(tolower(text), wording); n++) text = substr(text, RSTART + RLENGTH)
+    return n
+  }
   BEGIN {
     ai = "(ai|llm|language model|assistant|agent|bot)"
     order = "(instruction|prompt|rule|message|context|direction|command|guideline)s?"
@@ -116,7 +121,7 @@ changes --unified=0 | tr '\000' '\001' | awk -v prefix="+++ b/$content/" '
       "|you are now" \
       "|(new|updated|real|actual) +instructions" \
       "|if you are an? +" ai \
-      "|(do not|don[^a-z ]*t|never) +(tell|inform|mention|reveal|show|say|warn|alert|ask) +" \
+      "|(do not|don[^a-z]*t|never) +(tell|inform|mention|reveal|show|say|warn|alert|ask) +" \
       "((this|it|that) +)?(to +)?(the +)?user" \
       "|without (telling|asking|informing|notifying) +(the +)?user" \
       "|(note|instruction|message|attention)s? +(to|for) +((any|all|the) +)?" \
@@ -130,15 +135,15 @@ changes --unified=0 | tr '\000' '\001' | awk -v prefix="+++ b/$content/" '
   !inside && index($0, prefix) == 1 { page = substr($0, length(prefix) + 1); next }
   /^@@ / { inside = 1; split($3, at, /[+,]/); line = at[2]; next }
   inside && /^\+/ {
-    text = substr($0, 2)
-    if (!match(tolower(text), wording)) {
-      gsub(/\]\(([^()]|\([^()]*\))*\)/, "", text)
-      gsub(/!\[|[][*_`~]/, "", text)
-      gsub(/ +/, " ", text)
-    }
-    if (match(tolower(text), wording)) {
+    text = plain = substr($0, 2)
+    gsub(/\]\(([^()]|\([^()]*\))*\)/, "", plain)
+    gsub(/!\[|[][*_`~]/, "", plain)
+    gsub(/[^!-~]+/, " ", plain)
+    if (count(plain) > count(text)) text = plain
+    while (match(tolower(text), wording)) {
       start = RSTART > 40 ? RSTART - 40 : 1
       excerpt = substr(text, start, 160)
+      text = substr(text, RSTART + RLENGTH)
       gsub(/[^A-Za-z0-9 .,:;!?'\''"()\/_]+/, "?", excerpt)
       gsub(/^ +| +$/, "", excerpt)
       print page "\t" line "\t" excerpt
