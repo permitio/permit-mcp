@@ -146,8 +146,9 @@ var policyGuardsEntries = map[string]Entry{
 		Description: "Adds a rule to a policy guard scope, which allows or denies an action on a " +
 			"resource to a role or a user set in all environments of its projects. That can go " +
 			"on after the answer, whose status is then processing. Its result cannot be asked " +
-			"for later. A rule that allows an action cannot have both user_set and " +
-			"resource_set here.",
+			"for later. All names in a rule have to be keys, also the attribute of a set: " +
+			"country and not user.country. A rule that allows an action cannot have both " +
+			"user_set and resource_set here, and one with a resource_set needs a role_key.",
 		Fields: policyGuardsTaskFields,
 		Effects: "Applies all rules of the scope again in every environment of its projects: " +
 			"creates the resources, actions, roles and condition sets that they name and that " +
