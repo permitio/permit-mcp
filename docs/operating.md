@@ -312,12 +312,14 @@ reads it again every 10 seconds. When the file is missing or wrong then, the las
   on.
 - **The organization is not listed.** Every tool that works in an organization refuses, and says that
   the server is not open to this one. It does not say which ones are listed. `whoami` still shows the
-  caller's organizations with their ids, so that they can ask you for access, but no projects.
+  caller's organizations with their ids, so that they can ask you for access, and what they have been
+  granted there, but it lists no projects.
   `search_operations` and `describe_operation` work in no organization, so they still answer.
 - **One of several organizations is listed.** A member of several still has to say which one a call is
   for. The server does not take the listed one by itself, as an edit of the list would then move their
   calls to another organization without telling them. In the listed one, `read` can list all
-  organizations of the member (`list_organizations`), with the plan and the limits of each.
+  organizations of the member, with the plan and the limits of each (`list_organizations`), and what
+  the member has been granted in them (`get_authenticated_member`).
 
 A call asks for the organization when it begins. An apply asks for both switches once more, right
 before it uses up its plan. After that no switch stops it: the write is sent, finished and read back.
