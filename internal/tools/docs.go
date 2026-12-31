@@ -45,7 +45,7 @@ type docsResult struct {
 }
 
 type readDocInput struct {
-	Path string `json:"path"           jsonschema:"The path of the page, such as /how-to/sync-users/, or its address on docs.permit.io"`
+	Path string `json:"path"           jsonschema:"The path of the page, such as /how-to/sync-users/, or its address on docs.permit.io. What follows a # does not count, so the heading that it names can be in a later part"`
 	Part int    `json:"part,omitempty" jsonschema:"Which part of the page to show, from 1, such as the part of a result of search_docs. It is 1 when left out"`
 }
 

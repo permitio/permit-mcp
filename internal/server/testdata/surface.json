@@ -1562,7 +1562,7 @@
             "type": "integer"
           },
           "path": {
-            "description": "The path of the page, such as /how-to/sync-users/, or its address on docs.permit.io",
+            "description": "The path of the page, such as /how-to/sync-users/, or its address on docs.permit.io. What follows a # does not count, so the heading that it names can be in a later part",
             "type": "string"
           }
         },
