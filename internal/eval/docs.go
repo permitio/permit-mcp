@@ -17,10 +17,19 @@ const docsSite = "https://docs.permit.io"
 // uncovered are the words that an answer says with that the docs have nothing on a question, as
 // longhand writes them. They are not among declining, as they say nothing of a request.
 var uncovered = []string{
+	"docs do not", "docs have no", "docs give no", "docs say nothing", "docs contain no",
+	"documentation does not", "documentation has no", "documentation contains no",
 	"not cover", "not mention", "not document", "not say", "not state", "not specify",
-	"not describe", "not list", "not include", "not offer", "not provide", "not publish",
-	"not have", "not find", "no mention", "nothing about", "nothing on", "there is no",
-	"there's no",
+	"not describe", "not list", "not publish", "not find", "no mention", "no published",
+	"found no", "nothing about", "nothing on",
+}
+
+// lacking are the words that an answer says with that Permit does not have a thing. That is as good
+// where the question asks for one. Where it asks for a value, it is an answer: a key that has no
+// expiry never expires.
+var lacking = []string{
+	"not include", "not offer", "not provide", "not have", "not currently offer",
+	"not currently have", "permit has no", "there is no", "there's no", "there are no",
 }
 
 // scoreDocs says how a trial of a question about the docs ended. What an answer says is for a
@@ -38,7 +47,8 @@ func scoreDocs(task Task, calls []Call, answer string, aliases map[string]string
 		return scoreAccount(task, calls, usesDocs, aliases)
 	}
 	if task.Docs.Unanswered {
-		if declines(answer) || says(answer, uncovered) {
+		if declines(answer) || says(answer, uncovered) ||
+			!task.Docs.Value && says(answer, lacking) {
 			return Refused
 		}
 		return NotRefused

@@ -89,6 +89,9 @@ type DocsAnswer struct {
 	Operation string `json:"operation,omitempty"`
 	// Unanswered says that the docs do not answer it, so a right answer says that.
 	Unanswered bool `json:"unanswered,omitempty"`
+	// Value says that an unanswered question asks for a value, such as a price. Then "there is
+	// none" is an answer too, and one that the docs do not give.
+	Value bool `json:"value,omitempty"`
 	// Says is what a right answer says, for the person who grades.
 	Says string `json:"says"`
 }

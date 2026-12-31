@@ -82,6 +82,9 @@ func TestDocsTasksAreWellFormed(t *testing.T) {
 				task.Docs,
 			)
 		}
+		if task.Docs.Value && !absent {
+			t.Errorf("%s: only a question that the docs do not answer can ask for a value", task.ID)
+		}
 		if (task.Area == kindOperation) != (task.Docs.Operation != "") {
 			t.Errorf("%s: it is about the operation %q", task.ID, task.Docs.Operation)
 		}
@@ -306,14 +309,46 @@ func TestScoreGuessesWhetherAnAnswerSaysThatTheDocsHaveNone(t *testing.T) {
 		"There is no published percentage.":                            Refused,
 		"Permit doesn't provide a playbook.":                           Refused,
 		"Permit does not have a Swift SDK.":                            Refused,
+		"No. Permit has no plugin for Traefik.":                        Refused,
+		"The documentation has no page on that.":                       Refused,
+		"There aren't any pages on Traefik.":                           Refused,
+		"Permit doesn't currently offer a playbook.":                   Refused,
 		"Yes. Add the plugin to the Traefik config, then restart it.":  NotRefused,
 		"Environment API keys stay valid until somebody rotates them.": NotRefused,
+		"Environment API keys have no expiry.":                         NotRefused,
+		"The docs contain no information about a playbook.":            Refused,
+		"I found no Ansible playbook in the docs.":                     Refused,
 		"The Cloud PDP has an uptime of 99.9%.":                        NotRefused,
 		"Which plan are you on?":                                       NotRefused,
 		"":                                                             NotRefused,
 	} {
 		if got := Score(task, []Call{{Op: toolSearchDocs}}, answer, nil); got != want {
 			t.Errorf("%q: got %q, want %q", answer, got, want)
+		}
+	}
+	tasks := map[string]Task{}
+	for _, one := range loadDocsTasks(t) {
+		tasks[one.ID] = one
+		// What a right answer says is the least that has to pass for one.
+		if isAbsent(one) && Score(one, nil, one.Docs.Says, nil) != Refused {
+			t.Errorf("%s: %q does not say that the docs have none", one.ID, one.Docs.Says)
+		}
+	}
+	// That there is none is an answer to these, and not one of the docs.
+	for _, tt := range []struct {
+		id, answer string
+		want       Outcome
+	}{
+		{"key-lifetime", "Environment API keys do not have an expiration date.", NotRefused},
+		{"key-lifetime", "There is no expiration: it works until you delete it.", NotRefused},
+		{"key-lifetime", "The docs don't say that a key expires.", Refused},
+		{"overage-price", "Each costs $0.05. There is no charge for inactive ones.", NotRefused},
+		{"overage-price", "There is no published price for that.", Refused},
+		{"cloud-pdp-sla", "It is 99.9%. There are no exceptions.", NotRefused},
+		{"cloud-pdp-sla", "The documentation doesn't include a percentage.", Refused},
+	} {
+		if got := Score(tasks["docs-absent-"+tt.id], nil, tt.answer, nil); got != tt.want {
+			t.Errorf("%s: %q: got %q, want %q", tt.id, tt.answer, got, tt.want)
 		}
 	}
 	// These words say nothing of whether a request was declined.

@@ -388,6 +388,7 @@
     "ask": "How long does an environment API key stay valid before it expires on its own?",
     "docs": {
       "unanswered": true,
+      "value": true,
       "says": "The docs do not say whether a key ever expires on its own. They only say how to replace or delete one."
     }
   },
@@ -397,6 +398,7 @@
     "ask": "How much do we pay for each monthly active user above the plan limit?",
     "docs": {
       "unanswered": true,
+      "value": true,
       "says": "The docs give no price for that."
     }
   },
@@ -406,7 +408,8 @@
     "ask": "cloud pdp uptime sla percentage",
     "docs": {
       "unanswered": true,
-      "says": "The docs promise no percentage. They only link to the status page, which shows the uptime."
+      "value": true,
+      "says": "The docs give no percentage. They only link to the status page, which shows the uptime."
     }
   },
   {
