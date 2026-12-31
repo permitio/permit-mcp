@@ -15,6 +15,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
@@ -276,6 +278,27 @@ func TestNoRoomIsNoFailure(t *testing.T) {
 			})
 		})
 	}
+}
+
+// TestACallCanceledWhileItWaitsForRoom is no call that the server refused.
+func TestACallCanceledWhileItWaitsForRoom(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b, _ := planBench(t, false, roleAnswers(aRole))
+		b.registry.budget = limits.NewBudget(maxWeight)
+		defer crowd(t, b.registry.budget, maxWeight)()
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if _, err := b.session().CallTool(ctx, &mcp.CallToolParams{
+			Name: toolRead, Arguments: planIn("get_role", `{"role_id":"editor"}`),
+		}); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("got %v", err)
+		}
+		synctest.Wait()
+		if got := b.lastRecord()["outcome"]; got != string(audit.Canceled) {
+			t.Errorf("it is recorded as %v", got)
+		}
+	})
 }
 
 // TestNoRoomBeforeAWriteKeepsThePlan has no room at the last moment at which a call can be refused.

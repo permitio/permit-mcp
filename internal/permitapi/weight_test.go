@@ -17,12 +17,14 @@ import (
 func TestWeight(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]int64{
-		`0`:        1 * copies,
-		`[0,0]`:    5*copies + 2*weightOfValue,
-		`{"a":0}`:  7*copies + weightOfObject + weightOfValue,
-		`",:[{"`:   6 * copies,
-		`"\",[{"`:  7 * copies,
-		`["\\",0]`: 8*copies + 2*weightOfValue,
+		`0`:          1 * copies,
+		`[0,0]`:      5*copies + 2*weightOfValue,
+		`{"a":0}`:    7*copies + weightOfObject + weightOfValue,
+		`",:[{"`:     6 * copies,
+		`"\",[{"`:    7 * copies,
+		`["\\",0]`:   8*copies + 2*weightOfValue,
+		`"a<>&"`:     6*copies + 3*weightOfEscape,
+		"\"\u2028\"": 5*copies + weightOfEscape,
 	} {
 		if got := Weight([]byte(text)); got != want {
 			t.Errorf("%s weighs %d, want %d", text, got, want)

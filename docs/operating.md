@@ -393,16 +393,23 @@ the memory for answers. A change is refused only before it is sent, and its plan
 After that, the result says that Permit made the change and that it could not be read back. When
 there is often no room, give each replica more memory, or run more of them.
 
+An apply tool holds the answers from before the change until it ends, beside those that it reads
+after it. So with 1 GiB, a change of an object whose answers take more than about 75 MiB is made and
+cannot be read back, also when the server does nothing else. More memory helps there too.
+
 The calls of one organization get no more once they hold three times what would still be free. So
 one organization alone can take three quarters, and some stays free for the others. This holds for
 every organization: one whose own large calls overlap can be refused too. Only a call that is alone
-in its organization can take more, and a call counts for its organization once the server has asked
-Permit who the member is. While several organizations make many large calls, a plan that reads a lot
-can still be refused.
+in its organization can take more, and two such calls with very long answers can take all. A call
+counts for its organization once the server has asked Permit who the member is. While Permit is slow
+to answer that, many calls of one organization can take all the room, and the calls of others are
+refused until it has answered. While several organizations make many large calls, a plan that reads
+a lot can still be refused.
 
 Members of the same organization share what it gets. One with many large calls at the same time can
-take all of that, and then most changes of the others in that organization can be refused. The
-[records of the calls](#logs-and-traces) show which member that is.
+take all of that, and so can one plan with very long answers. Until they end, other calls in that
+organization can be refused, small reads too. The [records of the calls](#logs-and-traces) show
+which member that is.
 
 ## Logs and traces
 

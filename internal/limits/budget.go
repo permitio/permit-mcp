@@ -3,6 +3,7 @@ package limits
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -100,9 +101,10 @@ func CountFor(ctx context.Context, organization string) {
 // Take takes size bytes for the request of ctx, which holds them until it gives them back or ends.
 // Without a budget in ctx it takes nothing.
 //
-// When there is no room it waits, and returns ErrNoRoom when ctx ends or the request has waited for
-// maxWait in all. After that, the request gets what is there, or ErrNoRoom at once. Those that wait
-// are served in the order they came. One that does not fit does not hold up another after it.
+// When there is no room it waits, and returns ErrNoRoom when ctx ends, with the reason for that, or
+// when the request has waited for maxWait in all. After that, the request gets what is there, or
+// ErrNoRoom at once. Those that wait are served in the order they came. One that does not fit does
+// not hold up another after it.
 //
 // Two requests that both hold something can wait for each other, but not for ever, as each wait
 // ends by itself. What the one that is refused gives back is there for the other.
@@ -122,7 +124,10 @@ func Take(ctx context.Context, size int64) error {
 	case <-timer.C:
 	case <-ctx.Done():
 	}
-	return s.budget.leave(w)
+	if err = s.budget.leave(w); err != nil && ctx.Err() != nil {
+		return fmt.Errorf("%w: %w", err, ctx.Err())
+	}
+	return err
 }
 
 // Give gives back size bytes of what the request of ctx took, before it ends.
