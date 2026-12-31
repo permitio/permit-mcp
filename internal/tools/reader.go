@@ -37,7 +37,7 @@ const maxWeight = 128 << 20
 
 // madeOfAnswer is how many times the weight of an answer a plan takes beside it, for what it makes
 // of the answer: the fields that it shows, the texts that it compares, and the sorted state that
-// it takes a digest of. TestAPlanTakesNoMoreThanItHolds measures it.
+// it takes a digest of. TestACallTakesNoMoreThanItHolds measures it.
 const madeOfAnswer = 2
 
 const errLongAnswer = inputError("What Permit answers about this is too long to be read, so it" +
