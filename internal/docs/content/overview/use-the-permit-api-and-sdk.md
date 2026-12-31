@@ -309,7 +309,7 @@ The SDK reads the scope of the API key for you, so SDK calls don't need these ID
 
 Create a `Manager` role that can `read` and `delete` the `account` resource. Each entry in `permissions` is a `resource_key:action_key` pair, so the environment needs an `account` resource with `read` and `delete` actions before you run the call. To create a resource, see [Configure your first RBAC policy](/overview/configure-your-first-rbac-policy/).
 
-In the cURL request, replace `{proj_id}` and `{env_id}` with the project and environment IDs from the previous step, and `YOUR_API_KEY` with your environment API key. The SDK call needs neither, because the SDK reads them from the API key.
+In the cURL request, replace `{proj_id}` and `{env_id}` with the project and environment IDs from the previous step, and `{YOUR_API_KEY}` with your environment API key. The SDK call needs neither, because the SDK reads them from the API key.
 
 **cURL**
 

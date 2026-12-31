@@ -16,8 +16,8 @@ var samples = []struct {
 		regexp.MustCompile(`\bBearer (API_SECRET_KEY|YOUR(?:_[A-Z]+)+|permit_env_api_key)(["'])`),
 		"Bearer {$1}$2",
 	},
-	// The text that says what to replace. These two names stand in headers only.
-	{regexp.MustCompile("`(API_SECRET_KEY|permit_env_api_key)`"), "`{$1}`"},
+	// The text that says what to replace, for the names that its pages have in headers only.
+	{regexp.MustCompile("`(API_SECRET_KEY|YOUR_API_KEY|permit_env_api_key)`"), "`{$1}`"},
 	// The logins of the example apps. The rules skip a token with less than 8 characters.
 	{regexp.MustCompile(`\b(john|jane)(?:s-session|-token)\b`), "$1"},
 	{regexp.MustCompile(`\b(?:demo|session-of)-(john|jane)\b`), "$1"},

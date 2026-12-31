@@ -579,7 +579,7 @@ To turn on caching and set the TTL, see [Cache configuration](/concepts/pdp/conf
 
 The PDP implements the [OpenID AuthZen Authorization API 1.0](https://openid.github.io/authzen/), a standard API between policy enforcement points (PEPs) and PDPs. Any AuthZen client can send authorization requests to a Permit PDP. These SDKs have methods that send them: [Go](/sdk/golang/authzen/) and [.NET](/sdk/dotnet/authzen/), version 2.0.0 or later, [Java](/sdk/java/authzen/), version 3.0.0 or later, with the methods of `permit.authZen()`, and [Ruby](/sdk/ruby/authzen/), [PHP](/sdk/php/authzen/), [Erlang](/sdk/erlang/authzen/), and [C++](/sdk/cpp/authzen/), version 1.0.0 or later.
 
-The container PDP requires the header `Authorization: Bearer <API key>` on every AuthZen endpoint. Nexus PDP and the Cloud PDP require it on every AuthZen endpoint except discovery (`GET /.well-known/authzen-configuration`), which answers without a token. Each AuthZen example uses two placeholders: replace `YOUR_API_KEY` with your environment API key, and `http://localhost:7766` with your PDP URL. On Nexus PDP, the bearer token is the Nexus PDP API key.
+The container PDP requires the header `Authorization: Bearer <API key>` on every AuthZen endpoint. Nexus PDP and the Cloud PDP require it on every AuthZen endpoint except discovery (`GET /.well-known/authzen-configuration`), which answers without a token. Each AuthZen example uses two placeholders: replace `{YOUR_API_KEY}` with your environment API key, and `http://localhost:7766` with your PDP URL. On Nexus PDP, the bearer token is the Nexus PDP API key.
 
 AuthZen error responses carry an HTTP status and a description, not an AuthZen error code. The status depends on the PDP type:
 

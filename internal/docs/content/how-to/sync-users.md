@@ -333,7 +333,7 @@ Authenticate with your environment API key as a bearer token.
 
 The request body takes the same fields as the SDK user object: `key` (required, matching `^[A-Za-z0-9|@+\-\._]+$`), `email`, `first_name`, `last_name`, `attributes` (default `{}`), and `role_assignments`.
 
-The following request creates one user. Replace `{proj_id}` and `{env_id}` with your project and environment keys or IDs, and `YOUR_API_KEY` with your environment API key:
+The following request creates one user. Replace `{proj_id}` and `{env_id}` with your project and environment keys or IDs, and `{YOUR_API_KEY}` with your environment API key:
 
 ```bash
 curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/users' \

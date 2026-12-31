@@ -41,8 +41,8 @@ func TestSamples(t *testing.T) {
 		},
 		{
 			"a name in the text",
-			"replace `API_SECRET_KEY` and `permit_env_api_key`",
-			"replace `{API_SECRET_KEY}` and `{permit_env_api_key}`",
+			"replace `API_SECRET_KEY`, `YOUR_API_KEY` and `permit_env_api_key`",
+			"replace `{API_SECRET_KEY}`, `{YOUR_API_KEY}` and `{permit_env_api_key}`",
 		},
 		{"a name in brackets", header("<YOUR_API_KEY>"), ""},
 		{"a name that is a variable of the shell", header("$PDP_API_KEY"), ""},

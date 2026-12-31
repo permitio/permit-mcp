@@ -31,7 +31,7 @@ The samples use these placeholders and example values:
 
 | Value | Meaning |
 | --- | --- |
-| `PERMIT_API_KEY` environment variable, `YOUR_API_KEY` | Your environment API key. |
+| `PERMIT_API_KEY` environment variable, `{YOUR_API_KEY}` | Your environment API key. |
 | `{proj_id}`, `{env_id}` | The key or ID of your project and environment. |
 | `john@permit.io` | The user key. |
 | `acme-corp` | The tenant key. |

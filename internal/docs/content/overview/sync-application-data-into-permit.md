@@ -50,7 +50,7 @@ You can add users to Permit in three ways. [Sync users](/how-to/sync-users/) has
 | [SDK](/sdk/sdks-overview/) | Syncing users from your backend at sign-up, sign-in, or profile updates. |
 | Permit API | Syncing users from a backend process or a language without an SDK. |
 
-The SDK call and the equivalent API request look like this. Replace `{proj_id}` and `{env_id}` with your project and environment IDs, and `YOUR_API_KEY` with your environment API key:
+The SDK call and the equivalent API request look like this. Replace `{proj_id}` and `{env_id}` with your project and environment IDs, and `{YOUR_API_KEY}` with your environment API key:
 
 **Node.js**
 

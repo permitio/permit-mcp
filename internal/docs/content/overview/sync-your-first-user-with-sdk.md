@@ -27,7 +27,7 @@ The code samples show each request as `cURL` and with each SDK. In the samples, 
 | Placeholder | Replace with |
 | --- | --- |
 | `{proj_id}`, `{env_id}` | Your project and environment keys or IDs |
-| `YOUR_API_KEY` (cURL), `PERMIT_API_KEY` environment variable (SDKs) | Your environment API key |
+| `{YOUR_API_KEY}` (cURL), `PERMIT_API_KEY` environment variable (SDKs) | Your environment API key |
 
 The SDK sample in step 1 creates the client, and the samples in later steps continue that program. In Go and C++, they continue its `main` function. The Erlang samples are written for the Erlang shell. The screenshots show the requests sent with `cURL` and Postman.
 
