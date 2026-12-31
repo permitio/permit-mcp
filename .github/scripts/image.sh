@@ -7,18 +7,22 @@
 #                                  the images of both platforms, start and check the one of the
 #                                  platform (by default Docker's), and sign with a key that ends
 #                                  with the run
-#   image.sh publish [repository]  what a push to main or of a v2 tag runs, in GitHub Actions only:
+#   image.sh publish <repository>  what a push to main or of a v2 tag runs, in GitHub Actions only:
 #                                  build and check as above, copy the image to the repository and
-#                                  sign it there with the identity of the workflow. A push to main
-#                                  without a repository signs it in the registry of the run. The
-#                                  image of a version is never replaced: one that is there passes
-#                                  when this workflow signed it for the same tag and commit. It does
-#                                  not sign in to the registry of the repository
+#                                  sign it there with the identity of the workflow. The image of a
+#                                  version is never replaced: one that is there passes when this
+#                                  workflow signed it for the same tag and commit. It does not sign
+#                                  in to the registry of the repository
+#   image.sh save <file>           what a private pipeline runs for an internal server: build and
+#                                  check as above, and write the files of the registry of the run to
+#                                  a tar file, for /var/lib/registry of another registry. It pushes
+#                                  and signs nothing, as the log of the signatures is public
 #   image.sh sign key|keyless <reference> <unsigned reference>
 #   image.sh attested <reference>
 #
 # A reference is repository@sha256:digest. The registry, the builder and the network of a run are
-# removed when it ends. check publishes nothing.
+# removed when it ends. check publishes nothing. save ends with a line that has the commit and the
+# digest of the image, which is permit-mcp in the registry.
 #
 # Exit codes: 0 when all of it holds; 1 when a check fails; 2 when a step could not run.
 set -euo pipefail
@@ -40,8 +44,8 @@ finding() {
   exit 1
 }
 
-usage='image.sh check [platform] | publish [repository] | sign key|keyless <ref> <unsigned ref>
-  | attested <ref>'
+usage='image.sh check [platform] | publish <repository> | save <file>
+  | sign key|keyless <ref> <unsigned ref> | attested <ref>'
 root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 bin=$root/bin
 guard=$root/.github/scripts/guard.sh
@@ -294,37 +298,42 @@ check() {
 }
 
 publish() {
-  [[ $# -le 1 ]] || fail "usage: $usage"
+  [[ $# -eq 1 ]] || fail "usage: $usage"
   [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_EVENT_NAME:-} == push &&
     (${GITHUB_REF:-} == refs/heads/main || ${GITHUB_REF:-} =~ $release) ]] ||
     fail "publish runs only in GitHub Actions, for a push to main or of a tag such as v2.0.1"
-  local repository=${1:-} target tag platform release_tag=''
+  local repository=$1 tag platform release_tag=''
   [[ $GITHUB_REF != refs/tags/* ]] || release_tag=${GITHUB_REF#refs/tags/}
-  [[ -z $repository || $repository =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]] ||
+  [[ $repository =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]] ||
     fail "the repository must be a registry and a path, without a tag or a digest"
   need buildx cosign trivy
   if [[ -n $release_tag ]]; then
-    [[ -n $repository ]] || fail "the image of a release needs a repository"
     ! published "$repository" "$release_tag" || return 0
   fi
   platform=$(docker_platform)
   start
   build
   verify "$platform" "$release_tag"
-  target=$registry/permit-mcp
-  if [[ -n $repository ]]; then
-    tag=${release_tag:-sha-$commit}
-    # Under a tag of this attempt until it is signed, so that the tag of the commit or of the
-    # release never names an unsigned image.
-    copy "$repository:sha-$commit-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}" "$image"
-    target=$repository
-  fi
-  sign keyless "$target@$digest" "$target@$(platform_digest "$platform")"
-  if [[ -n $repository ]]; then
-    copy "$repository:$tag" "$repository@$digest"
-    echo "Published and signed $repository@$digest, tagged $tag" \
-      >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
-  fi
+  tag=${release_tag:-sha-$commit}
+  # Under a tag of this attempt until it is signed, so that the tag of the commit or of the release
+  # never names an unsigned image.
+  copy "$repository:sha-$commit-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}" "$image"
+  sign keyless "$repository@$digest" "$repository@$(platform_digest "$platform")"
+  copy "$repository:$tag" "$repository@$digest"
+  echo "Published and signed $repository@$digest, tagged $tag" \
+    >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+}
+
+save() {
+  [[ $# -eq 1 && -n $1 ]] || fail "usage: $usage"
+  need buildx trivy
+  local platform
+  platform=$(docker_platform)
+  start
+  build
+  verify "$platform"
+  docker cp "$run-registry:/var/lib/registry" - >"$1" || fail "the image could not be saved"
+  echo "$1 has sha-$commit@$digest"
 }
 
 command=${1:-}
@@ -332,6 +341,7 @@ command=${1:-}
 case $command in
 check) check "$@" ;;
 publish) publish "$@" ;;
+save) save "$@" ;;
 sign) sign "$@" ;;
 attested) attested "$@" ;;
 *) fail "usage: $usage" ;;

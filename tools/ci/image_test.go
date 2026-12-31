@@ -705,6 +705,7 @@ case $1 in
 version) [[ -z ${NO_DOCKER:-} ]] && echo linux/amd64 ;;
 port) echo 127.0.0.1:4711 ;;
 save) : >"$3" ;;
+cp) [[ -z ${NO_COPY:-} ]] && echo "the files of $2" ;;
 esac
 `,
 	"go": `#!/usr/bin/env bash
@@ -841,14 +842,6 @@ func TestPublish(t *testing.T) {
 			)
 		})
 	}
-	// Only main may have no repository yet. A release without its image would be incomplete.
-	t.Run("a tag without a repository", func(t *testing.T) {
-		got, calls, _ := image(t, "refs/tags/v2.0.0", publicImage+index, []string{"publish", ""})
-		got.want(t, 2, "needs a repository")
-		if calls != "" {
-			t.Errorf("something was built or signed:\n%s", calls)
-		}
-	})
 	t.Run("signing fails", func(t *testing.T) {
 		got, calls, commit := image(t, "refs/heads/main", publicImage+index, args, "SIGN_FAILS=1")
 		got.want(t, 2, "signing")
@@ -927,26 +920,66 @@ func TestPublishNeverMovesAVersion(t *testing.T) {
 	}
 }
 
-// TestWithoutARepository keeps that the image of a pull request, and the one of a push that has no
-// repository to go to, is checked and signed as one that is published, and stays in its run.
-func TestWithoutARepository(t *testing.T) {
-	for command, sign := range map[string]string{
-		"check": "--key ", "publish": "--oidc-provider github-actions " + ofTheRun + index,
+// TestSave keeps that an image for an internal server is checked as one that is published, and that
+// it leaves its run only in the file: nothing is pushed or signed, as Sigstore's log is public.
+func TestSave(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "image.tar")
+	save := func(t *testing.T, args []string, env ...string) (result, string, string) {
+		t.Helper()
+		env = append(env, "GITHUB_EVENT_NAME=workflow_dispatch")
+		return image(t, "refs/heads/main", ofTheRun+index, args, env...)
+	}
+
+	got, calls, commit := save(t, []string{"save", file})
+	got.want(t, 0, file+" has sha-"+commit+index+"\n")
+	inOrder(t, calls,
+		"provenance-add-gha=false",
+		"check-image.sh "+amd64+" "+commit+"\n", "docker save", amd64, "trivy image",
+		"docker save", arm64, "trivy image",
+		"docker cp ", "-registry:/var/lib/registry -\n",
+	)
+	for _, never := range []string{"cosign", "imagetools create"} {
+		if strings.Contains(calls, never) {
+			t.Errorf("save ran %s:\n%s", never, calls)
+		}
+	}
+	saved, err := os.ReadFile(file)
+	if err != nil || !strings.HasSuffix(string(saved), "-registry:/var/lib/registry\n") {
+		t.Errorf("the file has %q, want the files of the registry: %v", saved, err)
+	}
+
+	for name, args := range map[string][]string{
+		"no file": {"save"}, "two files": {"save", file, file}, "an empty name": {"save", ""},
 	} {
-		t.Run(command, func(t *testing.T) {
-			args := []string{command}
-			got, calls, commit := image(t, "refs/heads/main", ofTheRun+index, args)
-			got.want(t, 0, "verified")
-			inOrder(t, calls,
-				"check-image.sh "+amd64+" "+commit+"\n", "docker save", amd64, "trivy image",
-				"docker save", arm64, "trivy image",
-				"cosign sign --yes "+sign,
-			)
-			if strings.Contains(calls, "imagetools create") {
-				t.Errorf("the image is copied:\n%s", calls)
+		t.Run(name, func(t *testing.T) {
+			refused, calls, _ := save(t, args)
+			refused.want(t, 2, "usage: ")
+			if calls != "" {
+				t.Errorf("something ran:\n%s", calls)
 			}
-			got, _, _ = image(t, "refs/heads/main", ofTheRun+index, args, "NO_DOCKER=1")
-			got.want(t, 2, "Docker does not answer")
 		})
 	}
+	got, _, _ = save(t, []string{"save", file}, "NO_COPY=1")
+	got.want(t, 2, "could not be saved")
+	if strings.Contains(got.output, " has sha-") {
+		t.Errorf("save names an image that it did not save:\n%s", got.output)
+	}
+}
+
+// TestCheck keeps that the image of a pull request is checked and signed as one that is published,
+// but with a key of its run, and that it stays there.
+func TestCheck(t *testing.T) {
+	args := []string{"check"}
+	got, calls, commit := image(t, "refs/heads/main", ofTheRun+index, args)
+	got.want(t, 0, "verified")
+	inOrder(t, calls,
+		"check-image.sh "+amd64+" "+commit+"\n", "docker save", amd64, "trivy image",
+		"docker save", arm64, "trivy image",
+		"cosign sign --yes --key ",
+	)
+	if strings.Contains(calls, "imagetools create") {
+		t.Errorf("the image is copied:\n%s", calls)
+	}
+	got, _, _ = image(t, "refs/heads/main", ofTheRun+index, args, "NO_DOCKER=1")
+	got.want(t, 2, "Docker does not answer")
 }

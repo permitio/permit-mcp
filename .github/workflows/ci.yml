@@ -250,17 +250,16 @@ jobs:
           EXPECTED_JOBS: 8
         run: .github/scripts/ci-aggregate.sh
 
-  # A push to main, once CI passed: builds the image from the commit again, checks and scans it, and
-  # signs it with the identity of this workflow, which cosign records in a public transparency log.
-  # Until the variable IMAGE_REPOSITORY names a repository, it is signed in a registry of the job and
-  # published nowhere. From then on each push publishes an image, without a reviewer, so that the
-  # package can be made public before the first release.
+  # A push to main, once CI passed and the variable IMAGE_REPOSITORY names a repository: builds the
+  # image from the commit again, checks and scans it, publishes it and signs it with the identity of
+  # this workflow, which cosign records in a public transparency log. No reviewer is asked, so that
+  # the package can be made public before the first release. Without the variable nothing is signed.
   image-publish:
     name: Sign and publish the image
     needs: ci
     if: >-
       !cancelled() && needs.ci.result == 'success' && github.event_name == 'push' &&
-      github.ref == 'refs/heads/main'
+      github.ref == 'refs/heads/main' && vars.IMAGE_REPOSITORY != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -281,9 +280,6 @@ jobs:
           .github/scripts/fetch-tool.sh buildx
           .github/scripts/fetch-tool.sh cosign
           .github/scripts/fetch-tool.sh trivy
-      - name: Build, check and sign in a registry of the job
-        if: vars.IMAGE_REPOSITORY == ''
-        run: .github/scripts/image.sh publish
       # The token of the job goes to GitHub's registry and to no host that the variable names.
       - name: Sign in to the registry
         if: startsWith(vars.IMAGE_REPOSITORY, 'ghcr.io/')
@@ -291,7 +287,6 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
         run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$REGISTRY_TOKEN"
       - name: Build, check, publish and sign
-        if: vars.IMAGE_REPOSITORY != ''
         env:
           IMAGE_REPOSITORY: ${{ vars.IMAGE_REPOSITORY }}
         run: .github/scripts/image.sh publish "$IMAGE_REPOSITORY"
@@ -456,14 +451,15 @@ jobs:
           IMAGE_REPOSITORY: ${{ vars.IMAGE_REPOSITORY }}
         run: .github/scripts/release-verify.sh "$GITHUB_REF_NAME" "$IMAGE_REPOSITORY"
 
-  # Tells Slack when CI or the image does not pass for a push to main. It checks nothing out, so that
-  # no failure of the repository can silence it.
+  # Tells Slack when CI or the image does not pass for a push to main. The image is skipped until it
+  # has a repository. It checks nothing out, so that no failure of the repository can silence it.
   notify:
     name: Slack alert when main fails
     needs: [ci, image-publish]
     if: >-
       always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
-      (needs.ci.result != 'success' || needs.image-publish.result != 'success')
+      (needs.ci.result != 'success' ||
+      !contains(fromJSON('["success", "skipped"]'), needs.image-publish.result))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
