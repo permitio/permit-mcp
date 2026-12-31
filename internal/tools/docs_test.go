@@ -21,8 +21,9 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
 
-// marker is what the callers of these tests ask for, which has no place in a log or a span.
-const marker = "plantedquestion"
+// marker is what the callers of these tests ask for, which has no place in a log or a span. It is
+// an id, as the record keeps the targets of a call that are ids and drops all others.
+const marker = "5e4c0b1d-7a92-4f36-8d15-c09a3b6e2f74"
 
 // The answers of the docs tools that are no page of the docs.
 const (
@@ -325,6 +326,10 @@ func TestTheDocsToolsRecordNoInput(t *testing.T) {
 		},
 		"an unknown path": {
 			tool: "read_doc", arguments: map[string]any{"path": "/" + marker + "/"},
+			record: "docs.read invalid_input",
+		},
+		"a path that is an id": {
+			tool: "read_doc", arguments: map[string]any{"path": marker},
 			record: "docs.read invalid_input",
 		},
 		"another host": {
