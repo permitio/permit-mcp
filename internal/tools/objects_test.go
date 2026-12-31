@@ -2,6 +2,7 @@ package tools
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -586,6 +587,8 @@ func TestPlanChecksTheRule(t *testing.T) {
 			` "operator": "equals", "value": "us"}`
 		oddKey = `, "resource_set": {"key": "the eu", "attribute": "country",` +
 			` "operator": "equals", "value": "eu"}`
+		inAText = `, "user_set": {"key": "us", "attribute": "country",` +
+			` "operator": "in", "value": "us"}`
 		viewers, inEU = `, "role_key": "viewer"`, `, "resource_set": ` + inTheEU
 		inUS          = `, "user_set": ` + inTheUS
 	)
@@ -600,6 +603,8 @@ func TestPlanChecksTheRule(t *testing.T) {
 		"an empty role":                 {"true", ofDocuments, `, "role_key": ""`, errNoKey},
 		"a resource with an instance":   {"true", anOddResource, viewers, errNoKey},
 		"an action of a resource":       {"true", anOddAction, viewers, errNoKey},
+		"users in a text":               {"true", ofDocuments, inAText, errNoText},
+		"one good set of two":           {"false", ofDocuments, inAText + inEU, errNoText},
 		"a rule for nobody":             {"true", ofDocuments, "", errOneOfTwo},
 		"a role of null":                {"true", ofDocuments, `, "role_key": null`, errOneOfTwo},
 		"resources for nobody":          {"true", ofDocuments, inEU, errOneOfTwo},
@@ -628,6 +633,65 @@ func TestPlanChecksTheRule(t *testing.T) {
 					t.Errorf("the plan is %q, want %v", text, tt.want)
 				}
 			})
+		})
+	}
+}
+
+// TestPlanChecksTheConditionOfASet has every operator that Permit knows, and some that it does not,
+// with a value that is a text. Permit makes no policy from the conditions that are refused here.
+func TestPlanChecksTheConditionOfASet(t *testing.T) {
+	t.Parallel()
+	const day, second = "2026-01-31", "2026-01-31T10:00:00Z"
+	for name, tt := range map[string]struct {
+		operators, values []string
+		want              error
+	}{
+		"for texts": {
+			[]string{"equals", "not-equals", "contains", "array_contains"},
+			[]string{"a", "18", ""},
+			nil,
+		},
+		"an order of dates": {
+			[]string{"less-than", "less-than-equals", "greater-than", "greater-than-equals"},
+			[]string{day, second},
+			nil,
+		},
+		"an order of others": {
+			[]string{"less-than", "less-than-equals", "greater-than", "greater-than-equals"},
+			[]string{"18", "b", "", "after " + day},
+			errNoText,
+		},
+		"a pattern": {[]string{"match"}, []string{"a*", "a", day}, errNoText},
+		"for lists, numbers and objects": {
+			[]string{
+				"in", "between", "array_subset", "array_superset", "array_intersect",
+				"array_len_equals", "array_len_less_than", "array_len_greater_than",
+				"object_match", "all_match", "any_match",
+			},
+			[]string{"a", "18", day},
+			errNoText,
+		},
+		"none at Permit": {[]string{"is", "Equals", "equals ", ""}, []string{"a", day}, errNoText},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			for _, operator := range tt.operators {
+				for _, value := range tt.values {
+					set := map[string]any{
+						"key": "some", "attribute": "level", "operator": operator, "value": value,
+					}
+					for _, rule := range []map[string]any{
+						{"user_set": set, "is_allowed": true},
+						{"user_set": set, "is_allowed": false},
+						{"role_key": "viewer", "resource_set": set, "is_allowed": true},
+					} {
+						rule["resource_key"], rule["action_key"] = "document", "read"
+						if err := refusedRule(rule); !errors.Is(err, tt.want) {
+							t.Errorf("%v: got %v, want %v", rule, err, tt.want)
+						}
+					}
+				}
+			}
 		})
 	}
 }

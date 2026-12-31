@@ -47,6 +47,10 @@ const (
 	errNoKey = inputError("The names in a rule have to be keys: letters from A to Z, digits," +
 		" dashes and underscores. That is so for the resource, the action, the role, and the key" +
 		" and attribute of a set. Write an attribute without \"user.\" or \"resource.\".")
+	errNoText = inputError("The value of a set in a rule is a text, so the operator has to be one" +
+		" that works with a text: equals, not-equals, contains or array_contains. When the value" +
+		" is a date such as 2026-01-31, it can also be less-than, less-than-equals, greater-than" +
+		" or greater-than-equals.")
 	errOddID = inputError("Write an id with 32 characters from 0 to 9 and a to f, with or without" +
 		" dashes.")
 )
