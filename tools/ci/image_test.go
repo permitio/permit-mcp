@@ -776,7 +776,7 @@ func image(
 	r.write("bin/cosign", cosignStub, 0o700)
 	r.write("bin/trivy", trivyStub, 0o700)
 	r.write(".github/scripts/check-image.sh", `#!/usr/bin/env bash
-printf 'check-image.sh %s\n' "$*" >>"$STUB/calls"
+printf 'check-image.sh %s\nCI=%s\n' "$*" "${CI:-}" >>"$STUB/calls"
 [[ -z ${CHECK_FAILS:-} ]]
 `, 0o700)
 	commit := r.commit()
@@ -939,7 +939,8 @@ func TestSave(t *testing.T) {
 	got.want(t, 0, file+" has sha-"+commit+index+"\n")
 	inOrder(t, calls,
 		"provenance-add-gha=false",
-		"check-image.sh "+amd64+" "+commit+"\n", "docker save", amd64, "trivy image",
+		// Whatever runs it, a changed checkout is refused: save names its commit.
+		"check-image.sh "+amd64+" "+commit+"\nCI=true\n", "docker save", amd64, "trivy image",
 		"docker save", arm64, "trivy image",
 		"docker cp ", "-registry:/var/lib/registry -\n",
 	)

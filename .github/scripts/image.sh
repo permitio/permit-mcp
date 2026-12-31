@@ -331,7 +331,8 @@ save() {
   platform=$(docker_platform)
   start
   build
-  verify "$platform"
+  # As in CI, a changed checkout is refused, as the line below names its commit.
+  CI=true verify "$platform"
   docker cp "$run-registry:/var/lib/registry" - >"$1" || fail "the image could not be saved"
   echo "$1 has sha-$commit@$digest"
 }
