@@ -103,6 +103,10 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 		defer file.Close()
 		deps.Switches = file
 	}
+	if settings.RequireEnabled {
+		deps.RequireEnabled = true
+		logger.InfoContext(ctx, "only organizations with MCP turned on are served")
+	}
 	httpServer, err := server.NewHTTPServer(
 		server.New(version(debug.ReadBuildInfo()), deps, logger),
 		server.HTTPConfig{

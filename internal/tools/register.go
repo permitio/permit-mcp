@@ -73,6 +73,9 @@ type Deps struct {
 	// Switches can turn off changes, and close the server to organizations and members, while it
 	// runs. When it is nil nothing is turned off.
 	Switches Switches
+	// RequireEnabled closes the server to every organization that does not have MCP turned on at
+	// Permit.
+	RequireEnabled bool
 	// APIKey says that the server acts with an API key for one local client, so that nobody signs
 	// in. Without it, a call that has no signed-in caller is refused.
 	APIKey bool

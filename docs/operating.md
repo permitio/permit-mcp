@@ -12,6 +12,7 @@ enough; the parts of this page that are about `stdio` too say so.
 - [Decisions](#decisions)
 - [Turning on changes](#turning-on-changes)
 - [Switches](#switches)
+- [Only where MCP is turned on](#only-where-mcp-is-turned-on)
 - [Limits](#limits)
 - [Memory](#memory)
 - [Logs and traces](#logs-and-traces)
@@ -91,6 +92,7 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_CONNECT_URL` | `http` | Required with `PERMIT_MCP_ALLOWED_CLIENTS`, and refused without it: the address where people connect their apps instead, such as `https://example.agent.security/mcp/permit`. Whoever comes another way is told so |
 | `PERMIT_MCP_PLAN_KEYS` | `http` | Optional: [turns on changes](#turning-on-changes). One or two keys that plans are signed with, of at least 32 characters each, separated by a comma, the current one first. Every replica needs the same ones. They are secrets: make them at random, such as with `openssl rand -base64 32`. `stdio` needs no setting for changes: it can always make them, as far as its API key may |
 | `PERMIT_MCP_SWITCHES_FILE` | `http` | Optional: the path of a JSON file with [switches](#switches) that turn off changes, say which organizations may use the server, and block an organization or a member, without a restart. Without it changes are not turned off, and every organization and member may use the server |
+| `PERMIT_MCP_REQUIRE_ENABLED` | `http` | `true` serves only the organizations that have [MCP turned on](#only-where-mcp-is-turned-on) at Permit. The default is `false`: every organization is served, as far as the [switches](#switches) say so. The server does not start when it is set and empty, or is neither `true` nor `false` |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. The URL must use https like the others when `OTEL_EXPORTER_OTLP_HEADERS` is set or a segment of its path has 16 characters or more, as either can hold a key. The log shows `[redacted]` in place of the value of a header with `key`, `token`, `secret` or `auth` in its name, if it has 8 characters or more, and in place of any other value, or segment of the path of the URL, of 16 characters or more. Without a collector no trace leaves the server |
 | `GOMEMLIMIT` | both | Optional: how much [memory](#memory) the process should keep to, such as `921MiB` |
@@ -435,6 +437,55 @@ it, and one that runs goes on with the switches from before the edit. So update 
 add the field. Before you go back to such a version, take the field out, and list in `organizations`
 only the ones that may use the server. That version cannot shut out a single member.
 
+## Only where MCP is turned on
+
+An organization at Permit has a setting of its own for MCP, which is off until an owner turns it on.
+With `PERMIT_MCP_REQUIRE_ENABLED=true` the server works only in organizations where it is on. This is
+for a server that is open to the members of many organizations, as somebody can get in because of one
+of theirs and then name another. A server that you run for your own organization does not need it.
+
+The server reads `mcp_enabled` in the answer with which Permit confirms the organization of a call, so
+it sends no further request for it, and a change counts from the next call. When Permit does not send
+the field, MCP counts as off. So do not use this setting with a Permit that does not have the field:
+every tool that works in an organization would refuse. When the answer cannot be read, the call does
+nothing either, and says that Permit cannot be reached.
+
+- **Every tool that works in an organization** refuses where MCP is off, with this text. The
+  [record](#logs-and-traces) of the call has the outcome `refused` and the organization:
+
+  ```text
+  MCP is turned off for this organization, and this call did nothing. An owner can turn it on in Permit, under Settings, MCP. Tell the person, and do not call again for this organization until they say that it is on.
+  ```
+
+  The tools for [decisions](#decisions), `check`, `check_bulk`, `who_can` and `what_can`, put `There is
+  no decision, and this is not a denial.` before it.
+- **An apply** asks once more, right before it uses up its plan. When MCP was turned off since the plan,
+  nothing is written, and the plan works if MCP is on again before it expires.
+- **`whoami`** still answers. With this setting it has `mcp_enabled`, `true` or `false`, for each
+  organization, and leaves it out for one of which the server has only the id. For an organization where
+  MCP is off it shows no projects, and this note:
+
+  ```text
+  MCP is turned off for this organization. An owner can turn it on in Permit, under Settings, MCP.
+  ```
+
+- **`search_operations` and `describe_operation`** work in no organization, so they still answer.
+- **A member of several organizations** still has to say which one a call is for, also when MCP is on in
+  only one. In that one, `read` can still show the member their own access in the others: all of their
+  organizations with the plan and the limits of each (`list_organizations`), and what they were granted
+  in each (`get_authenticated_member`).
+
+The [switches](#switches) go before this setting. When several things hold, the caller is told the
+first of these: the member is blocked, the organization is not listed or is blocked, MCP is off, changes
+are off. That is so for a caller who granted the [scope](#scopes) that the call needs. Without the scope
+for a change, the server asks Permit nothing yet, so it says only that changes are off, or asks for the
+scope.
+
+The log says `only organizations with MCP turned on are served` when the server starts, at the level
+Info. A server whose log does not have that line serves every organization that the switches let in.
+That is so when the variable is not set or its name is misspelt, and with a version of the server that
+does not know the setting.
+
 ## Limits
 
 These hold for `stdio` too, but for the last paragraph. Each caller can make 30 calls of tools at
@@ -573,6 +624,7 @@ An alert can search the log for these texts, as a test fails when one of them ch
 | `could not fetch the signing keys` | The issuer, or the gateway, gives no keys. The ones that the server has can be used for an hour |
 | `a shared limit cannot be counted, so it is counted in memory` | The Valkey cannot be reached, so this replica [counts for itself](#limits) |
 | `only the apps on the list are accepted` | The server has started with a [list of apps](#only-through-the-gateway). One that starts without this line accepts every app |
+| `only organizations with MCP turned on are served` | The server has started with [`PERMIT_MCP_REQUIRE_ENABLED`](#only-where-mcp-is-turned-on). One that starts without this line does not look whether MCP is on |
 | `the app of the token is not on the list` | Somebody comes another way than [through the gateway](#only-through-the-gateway). When there are many and `client` is the same in all, the gateway may have got another client, and then nobody gets in |
 | `the switches cannot be read, so the last ones hold` | An edit of the [switches](#switches) does not act |
 | `a tool call failed`, and in its reason: | |

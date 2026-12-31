@@ -51,10 +51,12 @@ type whoamiMember struct {
 }
 
 type whoamiOrganization struct {
-	ID     string        `json:"id"`
-	Key    string        `json:"key,omitempty"`
-	Name   string        `json:"name,omitempty"`
-	Grants []whoamiGrant `json:"grants"         jsonschema:"The access that the Permit API says there is. Nothing is worked out from it here"`
+	ID   string `json:"id"`
+	Key  string `json:"key,omitempty"`
+	Name string `json:"name,omitempty"`
+	// MCPEnabled is nil on a server that does not ask for it, and when only the id is known.
+	MCPEnabled *bool         `json:"mcp_enabled,omitempty" jsonschema:"Whether MCP is turned on for the organization. The other tools refuse where it is false. It is left out when this server does not ask for it, or does not know it"`
+	Grants     []whoamiGrant `json:"grants"                jsonschema:"The access that the Permit API says there is. Nothing is worked out from it here"`
 }
 
 type whoamiGrant struct {
@@ -116,6 +118,11 @@ func runWhoami(ctx context.Context, c *call, in whoamiInput) (whoamiOutput, erro
 		out.Note = noteNotServed
 		return out, failed
 	}
+	if off, ok := errors.AsType[*mcpOffError](err); ok {
+		out, failed := describe(ctx, c, off.account)
+		out.Note = noteMCPOff
+		return out, failed
+	}
 	if err != nil {
 		return whoamiOutput{}, err
 	}
@@ -142,9 +149,13 @@ func describe(
 	if err != nil {
 		return whoamiOutput{}, err
 	}
+	organizations := byOrganization(account.Grants(), listed)
+	if c.registry.deps.RequireEnabled {
+		showSwitch(organizations, listed)
+	}
 	out := whoamiOutput{
 		ActingAs:      "api_key",
-		Organizations: byOrganization(account.Grants(), listed),
+		Organizations: organizations,
 		Limits: whoamiLimits{
 			Caller: showLimit(callerLimit), Organization: showLimit(organizationLimit),
 		},
@@ -200,6 +211,18 @@ func byOrganization(
 		organizations[i].Grants = append(organizations[i].Grants, shown)
 	}
 	return organizations
+}
+
+// showSwitch says of each organization whether listed has it with MCP turned on. One without a key
+// was not looked up, so nothing is known of it but its id.
+func showSwitch(organizations []whoamiOrganization, listed []permitapi.Organization) {
+	for _, known := range listed {
+		for i := range organizations {
+			if organizations[i].ID == known.ID.String() && known.Key != "" {
+				organizations[i].MCPEnabled = &known.MCPEnabled
+			}
+		}
+	}
 }
 
 // idText returns the text of id, or nothing for the nil UUID, which stands for none.

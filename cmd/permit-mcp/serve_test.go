@@ -115,9 +115,9 @@ func (i *issuer) token(t *testing.T, audience, client string) string {
 	return signed
 }
 
-// newPermitAPI returns the URL of a stand-in for the Permit API with two organizations. It serves
-// a member who has a grant in both, by a token that is for the Permit API, and testAPIKey, which
-// is for the first.
+// newPermitAPI returns the URL of a stand-in for the Permit API with two organizations, of which
+// the first has MCP turned on. It serves a member who has a grant in both, by a token that is for
+// the Permit API, and testAPIKey, which is for the first.
 func newPermitAPI(t *testing.T) string {
 	t.Helper()
 	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -132,8 +132,10 @@ func newPermitAPI(t *testing.T) string {
 		grant := `{"object_type": "org", "access_level": "admin", "organization_id": "` + orgA +
 			`"}, {"object_type": "org", "access_level": "read", "organization_id": "` + orgB + `"}`
 		answers := map[string]string{
-			"/v2/orgs/active/org": `{"id": "` + r.Header.Get("X-Permit-Active-Org-Id") + `"}`,
-			"/v2/orgs": `[{"id": "` + orgA + `", "key": "a", "name": "First"},
+			"/v2/orgs/active/org": fmt.Sprintf(`{"id": %q, "mcp_enabled": %t}`,
+				r.Header.Get("X-Permit-Active-Org-Id"),
+				r.Header.Get("X-Permit-Active-Org-Id") == orgA),
+			"/v2/orgs": `[{"id": "` + orgA + `", "key": "a", "name": "First", "mcp_enabled": true},
 				{"id": "` + orgB + `", "key": "b", "name": "Second"}]`,
 			"/v2/projects": `[{"id": "` + projectA + `", "key": "shop", "name": "Shop"}]`,
 			"/v2/projects/" + projectA + "/envs": `[{"id": "` + orgA + `", "key": "dev",
@@ -701,8 +703,55 @@ func TestHTTPWithSwitches(t *testing.T) {
 	}
 	code, logs := stop()
 	if code != exitOK || len(writes()) > 0 || strings.Contains(logs, "planted") ||
+		strings.Contains(logs, "MCP turned on") ||
 		strings.Count(logs, `"outcome":"refused"`) != 2 {
 		t.Errorf("exit code %d, the writes %q, and the log is %s", code, writes(), logs)
+	}
+}
+
+// TestHTTPOnlyWhereMCPIsOn has a member of two organizations, of which the first has MCP turned on.
+func TestHTTPOnlyWhereMCPIsOn(t *testing.T) {
+	t.Parallel() // It waits for the server to shut down in order, which takes 5s.
+	provider := newIssuer(t)
+	settings := provider.settings()
+	settings[config.APIURL] = newPermitAPI(t)
+	settings[config.RequireEnabled] = "true"
+	address, stop := startHTTP(t, settings)
+	session, err := connect(t, &mcp.StreamableClientTransport{
+		Endpoint: testMCPURL, HTTPClient: proxy(address, provider.token(t, testMCPURL, "a-client")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	callRead(t, session)
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name:      "read",
+		Arguments: map[string]any{"operation": "list_projects", "organization_id": orgB},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError ||
+		!strings.Contains(string(text), "MCP is turned off for this organization, and this call") {
+		t.Errorf("where MCP is off read answers %s", text)
+	}
+	second := callWhoami(t, session, map[string]any{"organization_id": orgB})
+	if !strings.HasPrefix(second.Note, "MCP is turned off for this organization.") ||
+		len(second.Organizations) != 2 || second.Projects != nil {
+		t.Errorf("where MCP is off whoami says %+v", second)
+	}
+	if err := session.Close(); err != nil {
+		t.Error(err)
+	}
+	code, logs := stop()
+	const line = `"level":"INFO","msg":"only organizations with MCP turned on are served"`
+	if code != exitOK || strings.Count(logs, line) != 1 ||
+		strings.Count(logs, `"outcome":"refused"`) != 1 {
+		t.Errorf("exit code %d, and the log is %s", code, logs)
 	}
 }
 

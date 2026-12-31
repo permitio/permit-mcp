@@ -163,6 +163,8 @@ func TestHTTPRefuses(t *testing.T) {
 		{"port zero", config.JWKSURL, "https://issuer.example.test:0/keys", "a port from 1"},
 		{"an empty port", config.TokenURL, "https://issuer.example.test:/token", "a port from 1"},
 		{"a switch that is neither", config.AllowPlainHTTP, secret, "must be true or false"},
+		{"MCP that is neither", config.RequireEnabled, secret, "must be true or false"},
+		{"MCP with the end of a line", config.RequireEnabled, "true\n", "must be true or false"},
 		{
 			"a path that is written in two ways", config.MCPURL,
 			"https://mcp.example.test/" + secret + "%20", "must have a path without characters",
@@ -354,6 +356,21 @@ func TestGatewayJWKSURL(t *testing.T) {
 	}
 }
 
+func TestRequireEnabled(t *testing.T) {
+	for text, want := range map[string]bool{"": false, "false": false, "true": true} {
+		vars := valid()
+		vars[config.RequireEnabled] = text
+		if got, err := config.HTTP(getenv(vars)); err != nil || got.RequireEnabled != want {
+			t.Errorf("%q gave %t, %v", text, got.RequireEnabled, err)
+		}
+	}
+	// It is a setting of the HTTP mode, so the other one does not mind a wrong one.
+	vars := map[string]string{config.APIKey: "permit_key_FAKE", config.RequireEnabled: "planted"}
+	if _, err := config.Stdio(getenv(vars)); err != nil {
+		t.Errorf("stdio reads it: %v", err)
+	}
+}
+
 func TestSwitchesFile(t *testing.T) {
 	for _, path := range []string{"", "/etc/permit-mcp/switches.json", "switches.json"} {
 		vars := valid()
@@ -520,11 +537,12 @@ func TestAllowedClientsAreRefused(t *testing.T) {
 	}
 }
 
-// TestGetenv has a list that is set and empty, as a template leaves it whose value is missing. The
-// server must not take it for one that is not set, with which every app gets in.
+// TestGetenv has settings that are set and empty, as a template leaves them whose value is missing.
+// The server must not take the list of apps, or the switch of MCP, for one that is not set: every
+// app, or every organization, would get in. An empty value of any other setting is none.
 func TestGetenv(t *testing.T) {
 	vars := valid()
-	vars[config.AllowedClients], vars[config.ValkeyURL] = "", ""
+	vars[config.AllowedClients], vars[config.ValkeyURL], vars[config.AllowPlainHTTP] = "", "", ""
 	read := config.Getenv(func(name string) (string, bool) {
 		value, set := vars[name]
 		return value, set
@@ -537,5 +555,14 @@ func TestGetenv(t *testing.T) {
 	if got, err := config.HTTP(read); err != nil || got.OAuth.Issuers[0].Clients != nil ||
 		got.MCPURL != vars[config.MCPURL] {
 		t.Errorf("without the list: %+v, %v", got.OAuth, err)
+	}
+	vars[config.RequireEnabled] = ""
+	if _, err := config.HTTP(read); err == nil ||
+		err.Error() != config.RequireEnabled+" must be true or false" {
+		t.Errorf("with an empty switch the error is %v", err)
+	}
+	delete(vars, config.RequireEnabled)
+	if got, err := config.HTTP(read); err != nil || got.RequireEnabled {
+		t.Errorf("without the switch: %t, %v", got.RequireEnabled, err)
 	}
 }
