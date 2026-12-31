@@ -228,23 +228,26 @@ func TestWhoamiInAnOrganizationThatIsNotListed(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			b := newBench(t, false, tt.account.ServeHTTP)
-			b.registry.deps.Switches = &switches{now: turned{true, []string{orgB}}}
-			charged := b.charges()
-			result, text := b.whoami(whoamiInput{OrganizationID: tt.asked})
-			expect(t, result, map[string]string{
-				"acting_as": `"member"`, "member": danaAsMember, "limits": bothLimits,
-				"organizations": tt.organizations, "organization_id": `null`, "projects": `null`,
-				"scopes": `["permit:read", "permit:delete"]`, "note": `"` + tt.note + `"`,
+			synctest.Test(t, func(t *testing.T) {
+				b := newBench(t, false, tt.account.ServeHTTP)
+				b.registry.deps.Switches = &switches{now: turned{true, []string{orgB}}}
+				charged := b.charges()
+				result, text := b.whoami(whoamiInput{OrganizationID: tt.asked})
+				expect(t, result, map[string]string{
+					"acting_as": `"member"`, "member": danaAsMember, "limits": bothLimits,
+					"organizations": tt.organizations, "organization_id": `null`,
+					"projects": `null`,
+					"scopes":   `["permit:read", "permit:delete"]`, "note": `"` + tt.note + `"`,
+				})
+				if got := tt.account.requests.Load(); got != tt.requests || charged() != 0 {
+					t.Errorf("%d requests, and %d calls charged to the organization: %s",
+						got, charged(), text)
+				}
+				if got := b.lastRecord(); got["outcome"] != "ok" ||
+					got["organization"] != tt.organization {
+					t.Errorf("the record is %v", got)
+				}
 			})
-			if got := tt.account.requests.Load(); got != tt.requests || charged() != 0 {
-				t.Errorf("%d requests, and %d calls charged to the organization: %s",
-					got, charged(), text)
-			}
-			if got := b.lastRecord(); got["outcome"] != "ok" ||
-				got["organization"] != tt.organization {
-				t.Errorf("the record is %v", got)
-			}
 		})
 	}
 }
