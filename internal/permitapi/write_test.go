@@ -189,7 +189,7 @@ func TestWriteSendsWhatItIsGiven(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				api, session := recording(t, replying(200, `{"id": 9007199254740993}`))
+				api, session := recordingInMemory(t, replying(200, `{"id": 9007199254740993}`))
 				answer, err := session.Write(
 					t.Context(), tt.method, tt.body, tt.query, tt.segments...)
 				checkEnd(t, err, done)
@@ -331,7 +331,7 @@ func TestWriteWithARefusedToken(t *testing.T) {
 func TestDeleteThatFindsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for status, want := range map[int]string{404: unknown, 403: refused} {
-			_, session := recording(t, replying(status, `{}`))
+			_, session := recordingInMemory(t, replying(status, `{}`))
 			_, err := session.Write(t.Context(), http.MethodDelete, nil, nil, "v2", "users", "dana")
 			checkEnd(t, err, want)
 		}
