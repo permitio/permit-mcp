@@ -363,13 +363,15 @@ func TestOpenRefusesAMember(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			client := serve(t, member(tt.answer, orgA), bySubject{})
-			session, err := client.Open(t.Context(), callerNamed("dana"), tt.asked)
-			checkRefused(t, session, err, tt.want)
-			_, wrong := uuid.Parse(tt.asked)
-			checkKnown(t, err, errors.Is(tt.want, ErrNoOrganization) ||
-				errors.Is(tt.want, ErrOrganizationNotGranted) && wrong == nil &&
-					tt.asked != uuid.Nil().String())
+			synctest.Test(t, func(t *testing.T) {
+				client := serve(t, member(tt.answer, orgA), bySubject{})
+				session, err := client.Open(t.Context(), callerNamed("dana"), tt.asked)
+				checkRefused(t, session, err, tt.want)
+				_, wrong := uuid.Parse(tt.asked)
+				checkKnown(t, err, errors.Is(tt.want, ErrNoOrganization) ||
+					errors.Is(tt.want, ErrOrganizationNotGranted) && wrong == nil &&
+						tt.asked != uuid.Nil().String())
+			})
 		})
 	}
 }
@@ -421,26 +423,28 @@ func opened(t *testing.T, api *backend) *Session {
 // TestASuperuserChangesNothing sends the requests of a member too, to show that it is not for
 // another reason that those of a superuser are refused.
 func TestASuperuserChangesNothing(t *testing.T) {
-	for _, method := range []string{
-		http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, "get", "",
-	} {
-		send := func(api *backend) (sent int, err error) {
-			session := opened(t, api)
-			before := len(api.received())
-			_, err = session.Write(t.Context(), method, nil, nil, "v2", "projects")
-			return len(api.received()) - before, err
+	synctest.Test(t, func(t *testing.T) {
+		for _, method := range []string{
+			http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, "get", "",
+		} {
+			send := func(api *backend) (sent int, err error) {
+				session := opened(t, api)
+				before := len(api.received())
+				_, err = session.Write(t.Context(), method, nil, nil, "v2", "projects")
+				return len(api.received()) - before, err
+			}
+			if sent, err := send(superuser(grant(orgA, "admin"))); sent != 0 ||
+				!errors.Is(err, ErrSuperuser) || !errors.Is(err, ErrNotSent) {
+				t.Errorf("%q of a superuser: %d requests, %v", method, sent, err)
+			}
+			if sent, err := send(
+				member(me("dana", notSuperuser, grant(orgA, "admin")), orgA),
+			); sent != 1 ||
+				err != nil {
+				t.Errorf("%q of a member: %d requests, %v", method, sent, err)
+			}
 		}
-		if sent, err := send(superuser(grant(orgA, "admin"))); sent != 0 ||
-			!errors.Is(err, ErrSuperuser) || !errors.Is(err, ErrNotSent) {
-			t.Errorf("%q of a superuser: %d requests, %v", method, sent, err)
-		}
-		if sent, err := send(
-			member(me("dana", notSuperuser, grant(orgA, "admin")), orgA),
-		); sent != 1 ||
-			err != nil {
-			t.Errorf("%q of a member: %d requests, %v", method, sent, err)
-		}
-	}
+	})
 }
 
 func TestSuperuser(t *testing.T) {
@@ -608,28 +612,40 @@ func TestOrganizationsOfASuperuserFailAsAWhole(t *testing.T) {
 }
 
 func TestOpenAsksToChooseAnOrganization(t *testing.T) {
-	answer := me("dana", notSuperuser,
-		grant(orgB, "read"), grant(orgA, "admin"), grant(orgB, "write"), grant(orgC, "no_access"))
-	client := serve(t, member(answer, orgA, orgB, orgC), bySubject{})
-	session, err := client.Open(t.Context(), callerNamed("dana"), "")
-	choose, ok := errors.AsType[*ChooseOrganizationError](err)
-	if session != nil || !ok || !slices.Equal(choose.Organizations, []uuid.UUID{orgB, orgA}) {
-		t.Fatalf("got %v, %v", session, err)
-	}
-	if !strings.Contains(err.Error(), orgA.String()) ||
-		!strings.Contains(err.Error(), orgB.String()) {
-		t.Errorf("the error does not say what to choose from: %v", err)
-	}
-	checkKnown(t, err, true)
-	// What the member can choose from is known without a session.
-	account := choose.Account
-	if account.Member() == nil || account.Member().Name != "dana" || len(account.Grants()) != 4 {
-		t.Errorf("the account is %+v with the grants %+v", account.Member(), account.Grants())
-	}
-	checkOrganizations(t, account, orgA, orgB, orgC)
-	if strings.Contains(fmt.Sprintf("%v %+v", err, err), "dana") {
-		t.Errorf("the error names the member: %+v", err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		answer := me(
+			"dana",
+			notSuperuser,
+			grant(
+				orgB,
+				"read",
+			),
+			grant(orgA, "admin"),
+			grant(orgB, "write"),
+			grant(orgC, "no_access"),
+		)
+		client := serve(t, member(answer, orgA, orgB, orgC), bySubject{})
+		session, err := client.Open(t.Context(), callerNamed("dana"), "")
+		choose, ok := errors.AsType[*ChooseOrganizationError](err)
+		if session != nil || !ok || !slices.Equal(choose.Organizations, []uuid.UUID{orgB, orgA}) {
+			t.Fatalf("got %v, %v", session, err)
+		}
+		if !strings.Contains(err.Error(), orgA.String()) ||
+			!strings.Contains(err.Error(), orgB.String()) {
+			t.Errorf("the error does not say what to choose from: %v", err)
+		}
+		checkKnown(t, err, true)
+		// What the member can choose from is known without a session.
+		account := choose.Account
+		if account.Member() == nil || account.Member().Name != "dana" ||
+			len(account.Grants()) != 4 {
+			t.Errorf("the account is %+v with the grants %+v", account.Member(), account.Grants())
+		}
+		checkOrganizations(t, account, orgA, orgB, orgC)
+		if strings.Contains(fmt.Sprintf("%v %+v", err, err), "dana") {
+			t.Errorf("the error names the member: %+v", err)
+		}
+	})
 }
 
 // checkOrganizations checks which organizations the Permit API lists for an account.
@@ -1266,35 +1282,37 @@ func TestMembersDoNotMix(t *testing.T) {
 // TestWhetherMCPIsOn has an owner who turns MCP on and off while a session is open. Confirm sees
 // it, and a Permit API that does not say it counts as off.
 func TestWhetherMCPIsOn(t *testing.T) {
-	api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
-	client := serve(t, api, bySubject{})
-	answer := func(field string) string {
-		return fmt.Sprintf(`{"id": %q, "key": "key-a", "name": "Org a"%s}`, hex(orgA), field)
-	}
-	api.active = answer("")
-	session, err := client.Open(t.Context(), callerNamed("dana"), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tt := range []struct {
-		field string
-		want  bool
-	}{
-		{"", false},
-		{`, "mcp_enabled": true`, true},
-		{`, "mcp_enabled": false`, false},
-		{`, "mcp_enabled": true`, true},
-		{`, "mcp_enabled": null`, false},
-		{`, "mcp_enabled": true`, true},
-		// It is not what it was when the session was opened, or confirmed before.
-		{"", false},
-	} {
-		api.active = answer(tt.field)
-		if err := session.Confirm(t.Context()); err != nil {
+	synctest.Test(t, func(t *testing.T) {
+		api := member(me("dana", notSuperuser, grant(orgA, "admin")), orgA)
+		client := serve(t, api, bySubject{})
+		answer := func(field string) string {
+			return fmt.Sprintf(`{"id": %q, "key": "key-a", "name": "Org a"%s}`, hex(orgA), field)
+		}
+		api.active = answer("")
+		session, err := client.Open(t.Context(), callerNamed("dana"), "")
+		if err != nil {
 			t.Fatal(err)
 		}
-		if got := session.Organization().MCPEnabled; got != tt.want {
-			t.Errorf("with %q MCP is on: %t", tt.field, got)
+		for _, tt := range []struct {
+			field string
+			want  bool
+		}{
+			{"", false},
+			{`, "mcp_enabled": true`, true},
+			{`, "mcp_enabled": false`, false},
+			{`, "mcp_enabled": true`, true},
+			{`, "mcp_enabled": null`, false},
+			{`, "mcp_enabled": true`, true},
+			// It is not what it was when the session was opened, or confirmed before.
+			{"", false},
+		} {
+			api.active = answer(tt.field)
+			if err := session.Confirm(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if got := session.Organization().MCPEnabled; got != tt.want {
+				t.Errorf("with %q MCP is on: %t", tt.field, got)
+			}
 		}
-	}
+	})
 }

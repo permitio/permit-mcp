@@ -471,15 +471,17 @@ func TestApplyThatCannotReadTheState(t *testing.T) {
 
 func TestApplyWithoutAClaim(t *testing.T) {
 	t.Parallel()
-	p := &permit{now: roleAnswers(aRole)}
-	b, made := applyBench(t, p)
-	made.first = func(context.Context) error { return errors.New("no answer from the store") }
-	planned := b.plan("update_role", rename)
-	wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, rename),
-		refusal{textNoClaim, audit.Unavailable}, true)
-	if !strings.Contains(b.logs.String(), "the claim of a plan: no answer from the store") {
-		t.Errorf("the log does not say why: %s", b.logs)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := &permit{now: roleAnswers(aRole)}
+		b, made := applyBench(t, p)
+		made.first = func(context.Context) error { return errors.New("no answer from the store") }
+		planned := b.plan("update_role", rename)
+		wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, rename),
+			refusal{textNoClaim, audit.Unavailable}, true)
+		if !strings.Contains(b.logs.String(), "the claim of a plan: no answer from the store") {
+			t.Errorf("the log does not say why: %s", b.logs)
+		}
+	})
 }
 
 // TestApplyCanceledBeforeTheClaim has a client that gives up at the last moment at which nothing is

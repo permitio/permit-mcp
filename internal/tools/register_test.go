@@ -610,58 +610,60 @@ func TestOneRecordPerCall(t *testing.T) {
 		"a failure":       {run: fails, outcome: "failed", text: "went wrong in this server"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			b := newBench(t, false, api)
-			if tt.run == nil {
-				tt.run = answers
-			}
-			add(b.registry, planted(tt.run))
-			if tt.caller != nil {
-				b.caller = tt.caller
-			}
-			tool, arguments := "planted", tt.arguments
-			if tt.tool != "" {
-				tool = tt.tool
-			}
-			if arguments == nil {
-				arguments = input{}
-			}
-			text, failed := b.call(tool, arguments)
-			if !strings.Contains(text, tt.text) || failed != (tt.outcome != "ok") {
-				t.Errorf("the answer is %q (failed: %v)", text, failed)
-			}
-			records := b.records()
-			if len(records) != 1 {
-				t.Fatalf("%d records, want 1: %s", len(records), b.logs)
-			}
-			want := map[string]any{
-				"organization": tt.org, "member": "dana", "client": "client-of-dana",
-				"tool": "planted", "operation": "test.read", "tier": "read",
-				"outcome": tt.outcome,
-			}
-			if tt.tool != "" {
-				want["tool"], want["operation"], want["tier"] = "", "", ""
-			}
-			if want["member_id"] = ""; tt.known {
-				want["member_id"] = memberID
-			}
-			for field, value := range want {
-				if records[0][field] != value {
-					t.Errorf("%s is %v, want %v", field, records[0][field], value)
+			synctest.Test(t, func(t *testing.T) {
+				b := newBench(t, false, api)
+				if tt.run == nil {
+					tt.run = answers
 				}
-			}
-			if got := records[0]["target_ids"]; fmt.Sprint(got) != fmt.Sprint(tt.targets) {
-				t.Errorf("target_ids is %v, want %v", got, tt.targets)
-			}
-			if id, ok := records[0]["trace_id"].(string); !ok || len(id) != 32 {
-				t.Errorf("trace_id is %v", records[0]["trace_id"])
-			}
-			if logs := b.logs.String(); strings.Contains(logs, secret) ||
-				strings.Contains(logs, "planted-client") {
-				t.Errorf("the log has what a client or an error says: %s", logs)
-			}
-			if tt.outcome == "failed" && strings.Contains(text, secret) {
-				t.Errorf("the client sees the error: %s", text)
-			}
+				add(b.registry, planted(tt.run))
+				if tt.caller != nil {
+					b.caller = tt.caller
+				}
+				tool, arguments := "planted", tt.arguments
+				if tt.tool != "" {
+					tool = tt.tool
+				}
+				if arguments == nil {
+					arguments = input{}
+				}
+				text, failed := b.call(tool, arguments)
+				if !strings.Contains(text, tt.text) || failed != (tt.outcome != "ok") {
+					t.Errorf("the answer is %q (failed: %v)", text, failed)
+				}
+				records := b.records()
+				if len(records) != 1 {
+					t.Fatalf("%d records, want 1: %s", len(records), b.logs)
+				}
+				want := map[string]any{
+					"organization": tt.org, "member": "dana", "client": "client-of-dana",
+					"tool": "planted", "operation": "test.read", "tier": "read",
+					"outcome": tt.outcome,
+				}
+				if tt.tool != "" {
+					want["tool"], want["operation"], want["tier"] = "", "", ""
+				}
+				if want["member_id"] = ""; tt.known {
+					want["member_id"] = memberID
+				}
+				for field, value := range want {
+					if records[0][field] != value {
+						t.Errorf("%s is %v, want %v", field, records[0][field], value)
+					}
+				}
+				if got := records[0]["target_ids"]; fmt.Sprint(got) != fmt.Sprint(tt.targets) {
+					t.Errorf("target_ids is %v, want %v", got, tt.targets)
+				}
+				if id, ok := records[0]["trace_id"].(string); !ok || len(id) != 32 {
+					t.Errorf("trace_id is %v", records[0]["trace_id"])
+				}
+				if logs := b.logs.String(); strings.Contains(logs, secret) ||
+					strings.Contains(logs, "planted-client") {
+					t.Errorf("the log has what a client or an error says: %s", logs)
+				}
+				if tt.outcome == "failed" && strings.Contains(text, secret) {
+					t.Errorf("the client sees the error: %s", text)
+				}
+			})
 		})
 	}
 }
@@ -776,23 +778,25 @@ func TestACallHasADeadline(t *testing.T) {
 // TestTheModeIsNotGuessed checks that a call without a caller acts with the API key only where the
 // configuration says so.
 func TestTheModeIsNotGuessed(t *testing.T) {
-	for _, apiKey := range []bool{false, true} {
-		b := newBench(t, apiKey, api)
-		add(b.registry, planted(opens))
-		b.caller = nil
-		text, failed := b.call("planted", input{})
-		if failed == apiKey {
-			t.Errorf("with APIKey %v a call without a caller gave %q", apiKey, text)
+	synctest.Test(t, func(t *testing.T) {
+		for _, apiKey := range []bool{false, true} {
+			b := newBench(t, apiKey, api)
+			add(b.registry, planted(opens))
+			b.caller = nil
+			text, failed := b.call("planted", input{})
+			if failed == apiKey {
+				t.Errorf("with APIKey %v a call without a caller gave %q", apiKey, text)
+			}
+			want := "refused"
+			if apiKey {
+				want = "ok"
+			}
+			if got := b.records(); len(got) != 1 || got[0]["outcome"] != want ||
+				got[0]["member"] != "" || got[0]["member_id"] != "" {
+				t.Errorf("with APIKey %v the records are %v", apiKey, got)
+			}
 		}
-		want := "refused"
-		if apiKey {
-			want = "ok"
-		}
-		if got := b.records(); len(got) != 1 || got[0]["outcome"] != want ||
-			got[0]["member"] != "" || got[0]["member_id"] != "" {
-			t.Errorf("with APIKey %v the records are %v", apiKey, got)
-		}
-	}
+	})
 }
 
 func TestACallerHasALimit(t *testing.T) {

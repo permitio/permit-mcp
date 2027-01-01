@@ -661,6 +661,11 @@ func TestPlanChecksTheConditionOfASet(t *testing.T) {
 			[]string{"18", "b", "", "after " + day},
 			errNoText,
 		},
+		"an order of a date in other digits": {
+			[]string{"less-than", "less-than-equals", "greater-than", "greater-than-equals"},
+			[]string{"٢٠٢٦-٠١-٣١", "２０２６-０１-３１"},
+			errNoText,
+		},
 		"a pattern": {[]string{"match"}, []string{"a*", "a", day}, errNoText},
 		"for lists, numbers and objects": {
 			[]string{
