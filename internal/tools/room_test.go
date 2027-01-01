@@ -139,7 +139,9 @@ func TestTheSmallestBudgetHasRoomForOnePlan(t *testing.T) {
 }
 
 // TestManyLargeAnswersAtOnce has 20 plans and 20 reads at the same time, with answers of which the
-// budget has room for a few only. Those of the Permit API take a second each.
+// budget has room for a few only. Those of the Permit API take a second each. The calls begin a
+// millisecond apart. Those that hold some room wait for each other, and in simulated time the waits
+// of calls that began together also end together, so that by chance all of them were refused.
 func TestManyLargeAnswersAtOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -169,6 +171,7 @@ func TestManyLargeAnswersAtOnce(t *testing.T) {
 		)
 		for i := range 40 {
 			calls.Go(func() {
+				time.Sleep(time.Duration(i) * time.Millisecond)
 				tool, in := toolPlan, planIn("update_role", renaming)
 				if i%2 == 0 {
 					tool, in = toolRead, planIn("get_role", `{"role_id":"editor"}`)
