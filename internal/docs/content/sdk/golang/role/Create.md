@@ -1,0 +1,113 @@
+path: /sdk/golang/role/Create/
+title: Create a role with the Go SDK
+
+# Create a role with the Go SDK
+
+`client.Roles.Create()` creates a role in a Permit.io environment. This reference is for Go developers who define role-based access control (RBAC) roles from backend code. After you create a role, assign it to users with [`Users.AssignRole`](/sdk/golang/user/AssignRole/).
+
+`client.Roles` manages the roles that users have in a tenant. To manage the roles of a resource, which users have on resource instances, use [`client.ResourceRoles`](https://pkg.go.dev/github.com/permitio/permit-golang/v2#ResourceRolesService).
+
+## `Roles.Create` signature
+
+`func (s *RolesService) Create(ctx context.Context, role models.RoleCreate) (*models.RoleRead, error)`
+
+## `Roles.Create` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `role` | `models.RoleCreate` | Yes | The role to create. |
+
+## `RoleCreate` fields
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Key` | `string` | Yes | A URL-friendly name of the role, with letters, digits, `-`, and `_`. You use the key to refer to the role in later calls. You can't change the key later. |
+| `Name` | `string` | Yes | The name of the role. |
+| `Description` | `string` | No | What the role represents, or which permissions it grants. |
+| `Permissions` | `[]string` | No | The permissions the role grants, each in the format `<resource-key>:<action-key>`, such as `document:read`. |
+| `Extends` | `[]string` | No | The keys of roles that this role extends. The role inherits all the permissions of those roles. |
+| `Attributes` | `models.Attributes` | No | Metadata about the role, a `map[string]any` with values of any JSON type. |
+| `GrantedTo` | `*models.DerivedRoleBlockEdit` | No | How users get the role through the roles that they have on related resources, in relationship-based access control (ReBAC). |
+
+The SDK leaves an empty `Description` and nil fields out of the request.
+
+## Example: create a role with `Roles.Create`
+
+The example creates the role `editor` with the `read` and `update` permissions on the resource `document`. The resource and its actions must exist in the environment. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	role, err := client.Roles.Create(ctx, models.RoleCreate{
+		Key:         "editor",
+		Name:        "Editor",
+		Description: "Reads and updates documents",
+		Permissions: []string{"document:read", "document:update"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(role.Key, role.Permissions)
+}
+```
+
+The program prints the key of the role and its permissions.
+
+## Example: create a role that extends another role
+
+A role inherits the permissions of the roles in its `Extends` field. The example creates the role `admin` with all the permissions of `editor` and the `delete` permission:
+
+```go
+role, err := client.Roles.Create(ctx, models.RoleCreate{
+	Key:         "admin",
+	Name:        "Admin",
+	Permissions: []string{"document:delete"},
+	Extends:     []string{"editor"},
+})
+if err != nil {
+	return err
+}
+fmt.Println(role.Key, role.Extends)
+```
+
+The code prints `admin [editor]`.
+
+## `Roles.Create` return value and errors
+
+On success, `Roles.Create` returns a `*models.RoleRead` with the role as Permit stores it. [Get a role](/sdk/golang/role/Get/#roleread-fields) lists its fields.
+
+If the call fails, `err` holds a `*permit.Error` with the HTTP status and the details of the reply. Check for a cause with `errors.Is`:
+
+| Sentinel error | Cause |
+| --- | --- |
+| `permit.ErrConflict` | HTTP 409: a role with the same key already exists in the environment. |
+| `permit.ErrValidation` | HTTP 422: a field failed validation, such as a key that isn't URL-friendly. The `Validation` field of the `*permit.Error` lists the fields. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | HTTP 401 or 403: the API key is invalid or has no access to the environment. |
+
+The SDK retries `Roles.Create` only after HTTP 429. After an HTTP 5xx reply or a failed connection, the role may exist already: check with [`Roles.Get`](/sdk/golang/role/Get/) before you create it again. [Errors and retries](/sdk/golang/errors-and-retries/) describes the error type and the retry rules.
+
+## Related role methods
+
+- [Update a role with the Go SDK](/sdk/golang/role/Update/)
+- [Assign permissions to a role with the Go SDK](/sdk/golang/role/AssignPermissions/)
+- [Get a role with the Go SDK](/sdk/golang/role/Get/)
+- [Assign a role to a user with the Go SDK](/sdk/golang/user/AssignRole/)
+- [Create a resource with the Go SDK](/sdk/golang/resource/Create/)

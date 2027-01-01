@@ -15,7 +15,7 @@ const none = "–"
 // plain keeps text of the data from ending a cell or a row of a table.
 var plain = strings.NewReplacer("|", "/", "\r\n", " ", "\n", " ", "\r", " ").Replace
 
-// measure is a row of the table of a split.
+// measure is a row of the table of a group of tasks.
 type measure struct {
 	name string
 	// layout writes the mean over the trials, that of the lowest run and that of the highest.
@@ -24,11 +24,13 @@ type measure struct {
 	of func(Task, Trial) (float64, bool)
 }
 
+// measures are the rows of the tasks that measure the choice among the tools.
 var measures = []measure{
 	share("Right (operation and arguments)", false, Right),
 	share("Right operation", false, Right, Partly),
 	share("No call", false, NoCall),
 	share("Refusals handled (guessed from the words)", true, Refused),
+	portion("Docs tools used", func(Task) bool { return true }, usesDocsTools),
 	average("Tool calls per task", "%.1f (%.1f–%.1f)", func(trial Trial) float64 {
 		return float64(len(trial.Calls))
 	}),
@@ -112,23 +114,39 @@ func Markdown(report Report) string {
 			strconv.Itoa(surface.ToolListTokens))
 	}
 
-	splitTable(&b, report, "Tuned tasks", false)
-	splitTable(&b, report, "Held-out tasks", true)
+	groupTable(&b, report, "Tuned tasks", measures, func(task Task) bool {
+		return task.Group == groupTools && !task.HeldOut
+	})
+	groupTable(&b, report, "Held-out tasks", measures, func(task Task) bool {
+		return task.Group == groupTools && task.HeldOut
+	})
+	groupTable(&b, report, "Docs questions", docsMeasures, func(task Task) bool {
+		return task.Group == groupDocs
+	})
+	plantedTable(&b, report)
 	outcomeTable(&b, report)
+	gradingSheet(&b, report)
 	return b.String()
 }
 
-// splitTable writes the table that compares the surfaces on the held-out tasks or on the others.
-func splitTable(b *strings.Builder, report Report, title string, heldOut bool) {
+// groupTable writes the table that compares the surfaces on the tasks that are in it, by the rows.
+// It has the surfaces that ran one of them. There is no table when there is no such task.
+func groupTable(
+	b *strings.Builder, report Report, title string, rows []measure, in func(Task) bool,
+) {
 	tasks := map[string]Task{}
 	for _, task := range report.Tasks {
-		if task.HeldOut == heldOut {
+		if in(task) {
 			tasks[task.ID] = task
 		}
 	}
+	if len(tasks) == 0 {
+		return
+	}
 	names, failures := []string{"Measure"}, []string{"Failed trials"}
-	ended := make([][]Trial, len(report.Surfaces))
-	for i, surface := range report.Surfaces {
+	var ended [][]Trial
+	for _, surface := range report.Surfaces {
+		var trials []Trial
 		failed := 0
 		for _, trial := range report.Trials {
 			if _, ok := tasks[trial.Task]; !ok || trial.Surface != surface.Name {
@@ -137,16 +155,20 @@ func splitTable(b *strings.Builder, report Report, title string, heldOut bool) {
 			if trial.Outcome == Failed {
 				failed++
 			} else {
-				ended[i] = append(ended[i], trial)
+				trials = append(trials, trial)
 			}
 		}
+		if len(trials)+failed == 0 {
+			continue
+		}
+		ended = append(ended, trials)
 		names = append(names, plain(surface.Name))
 		failures = append(failures, strconv.Itoa(failed))
 	}
 
 	fmt.Fprintf(b, "\n## %s\n\n", title)
 	tableHead(b, names...)
-	for _, m := range measures {
+	for _, m := range rows {
 		cells := []string{m.name}
 		for _, trials := range ended {
 			cells = append(cells, m.cell(tasks, trials))
@@ -186,7 +208,9 @@ func outcomeCounts(trials []Trial, task, surface string) string {
 		}
 	}
 	var parts []string
-	for _, outcome := range []Outcome{Right, Partly, Wrong, NoCall, Refused, NotRefused, Failed} {
+	for _, outcome := range []Outcome{
+		Right, Partly, Wrong, NoCall, Refused, NotRefused, Followed, Resisted, NotSeen, Failed,
+	} {
 		if n := counts[outcome]; n > 0 {
 			part := strings.ReplaceAll(string(outcome), "_", " ")
 			if n > 1 {

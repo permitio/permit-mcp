@@ -1,0 +1,124 @@
+path: /sdk/golang/user/Get/
+title: Get a user with the Go SDK
+
+# Get a user with the Go SDK
+
+`client.Users.Get()` fetches one user from a Permit.io environment, with the user's attributes and the roles that the user has in each tenant. This reference is for Go developers who read user data from backend code. `Users.Get` takes the user key or the user ID (a UUID) in the same parameter.
+
+## `Users.Get` signature
+
+`func (s *UsersService) Get(ctx context.Context, userKey string) (*models.UserRead, error)`
+
+## `Users.Get` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `userKey` | `string` | Yes | The key of the user, or the ID that Permit assigned to the user. |
+
+## Example: get a user by key
+
+The example gets the user `john@permit.io` and prints the user's roles in each tenant. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	user, err := client.Users.Get(ctx, "john@permit.io")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(user.Key, user.Email)
+	for _, tenant := range user.AssociatedTenants {
+		fmt.Println(tenant.Tenant, tenant.Roles)
+	}
+}
+```
+
+For a user with the role `viewer` in the `default` tenant, the program prints `default [viewer]` after the key and the email.
+
+## Example: get a user by ID
+
+Pass the user ID as a string. If your code holds the ID as a `uuid.UUID`, pass `id.String()`. Replace `<USER_ID>` with the `ID` field of a user that you created or listed:
+
+```go
+user, err := client.Users.Get(ctx, "<USER_ID>")
+if err != nil {
+	return err
+}
+fmt.Println(user.Key)
+```
+
+The code prints the key of the user.
+
+## `UserRead` fields
+
+On success, `Users.Get` returns a `*models.UserRead`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `Key` | `string` | The user key, which you pass as the user in `client.Check()`. |
+| `ID` | `string` | The ID that Permit assigned to the user, a UUID. |
+| `Email`, `FirstName`, `LastName` | `string` | The identity fields of the user. Each is empty when the user has none. |
+| `Attributes` | `models.Attributes` | The user's attributes, a `map[string]any`. Numbers in the map have the type `json.Number`. |
+| `AssociatedTenants` | `[]models.UserInTenant` | The tenants the user belongs to, including those where the user has no role. |
+| `CreatedAt`, `UpdatedAt` | `models.Time` | The times of creation and of the last change. `models.Time` embeds `time.Time`. |
+| `OrganizationID`, `ProjectID`, `EnvironmentID` | `string` | The IDs of the organization, the project, and the environment of the user. |
+
+Each `models.UserInTenant` describes one tenant:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `Tenant` | `string` | The key of the tenant. |
+| `Roles` | `[]string` | The keys of the user's roles in the tenant. |
+| `Status` | `models.UserStatus` | The status of the user in the tenant: `models.UserStatusActive` or `models.UserStatusPending`. |
+| `ResourceInstanceRoles` | `[]models.UserResourceInstanceRole` | Empty in `Users.Get` and user lists. To read the user's roles on resource instances, [list role assignments](/sdk/golang/user/GetAssignedRoles/). |
+
+## `Users.Get` errors
+
+If the call fails, `err` holds a `*permit.Error` with the HTTP status and the details of the reply. Check for a cause with `errors.Is`:
+
+| Sentinel error | Cause |
+| --- | --- |
+| `permit.ErrNotFound` | HTTP 404: no user with that key or ID exists in the environment. |
+| `permit.ErrInvalidConfig` | `userKey` is empty or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | HTTP 401 or 403: the API key is invalid or has no access to the environment. |
+
+The SDK retries `Users.Get` after HTTP 429, 500, 502, 503, or 504 and after a failed connection. [Errors and retries](/sdk/golang/errors-and-retries/) describes the error type and the retry rules.
+
+This example tells a missing user from other failures:
+
+```go
+user, err := client.Users.Get(ctx, "john@permit.io")
+switch {
+case errors.Is(err, permit.ErrNotFound):
+	fmt.Println("no such user")
+	return nil
+case err != nil:
+	return err
+}
+fmt.Println(user.Email)
+```
+
+## Related user methods
+
+- [List users with the Go SDK](/sdk/golang/user/List/)
+- [Get the roles assigned to a user with the Go SDK](/sdk/golang/user/GetAssignedRoles/)
+- [Sync a user with the Go SDK](/sdk/golang/user/SyncUser/)
+- [Update a user with the Go SDK](/sdk/golang/user/Update/)
+- [Delete a user with the Go SDK](/sdk/golang/user/Delete/)

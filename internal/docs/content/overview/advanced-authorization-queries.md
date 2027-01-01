@@ -1,0 +1,1060 @@
+path: /overview/advanced-authorization-queries/
+title: Advanced Authorization Queries
+
+# Advanced Authorization Queries
+
+Answer authorization questions that a single `permit.check()` can't: which of many resources a user can access, which users can act on a resource, and what a user can do across tenants. This walkthrough is for developers who already run permission checks and need to query permissions in bulk. Each section names the query, the SDK function that runs it, a runnable sample, and the result the sample prints.
+
+## Prerequisites
+
+- A policy with users and role assignments ([Sync attributes, tenants, roles, and relationships](/overview/sync-applications-data/))
+- A Permit SDK connected to a policy decision point (PDP) at `http://localhost:7766` ([Run the PDP](/overview/run-pdp/))
+- Your environment API key ([Get your API key](/overview/get-api-key/))
+
+## Choose a query
+
+| Question | Query | PDP endpoint |
+| --- | --- | --- |
+| Can the user perform each of these actions on these resources? | Bulk check | `POST /allowed/bulk` |
+| Which of these objects can the user access? | Filter objects | `POST /allowed/bulk` |
+| Which users can perform this action on this resource? | Authorized users | `POST /authorized_users` |
+| What can this user do, across tenants and resources? | User permissions | `POST /user-permissions` |
+
+Filtering objects has no PDP endpoint of its own. The SDK sends one bulk check and drops the denied objects.
+
+Each SDK has a function for each query:
+
+| SDK | Bulk check | Filter objects | Authorized users | User permissions |
+| --- | --- | --- | --- | --- |
+| Node.js | `permit.bulkCheck()` | `permit.filterObjects()` | `permit.getAuthorizedUsers()` | `permit.getUserPermissions()` |
+| Go | `client.BulkCheck()` | `permit.FilterObjects()` | `client.AuthorizedUsers()` | `client.UserPermissions()` |
+| .NET | `permit.BulkCheckAsync()` | `permit.FilterObjectsAsync()` | `permit.GetAuthorizedUsersAsync()` | `permit.GetUserPermissionsAsync()` |
+| Java | `permit.bulkCheck()` | `permit.filterObjects()` | `permit.getAuthorizedUsers()` | `permit.getUserPermissions()` |
+| Python | `permit.bulk_check()` | `permit.filter_objects()` | `permit.authorized_users()` | `permit.get_user_permissions()` |
+| Ruby | `permit.bulk_check` | `permit.filter_objects` | `permit.get_authorized_users` | `permit.get_user_permissions` |
+| PHP | `$permit->bulkCheck()` | `$permit->filterObjects()` | `$permit->getAuthorizedUsers()` | `$permit->getUserPermissions()` |
+| Erlang | `permitio:bulk_check` | `permitio:filter_objects` | `permitio:get_authorized_users` | `permitio:get_user_permissions` |
+| C++ | `client.bulk_check()` | `client.filter_objects()` | `client.get_authorized_users()` | `client.get_user_permissions()` |
+
+In the Go row, `client` is the `*permit.Client` that `permit.New()` returns, and `permit` is the package `github.com/permitio/permit-golang/v2`.
+
+In the Node.js and Java SDKs, filtering objects and authorized users need version 3.0.0 or later. The methods in the .NET row need version 2.0.0 or later, and those in the Ruby, PHP, Erlang, and C++ rows need version 1.0.0 or later.
+
+## The example scenario
+
+Every sample on this page uses the same blogging application, in the `default` tenant. The resource type is `blog_post`, with the instances `1`, `2`, and `3`. The actions are `read` and `edit`. Each post's owner can `read` and `edit` it, and every user can `read` every post.
+
+| User | Can read | Can edit |
+| --- | --- | --- |
+| `alice@permit.io` (owns posts 1 and 2) | `blog_post:1`, `blog_post:2`, `blog_post:3` | `blog_post:1`, `blog_post:2` |
+| `bob@permit.io` (owns post 3) | `blog_post:1`, `blog_post:2`, `blog_post:3` | `blog_post:3` |
+
+In every sample, replace `<YOUR_API_KEY>` with your environment API key. To run the samples against your own policy, replace the user keys, the `blog_post` resource type, and the instance keys with your own.
+
+## Bulk check
+
+A bulk check sends several permission checks to the PDP in one request and returns one decision per check, in the same order as the checks. Use it when you need decisions for several resources or users at once, for example to show or hide actions in a list.
+
+### Example: Alice checks which posts she can read
+
+Alice needs to know which blog posts she can read. Send one check per post, each with Alice's user key, the action `read`, and the post.
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({
+  token: "<YOUR_API_KEY>",
+  pdp: "http://localhost:7766",
+});
+
+const decisions = await permit.bulkCheck([
+  { user: "alice@permit.io", action: "read", resource: { type: "blog_post", key: "1" } },
+  { user: "alice@permit.io", action: "read", resource: { type: "blog_post", key: "2" } },
+  { user: "alice@permit.io", action: "read", resource: { type: "blog_post", key: "3" } },
+]);
+
+console.log(decisions);
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	postKeys := []string{"1", "2", "3"}
+	checks := make([]permit.CheckRequest, len(postKeys))
+	for i, key := range postKeys {
+		checks[i] = permit.CheckRequest{
+			User:     permit.User{Key: "alice@permit.io"},
+			Action:   "read",
+			Resource: permit.Resource{Type: "blog_post", Key: key},
+		}
+	}
+
+	// decisions[i] is the decision for checks[i]
+	decisions, err := client.BulkCheck(ctx, checks)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for i, allowed := range decisions {
+		fmt.Printf("%d. blog_post:%s read = %t\n", i, postKeys[i], allowed)
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "<YOUR_API_KEY>",
+        PdpUrl = new Uri("http://localhost:7766"),
+    }
+);
+
+var decisions = await permit.BulkCheckAsync(
+    [
+        new CheckRequest("alice@permit.io", "read", "blog_post:1"),
+        new CheckRequest("alice@permit.io", "read", "blog_post:2"),
+        new CheckRequest("alice@permit.io", "read", "blog_post:3"),
+    ]
+);
+
+Console.WriteLine(string.Join(", ", decisions));
+```
+
+**Java**
+
+```java
+import io.permit.client.CheckRequest;
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+import io.permit.client.User;
+import java.util.List;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+User alice = User.of("alice@permit.io");
+
+List<Boolean> decisions = permit.bulkCheck(List.of(
+    CheckRequest.of(alice, "read", Resource.of("blog_post", "1")),
+    CheckRequest.of(alice, "read", Resource.of("blog_post", "2")),
+    CheckRequest.of(alice, "read", Resource.of("blog_post", "3"))));
+
+System.out.println(decisions);
+```
+
+**Python**
+
+```python
+import asyncio
+from permit import Permit
+
+permit = Permit(
+    token="<YOUR_API_KEY>",
+    pdp="http://localhost:7766",
+)
+
+
+async def main():
+    decisions = await permit.bulk_check(
+        [
+            {"user": "alice@permit.io", "action": "read", "resource": {"type": "blog_post", "key": "1"}},
+            {"user": "alice@permit.io", "action": "read", "resource": {"type": "blog_post", "key": "2"}},
+            {"user": "alice@permit.io", "action": "read", "resource": {"type": "blog_post", "key": "3"}},
+        ]
+    )
+    print(decisions)
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(
+  api_key: '<YOUR_API_KEY>',
+  pdp_url: 'http://localhost:7766'
+)
+
+decisions = permit.bulk_check(
+  [
+    { user: 'alice@permit.io', action: 'read', resource: 'blog_post:1' },
+    { user: 'alice@permit.io', action: 'read', resource: 'blog_post:2' },
+    { user: 'alice@permit.io', action: 'read', resource: 'blog_post:3' }
+  ]
+)
+
+p decisions
+```
+
+**PHP**
+
+```php
+use Permit\CheckRequest;
+use Permit\Permit;
+
+$permit = new Permit(
+    apiKey: '<YOUR_API_KEY>',
+    pdpUrl: 'http://localhost:7766',
+);
+
+$decisions = $permit->bulkCheck([
+    new CheckRequest('alice@permit.io', 'read', 'blog_post:1'),
+    new CheckRequest('alice@permit.io', 'read', 'blog_post:2'),
+    new CheckRequest('alice@permit.io', 'read', 'blog_post:3'),
+]);
+
+echo json_encode($decisions), "\n";
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+{ok, Decisions} = permitio:bulk_check(Permit, [
+    #{user => ~"alice@permit.io", action => ~"read", resource => ~"blog_post:1"},
+    #{user => ~"alice@permit.io", action => ~"read", resource => ~"blog_post:2"},
+    #{user => ~"alice@permit.io", action => ~"read", resource => ~"blog_post:3"}
+]).
+
+io:format("~p~n", [Decisions]).
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+#include <vector>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  std::vector<permit::CheckRequest> checks;
+  checks.emplace_back("alice@permit.io", "read", "blog_post:1");
+  checks.emplace_back("alice@permit.io", "read", "blog_post:2");
+  checks.emplace_back("alice@permit.io", "read", "blog_post:3");
+
+  for (const permit::Decision& decision : client.bulk_check(checks)) {
+    std::cout << std::boolalpha << decision.allowed << '\n';
+  }
+}
+```
+
+With the policy in The example scenario, all three decisions are `true`: Alice can read all three posts. Most samples print the three decisions on one line, such as `[true, true, true]`. The C++ sample prints one decision per line, and the Go sample prints one line per post:
+
+```text
+0. blog_post:1 read = true
+1. blog_post:2 read = true
+2. blog_post:3 read = true
+```
+
+One request returns all three decisions, instead of one request per post. If a decision is `false` where you expect `true`, confirm that the instance exists in the tenant you passed and that the policy grants `read` on it.
+
+See [Bulk check](/how-to/enforce-permissions/bulk-check/) for the full reference.
+
+## Filter objects
+
+Filtering objects removes the objects a user can't access from a list you already fetched. Fetch the records from your database, pass them to the function of your SDK, and get back the subset the policy allows, in the original order.
+
+### Example: Alice filters the posts she can edit
+
+Alice wants the blog posts she can edit. Pass Alice as the user, `edit` as the action, and the three posts as the resources. In Node.js and Python, each object that you pass has the fields of a resource. In the other languages, pass the posts in your own type, and a function that returns the resource of one post. In Go, the function returns the whole check.
+
+Give each post the tenant that your database stores for it. Leave a post without a tenant out of the list, because a check without a tenant is about the tenant `default`.
+
+**Node.js**
+
+This example needs `permitio` 3.0 or later.
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({
+  token: "<YOUR_API_KEY>",
+  pdp: "http://localhost:7766",
+});
+
+const posts = [
+  { type: "blog_post", key: "1", tenant: "default" },
+  { type: "blog_post", key: "2", tenant: "default" },
+  { type: "blog_post", key: "3", tenant: "default" },
+];
+
+const allowed = await permit.filterObjects("alice@permit.io", "edit", posts);
+
+for (const post of allowed) {
+  console.log(`alice@permit.io can edit blog_post:${post.key}`);
+}
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+type blogPost struct {
+	ID, Title string
+}
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	posts := []blogPost{{"1", "First post"}, {"2", "Second post"}, {"3", "Third post"}}
+	allowed, err := permit.FilterObjects(ctx, client, posts,
+		func(post blogPost) permit.CheckRequest {
+			return permit.CheckRequest{
+				User:     permit.User{Key: "alice@permit.io"},
+				Action:   "edit",
+				Resource: permit.Resource{Type: "blog_post", Key: post.ID, Tenant: "default"},
+			}
+		})
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, post := range allowed {
+		fmt.Printf("alice@permit.io can edit blog_post:%s\n", post.ID)
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "<YOUR_API_KEY>",
+        PdpUrl = new Uri("http://localhost:7766"),
+    }
+);
+
+string[] postIds = ["1", "2", "3"];
+var allowed = await permit.FilterObjectsAsync(
+    "alice@permit.io",
+    "edit",
+    postIds,
+    id => new Resource("blog_post") { Key = id, Tenant = "default" }
+);
+
+foreach (var id in allowed)
+{
+    Console.WriteLine($"alice@permit.io can edit blog_post:{id}");
+}
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+import io.permit.client.User;
+import java.util.List;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+List<String> postIds = List.of("1", "2", "3");
+List<String> allowed = permit.filterObjects(
+    User.of("alice@permit.io"),
+    "edit",
+    postIds,
+    id -> Resource.of("blog_post", id).inTenant("default"));
+
+for (String id : allowed) {
+    System.out.println("alice@permit.io can edit blog_post:" + id);
+}
+```
+
+**Python**
+
+```python
+import asyncio
+from permit import Permit
+
+permit = Permit(
+    token="<YOUR_API_KEY>",
+    pdp="http://localhost:7766",
+)
+
+
+async def main():
+    posts = [
+        {"type": "blog_post", "key": "1", "tenant": "default"},
+        {"type": "blog_post", "key": "2", "tenant": "default"},
+        {"type": "blog_post", "key": "3", "tenant": "default"},
+    ]
+
+    allowed = await permit.filter_objects(
+        user={"key": "alice@permit.io"},
+        action="edit",
+        context={},
+        resources=posts,
+    )
+
+    for post in allowed:
+        print(f"alice@permit.io can edit blog_post:{post['key']}")
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(
+  api_key: '<YOUR_API_KEY>',
+  pdp_url: 'http://localhost:7766'
+)
+
+post_ids = %w[1 2 3]
+allowed = permit.filter_objects('alice@permit.io', 'edit', post_ids) do |id|
+  { type: 'blog_post', key: id, tenant: 'default' }
+end
+
+allowed.each { |id| puts "alice@permit.io can edit blog_post:#{id}" }
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+use Permit\Permit;
+
+$permit = new Permit(
+    apiKey: '<YOUR_API_KEY>',
+    pdpUrl: 'http://localhost:7766',
+);
+
+$postIds = ['1', '2', '3'];
+$allowed = $permit->filterObjects(
+    'alice@permit.io',
+    'edit',
+    $postIds,
+    static fn(string $id): CheckResource => new CheckResource('blog_post', $id, tenant: 'default'),
+);
+
+foreach ($allowed as $id) {
+    echo "alice@permit.io can edit blog_post:{$id}\n";
+}
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+PostIds = [~"1", ~"2", ~"3"].
+ResourceOf = fun(Id) -> #{type => ~"blog_post", key => Id, tenant => ~"default"} end.
+
+{ok, Allowed} = permitio:filter_objects(
+    Permit, ~"alice@permit.io", ~"edit", PostIds, #{resource => ResourceOf}
+).
+
+[io:format("alice@permit.io can edit blog_post:~ts~n", [Id]) || Id <- Allowed].
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  const std::vector<std::string> post_ids = {"1", "2", "3"};
+  const auto resource_of = [](const std::string& id) {
+    permit::Resource post("blog_post", id);
+    post.tenant = "default";
+    return post;
+  };
+
+  for (const std::string& id :
+       client.filter_objects("alice@permit.io", "edit", post_ids, resource_of)) {
+    std::cout << "alice@permit.io can edit blog_post:" << id << '\n';
+  }
+}
+```
+
+Each sample prints two lines, because Alice can edit posts 1 and 2 but not post 3:
+
+```text
+alice@permit.io can edit blog_post:1
+alice@permit.io can edit blog_post:2
+```
+
+The denied post is left out of the returned list, so the returned list is shorter than the list you passed.
+
+See [Filter data by permission](/how-to/enforce-permissions/data-filtering/) to compare filtering approaches.
+
+## Get authorized users
+
+The authorized users query lists the users who can perform an action on a resource type or a resource instance. It returns the users with the role assignments that grant the access. Choose a query has the function of each SDK. From other languages, call the PDP endpoint directly.
+
+### Example: Bob lists who can read Blog Post 3
+
+Bob wants to know who can read Blog Post 3. Pass the action `read` and the resource instance.
+
+**Node.js**
+
+This example needs `permitio` 3.0 or later.
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({
+  token: "<YOUR_API_KEY>",
+  pdp: "http://localhost:7766",
+});
+
+const result = await permit.getAuthorizedUsers("read", "blog_post:3");
+
+console.log(result.resource, result.tenant);
+for (const userKey of Object.keys(result.users)) {
+  console.log(userKey);
+}
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"maps"
+	"slices"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	result, err := client.AuthorizedUsers(ctx, "read",
+		permit.Resource{Type: "blog_post", Key: "3"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(result.Resource, result.Tenant)
+	for _, userKey := range slices.Sorted(maps.Keys(result.Users)) {
+		fmt.Println(userKey)
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "<YOUR_API_KEY>",
+        PdpUrl = new Uri("http://localhost:7766"),
+    }
+);
+
+var result = await permit.GetAuthorizedUsersAsync("read", "blog_post:3");
+
+Console.WriteLine($"{result.Resource} {result.Tenant}");
+foreach (var userKey in result.Users.Keys.Order())
+{
+    Console.WriteLine(userKey);
+}
+```
+
+**Java**
+
+```java
+import io.permit.client.AuthorizedUsers;
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+AuthorizedUsers result = permit.getAuthorizedUsers("read", Resource.of("blog_post", "3"));
+
+System.out.println(result.resource() + " " + result.tenant());
+result.users().keySet().stream().sorted().forEach(System.out::println);
+```
+
+**Python**
+
+```python
+import asyncio
+from permit import Permit
+
+permit = Permit(
+    token="<YOUR_API_KEY>",
+    pdp="http://localhost:7766",
+)
+
+
+async def main():
+    result = await permit.authorized_users("read", "blog_post:3")
+    print(result.resource, result.tenant)
+    for user_key in result.users:
+        print(user_key)
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(
+  api_key: '<YOUR_API_KEY>',
+  pdp_url: 'http://localhost:7766'
+)
+
+result = permit.get_authorized_users('read', 'blog_post:3')
+
+puts "#{result.resource} #{result.tenant}"
+result.users.each_key { |user_key| puts user_key }
+```
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+$permit = new Permit(
+    apiKey: '<YOUR_API_KEY>',
+    pdpUrl: 'http://localhost:7766',
+);
+
+$result = $permit->getAuthorizedUsers('read', 'blog_post:3');
+
+echo "{$result->resource} {$result->tenant}\n";
+foreach ($result->users as $user) {
+    echo "{$user->key}\n";
+}
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+{ok, #{resource := Resource, tenant := Tenant, users := Users}} =
+    permitio:get_authorized_users(Permit, ~"read", ~"blog_post:3").
+
+io:format("~ts ~ts~n", [Resource, Tenant]).
+[io:format("~ts~n", [UserKey]) || UserKey <- lists:sort(maps:keys(Users))].
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  const permit::AuthorizedUsers result = client.get_authorized_users("read", "blog_post:3");
+
+  std::cout << result.resource << ' ' << result.tenant << '\n';
+  for (const auto& [user_key, assignments] : result.users) {
+    std::cout << user_key << '\n';
+  }
+}
+```
+
+**cURL**
+
+```bash
+curl http://localhost:7766/authorized_users \
+  --request POST \
+  --header "Authorization: Bearer <YOUR_API_KEY>" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "action": "read",
+    "resource": {
+      "type": "blog_post",
+      "key": "3",
+      "tenant": "default"
+    },
+    "context": {},
+    "sdk": "curl"
+  }'
+```
+
+Both users can read Blog Post 3, so the `users` map has two keys, `alice@permit.io` and `bob@permit.io`. The SDK samples print `blog_post:3 default` and then one line per user key:
+
+```text
+blog_post:3 default
+alice@permit.io
+bob@permit.io
+```
+
+The value behind each user key is the list of role assignments that grant `read`, each with the assignment's `user`, `tenant`, `resource`, and `role`. Alice is listed through the `read` permission every user has, and Bob is listed through his ownership of the post, which grants `edit` and `read`. An empty `users` map means no user in the tenant can `read` that post.
+
+See [Get resource authorized users](/how-to/enforce-permissions/authorized-users/) for the arguments and the result format.
+
+## Get user permissions
+
+The user permissions query returns all of a user's permissions for every registered resource, in every tenant the user is assigned to. You can narrow the result to a list of tenants, resource instances, or resource types. The result maps each tenant or resource instance to the user's permissions and roles on it.
+
+### Example: Bob's permissions
+
+Get Bob's permissions on the `blog_post` resource type:
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({
+  token: "<YOUR_API_KEY>",
+  pdp: "http://localhost:7766",
+});
+
+const permissions = await permit.getUserPermissions(
+  "bob@permit.io",
+  ["default"], // tenants filter
+  undefined, // no resource instance filter
+  ["blog_post"], // resource types filter
+);
+
+for (const [object, details] of Object.entries(permissions)) {
+  console.log(object, details.permissions);
+}
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	permissions, err := client.UserPermissions(ctx,
+		permit.User{Key: "bob@permit.io"},
+		permit.WithTenants("default"),
+		permit.WithResourceTypes("blog_post"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for object, details := range permissions {
+		fmt.Println(object, details.Permissions)
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "<YOUR_API_KEY>",
+        PdpUrl = new Uri("http://localhost:7766"),
+    }
+);
+
+var query = new UserPermissionsQuery("bob@permit.io")
+{
+    Tenants = ["default"],
+    ResourceTypes = ["blog_post"],
+};
+var permissions = await permit.GetUserPermissionsAsync(query);
+
+foreach (var (key, details) in permissions)
+{
+    Console.WriteLine($"{key} {string.Join(", ", details.Permissions)}");
+}
+```
+
+**Java**
+
+```java
+import io.permit.client.ObjectPermissions;
+import io.permit.client.Permit;
+import io.permit.client.User;
+import io.permit.client.UserPermissionsQuery;
+import java.util.List;
+import java.util.Map;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+Map<String, ObjectPermissions> permissions = permit.getUserPermissions(
+    UserPermissionsQuery.of(User.of("bob@permit.io"))
+        .withTenants(List.of("default"))
+        .withResourceTypes(List.of("blog_post")));
+
+permissions.forEach((object, details) ->
+    System.out.println(object + " " + details.permissions()));
+```
+
+**Python**
+
+```python
+import asyncio
+from permit import Permit
+
+permit = Permit(
+    token="<YOUR_API_KEY>",
+    pdp="http://localhost:7766",
+)
+
+
+async def main():
+    permissions = await permit.get_user_permissions(
+        user={"key": "bob@permit.io"},
+        tenants=["default"],
+        resource_types=["blog_post"],
+    )
+    for object_key, details in permissions.items():
+        print(object_key, details["permissions"])
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(
+  api_key: '<YOUR_API_KEY>',
+  pdp_url: 'http://localhost:7766'
+)
+
+permissions = permit.get_user_permissions(
+  'bob@permit.io',
+  tenants: ['default'],
+  resource_types: ['blog_post']
+)
+
+permissions.each { |object, details| puts "#{object} #{details.permissions.join(', ')}" }
+```
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+$permit = new Permit(
+    apiKey: '<YOUR_API_KEY>',
+    pdpUrl: 'http://localhost:7766',
+);
+
+$permissions = $permit->getUserPermissions(
+    'bob@permit.io',
+    tenants: ['default'],
+    resourceTypes: ['blog_post'],
+);
+
+foreach ($permissions as $object => $details) {
+    echo $object, ' ', implode(', ', $details->permissions), "\n";
+}
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+{ok, Permissions} = permitio:get_user_permissions(Permit, ~"bob@permit.io", #{
+    tenants => [~"default"],
+    resource_types => [~"blog_post"]
+}).
+
+[
+    io:format("~ts ~ts~n", [Object, lists:join(~", ", Allowed)])
+ || Object := #{permissions := Allowed} <- maps:iterator(Permissions, ordered)
+].
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  permit::UserPermissionsQuery query("bob@permit.io");
+  query.tenants = {"default"};
+  query.resource_types = {"blog_post"};
+
+  for (const auto& [object, details] : client.get_user_permissions(query)) {
+    std::cout << object;
+    for (const std::string& permission : details.permissions) {
+      std::cout << ' ' << permission;
+    }
+    std::cout << '\n';
+  }
+}
+```
+
+**cURL**
+
+```bash
+curl http://localhost:7766/user-permissions \
+  --request POST \
+  --header "Authorization: Bearer <YOUR_API_KEY>" \
+  --header "Content-Type: application/json" \
+  --data '{
+    "user": {
+      "key": "bob@permit.io"
+    },
+    "tenants": ["default"],
+    "resource_types": ["blog_post"],
+    "context": {}
+  }'
+```
+
+The result has one entry per blog post, keyed by `blog_post:<key>`, and each entry lists the actions Bob can perform on that post:
+
+| Result key | Bob's permissions |
+| --- | --- |
+| `blog_post:1` | `blog_post:read` |
+| `blog_post:2` | `blog_post:read` |
+| `blog_post:3` | `blog_post:read`, `blog_post:edit` |
+
+Each permission is a `resource_type:action` string. An empty result means Bob has no role assignment in the `default` tenant on any `blog_post` instance.
+
+This result assumes that Bob has a role on each post. The filter on resource types leaves out what tenant roles allow. To include it, add `__tenant` to the resource types. The PDP lists it under `__tenant:default`, and not under each post.
+
+See [Get user permissions](/how-to/enforce-permissions/user-permissions/) for the full reference.
+
+## Next steps
+
+## What's next?
+
+- [Add access requests and approvals with Permit Elements](/overview/access-requests-and-approvals/)
+- [Run bulk checks](/how-to/enforce-permissions/bulk-check/)
+- [Filter data by permission](/how-to/enforce-permissions/data-filtering/)
+- [Get a user's permissions](/how-to/enforce-permissions/user-permissions/)
+
+Next: add access requests and approvals to your app.

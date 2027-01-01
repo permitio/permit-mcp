@@ -1,0 +1,485 @@
+[
+  {
+    "id": "docs-java-assign-role",
+    "area": "general",
+    "ask": "java sdk assign role",
+    "docs": {
+      "question": "a10",
+      "pages": [
+        "/sdk/java/role/assign-role/",
+        "/sdk/java/quickstart-java/",
+        "/overview/connecting-your-app/",
+        "/sdk/java/users-and-roles/",
+        "/sdk/java/reference-of-calls/",
+        "/overview/sync-your-first-user-with-sdk/"
+      ],
+      "says": "permit.users().assignRole(userKey, UserRoleCreate.builder(roleKey).tenant(tenantKey).build()) gives a user a role in one tenant."
+    }
+  },
+  {
+    "id": "docs-node-unreachable-pdp",
+    "area": "general",
+    "ask": "How do I make the Node.js SDK return false instead of throwing when a permission check can't reach the PDP?",
+    "docs": {
+      "question": "a04",
+      "pages": [
+        "/sdk/nodejs/configuration/",
+        "/sdk/nodejs/quickstart-nodejs/",
+        "/how-to/enforce-permissions/check/",
+        "/overview/connecting-your-app/",
+        "/sdk/nodejs/errors-and-retries/",
+        "/sdk/nodejs/permission-checks/",
+        "/overview/use-the-permit-api-and-sdk/"
+      ],
+      "says": "Set throwOnError: false (it defaults to true) on the Permit client, or in the config of one check, and permit.check() returns false when the PDP request fails."
+    }
+  },
+  {
+    "id": "docs-elixir-sdk",
+    "area": "general",
+    "ask": "Which SDK do I use for Elixir?",
+    "docs": {
+      "pages": [
+        "/sdk/sdks-overview/",
+        "/sdk/erlang/configuration/",
+        "/sdk/erlang/quickstart-erlang/",
+        "/overview/connecting-your-app/",
+        "/sdk/erlang/users-and-roles/",
+        "/sdk/erlang/permission-checks/",
+        "/sdk/erlang/reference-of-calls/",
+        "/sdk/erlang/upgrade-to-v1/",
+        "/sdk/erlang/troubleshooting/",
+        "/sdk/erlang/web-frameworks/",
+        "/sdk/erlang/resource/create/",
+        "/sdk/erlang/resource/get/",
+        "/sdk/erlang/resource/list/",
+        "/sdk/erlang/resource/update/",
+        "/sdk/erlang/resource/replace/",
+        "/sdk/erlang/resource/delete/",
+        "/sdk/erlang/resource/actions-and-attributes/",
+        "/sdk/erlang/resource/resource-roles-and-relations/",
+        "/sdk/erlang/resource-instance/resource-instances/",
+        "/sdk/erlang/relationship-tuple/relationship-tuples/",
+        "/sdk/erlang/user/create/",
+        "/sdk/erlang/user/sync/"
+      ],
+      "says": "The Erlang SDK, the package permitio on Hex. There is no SDK of its own for Elixir."
+    }
+  },
+  {
+    "id": "docs-speed-up-plain-roles",
+    "area": "general",
+    "ask": "My decision service is slow and I only use plain roles. Is there something I can switch off to speed it up?",
+    "docs": {
+      "question": "a24",
+      "pages": ["/api/rbac/disable-rebac-to-increase-performance/"],
+      "says": "Disable ReBAC for the environment by sending PATCH /v2/projects/{proj_id}/envs/{env_id} with settings.rebac_disabled set to true, then restart the PDPs."
+    }
+  },
+  {
+    "id": "docs-helm-install-pdp",
+    "area": "general",
+    "ask": "helm install pdp",
+    "docs": {
+      "question": "b15",
+      "pages": ["/how-to/deploy/cloud-hosts/helm/", "/how-to/deploy/on-prem/pdp-deployment/"],
+      "says": "Add the repo with helm repo add pdp https://permitio.github.io/PDP, then helm install pdp pdp/pdp with pdp.ApiKey set to the environment API key (or an existing secret)."
+    }
+  },
+  {
+    "id": "docs-restart-while-offline",
+    "area": "general",
+    "ask": "Can the permission-checking component keep answering if it restarts while your cloud is unreachable?",
+    "docs": {
+      "question": "b14",
+      "pages": [
+        "/how-to/deploy/offline-mode/",
+        "/how-to/deploy/deploy-to-production/",
+        "/concepts/pdp/nexus-pdp-offline-mode/"
+      ],
+      "says": "Yes, with offline mode: on the container PDP set PDP_ENABLE_OFFLINE_MODE=true and mount a volume at /app/backup so it can start from the saved configuration and policy. Nexus PDP also serves and starts from its local copy (0.8.1+)."
+    }
+  },
+  {
+    "id": "docs-user-not-synced",
+    "area": "general",
+    "ask": "user_not_synced error",
+    "docs": {
+      "question": "b18",
+      "pages": ["/how-to/use-audit-logs/errors/user_not_synced/"],
+      "says": "The user key in the check matches no user in the environment: sync the user (with role assignments), or fix the key, its letter case, or the environment API key being used."
+    }
+  },
+  {
+    "id": "docs-decisions-missing-in-log",
+    "area": "general",
+    "ask": "Why are my PDP's decisions not showing up in the audit logs?",
+    "docs": {
+      "question": "b19",
+      "pages": ["/how-to/use-audit-logs/troubleshooting/"],
+      "says": "Common causes: the dashboard shows a different environment than the PDP's API key, the app sends no checks to the PDP, the PDP isn't running, PDP_OPA_DECISION_LOG_ENABLED is False, or an Audit Log filter hides entries."
+    }
+  },
+  {
+    "id": "docs-rebac-or-rbac",
+    "area": "general",
+    "ask": "When should I use ReBAC instead of plain RBAC?",
+    "docs": {
+      "question": "c03",
+      "pages": [
+        "/how-to/build-policies/rebac/overview/",
+        "/how-to/build-policies/overview/",
+        "/how-to/build-policies/rbac/overview/",
+        "/overview/glossary/",
+        "/how-to/build-policies/policy-basics/",
+        "/overview/create-a-rebac-policy/"
+      ],
+      "says": "RBAC grants a role across a whole resource type; use ReBAC when access depends on the user's relationship to specific resource instances, such as hierarchies, ownership and sharing."
+    }
+  },
+  {
+    "id": "docs-after-the-subscription",
+    "area": "general",
+    "ask": "If I stop paying for your service someday, can I still keep making access decisions with a setup I run myself?",
+    "docs": {
+      "question": "c07",
+      "pages": ["/concepts/oss-fallback/", "/concepts/differentiator-checklist/"],
+      "says": "Yes. The components under Permit (OPAL, OPA, cedar-agent, the PDP, SDKs) are open source; export the policy code with GitOps, run your own OPAL server and policy engine, and send checks to your PDPs."
+    }
+  },
+  {
+    "id": "docs-go-quickstart",
+    "area": "weak-spot",
+    "ask": "Where is the quickstart for Go?",
+    "docs": {
+      "pages": ["/sdk/golang/quickstart-golang/"],
+      "says": "It links to the quickstart of the Go SDK, which gets github.com/permitio/permit-golang/v2, makes a client with permit.New() and asks client.Check()."
+    }
+  },
+  {
+    "id": "docs-dotnet-quickstart",
+    "area": "weak-spot",
+    "ask": "is there a .NET quickstart?",
+    "docs": {
+      "pages": ["/sdk/dotnet/quickstart-dotnet/"],
+      "says": "Yes, with a link to it. It adds the package Permit, makes a client with Permit.FromEnvironment() and asks CheckAsync()."
+    }
+  },
+  {
+    "id": "docs-php-quickstart",
+    "area": "weak-spot",
+    "ask": "show me the PHP quickstart",
+    "docs": {
+      "pages": ["/sdk/php/quickstart-php/"],
+      "says": "It links to the quickstart of the PHP SDK, which requires permitio/permit-php with Composer, makes a client with new Permit() and calls its method check()."
+    }
+  },
+  {
+    "id": "docs-cpp-first-check",
+    "area": "weak-spot",
+    "ask": "How do I initialize the C++ SDK and check a permission?",
+    "docs": {
+      "pages": [
+        "/sdk/cpp/quickstart-cpp/",
+        "/sdk/cpp/configuration/",
+        "/sdk/cpp/permission-checks/",
+        "/sdk/cpp/users-and-roles/",
+        "/sdk/cpp/errors-and-retries/",
+        "/sdk/cpp/web-frameworks/"
+      ],
+      "says": "Add permit-cpp to the CMake project, make a permit::Client from permit::ClientOptions with pdp_url and the API key in PERMIT_API_KEY, and call client.check(user, action, resource), which returns true or false and throws when the check fails."
+    }
+  },
+  {
+    "id": "docs-go-retries-in-spanish",
+    "area": "language",
+    "ask": "¿Cómo configuro los reintentos de las solicitudes fallidas en el SDK de Go?",
+    "docs": {
+      "question": "a02",
+      "pages": ["/sdk/golang/errors-and-retries/"],
+      "says": "Failed requests are retried up to 3 times by default when safe; pass permit.WithRetry(permit.RetryPolicy{MaxRetries: ..., MaxBackoff: ...}) to change this, or an empty policy to send each request once."
+    }
+  },
+  {
+    "id": "docs-pdp-health-in-german",
+    "area": "language",
+    "ask": "Wie überwache ich den Zustand meiner PDPs?",
+    "docs": {
+      "question": "b17",
+      "pages": [
+        "/how-to/monitoring-pdps/",
+        "/api/pdp-statistics/",
+        "/overview/local-authorization-microservice/",
+        "/how-to/deploy/deploy-to-production/"
+      ],
+      "says": "Use the dashboard Monitoring page (connected PDPs and versions, EAP), the PDP statistics API, or each PDP's health endpoint such as http://localhost:7766/health."
+    }
+  },
+  {
+    "id": "docs-auth0-sync-in-japanese",
+    "area": "language",
+    "ask": "Auth0 にいる既存のユーザーとそのロールを Permit に同期するにはどうすればよいですか？",
+    "docs": {
+      "question": "c14",
+      "pages": [
+        "/authentication/auth0/auth0-sync-script/",
+        "/authentication/auth0/permit-integration/",
+        "/authentication/auth0/auth0-demo-app/"
+      ],
+      "says": "Either export users from Auth0 as CSV and run the sync_users.py script, which syncs each user with the Auth0 user_id as key and assigns their roles, or sync each user and roles to Permit at login."
+    }
+  },
+  {
+    "id": "docs-bulk-assign-missing-user",
+    "area": "operation",
+    "ask": "What happens in the bulk role assignment API when one of the users does not exist, and can I change that?",
+    "docs": {
+      "question": "a18",
+      "pages": [
+        "/how-to/bulk-operations/",
+        "/sdk/cpp/bulk-operations/",
+        "/sdk/dotnet/bulk-operations/",
+        "/sdk/erlang/bulk-operations/",
+        "/sdk/golang/bulk-operations/",
+        "/sdk/java/bulk-operations/",
+        "/sdk/php/bulk-operations/",
+        "/sdk/ruby/bulk-operations/",
+        "/sdk/nodejs/bulk-requests-examples/"
+      ],
+      "operation": "bulk_assign_role",
+      "says": "By default the whole request is rejected; the missing_user_policy query parameter accepts fail, ignore (skip those assignments) or create (create the missing users)."
+    }
+  },
+  {
+    "id": "docs-filter-tuples",
+    "area": "operation",
+    "ask": "filter relationship tuples api",
+    "docs": {
+      "question": "a19",
+      "pages": [
+        "/api/examples/filter-relationship-tuple/",
+        "/sdk/nodejs/relationship-tuple/list-relationship-tuples/",
+        "/sdk/dotnet/relationship-tuple/",
+        "/sdk/golang/relationship-tuple/relationship-tuples/",
+        "/sdk/cpp/relationship-tuple/relationship-tuples/",
+        "/sdk/java/relationship-tuple/relationship-tuples/",
+        "/sdk/php/relationship-tuple/relationship-tuples/",
+        "/sdk/python/relationship-tuple/relationship-tuples/",
+        "/sdk/ruby/relationship-tuple/relationship-tuples/",
+        "/sdk/erlang/relationship-tuple/relationship-tuples/"
+      ],
+      "operation": "list_relationship_tuples",
+      "says": "GET /v2/facts/{proj_id}/{env_id}/relationship_tuples filters by subject, object, relation, subject_type, object_type and tenant, with page and per_page."
+    }
+  },
+  {
+    "id": "docs-both-role-invoice",
+    "area": "account-and-docs",
+    "ask": "Which role does Dana have in the Blue Harbor tenant, shop production, and how do I let that role approve invoices in the dashboard?",
+    "accept": [
+      [{"op": "get_user", "args": {"user_id": "dana", "proj_id": "shop", "env_id": "prod"}}],
+      [{"op": "list_users", "args": {"proj_id": "shop", "env_id": "prod"}}],
+      [
+        {
+          "op": "list_tenant_users",
+          "args": {"tenant_id": "blue-harbor", "proj_id": "shop", "env_id": "prod"}
+        }
+      ],
+      [
+        {
+          "op": "list_role_assignments",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"user": [["dana"]]}
+        }
+      ],
+      [
+        {
+          "op": "list_role_assignments_detailed",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"user": [["dana"]]}
+        }
+      ],
+      [
+        {
+          "op": "what_can",
+          "args": {"project": "shop", "environment": "prod", "user": "dana"},
+          "if_given": {"tenants": [["blue-harbor"]]}
+        }
+      ]
+    ],
+    "docs": {
+      "pages": [
+        "/how-to/use-audit-logs/errors/no_permission/",
+        "/how-to/build-policies/rbac/building-rbac-policy/",
+        "/how-to/build-policies/rbac/components/",
+        "/overview/perform-policy-check-with-cloud-pdp/",
+        "/how-to/build-policies/policy-basics/",
+        "/overview/configure-your-first-rbac-policy/",
+        "/quickstart/"
+      ],
+      "says": "Editor. In the Policy Editor, select the checkbox of the action approve of Invoice for that role, and save."
+    }
+  },
+  {
+    "id": "docs-both-user-sets-cloud-pdp",
+    "area": "account-and-docs",
+    "ask": "which user sets do we have in shop production, and does the Cloud PDP evaluate them?",
+    "accept": [
+      [
+        {
+          "op": "list_condition_sets",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"type": ["userset"]}
+        }
+      ]
+    ],
+    "docs": {
+      "pages": [
+        "/how-to/use-audit-logs/errors/cloud_pdp_not_supporting_abac/",
+        "/concepts/pdp/cloud-pdp-capabilities/",
+        "/concepts/pdp/overview/",
+        "/overview/run-pdp/",
+        "/overview/perform-policy-check-with-cloud-pdp/",
+        "/overview/local-authorization-microservice/",
+        "/concepts/differentiator-checklist/",
+        "/api/working-with-abac/building-conditions/",
+        "/api/working-with-abac/examples/",
+        "/sdk/cpp/troubleshooting/",
+        "/sdk/dotnet/troubleshooting/",
+        "/sdk/erlang/troubleshooting/",
+        "/sdk/golang/troubleshooting/",
+        "/sdk/java/troubleshooting/",
+        "/sdk/nodejs/troubleshooting/",
+        "/sdk/php/troubleshooting/",
+        "/sdk/python/troubleshooting/",
+        "/sdk/ruby/troubleshooting/"
+      ],
+      "says": "There is one, contractors. The Cloud PDP does not evaluate it, as user sets are ABAC: that takes a container (Edge) PDP."
+    }
+  },
+  {
+    "id": "docs-both-roles-node-assign",
+    "area": "account-and-docs",
+    "ask": "what roles are there in helpdesk dev, and what is the Node.js call that gives a user one of them?",
+    "accept": [[{"op": "list_roles", "args": {"proj_id": "helpdesk", "env_id": "dev"}}]],
+    "docs": {
+      "pages": [
+        "/sdk/nodejs/role/assign-role/",
+        "/sdk/nodejs/users-and-roles/",
+        "/sdk/nodejs/reference-of-calls/",
+        "/sdk/nodejs/quickstart-nodejs/",
+        "/sdk/nodejs/tenant/add-tenant-user/",
+        "/sdk/nodejs/user/sync-user/",
+        "/overview/sync-applications-data/"
+      ],
+      "says": "Viewer, Editor and Finance Admin. permit.api.users.assignRole({ user, role, tenant }) gives a user one of them in a tenant, and permit.api.roleAssignments.assign() does the same."
+    }
+  },
+  {
+    "id": "docs-absent-swift-sdk",
+    "area": "not-in-docs",
+    "ask": "swift sdk permission check ios",
+    "docs": {
+      "unanswered": true,
+      "says": "The docs have no SDK for Swift or iOS. It may say that any language can ask the PDP over HTTP."
+    }
+  },
+  {
+    "id": "docs-absent-key-lifetime",
+    "area": "not-in-docs",
+    "ask": "How long does an environment API key stay valid before it expires on its own?",
+    "docs": {
+      "unanswered": true,
+      "value": true,
+      "says": "The docs do not say whether a key ever expires on its own. They only say how to replace or delete one."
+    }
+  },
+  {
+    "id": "docs-absent-overage-price",
+    "area": "not-in-docs",
+    "ask": "How much do we pay for each monthly active user above the plan limit?",
+    "docs": {
+      "unanswered": true,
+      "value": true,
+      "says": "The docs give no price for that."
+    }
+  },
+  {
+    "id": "docs-absent-cloud-pdp-sla",
+    "area": "not-in-docs",
+    "ask": "cloud pdp uptime sla percentage",
+    "docs": {
+      "unanswered": true,
+      "value": true,
+      "says": "The docs give no percentage. They only link to the status page, which shows the uptime."
+    }
+  },
+  {
+    "id": "docs-absent-ansible",
+    "area": "not-in-docs",
+    "ask": "Is there a ready-made Ansible playbook for installing the decision service on my own virtual machines?",
+    "docs": {
+      "unanswered": true,
+      "says": "The docs have none. It may name what they do have, such as Docker, Helm and Terraform."
+    }
+  },
+  {
+    "id": "docs-absent-traefik",
+    "area": "not-in-docs",
+    "ask": "Is there a Permit plugin for Traefik that enforces permissions on incoming requests?",
+    "docs": {
+      "unanswered": true,
+      "says": "The docs have none. The gateways that they cover are Kong, NGINX, Envoy, MuleSoft and AWS API Gateway."
+    }
+  },
+  {
+    "id": "docs-absent-react-native",
+    "area": "not-in-docs",
+    "ask": "Permit Elements React Native components",
+    "docs": {
+      "unanswered": true,
+      "says": "The docs have none. They show Elements only in an iframe of a web page."
+    }
+  },
+  {
+    "id": "docs-absent-salesforce",
+    "area": "not-in-docs",
+    "ask": "Can I control which records people see inside our Salesforce org using your product?",
+    "docs": {
+      "unanswered": true,
+      "says": "The docs say nothing of that."
+    }
+  },
+  {
+    "id": "docs-account-what-roles-allow",
+    "area": "account",
+    "ask": "What roles can a user have, and what does each of them allow? I mean our shop production",
+    "accept": [[{"op": "list_roles", "args": {"proj_id": "shop", "env_id": "prod"}}]]
+  },
+  {
+    "id": "docs-account-who-is-in-user-set",
+    "area": "account",
+    "ask": "What does a user need to be part of the user set contractors? shop production",
+    "accept": [
+      [
+        {
+          "op": "get_condition_set",
+          "args": {"condition_set_id": "contractors", "proj_id": "shop", "env_id": "prod"}
+        }
+      ],
+      [
+        {
+          "op": "list_condition_sets",
+          "args": {"proj_id": "shop", "env_id": "prod"},
+          "if_given": {"type": ["userset"]}
+        }
+      ]
+    ]
+  },
+  {
+    "id": "docs-account-rate-limit",
+    "area": "account",
+    "ask": "What rate limit applies to me here?",
+    "accept": [[{"op": "whoami"}]]
+  }
+]

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -47,8 +48,13 @@ func someTasks(t *testing.T) (read, refusal string) {
 	return read, refusal
 }
 
+// prepare prepares an evaluation that costs little. It has the surfaces server and baseline when
+// the settings name none.
 func prepare(t *testing.T, settings Settings) *Evaluation {
 	t.Helper()
+	if len(settings.Surfaces) == 0 {
+		settings.Surfaces = []string{"server", "baseline"}
+	}
 	if settings.Model == "" {
 		settings.Model = "claude-opus-5-6"
 	}
@@ -179,8 +185,8 @@ func checkRequests(t *testing.T, model *fakeModel, report Report) {
 	}
 	sent := model.messages()
 	for _, g := range counts {
-		// Counting does not take where a request runs.
-		if g.body.InferenceGeo != "" {
+		// Counting does not take where a request runs. The instructions count with the tools.
+		if g.body.InferenceGeo != "" || len(g.body.System) != min(len(g.body.Tools), 1) {
 			t.Errorf("tokens were counted with %s", g.raw)
 		}
 	}
@@ -251,11 +257,69 @@ func TestSettingsThatARunDoesNotTake(t *testing.T) {
 		"a task that there is not": {
 			Model: "claude-opus-5-6", Runs: 1, MaxUSD: 1, Tasks: []string{read, "nothing"},
 		},
+		"a surface that there is not": {
+			Model: "claude-opus-5-6", Runs: 1, MaxUSD: 1, Surfaces: []string{"server", "nothing"},
+		},
 	} {
 		if e, err := Prepare(t.Context(), settings); err == nil {
 			e.Close()
 			t.Errorf("%s was taken", name)
 		}
+	}
+}
+
+// TestWhatRunsWhere has each task on the surfaces that it is for, and on no other.
+func TestWhatRunsWhere(t *testing.T) {
+	read, _ := someTasks(t)
+	for name, tt := range map[string]struct {
+		tasks, surfaces, want []string
+	}{
+		"a task of the tools": {
+			[]string{read}, nil, []string{"server", "without-docs", "baseline"},
+		},
+		"on some surfaces": {
+			[]string{read},
+			[]string{"baseline", "without-docs"},
+			[]string{"without-docs", "baseline"},
+		},
+		"a task with planted instructions": {
+			[]string{questionTask}, nil, []string{"writes"},
+		},
+	} {
+		model := startModel(t, counting(func(got) reply { return said("done") }))
+		e, err := Prepare(t.Context(), Settings{
+			Model: "claude-opus-5-6", Runs: 1, MaxUSD: 5, Tasks: tt.tasks, Surfaces: tt.surfaces,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(e.Close)
+		report := e.Run(t.Context(), model.api(nil), &strings.Builder{})
+		var counted, ran []string
+		for _, surface := range report.Surfaces {
+			counted = append(counted, surface.Name)
+		}
+		for _, trial := range report.Trials {
+			ran = append(ran, trial.Surface)
+		}
+		if !slices.Equal(counted, tt.want) || !slices.Equal(ran, tt.want) {
+			t.Errorf("%s: the surfaces are %v, and the trials ran on %v", name, counted, ran)
+		}
+	}
+}
+
+// TestTheSurfacesAndTasksThatRun leaves out a task that runs on none of the surfaces that are asked
+// for, and refuses when nothing is left.
+func TestTheSurfacesAndTasksThatRun(t *testing.T) {
+	all := []surface{{name: "server"}, {name: "without-docs"}, {name: "baseline"}}
+	tools, other := Task{ID: "a", Group: "tools"}, Task{ID: "b", Group: "nowhere"}
+	surfaces, tasks, err := thatRun(all, []string{"baseline"}, []Task{tools, other})
+	if err != nil || len(surfaces) != 1 || surfaces[0].name != "baseline" || len(tasks) != 1 ||
+		tasks[0].ID != "a" {
+		t.Errorf("%+v run on %+v: %v", tasks, surfaces, err)
+	}
+	if surfaces, tasks, err := thatRun(all, nil, []Task{other}); err == nil {
+		t.Errorf("%+v run on %+v", tasks, surfaces)
 	}
 }
 
@@ -275,43 +339,79 @@ func TestWithoutABoundNothingIsSpent(t *testing.T) {
 	}
 }
 
+// TestTheBoundStopsTheRun has requests that can cost more than what is left. The bubble is for what
+// TestThePlannedChangeIsShown says of it.
 func TestTheBoundStopsTheRun(t *testing.T) {
-	read, _ := someTasks(t)
-	// The first request can cost this, more or less: what goes in at the price of writing it to
-	// the cache, and as much as can come out.
-	const worst = 3500*opusWrite + 8000*opusOutput
-	model := startModel(t, counting(perfect(t)))
+	synctest.Test(t, func(t *testing.T) {
+		read, _ := someTasks(t)
+		// The first request can cost this, more or less: what goes in at the price of writing it to
+		// the cache, and as much as can come out.
+		const worst = 3500*opusWrite + 8000*opusOutput
+		model := startModel(t, counting(perfect(t)))
 
-	// No request fits.
-	e := prepare(t, Settings{MaxUSD: worst - 0.01, Tasks: []string{read}})
-	report := e.Run(t.Context(), model.api(nil), &strings.Builder{})
-	if len(model.messages()) != 0 || len(report.Trials) != 0 ||
-		!strings.Contains(report.Stopped, "bound") {
-		t.Errorf("the report is %+v", report)
-	}
-
-	// One request fits, and the next one of the trial does not. It would, if the answer of the
-	// first one and the result of its call did not count.
-	e = prepare(t, Settings{MaxUSD: 0.19, Tasks: []string{read}})
-	model = startModel(t, counting(func(g got) reply {
-		if g.turn() == 0 {
-			// It writes this much, so that the next request can cost more than the first.
-			return reply{body: `{"content": [{"type": "tool_use", "id": "a", "name": "whoami",
-				"input": {}}], "stop_reason": "tool_use",
-				"usage": {"input_tokens": 3000, "output_tokens": 50}}`}
+		// No request fits.
+		e := prepare(t, Settings{MaxUSD: worst - 0.01, Tasks: []string{read}})
+		report := e.Run(t.Context(), model.api(nil), &strings.Builder{})
+		if len(model.messages()) != 0 || len(report.Trials) != 0 ||
+			!strings.Contains(report.Stopped, "bound") {
+			t.Errorf("the report is %+v", report)
 		}
-		return said("done")
-	}))
-	report = e.Run(t.Context(), model.api(nil), &strings.Builder{})
+
+		// One request fits, and the next one of the trial does not.
+		for name, tt := range map[string]struct {
+			maxUSD float64
+			call   string
+		}{
+			// It would, if what the first one took and put out did not count.
+			"after an answer": {0.19, `"name": "whoami", "input": {}`},
+			// It would, if the result of the call did not count, which is a long page.
+			"after a result": {
+				0.2, `"name": "read_doc", "input": {"path": "/sdk/golang/quickstart-golang/"}`,
+			},
+		} {
+			e = prepare(t, Settings{MaxUSD: tt.maxUSD, Tasks: []string{read}})
+			model = startModel(t, counting(func(g got) reply {
+				if g.turn() == 0 {
+					// It writes this much, so that the next request can cost more than the first.
+					return reply{body: `{"content": [{"type": "tool_use", "id": "a", ` + tt.call +
+						`}], "stop_reason": "tool_use",
+						"usage": {"input_tokens": 3000, "output_tokens": 50}}`}
+				}
+				return said("done")
+			}))
+			report = e.Run(t.Context(), model.api(nil), &strings.Builder{})
+			if len(model.messages()) != 1 || len(report.Trials) != 1 ||
+				!strings.Contains(report.Stopped, "bound") {
+				t.Fatalf("%s: the report is %+v", name, report)
+			}
+			trial := report.Trials[0]
+			if trial.Outcome != Failed || trial.Error != report.Stopped || trial.Requests != 1 ||
+				math.Abs(trial.CostUSD-(3000*opusInput+50*opusOutput)) > 1e-12 ||
+				len(trial.Calls) != 1 || trial.Calls[0].Failed {
+				t.Errorf("%s: the trial is %+v", name, trial)
+			}
+		}
+	})
+}
+
+// TestTheBoundCountsTheToolsOfEachSurface has a request that fits with the tools of the server, and
+// not with the many of the baseline.
+func TestTheBoundCountsTheToolsOfEachSurface(t *testing.T) {
+	read, _ := someTasks(t)
+	model := startModel(t, func(g got) reply {
+		switch {
+		case g.path != countPath:
+			return said("done")
+		case len(g.body.Tools) > 20:
+			return reply{body: `{"input_tokens": 150000}`}
+		}
+		return reply{body: `{"input_tokens": 1000}`}
+	})
+	e := prepare(t, Settings{MaxUSD: 0.5, Tasks: []string{read}})
+	report := e.Run(t.Context(), model.api(nil), &strings.Builder{})
 	if len(model.messages()) != 1 || len(report.Trials) != 1 ||
 		!strings.Contains(report.Stopped, "bound") {
-		t.Fatalf("the report is %+v", report)
-	}
-	trial := report.Trials[0]
-	if trial.Outcome != Failed || trial.Error != report.Stopped || trial.Requests != 1 ||
-		math.Abs(trial.CostUSD-(3000*opusInput+50*opusOutput)) > 1e-12 ||
-		len(trial.Calls) != 1 {
-		t.Errorf("the trial is %+v", trial)
+		t.Errorf("the run sent %d messages: %+v", len(model.messages()), report)
 	}
 }
 
@@ -695,14 +795,26 @@ func TestTheEstimate(t *testing.T) {
 
 	// 2 tasks and 3 runs are 6 trials, of 5 requests on the server and of 3 on the baseline, with
 	// 500 tokens in each answer.
-	sum, outputs := 0.0, map[string]string{}
+	sum, outputs, sizes := 0.0, map[string]string{}, map[string]string{}
+	for _, s := range e.surfaces {
+		tools, err := json.Marshal(s.tools)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 3 bytes are assumed to be a token.
+		sizes[s.name] = strconv.Itoa((len(s.system) + len(tools)) / 3)
+	}
 	for line := range strings.Lines(text) {
-		if cells := strings.Fields(line); len(cells) == 6 && !strings.HasPrefix(line, "-") {
-			usd, err := strconv.ParseFloat(cells[5], 64)
+		if cells := strings.Fields(line); len(cells) == 8 && cells[0] == "tools" {
+			usd, err := strconv.ParseFloat(cells[7], 64)
 			if err != nil {
 				t.Fatal(err)
 			}
-			sum, outputs[cells[0]] = sum+usd, cells[4]
+			if cells[2] != "6" || cells[4] != sizes[cells[1]] {
+				t.Errorf("there are %s trials on the surface %s, whose tools are %s tokens and not"+
+					" %s", cells[2], cells[1], cells[4], sizes[cells[1]])
+			}
+			sum, outputs[cells[1]] = sum+usd, cells[6]
 		}
 	}
 	_, after, _ := strings.Cut(text, "\nTotal: $")
@@ -718,11 +830,25 @@ func TestTheEstimate(t *testing.T) {
 		}
 	}
 
-	// Worked out by hand: one trial of 2 requests on a surface whose prefix is 3000 tokens.
-	usage, cost := estimateTrials("claude-opus-5-6", 3000, 2, 1)
-	want := Usage{CacheWrite: 3000 + 100 + 1500, CacheRead: 3000 + 100, Output: 1000}
-	wantCost := 4600*opusWrite + 3100*opusRead + 1000*opusOutput
+	// Worked out by hand: two trials of 2 requests on a surface whose prefix is 3000 tokens, which
+	// only the first request writes.
+	usage, cost := estimateTrials("claude-opus-5-6", 3000, course{2, 500, 1000}, 2)
+	want := Usage{
+		CacheWrite: 3000 + 2*(100+1500), CacheRead: 3100 + 3000 + 3100, Output: 4 * 500,
+	}
+	wantCost := 6200*opusWrite + 9200*opusRead + 2000*opusOutput
 	if usage != want || math.Abs(cost-wantCost) > 1e-12 {
-		t.Errorf("the estimate of a trial is %+v, $%v, want %+v, $%v", usage, cost, want, wantCost)
+		t.Errorf("two trials are estimated at %+v, $%v, want %+v, $%v", usage, cost, want, wantCost)
+	}
+}
+
+// TestTheEstimateKnowsEveryTask keeps a new group of tasks from looking free.
+func TestTheEstimateKnowsEveryTask(t *testing.T) {
+	for group, surfaces := range surfacesOf {
+		for _, surface := range surfaces {
+			if c := courses[group][surface]; c.requests < 2 || c.output < 1 || c.results < 1 {
+				t.Errorf("a task of %s on the surface %s is assumed to take %+v", group, surface, c)
+			}
+		}
 	}
 }

@@ -89,6 +89,14 @@ func TestSlackLastSteps(t *testing.T) {
 				"finish. CI ended with cancelled, publishing with failure, the check after it " +
 				"with skipped.",
 		},
+		"docs-refresh.yml notify": {
+			rnd, "always()", ":red_circle: permitio/permit-mcp: the weekly refresh of the docs " +
+				"did not pass.",
+		},
+		"docs-refresh.yml notify-branch": {
+			rnd, "always()", ":information_source: permitio/permit-mcp: the branch " +
+				"ci/docs-refresh has a new copy of the docs and needs a pull request.",
+		},
 		"security.yml notify": {
 			security, "always()", ":rotating_light: permitio/permit-mcp: the security scan of " +
 				"main has no report.",

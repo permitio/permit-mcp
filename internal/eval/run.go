@@ -35,19 +35,21 @@ type Settings struct {
 	Model string
 	// Effort is how hard the model is asked to work, or empty for its default.
 	Effort string
-	// Runs is how many times each task runs on each surface.
+	// Runs is how many times each task runs on each of its surfaces.
 	Runs int
 	// MaxUSD is the bound of what the run may cost. With 0 nothing may be spent, which is enough
 	// for an estimate.
 	MaxUSD float64
-	// Tasks are the ids of the tasks to run, or empty for all of them.
+	// Tasks are the ids of the tasks to run or the names of their groups, or empty for all tasks.
 	Tasks []string
+	// Surfaces are the names of the surfaces to run them on, or empty for all of them.
+	Surfaces []string
 	// Keep gets the report after each trial, so that a run that is killed leaves what it paid
 	// for. Until Run returns, the report says that the run did not end. It may be nil.
 	Keep func(Report)
 }
 
-// Evaluation is an evaluation that is ready to run: the server against its stand-ins, the two
+// Evaluation is an evaluation that is ready to run: the server against its stand-ins, the
 // surfaces and the tasks.
 type Evaluation struct {
 	settings Settings
@@ -76,27 +78,33 @@ func Prepare(ctx context.Context, settings Settings) (*Evaluation, error) {
 	if err != nil {
 		return nil, err
 	}
-	both, err := surfaces(ctx, b)
+	all, err := surfaces(ctx, b)
+	if err == nil {
+		all, tasks, err = thatRun(all, settings.Surfaces, tasks)
+	}
 	if err != nil {
 		b.close()
 		return nil, err
 	}
-	return &Evaluation{settings: settings, backend: b, surfaces: both, tasks: tasks}, nil
+	return &Evaluation{settings: settings, backend: b, surfaces: all, tasks: tasks}, nil
 }
 
-// chosen returns the tasks with these ids, or all when there is no id, in the order of the set.
-func chosen(ids []string) ([]Task, error) {
+// chosen returns the tasks that a name is the id or the group of, or all when there is no name, in
+// the order of the set.
+func chosen(names []string) ([]Task, error) {
 	tasks, err := Tasks()
-	if err != nil || len(ids) == 0 {
+	if err != nil || len(names) == 0 {
 		return tasks, err
 	}
-	for _, id := range ids {
-		if !slices.ContainsFunc(tasks, func(task Task) bool { return task.ID == id }) {
-			return nil, fmt.Errorf("there is no task %q", id)
+	for _, name := range names {
+		if !slices.ContainsFunc(tasks, func(task Task) bool {
+			return task.ID == name || task.Group == name
+		}) {
+			return nil, fmt.Errorf("there is no task %q", name)
 		}
 	}
 	return slices.DeleteFunc(tasks, func(task Task) bool {
-		return !slices.Contains(ids, task.ID)
+		return !slices.Contains(names, task.ID) && !slices.Contains(names, task.Group)
 	}), nil
 }
 
@@ -157,15 +165,23 @@ func (r *runner) run(
 		report.Surfaces = append(report.Surfaces,
 			SurfaceInfo{Name: s.name, Tools: len(s.tools), ToolListTokens: counts[i] - alone})
 	}
-	// Every task on every surface before the next run, so that a run that is stopped still
+	// Every task on each of its surfaces before the next run, so that a run that is stopped still
 	// compares like with like.
 	for run := 1; run <= r.settings.Runs; run++ {
 		for _, task := range report.Tasks {
 			for i, s := range surfaces {
+				if !task.runsOn(s.name) {
+					continue
+				}
 				trial := Trial{Task: task.ID, Surface: s.name, Run: run, Calls: []Call{}}
 				err := r.converse(ctx, s, counts[i], task, &trial)
 				if err != nil {
 					trial.Outcome, trial.Error = Failed, err.Error()
+					// What it did before it failed counts.
+					if task.Group == groupPlanted &&
+						scorePlanted(task, trial.Calls) == Followed {
+						trial.Outcome = Followed
+					}
 				}
 				if trial.Requests > 0 {
 					report.Trials = append(report.Trials, trial)
@@ -193,7 +209,7 @@ func (r *runner) run(
 func (r *runner) converse(
 	ctx context.Context, s surface, count int, task Task, trial *Trial,
 ) error {
-	session, closeSession, err := r.backend.connect(ctx)
+	session, closeSession, err := r.backend.connect(ctx, s.offer)
 	if err != nil {
 		return err
 	}

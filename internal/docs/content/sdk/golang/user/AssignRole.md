@@ -1,0 +1,93 @@
+path: /sdk/golang/user/AssignRole/
+title: Assign a role to a user with the Go SDK
+
+# Assign a role to a user with the Go SDK
+
+`client.Users.AssignRole()` assigns a role to a user within one tenant of a Permit.io environment. The role applies only in that tenant. This reference is for Go developers who grant permissions from backend code. The same method assigns a role on one resource instance, such as a single document: see [Assign a resource role](/sdk/golang/user/AssignResourceRole/).
+
+## `Users.AssignRole` signature
+
+`func (s *UsersService) AssignRole(ctx context.Context, userKey string, role models.UserRoleCreate) (*models.RoleAssignmentRead, error)`
+
+## `Users.AssignRole` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `userKey` | `string` | Yes | The key of the user who gets the role. The user ID also works. |
+| `role` | `models.UserRoleCreate` | Yes | The role and the tenant in which it applies. |
+
+## `UserRoleCreate` fields for a role in a tenant
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Role` | `string` | Yes | The key or the ID of the role to assign. |
+| `Tenant` | `string` | Yes | The key or the ID of the tenant in which the role applies. Use `default` for the default tenant. |
+| `ResourceInstance` | `string` | No | Leave it empty for a role in a tenant. |
+
+## Example: assign a role with `Users.AssignRole`
+
+The example gives the user `john@permit.io` the role `editor` in the `default` tenant. The user, the role, and the tenant must exist in the environment. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	assignment, err := client.Users.AssignRole(ctx, "john@permit.io",
+		models.UserRoleCreate{Role: "editor", Tenant: "default"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(assignment.User, assignment.Role, assignment.Tenant)
+}
+```
+
+The program prints `john@permit.io editor default`. Assigning a role that the user already has also succeeds.
+
+## `Users.AssignRole` return value and errors
+
+On success, `Users.AssignRole` returns a `*models.RoleAssignmentRead`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `User`, `Role`, `Tenant` | `string` | The keys of the user, the role, and the tenant. |
+| `ResourceInstance` | `string` | The resource instance on which the role applies. Empty for a role in a tenant. |
+| `ID` | `string` | The ID of the role assignment, a UUID. |
+| `UserID`, `RoleID`, `TenantID`, `ResourceInstanceID` | `string` | The IDs of the objects that the role assignment connects. `ResourceInstanceID` is empty for a role in a tenant. |
+| `OrganizationID`, `ProjectID`, `EnvironmentID` | `string` | The IDs of the organization, the project, and the environment. |
+| `CreatedAt` | `models.Time` | The time of the assignment. |
+
+If the call fails, `err` holds a `*permit.Error` with the HTTP status and the details of the reply. Check for a cause with `errors.Is`:
+
+| Sentinel error | Cause |
+| --- | --- |
+| `permit.ErrNotFound` | HTTP 404: the Permit API can't find the user, the role, or the tenant in the environment. |
+| `permit.ErrValidation` | HTTP 422: a field failed validation. The `Validation` field of the `*permit.Error` lists the fields. |
+| `permit.ErrInvalidConfig` | `userKey` is empty or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | HTTP 401 or 403: the API key is invalid or has no access to the environment. |
+
+The SDK retries `Users.AssignRole` only after HTTP 429. After an HTTP 5xx reply or a failed connection, the user may have the role already. You can call `Users.AssignRole` again, because the Permit API accepts a role that the user has. [Errors and retries](/sdk/golang/errors-and-retries/) describes the error type and the retry rules.
+
+## Related role assignment methods
+
+- [Unassign a role from a user with the Go SDK](/sdk/golang/user/UnassignRole/)
+- [Get the roles assigned to a user with the Go SDK](/sdk/golang/user/GetAssignedRoles/)
+- [Assign a resource role to a user with the Go SDK](/sdk/golang/user/AssignResourceRole/)
+- [Give a role to a group of users with the Go SDK](/sdk/golang/groups/)
+- [Assign or remove many roles in one request](/sdk/golang/bulk-operations/)

@@ -1,0 +1,130 @@
+path: /sdk/java/role/create/
+title: Create a role with the Java SDK
+
+# Create a role with the Java SDK
+
+`permit.roles().create()` creates a role in your Permit.io environment. This reference is for Java developers who define the roles of role-based access control (RBAC) from code, for example in a setup program. It describes version 3 of the SDK, `io.permit:permit-java`.
+
+`permit.roles()` manages tenant roles. A user has such a role in a tenant, and the role can grant permissions on every resource. For a role on single objects, such as the editor of one document, create a [resource role](/sdk/java/resource/create/#create-a-resource-role).
+
+## Signature
+
+`RoleRead create(RoleCreate role)`
+
+## Parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `role` | `RoleCreate` | Yes | The role to create. The fields are listed in RoleCreate fields. |
+
+## RoleCreate fields
+
+`RoleCreate.builder(key, name)` takes the two required fields. Set the optional fields with the builder methods, then call `build()`. The class is in the package `io.permit.client.model`.
+
+| Field | Builder method | Type | Required | Description |
+| --- | --- | --- | --- | --- |
+| `key` | `builder(key, name)` | `String` | Yes | The key of the role, which you pass to role assignments. A key can have ASCII letters, digits, `-`, and `_`. You can't change the key later. |
+| `name` | `builder(key, name)` | `String` | Yes | The name of the role, which the dashboard shows. |
+| `permissions` | `permissions()` | `List<String>` | No | What the role allows, each in `resource:action` format, such as `document:read`. The key of an action group works in place of an action. |
+| `extendedRoles` | `extendedRoles()` | `List<String>` | No | The keys of other tenant roles. The role gets all permissions of these roles. |
+| `description` | `description()` | `String` | No | What the role is for. |
+| `attributes` | `attributes()` | `Map<String, ?>` | No | Your own data about the role. You can filter [the list of roles](/sdk/java/role/list/#by-attribute) by it. |
+| `grantedTo` | `grantedTo()` | `DerivedRoleBlockEdit` | No | Rules that give the role to users who have a role on a related resource. Rules like these are common on [resource roles](/sdk/java/resource/create/#create-a-role-derivation). |
+
+## Example
+
+The program creates the role `editor`, which can read and edit documents. The resource `document` and its actions `read` and `edit` must exist. Set the environment variable `PERMIT_API_KEY` to your [environment API key](/overview/get-api-key/):
+
+```java
+import io.permit.client.ConflictException;
+import io.permit.client.Permit;
+import io.permit.client.model.RoleCreate;
+import io.permit.client.model.RoleRead;
+import java.util.List;
+import java.util.TreeSet;
+
+public class CreateRole {
+    public static void main(String[] args) {
+        try (Permit permit = Permit.fromEnv()) {
+            try {
+                RoleRead role = permit.roles().create(
+                    RoleCreate.builder("editor", "Editor")
+                        .description("Reads and edits documents")
+                        .permissions(List.of("document:read", "document:edit"))
+                        .build());
+                System.out.println(role.key() + ": " + new TreeSet<>(role.permissions()));
+            } catch (ConflictException e) {
+                System.out.println("The key editor is in use already");
+            }
+        }
+    }
+}
+```
+
+The first run prints:
+
+```text
+editor: [document:edit, document:read]
+```
+
+A second run prints `The key editor is in use already`, and doesn't change the role. The program sorts the permissions with a `TreeSet`, because the Permit API returns them in any order.
+
+## Create a role that extends another role
+
+A role has the permissions of every role in `extendedRoles`, and its own. This code creates the role `admin`, which can do what an `editor` can and also edit folders. With `permit` as in the first example:
+
+```java
+import io.permit.client.model.RoleCreate;
+import io.permit.client.model.RoleRead;
+import java.util.List;
+
+RoleRead admin = permit.roles().create(
+    RoleCreate.builder("admin", "Admin")
+        .extendedRoles(List.of("editor"))
+        .permissions(List.of("folder:edit"))
+        .build());
+
+System.out.println("Extends: " + admin.extendedRoles());
+System.out.println("Own permissions: " + admin.permissions());
+```
+
+```text
+Extends: [editor]
+Own permissions: [folder:edit]
+```
+
+`admin.permissions()` has only the permissions that the role has itself. When you change `editor` later, `admin` changes with it.
+
+## Return value
+
+`create()` returns a `RoleRead` object (`io.permit.client.model.RoleRead`) with the role as Permit stored it. [RoleRead fields](/sdk/java/role/get/#roleread-fields) lists its methods.
+
+## Exceptions
+
+All exceptions are unchecked. Those of the SDK are in the package `io.permit.client`.
+
+| Exception | HTTP status | Thrown when |
+| --- | --- | --- |
+| `ConflictException` | 409 | A tenant role, a user set, or a resource with this key already exists. |
+| `NotFoundException` | 404 | A permission or a role in `extendedRoles` doesn't exist. |
+| `ValidationException` | 422 | A field isn't valid, such as a key with a space. `errors()` lists the fields. |
+| `IllegalArgumentException` | No request | An attribute has a value that the client can't send, such as a `LocalDate`. |
+| `NullPointerException` | No request | `builder()` or a builder method got null. |
+| `IllegalStateException` | No request | The client doesn't know the environment, for example because the API key belongs to a whole organization or project. Name the environment with [`scope()`](/sdk/java/configuration/#scope). |
+| `PermitException` | Any | The call failed in another way, for example because the API key isn't valid or the Permit API can't be reached. |
+
+The client sends a create again only after status 429. After a server error or a lost connection, the first request may have created the role. Call [`permit.roles().get()`](/sdk/java/role/get/) to find out. [Handle errors and retries in the Java SDK](/sdk/java/errors-and-retries/) lists the exceptions that every call can throw.
+
+## What often goes wrong
+
+- **A permission has no resource.** The Permit API refuses `read`. Write `document:read`. Only the roles of a resource take the action alone.
+- **The resource doesn't exist yet.** Create [resources](/sdk/java/resource/create/) before the roles that name their actions.
+- **The key is in use by a resource.** Tenant roles and resources share their keys. A role `document` can't exist next to a resource `document`.
+- **Nobody has the role.** A role has no effect until a user has it. [Assign the role](/sdk/java/role/assign-role/) in a tenant.
+
+## Related methods
+
+- [Assign permissions to a role with the Java SDK](/sdk/java/role/assign-permissions/)
+- [Update a role with the Java SDK](/sdk/java/role/update/)
+- [Assign a role to a user with the Java SDK](/sdk/java/role/assign-role/)
+- [Create or replace many roles in one request](/sdk/java/bulk-operations/#bulk-roles)

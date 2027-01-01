@@ -1,0 +1,439 @@
+path: /sdk/nodejs/quickstart-nodejs/
+title: Check permissions with the Node.js SDK
+
+# Check permissions with the Node.js SDK
+
+**Short answer:** The Permit.io Node.js SDK is the `permitio` npm package. It sends permission checks from your backend to a policy decision point (PDP) and manages users, roles, resources, and tenants through the Permit API. Use it in Node.js and TypeScript services. Don't use it in browser code or the Next.js Edge runtime.
+
+| Fact | Value |
+| --- | --- |
+| Package | `permitio` on npm. This page describes version 3.2.0. The package is MIT licensed, ships TypeScript types, and has CommonJS and ES module builds. Version differences from 2.x are marked on this page. |
+| Node.js version | 22.13.0 or later. Version 2.x accepts Node.js 10 and later. |
+| TypeScript version | 5.3 or later, for TypeScript projects. |
+| Main methods | `permit.check()`, `permit.bulkCheck()`, `permit.filterObjects()`, `permit.getUserPermissions()`, `permit.getAuthorizedUsers()`, and `permit.getUserTenants()`. With a container PDP only: `permit.checkAllTenants()`, `permit.getLocalRoleAssignments()`, and `permit.checkUrl()`. `permit.api` manages users, tenants, resources, roles, and role assignments. See [SDK feature parity](/sdk/sdks-overview/). |
+| Policy models | RBAC, ReBAC, and ABAC. ABAC needs a container PDP. |
+| PDP types | The Cloud PDP at `https://cloudpdp.api.permit.io`, an Edge PDP container at `http://localhost:7766`, or Nexus PDP. See [PDP overview](/concepts/pdp/overview/). |
+| Runtime limits | The SDK depends on Node.js modules, so it does not run in the Next.js Edge runtime. See the [Next.js quickstart](/quick-start/nextjs/). |
+| Other SDK languages | Go, .NET, Java, [Kotlin](/sdk/kotlin/quickstart-kotlin/) (with the Java SDK), Python, Ruby, PHP, Erlang, and C++ support permission checks. See [SDK feature parity](/sdk/sdks-overview/). |
+| Free tier | Community plan, labeled "Free Forever" on the [Permit.io pricing](https://www.permit.io/pricing) page: MAU 1000, Tenants 20, Authorization Queries No Limit, Environments 3, PDP Instances No Limit. |
+| Audit | Each check appears on the **Audit Log** screen of the Permit dashboard. |
+| Open source | The SDK is open source: [permitio/permit-node](https://github.com/permitio/permit-node). The Edge PDP ([permitio/PDP](https://github.com/permitio/PDP)), [OPAL](https://github.com/permitio/opal), [cedar-agent](https://github.com/permitio/cedar-agent), the Permit SDKs, and the [Permit CLI](https://github.com/permitio/permit-cli) are open source. See [Open-source fallback](/concepts/oss-fallback/). |
+
+Install the Permit.io Node.js SDK, call `permit.check()` to allow or deny a request, and create resources, roles, users, and role assignments from code. This quickstart is for backend developers who add authorization to a Node.js service.
+
+## Prerequisites
+
+- A Permit.io account with at least one policy. If you don't have a policy yet, complete the [Quickstart](/quickstart/).
+- Your environment API key. See [Get your API key](/overview/get-api-key/).
+- A running policy decision point (PDP), either a container PDP at `http://localhost:7766` or the Cloud PDP. See [Run the PDP](/overview/run-pdp/).
+- Node.js 22.13.0 or later, and a project with npm. A TypeScript project needs TypeScript 5.3 or later.
+
+The samples on this page use example keys, such as the resource `document`. Use a policy with these keys, or replace them with the keys of your policy. The policy of the [Quickstart](/quickstart/) has the user `sam@permit.io`, the role `Admin`, the resource `Document`, and the action `publish`. The PDP compares keys exactly, so with that policy, a check on `document` is denied.
+
+## Add the Permit.io Node.js SDK to your project
+
+### 1. Install the Permit.io SDK
+
+In your project directory, run:
+
+```sh
+npm install permitio
+```
+
+### 2. Import the SDK into your code
+
+The package has an ES module entry point and a CommonJS entry point. Use the import style that your project uses:
+
+**ES modules**
+
+```javascript
+import { Permit } from "permitio";
+```
+
+**CommonJS**
+
+```javascript
+const { Permit } = require("permitio");
+```
+
+Both entry points export the same names. Each entry point has its own copy of the error classes, so `instanceof` checks match only errors from the same entry point. See [Match errors across module formats](/sdk/nodejs/configuration/#errors-across-module-formats).
+
+The examples use top-level `await`. Save them in an ES module (`.mjs`) or put the calls inside an `async` function in CommonJS.
+
+### 3. Create a Permit client
+
+Set the `PERMIT_API_KEY` environment variable to your environment API key. Create a `Permit` client with the URL of your PDP. Use `http://localhost:7766` for a container PDP or `https://cloudpdp.api.permit.io` for the Cloud PDP. Create one client when your application starts, and use it for every request.
+
+```javascript
+const permit = new Permit({
+  token: process.env.PERMIT_API_KEY,
+  pdp: "http://localhost:7766",
+});
+```
+
+| Option | Description |
+| --- | --- |
+| `token` | Your environment API key. If you omit `token`, the SDK reads `PERMIT_API_KEY`. |
+| `pdp` | The URL of the PDP that evaluates `permit.check()` calls. If you omit `pdp`, the SDK reads `PERMIT_PDP_URL`, and then uses `http://localhost:7766`. |
+| `log.level` | The SDK log level. Defaults to `"warn"`. Set it to `"debug"` for more detail. |
+| `throwOnError` | Defaults to `true`, so `permit.check()` throws when the PDP request fails. Set it to `false` to return `false` on failure. |
+
+For the other options, including `timeout`, `apiTimeout`, `retry`, and logging, see [Node.js SDK configuration](/sdk/nodejs/configuration/).
+
+> **Warning: Keep the API key out of source control**
+>
+> Anyone with your environment API key can change that environment's policy and data through the Permit API. Load the API key from an environment variable or a secret store, and don't commit the API key to your repository.
+
+## Check permissions with permit.check()
+
+`permit.check()` asks the PDP whether a user can perform an action on a resource, based on the policy you defined. `permit.check()` returns a promise that resolves to `true` when the policy allows the action, and `false` otherwise.
+
+| Argument | Description |
+| --- | --- |
+| `user` | The user key as a string, or an object with `key` and `attributes`. The user key is typically the user ID from your authentication provider. |
+| `action` | The action key, for example `read`. |
+| `resource` | The resource type key as a string, for example `document`, or an object with `type`, and optionally `key`, `tenant`, and `attributes`. |
+
+This example checks whether the user `john@permit.io` can `read` a `document`:
+
+```javascript
+const permitted = await permit.check("john@permit.io", "read", "document");
+
+if (permitted) {
+  console.log("John is PERMITTED to read a document");
+} else {
+  console.log("John is NOT PERMITTED to read a document");
+}
+```
+
+If `john@permit.io` exists in your environment and has a role that grants `read` on `document`, the example prints `John is PERMITTED to read a document`. Otherwise, the example prints `John is NOT PERMITTED to read a document`. Each check also appears on the [Audit Log](https://app.permit.io/audit-log) screen of the Permit dashboard.
+
+For tenants, attributes, relationships, and the context object, see [Permission checks with the Node.js SDK](/sdk/nodejs/permission-checks/).
+
+> **Warning: Await every check**
+>
+> `permit.check()` returns a promise, and a promise is always true. Without `await`, `if (!permit.check(…))` never refuses anybody, and `tsc` doesn't report it. See [Await every check](/sdk/nodejs/permission-checks/#await-every-check).
+
+### Refuse access when the check says no or fails
+
+Do the work only after a check that resolved to `true`. A check that fails, for example because the PDP isn't running, throws an error. Treat it as a refusal too. The SDK checks a document without a tenant in the default tenant, so refuse such a document before the check:
+
+```ts
+async function readDocument(user: string, document: { id: string; tenant: string }) {
+  if (!document.tenant) return "403 You may not read this";
+
+  const resource = { type: "document", key: document.id, tenant: document.tenant };
+  try {
+    if (!(await permit.check(user, "read", resource))) return "403 You may not read this";
+  } catch (error) {
+    console.error("The permission check failed:", error);
+    return "503 Try again later";
+  }
+
+  // Read the document from your own database here.
+  return `200 The text of ${document.id}`;
+}
+
+const report = { id: "report-7", tenant: "acme-corp" };
+console.log(await readDocument("john@permit.io", report));
+console.log(await readDocument("sam@permit.io", report));
+```
+
+When John has a role in `acme-corp` that grants `read`, and Sam has none, the code prints:
+
+```text
+200 The text of report-7
+403 You may not read this
+```
+
+While the PDP can't be reached, both calls return `503 Try again later`. For the same guard as middleware, see [Check permissions in Express, Fastify, NestJS, and Next.js](/sdk/nodejs/web-frameworks/). For the errors, see [Handle errors and retries in the Node.js SDK](/sdk/nodejs/errors-and-retries/).
+
+### Check a tenant, a resource instance, and several permissions at once
+
+The `resource` argument takes a resource type, a resource instance in the `type:key` format, or an object with `type`, `key`, and `tenant`. `permit.bulkCheck()` sends several checks in one PDP request and returns one boolean per check, in order. A check without a tenant asks about the default tenant:
+
+```ts
+// A check in one tenant
+const inTenant = await permit.check("john@permit.io", "read", {
+  type: "document",
+  tenant: "acme-corp",
+});
+
+// A check on one resource instance in that tenant
+const onInstance = await permit.check("john@permit.io", "update", {
+  type: "document",
+  key: "report-7",
+  tenant: "acme-corp",
+});
+```
+
+```ts
+// Two checks in one request: results[0] is for read, results[1] is for create
+const results = await permit.bulkCheck([
+  { user: "john@permit.io", action: "read", resource: "document" },
+  { user: "john@permit.io", action: "create", resource: "document" },
+]);
+```
+
+To keep the objects of a list that a user may see, use [`permit.filterObjects()`](/sdk/nodejs/permission-checks/#filter-objects). For the arguments and the results, see [Permission checks with the Node.js SDK](/sdk/nodejs/permission-checks/).
+
+## Manage your policy with the Node.js SDK
+
+By default, `permit.api` methods call the Permit API. Permit stores resources, roles, users, and role assignments in the control plane, and the PDP loads them from Permit. With [`proxyFactsViaPdp`](/sdk/nodejs/configuration/#options) enabled, the user sync and role assignment below go through your container PDP.
+
+### Create a resource
+
+A resource is a type of object that users act on, for example a document, a building, or a patient health record. A resource defines the actions users can perform on it.
+
+This example creates a `repository` resource with `clone`, `push`, and `view` actions:
+
+```javascript
+await permit.api.resources.create({
+  key: "repository",
+  name: "Repository",
+  actions: {
+    clone: {},
+    push: {},
+    view: {},
+  },
+});
+```
+
+### Create a role with permissions
+
+A role grants a set of permissions. Each permission has the format `<resource key>:<action key>`. A user can perform these actions only after you assign the role to the user.
+
+This example creates a `manager` role that can `clone` and `view` a `repository`:
+
+```javascript
+await permit.api.roles.create({
+  key: "manager",
+  name: "Manager",
+  permissions: ["repository:clone", "repository:view"],
+});
+```
+
+### Sync a user to Permit
+
+Syncing a user creates the user in Permit, or updates the user if a user with the same key exists. Use the same key for the sync, role assignment, and permission check. This example uses `john@permit.io` as the user key.
+
+```javascript
+await permit.api.users.sync({
+  key: "john@permit.io",
+  email: "john@permit.io",
+  first_name: "John",
+  last_name: "Smith",
+  attributes: {},
+});
+```
+
+For more options, see [Sync users](/how-to/sync-users/).
+
+### Assign a role to a user
+
+A role assignment gives a user a role in a tenant. This example assigns the `manager` role to the user `john@permit.io` in the `default` tenant. To assign a resource role on one resource instance instead, add `resource_instance`, for example `document:1`.
+
+```javascript
+await permit.api.roleAssignments.assign({
+  user: "john@permit.io",
+  role: "manager",
+  tenant: "default",
+});
+```
+
+After the PDP loads the role assignment, verify that the user can view a repository. With the default tenant settings, this check resolves to `true`.
+
+```javascript
+const canView = await permit.check("john@permit.io", "view", "repository");
+console.log(canView);
+```
+
+If the check resolves to `false`, see [A check returns false](/sdk/nodejs/troubleshooting/#denied). For the SDK methods available in each language, see [SDK feature parity](/sdk/sdks-overview/).
+
+## Run the whole program
+
+This program does all the steps in one file: it saves a user, assigns a role, waits until the PDP has the role, and asks for two permissions. It needs a test environment with the resource `document` and its action `create`, and with a role `admin` that grants `document:create`.
+
+1. Start a container PDP. Replace `<YOUR_API_KEY>` with your environment API key:
+
+   ```bash
+   docker run -it -p 7766:7000 --env PDP_API_KEY='<YOUR_API_KEY>' permitio/pdp-v2:latest
+   ```
+
+   To use the Cloud PDP, skip this step, and set `PERMIT_PDP_URL` to `https://cloudpdp.api.permit.io` in step 3.
+2. Save this code as `quickstart.mjs` in the project in which you installed `permitio`:
+
+   ```js
+   import { Permit } from "permitio";
+
+   const permit = new Permit();
+   const user = "john@permit.io";
+
+   const { created } = await permit.api.users.sync({ key: user, email: user, first_name: "John" });
+   console.log(created ? `Created ${user}` : `Updated ${user}`);
+   await permit.api.users.assignRole({ user, role: "admin", tenant: "default" });
+
+   // The PDP gets the role from Permit a moment later.
+   for (let attempt = 0; attempt < 10; attempt++) {
+     if (await permit.check(user, "create", "document")) break;
+     await new Promise((resolve) => setTimeout(resolve, 1000));
+   }
+
+   for (const tenant of ["default", "acme-corp"]) {
+     const allowed = await permit.check(user, "create", { type: "document", tenant });
+     console.log(`create a document in ${tenant}: ${allowed ? "allowed" : "denied"}`);
+   }
+   ```
+3. In another shell, set the API key and run the program:
+
+   ```bash
+   export PERMIT_API_KEY='<YOUR_API_KEY>'
+   node quickstart.mjs
+   ```
+
+The program prints:
+
+```text
+Created john@permit.io
+create a document in default: allowed
+create a document in acme-corp: denied
+```
+
+A second run prints `Updated john@permit.io` in the first line. The last line is `denied`, because John has the role in the tenant `default` only. A role in one tenant gives no access in another one.
+
+The loop asks up to ten times, because a check right after the assignment can still be denied. An application doesn't need this loop. If your code checks right after a write, see [See a change in the next check](/sdk/nodejs/users-and-roles/#read-your-writes).
+
+If the program ends with an error, look up the message in [Troubleshoot the Node.js SDK](/sdk/nodejs/troubleshooting/).
+
+## Upgrading from 2.x
+
+Version 3.0.0 of `permitio` has breaking changes. The [migration guide](https://github.com/permitio/permit-node/blob/main/MIGRATION.md) in the SDK repository lists every change with before and after code. The changes that affect most applications are:
+
+- **Node.js 22.13.0 or later, and TypeScript 5.3 or later.** Version 2.x accepts Node.js 10 and later. Earlier TypeScript versions can't read the 3.0 types, and `tsc` reports `TS1005` errors.
+- **The flat `permit.api` methods are removed.** Version 2.x deprecates them. Call the grouped client instead. The grouped methods also exist in 2.x, so you can change the calls before you upgrade.
+- **List calls return up to 100 items by default.** `users.list()`, `tenants.list()`, `tenants.listTenantUsers()`, `resourceInstances.list()`, and `relationshipTuples.list()` send `page=1` and `perPage=100` when you omit them. Version 2.x sent no pagination, and the Permit API returned 30 items.
+- **`throwOnError: false` changes two results.** `permit.bulkCheck()` returns one `false` for each check instead of `[]`, and `permit.checkAllTenants()` returns `[]` instead of throwing. See [Errors](/sdk/nodejs/configuration/#errors).
+- **PDP errors have another shape.** A PDP method throws `PermitPDPStatusError` for an unexpected HTTP status, where version 2.x threw `PermitConnectionError`, or the Axios error from `permit.checkAllTenants()`. `PermitPDPStatusError` extends `PermitConnectionError`, so check for it first. The error classes of the `require` and `import` builds differ, so compare `error.name` if your application loads both. See [Errors](/sdk/nodejs/configuration/#errors).
+- **The SDK validates the constructor options.** A missing or invalid `token`, or an invalid URL, `timeout`, or `retry` value, throws a `TypeError` when you create the client. Set `PERMIT_API_KEY` wherever your code creates a client, including builds and tests. See [Node.js SDK configuration](/sdk/nodejs/configuration/).
+- **The `log.json` option selects the format.** Logs are JSON by default, and `log: { json: false }` or `PERMIT_LOG_JSON=false` writes pretty text. If your code has this setting and you parse the logs, remove it or set `json: true`.
+- **TypeScript types are stricter.** Fields that the Permit API returns as `null`, such as the `description` of a role, include `null` in their type. Compare with `== null` instead of `=== undefined`. `tenant` is required when you create a resource instance or unassign a role.
+- **A custom `retryCondition` gets a smaller error.** It receives the transport code, the status, the `Retry-After` header, and the HTTP method instead of the Axios error, and must return `true` or `false`. See [Retries](/sdk/nodejs/configuration/#retries).
+- **Some keys are refused before a request.** An empty key, `.`, `..`, or a key with a `/` in a call such as `users.get()` throws an error with the name `RequiredError`. In keys other than user keys, `?`, `#`, `%`, and `\` are refused too. Pass keys as they are, not percent-encoded.
+
+After the upgrade, run `tsc`, and test each guard with a user who has no access. `tsc` doesn't report a check without `await`. See [Test code that uses the Node.js SDK](/sdk/nodejs/testing/).
+
+These calls are the replacements that applications use most:
+
+| Removed in 3.0 | Use instead |
+| --- | --- |
+| `permit.api.syncUser(user)` | `(await permit.api.users.sync(user)).user` |
+| `permit.api.getUser(key)` | `permit.api.users.get(key)` |
+| `permit.api.createUser(user)` | `permit.api.users.create(user)` |
+| `permit.api.deleteUser(key)` | `permit.api.users.delete(key)` |
+| `permit.api.assignRole(assignment)` | `permit.api.users.assignRole(assignment)` |
+| `permit.api.unassignRole(assignment)` | `permit.api.users.unassignRole(assignment)` |
+| `permit.api.getAssignedRoles(user, tenant)` | `permit.api.users.getAssignedRoles({ user, tenant })` |
+| `permit.api.listTenants(page)` | `permit.api.tenants.list({ page, perPage: 30 })` |
+
+The migration guide lists all 29 removed methods. With `proxyFactsViaPdp` enabled, the grouped `users` and `tenants` calls go to the PDP, while the removed flat methods always called the Permit API.
+
+## Frequently asked questions
+
+### How do I install the Permit.io SDK for Node.js?
+
+Run `npm install permitio`, then import it with `import { Permit } from "permitio"`. Create a client with your environment API key and the URL of your PDP.
+
+### Does the Node.js SDK support TypeScript?
+
+Yes. The `permitio` package ships its own type definitions, so `permit.check()` and the `permit.api` methods are typed without extra packages. Version 3.0 needs TypeScript 5.3 or later.
+
+### What does permit.check() return?
+
+A promise that resolves to `true` when the policy allows the action and `false` otherwise. Write `await` in front of the call, because the promise itself is always true. By default, `permit.check()` throws when the PDP request fails. Set `throwOnError: false` in the client configuration to make `permit.check()` return `false` instead.
+
+### Which PDP URL do I use?
+
+Use `http://localhost:7766` for a container PDP, or `https://cloudpdp.api.permit.io` for the Cloud PDP. The Cloud PDP evaluates RBAC and ReBAC, and ABAC needs a container PDP.
+
+### Can I use the SDK in browser code?
+
+No. The client needs your environment API key, and anyone with that key can change the environment's policy through the Permit API. Call `permit.check()` from your backend. To show or hide UI from permissions, see [Enforce permissions in the frontend with CASL](/integrations/feature-flagging/casl/).
+
+### Which languages does Permit.io support besides Node.js?
+
+Use the Go, .NET, Java, Python, Ruby, PHP, Erlang, or C++ SDK to check permissions. In [Kotlin](/sdk/kotlin/quickstart-kotlin/), use the Java SDK. See [SDK feature parity](/sdk/sdks-overview/).
+
+### What does the free tier include?
+
+The Community plan on the [Permit.io pricing](https://www.permit.io/pricing) page lists MAU 1000, Tenants 20, Authorization Queries No Limit, and PDP Instances No Limit.
+
+## Node.js SDK pages by task
+
+| Task | Page |
+| --- | --- |
+| Set URLs, timeouts, retries, certificates, and logging | [Configure the Node.js SDK](/sdk/nodejs/configuration/) |
+| Check many objects, list a user's permissions, or find who has access | [Permission checks with the Node.js SDK](/sdk/nodejs/permission-checks/) |
+| Protect the routes of a web application | [Check permissions in Express, Fastify, NestJS, and Next.js](/sdk/nodejs/web-frameworks/) |
+| Tell a failed check from a denial, and control retries | [Handle errors and retries in the Node.js SDK](/sdk/nodejs/errors-and-retries/) |
+| Find the cause of an error message or of a wrong decision | [Troubleshoot the Node.js SDK](/sdk/nodejs/troubleshooting/) |
+| Create users, tenants, roles, and resources from code | [Manage users and roles with the Node.js SDK](/sdk/nodejs/users-and-roles/) |
+| Save a user when they sign in | [Sync a user with the Node.js SDK](/sdk/nodejs/user/sync-user/) |
+| Give a set of users the same access | [Manage user groups with the Node.js SDK](/sdk/nodejs/groups/) |
+| Read every page of a list | [Lists and pagination in the Node.js SDK](/sdk/nodejs/lists-and-pagination/) |
+| Write many objects in one request | [Bulk requests with the Node.js SDK](/sdk/nodejs/bulk-requests-examples/) |
+| Keep resources and roles in source control | [Create resources and roles with a Node.js policy script](/sdk/nodejs/sync-policy-script/sync-policy/) |
+| Test code that checks permissions | [Test code that uses the Node.js SDK](/sdk/nodejs/testing/) |
+| Use the queries that only a container PDP serves | [Query a container PDP with the Node.js SDK](/sdk/nodejs/container-pdp-queries/) |
+| Manage organizations, projects, environments, and API keys, and read audit logs | [Administer an environment with the Node.js SDK](/sdk/nodejs/environment-administration/) |
+| Use access requests and operation approvals | [Early access APIs in the Node.js SDK](/sdk/nodejs/early-access/) |
+| Look up a method | [Reference of calls in the Node.js SDK](/sdk/nodejs/reference-of-calls/) |
+
+## Node.js SDK reference pages
+
+Resource
+
+Role
+
+Tenant
+
+User
+
+[Configuration](/sdk/nodejs/configuration/)
+
+[All Tenants Examples](/sdk/nodejs/all-tenants/)
+
+[Bulk Request Examples](/sdk/nodejs/bulk-requests-examples/)
+
+[Container PDP Queries](/sdk/nodejs/container-pdp-queries/)
+
+[Environment Administration](/sdk/nodejs/environment-administration/)
+
+[Creating Policies](/sdk/nodejs/sync-policy-script/sync-policy/)
+
+[Permission Checks](/sdk/nodejs/permission-checks/)
+
+[Web Frameworks](/sdk/nodejs/web-frameworks/)
+
+[Errors and Retries](/sdk/nodejs/errors-and-retries/)
+
+[Users and Roles](/sdk/nodejs/users-and-roles/)
+
+[Groups](/sdk/nodejs/groups/)
+
+[Lists and Pagination](/sdk/nodejs/lists-and-pagination/)
+
+[Early Access APIs](/sdk/nodejs/early-access/)
+
+[Testing](/sdk/nodejs/testing/)
+
+[Troubleshooting](/sdk/nodejs/troubleshooting/)
+
+[Reference of Calls](/sdk/nodejs/reference-of-calls/)
+
+## Next steps
+
+- [Check permissions in Express, Fastify, NestJS, and Next.js](/sdk/nodejs/web-frameworks/).
+- [Sync users](/how-to/sync-users/) from your authentication provider.
+- [Test each guard](/sdk/nodejs/testing/) with a user who has no access.
+- [Deploy the PDP to production](/how-to/deploy/deploy-to-production/).
+- See every class and method in the [Node.js SDK reference](https://permitio.github.io/permit-node/classes/Permit.html).

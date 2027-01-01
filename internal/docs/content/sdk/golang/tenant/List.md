@@ -1,0 +1,108 @@
+path: /sdk/golang/tenant/List/
+title: List tenants with the Go SDK
+
+# List tenants with the Go SDK
+
+`client.Tenants.List()` returns one page of the tenants in the Permit.io environment that your API key belongs to, and `client.Tenants.All()` iterates over every tenant. This reference is for Go developers who read tenant data from backend code.
+
+## `Tenants.List` and `Tenants.All` signatures
+
+`func (s *TenantsService) List(ctx context.Context, opts *permit.TenantsListOptions) (*permit.Page[models.TenantRead], error)`
+
+`func (s *TenantsService) All(ctx context.Context, opts *permit.TenantsListOptions) iter.Seq2[models.TenantRead, error]`
+
+## `Tenants.List` and `Tenants.All` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the requests. |
+| `opts` | `*permit.TenantsListOptions` | No | The page and the filters. Pass `nil` for the first page of all the tenants. |
+
+`permit.TenantsListOptions` has these fields:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `Page` | `int` | The page number, starting at 1. `0` is the first page. |
+| `PerPage` | `int` | The number of tenants on a page, up to 100. With `0`, `List` returns 30 tenants, and `All` asks for 100 on each page. |
+| `Attributes` | `[]permit.AttributeFilter` | Keeps the tenants whose attributes match every filter. Build a filter with `permit.AttributeEquals(name, value)`. |
+
+`Page` and `PerPage` come from the embedded `permit.ListOptions` struct, so you set them in a nested literal.
+
+## Example: iterate over every tenant with `Tenants.All`
+
+This program prints every tenant whose `tier` attribute is `gold`. `Tenants.All` asks for the next page only when the loop needs it. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	opts := &permit.TenantsListOptions{
+		Attributes: []permit.AttributeFilter{permit.AttributeEquals("tier", "gold")},
+	}
+	for tenant, err := range client.Tenants.All(ctx, opts) {
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(tenant.Key, "-", tenant.Name)
+	}
+}
+```
+
+The program prints one line for each tenant, such as `acme - Acme`.
+
+## Example: read one page with `Tenants.List`
+
+Use `Tenants.List` when you show tenants page by page. With a `client` and a `ctx` as in the example that iterates over every tenant, this code reads the second page of 50 tenants:
+
+```go
+page, err := client.Tenants.List(ctx, &permit.TenantsListOptions{
+	ListOptions: permit.ListOptions{Page: 2, PerPage: 50},
+})
+if err != nil {
+	return err
+}
+for _, tenant := range page.Data {
+	fmt.Println(tenant.Key)
+}
+fmt.Println("tenants on page 2:", len(page.Data))
+```
+
+For an environment with 52 tenants, the code prints the keys of the last two, and then `tenants on page 2: 2`.
+
+## `Tenants.List` and `Tenants.All` return values and errors
+
+`Tenants.List` returns a `*permit.Page[models.TenantRead]`. Its `Data` field holds the tenants and is an empty slice for a page without tenants. `TotalCount` and `PageCount` are `nil`, because the Permit API reports no counts for this list. To count the tenants, loop over `Tenants.All`.
+
+`Tenants.All` returns an iterator. When a page fails, the iterator yields the error once and stops, so check `err` in the loop body.
+
+Check the cause of an error with `errors.Is`:
+
+| Error | HTTP status | Cause |
+| --- | --- | --- |
+| `permit.ErrValidation` | 422 | `PerPage` is above 100. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | 401, 403 | The API key is invalid or has no access to the environment. |
+| `permit.ErrInvalidConfig` | No request | `Page` or `PerPage` is negative, or two attribute filters have the same name. |
+
+For how pages, counts, and iterators work in every list method, see [Lists and pagination in the Go SDK](/sdk/golang/lists-and-pagination/).
+
+## Related tenant methods
+
+- [Get a tenant with the Go SDK](/sdk/golang/tenant/Get/)
+- [List the users of a tenant with the Go SDK](/sdk/golang/tenant/ListUsers/)
+- [Create a tenant with the Go SDK](/sdk/golang/tenant/Create/)
+- [Delete a tenant with the Go SDK](/sdk/golang/tenant/Delete/)

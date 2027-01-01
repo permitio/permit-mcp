@@ -59,9 +59,9 @@ var membersEntries = map[string]Entry{
 	"create_organization_members": {
 		Exposed: true, Tier: TierAdmin,
 		Description: "Gives a person access to the active organization or to projects or " +
-			"environments of it, or changes the level of that access. Name a member by id, and " +
-			"by email only a person who is not a member yet. delete_organization_permissions " +
-			"takes access away.",
+			"environments of it, or changes the level of that access. Somebody without a Permit " +
+			"account gets an invite by e-mail. Name a member by id, and by email only a person " +
+			"who is not a member yet. delete_organization_permissions takes access away.",
 		Fields: membersMemberFields,
 		// They would say that somebody else invites the person.
 		Refused: slices.Concat([]string{"inviter_name", "inviter_email"}, membersNames),
@@ -132,7 +132,9 @@ var membersEntries = map[string]Entry{
 	"delete_organization_member": {
 		Exposed: true, Tier: TierAdmin,
 		Description: "Removes a member, named by id or email address, from the active " +
-			"organization. delete_organization_permissions takes away only a part of the access.",
+			"organization. It is also the way to cancel an open invite, which then gives no " +
+			"access but stays in the list. delete_organization_permissions takes away only a " +
+			"part of the access.",
 		Effects: "Takes away all access of the member to the organization, its projects and " +
 			"environments. The person's Permit account and access to other organizations stay. " +
 			"API keys that the member created keep working. A pending invite stays in the list, " +

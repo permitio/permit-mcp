@@ -1,0 +1,160 @@
+path: /sdk/nodejs/user/sync-user/
+title: Sync a user with the Node.js SDK
+
+# Sync a user with the Node.js SDK
+
+`permit.api.users.sync()` creates a user in the Permit.io environment that your Node.js SDK client is connected to, or updates the user if the key already exists. Call the method from your backend when a user signs up or signs in, so that `permit.check()` can evaluate checks for that user. This reference is for backend developers who connect their authentication flow to Permit. For the full sync workflow, see [Sync users](/how-to/sync-users/).
+
+## Prerequisites
+
+- The `permitio` package, version 3 or later, and the `PERMIT_API_KEY` environment variable with your [environment API key](/overview/get-api-key/). See [Create a Permit client](/sdk/nodejs/quickstart-nodejs/#3-create-a-permit-client).
+- An ES module for the examples, because they use `await` outside a function: a `.ts` file with `"type": "module"` in `package.json`, or an `.mjs` file.
+
+## Method signature
+
+| Method | Signature |
+| --- | --- |
+| `permit.api.users.sync` | `sync<Attributes extends object = object>(userData: UserCreate): Promise<{ user: UserRead<Attributes>; created: boolean }>` |
+
+In TypeScript, pass a type argument to type the `attributes` of the result, for example `permit.api.users.sync<{ department?: string }>(user)`. The SDK doesn't check the values at run time. See [TypeScript types for attribute values](/sdk/nodejs/user/user-attributes-and-invites/#attribute-types).
+
+`permit.api.syncUser()` is deprecated in version 2.x, and version 3.0 removes it. It resolves to the `UserRead` object only, so replace `const user = await permit.api.syncUser(data)` with `const { user } = await permit.api.users.sync(data)`. See [Upgrading from 2.x](/sdk/nodejs/quickstart-nodejs/#upgrading-from-2x).
+
+## Parameters
+
+The method takes one argument: a `UserCreate` object.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string` | Yes | Unique identifier of the user in the environment, such as the user ID from your identity provider. Pass the same key to `permit.check()`. A key holds ASCII letters, digits, and the characters `\|`, `@`, `+`, `-`, `.`, and `_`. |
+| `email` | `string` or `null` | No | Email of the user. It doesn't have to be unique, because the key identifies the user. |
+| `first_name` | `string` or `null` | No | First name of the user. |
+| `last_name` | `string` or `null` | No | Last name of the user. |
+| `attributes` | `object` or `null` | No | User attributes that attribute-based access control (ABAC) policies can evaluate. They replace all stored attributes of the user. |
+| `role_assignments` | `UserRoleCreate[]` or `null` | No | Roles to add to the user. Each item has a `role` key, and a `tenant` key, a `resource_instance` in the format `resource_type:resource_instance_key`, or both. The user keeps the roles that aren't in the list. |
+
+A field that you leave out, or that is `undefined`, keeps its stored value. `null` clears `email`, `first_name`, `last_name`, or `attributes`, so leave out a value that you don't know. `null` for `role_assignments` removes no roles.
+
+> **Warning: Confirm an email before you use it as the key**
+>
+> If the key is the email of the user, confirm the email first. Otherwise a visitor can sign up with the email of somebody else, and gets the access of that person.
+
+## Example
+
+The example creates or updates the user `jane@permit.io`. Replace the values with the data of your user:
+
+```ts
+import { Permit } from "permitio";
+
+const permit = new Permit();
+
+const { user, created } = await permit.api.users.sync({
+  key: "jane@permit.io",
+  email: "jane@permit.io",
+  first_name: "Jane",
+  last_name: "Doe",
+  attributes: { department: "sales" },
+});
+
+console.log(user.key);
+console.log(created ? "Created" : "Updated");
+```
+
+The first run creates the user, and prints:
+
+```text
+jane@permit.io
+Created
+```
+
+A second run prints `Updated`.
+
+## Add a role in the same request
+
+`role_assignments` adds roles to the ones that the user has. This example uses the same `permit` client:
+
+```ts
+await permit.api.users.sync({
+  key: "john@permit.io",
+  role_assignments: [{ role: "viewer", tenant: "globex" }],
+});
+
+const user = await permit.api.users.get("john@permit.io");
+for (const { tenant, roles } of user.associated_tenants ?? []) {
+  console.log(`${roles.join(", ")} in ${tenant}`);
+}
+```
+
+```text
+editor in acme-corp
+viewer in globex
+```
+
+## Change roles after the first sync
+
+`permit.api.users.sync()` never removes a role. Use it to create the user and keep profile fields and attributes current. To change the roles of a user who already exists in Permit, call [`permit.api.users.assignRole()`](/sdk/nodejs/role/assign-role/) and [`permit.api.users.unassignRole()`](/sdk/nodejs/role/unassign-role/).
+
+## Check a user right after the sync
+
+The policy decision point (PDP) gets a synced user from Permit a moment after `sync()` resolves, and a check in that moment can deny. With a container PDP, send the calls through the PDP and wait until it has the change:
+
+```ts
+import { Permit } from "permitio";
+
+const permit = new Permit({ proxyFactsViaPdp: true });
+const users = permit.api.users.waitForSync(5, "fail");
+
+await users.sync({ key: "jane@permit.io", email: "jane@permit.io" });
+await users.assignRole({ user: "jane@permit.io", role: "viewer", tenant: "acme-corp" });
+
+const document = { type: "document", tenant: "acme-corp" };
+console.log("read:", await permit.check("jane@permit.io", "read", document));
+console.log("delete:", await permit.check("jane@permit.io", "delete", document));
+```
+
+```text
+read: true
+delete: false
+```
+
+The example assigns the role in a call of its own. A role in `role_assignments` can reach the PDP later than the user, and `sync()` waits only for the user.
+
+If the PDP can't be reached, `sync()` throws a `PermitApiError` and the example ends before the checks. The Cloud PDP doesn't serve these calls. See [Local facts uploader](/how-to/manage-data/local-facts-uploader/).
+
+## Return value
+
+`permit.api.users.sync()` resolves to an object with two fields:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `user` | `UserRead` | The created or updated user. [Get a user](/sdk/nodejs/user/get-user/#user-fields) describes each field. |
+| `created` | `boolean` | `true` if the Permit API created the user (status code 201). `false` if the API updated an existing user (status code 200). |
+
+`created` reports the status of the final attempt. When you enable REST retries, a retried request can replay a request that the API already applied, so `created` can be `false` for a user that an earlier attempt created. Rely on `created` only when nothing retries the request: neither the SDK `retry` option nor retry logic in an Axios instance that you pass. See [Retries](/sdk/nodejs/configuration/#retries).
+
+Don't use `created` alone to decide whether to assign a role. Assign the role in each case, because `permit.api.users.assignRole()` succeeds when the user already has it.
+
+## Errors
+
+| Error | Cause |
+| --- | --- |
+| `PermitApiError` with `status` `409` | A role assignment names a resource instance that belongs to another tenant. |
+| `PermitApiError` with `status` `404` | A role, a tenant, or a resource of a role assignment doesn't exist. |
+| `PermitApiError` with `status` `400` | A role assignment names a resource instance that doesn't exist, and no tenant to create it in. |
+| `PermitApiError` with `status` `422` | A field failed the validation of the Permit API, such as an email that isn't an email address. `validationErrors` names the fields. |
+| An error with the `name` `RequiredError` | The key is empty, `.`, or `..`, or it holds a `/`. The SDK sends nothing. |
+| `PermitApiError` without a `status` | No answer arrived, and the change can be made all the same. `code` holds the reason, such as `ECONNRESET`. |
+| `PermitApiError` with `status` `401` or `403` | The API key has no access to the environment. |
+| `PermitContextError` | The SDK can't read what the API key gives access to, and doesn't send the call. The key is wrong, the Permit API can't be reached, or the key is for a project or an organization and no [environment is selected](/sdk/nodejs/environment-administration/#select-an-environment). |
+
+You can repeat `sync()` after any failure: the second call with the same data gives the same user. If a sync at sign-in fails, decide whether the user may go on without it. `permit.check()` still decides each request, with the data that Permit has.
+
+The SDK also writes one log line at the `error` level for each request that fails. The outputs on this page leave it out. See [Logging](/sdk/nodejs/configuration/#logging) and [Handle errors and retries in the Node.js SDK](/sdk/nodejs/errors-and-retries/).
+
+## Related pages
+
+- [Sync users](/how-to/sync-users/)
+- [Create a user with the Node.js SDK](/sdk/nodejs/user/create-user/)
+- [Assign a role to a user with the Node.js SDK](/sdk/nodejs/role/assign-role/)
+- [Bulk replace users](/sdk/nodejs/bulk-requests-examples/#4-bulk-replace-users)
+- [Replace user API endpoint](https://api.permit.io/v2/redoc#tag/Users/operation/replace_user)

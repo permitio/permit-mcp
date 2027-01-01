@@ -1,0 +1,129 @@
+path: /sdk/golang/resource/Create/
+title: Create a resource with the Go SDK
+
+# Create a resource with the Go SDK
+
+`client.Resources.Create()` creates a resource, the type of object you protect with permissions (such as `document`), in the Permit.io environment that your API key belongs to. This reference is for Go developers who define their policy schema from backend code. After you create a resource, grant its actions to roles with [`Roles.Create`](/sdk/golang/role/Create/) or [`Roles.Update`](/sdk/golang/role/Update/).
+
+## `Resources.Create` signature
+
+`func (s *ResourcesService) Create(ctx context.Context, resource models.ResourceCreate) (*models.ResourceRead, error)`
+
+## `Resources.Create` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `resource` | `models.ResourceCreate` | Yes | The resource to create, as a struct literal. |
+
+## `ResourceCreate` fields
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Key` | `string` | Yes | A URL-friendly name of the resource: letters, digits, `-`, and `_`. You use the key to refer to the resource in later calls, and in permissions such as `document:read`. You can't change the key later. |
+| `Name` | `string` | Yes | The name of the resource. |
+| `Actions` | `map[string]models.ActionBlockEditable` | Yes | The actions users can perform on the resource, by action key, such as `read`. For a resource without actions, pass an empty map, because the Permit API rejects a `nil` map. |
+| `URN` | `string` | No | The Uniform Resource Name ([URN](https://en.wikipedia.org/wiki/Uniform_Resource_Name)) of the resource. |
+| `Description` | `string` | No | A longer description of what the resource represents in your system. |
+| `Attributes` | `map[string]models.AttributeBlockEditable` | No | The attributes that each instance of the resource has, by attribute key, for use in attribute-based access control (ABAC) policies. |
+| `Roles` | `map[string]models.RoleBlockEditable` | No | The roles defined on the resource, by role key, for use in relationship-based access control (ReBAC) policies. |
+| `Relations` | `map[string]string` | No | The relations of the resource. Each map key is a relation key, such as `parent`, and each value is the key of the related resource, such as `folder`. |
+| `TypeAttributes` | `models.Attributes` | No | Metadata about the resource itself, as a `map[string]any`. |
+
+The maps hold these types:
+
+| Type | Fields |
+| --- | --- |
+| `models.ActionBlockEditable` | `Name string`, `Description models.Optional[string]`, `Attributes models.Optional[models.Attributes]`. The zero value is an action with its key alone. |
+| `models.AttributeBlockEditable` | `Type models.AttributeType` (required), such as `models.AttributeTypeString`, and `Description models.Optional[string]`. |
+| `models.RoleBlockEditable` | `Name string` (required), `Description`, `Permissions []string` (the action keys that the role grants, such as `read`), `Extends []string`, `Attributes`, and `GrantedTo` for role derivation. |
+
+Set a `models.Optional` field with `models.Some(value)`. For every field, see [`models.ResourceCreate` on pkg.go.dev](https://pkg.go.dev/github.com/permitio/permit-golang/v2/models#ResourceCreate).
+
+## Example: create a resource with `Resources.Create`
+
+This program creates the resource `document` with two actions and one attribute. Replace `<YOUR_API_KEY>` with your [environment API key](/overview/get-api-key/):
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	resource, err := client.Resources.Create(ctx, models.ResourceCreate{
+		Key:  "document",
+		Name: "Document",
+		Actions: map[string]models.ActionBlockEditable{
+			"read": {},
+			"edit": {Name: "Edit", Description: models.Some("Change the text")},
+		},
+		Attributes: map[string]models.AttributeBlockEditable{
+			"classification": {Type: models.AttributeTypeString},
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("created", resource.Key, "with", len(resource.Actions), "actions")
+}
+```
+
+The program prints `created document with 2 actions`.
+
+## Example: create a resource with roles and relations
+
+Resource roles and relations are the schema of a ReBAC policy. With a `client` and a `ctx` as in the example that creates `document`, this code creates the resource `report` with the role `editor` and a `parent` relation to the resource `folder`. The resource `folder` must exist:
+
+```go
+resource, err := client.Resources.Create(ctx, models.ResourceCreate{
+	Key:     "report",
+	Name:    "Report",
+	Actions: map[string]models.ActionBlockEditable{"read": {}, "edit": {}},
+	Roles: map[string]models.RoleBlockEditable{
+		"editor": {Name: "Editor", Permissions: []string{"read", "edit"}},
+	},
+	Relations: map[string]string{"parent": "folder"},
+})
+if err != nil {
+	return err
+}
+fmt.Println("created", resource.Key)
+```
+
+Then create [resource instances](/sdk/golang/resource-instance/resource-instances/) of `report` and `folder`, and link them with [relationship tuples](/sdk/golang/relationship-tuple/relationship-tuples/).
+
+## `Resources.Create` return value and errors
+
+On success, `Resources.Create` returns a `*models.ResourceRead` with the resource's `Key`, `ID`, `Name`, `URN`, `Description`, `Actions`, `Attributes`, `Roles`, `Relations`, and `ActionGroups`.
+
+If the call fails, `err` is a `*permit.Error`, or an error that matches `permit.ErrInvalidConfig` when the SDK sends no request. Check the cause with `errors.Is`:
+
+| Error | HTTP status | Cause |
+| --- | --- | --- |
+| `permit.ErrConflict` | 409 | The environment has a resource with the same key. |
+| `permit.ErrValidation` | 422 | A field failed validation, for example a `nil` `Actions` map or a key with a space. The `Validation` field of the `*permit.Error` names the field. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | 401, 403 | The API key is invalid or has no access to the environment. |
+| `permit.ErrInvalidConfig` | No request | The API key is a project or organization API key, and the client has no `permit.WithScope`. |
+
+The SDK doesn't repeat a create after a server error or a lost connection, because the first request may have created the resource. Call [`Resources.Get`](/sdk/golang/resource/Get/) to find out. For all the error types and the retry rules, see [Handle errors and retries with the Go SDK](/sdk/golang/errors-and-retries/).
+
+## Related resource methods
+
+- [Update a resource with the Go SDK](/sdk/golang/resource/Update/)
+- [Replace a resource with the Go SDK](/sdk/golang/resource/Replace/)
+- [Delete a resource with the Go SDK](/sdk/golang/resource/Delete/)
+- [Create a role with the Go SDK](/sdk/golang/role/Create/)

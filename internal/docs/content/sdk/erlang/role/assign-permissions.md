@@ -1,0 +1,153 @@
+path: /sdk/erlang/role/assign-permissions/
+title: Add or remove the permissions of a role with the Erlang SDK
+
+# Add or remove the permissions of a role with the Erlang SDK
+
+`permitio_roles:assign_permissions/3` adds permissions to a tenant role of a Permit.io environment, and `permitio_roles:remove_permissions/3` takes permissions away from it. The role keeps all its other permissions. This reference is for Erlang and Elixir developers who maintain role-based access control (RBAC) roles from backend code. To replace the whole list, use [`permitio_roles:update/3`](/sdk/erlang/role/update/).
+
+The shorter examples use a client with the name `my_permit`, as set up in [Use the client in your application](/sdk/erlang/configuration/#create-a-client).
+
+## Specifications
+
+```erlang
+-spec assign_permissions(permitio:client(), Role :: binary(), Permissions :: [binary()]) ->
+    {ok, permitio_models:role_read()} | {error, permitio:error()}.
+-spec remove_permissions(permitio:client(), Role :: binary(), Permissions :: [binary()]) ->
+    {ok, permitio_models:role_read()} | {error, permitio:error()}.
+```
+
+## Parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Client` | `permitio:client()` | Yes | The name of the client, such as `my_permit`, its process identifier, or a view that `permitio:with_timeout/2` or `permitio:with_scope/3` returns. |
+| `Role` | `binary()` | Yes | The key or the ID of the role. |
+| `Permissions` | List of `binary()` | Yes | The permissions, each as `<resource>:<action>`, such as `~"document:read"`. The key of an action group also works in place of the action. |
+
+What happens with a permission depends on the role and the environment:
+
+| Permission | `permitio_roles:assign_permissions/3` | `permitio_roles:remove_permissions/3` |
+| --- | --- | --- |
+| The role has it | The role keeps it, without an error. | Removes it. |
+| The role doesn't have it | Adds it. | Skips it, without an error. |
+| The resource or the action doesn't exist | An error of the kind `not_found`. | Skips it, because the role doesn't have it. |
+
+## Example: add a permission to a role
+
+This module allows the role `editor` to create documents:
+
+```erlang
+-module(assign_permissions).
+-export([run/0]).
+
+run() ->
+    {ok, _} = application:ensure_all_started(permitio),
+    {ok, Permit} = permitio:start_link(#{}),
+    case permitio_roles:assign_permissions(Permit, ~"editor", [~"document:create"]) of
+        {ok, #{permissions := Permissions}} ->
+            io:format("editor allows:~n"),
+            [io:format("  ~ts~n", [Permission]) || Permission <- lists:sort(Permissions)],
+            ok;
+        {error, #{kind := not_found, message := Message}} ->
+            io:format("no such role or permission: ~ts~n", [Message]);
+        {error, #{message := Message}} ->
+            io:format("the permission was not added: ~ts~n", [Message])
+    end.
+```
+
+To run the example, save it as `src/assign_permissions.erl` in an application that has the `permitio` package, such as the one of the [quickstart](/sdk/erlang/quickstart-erlang/). Set the `PERMIT_API_KEY` environment variable to your environment API key, and run this command in the folder of the application:
+
+```bash
+rebar3 shell --eval "assign_permissions:run()."
+```
+
+```text
+editor allows:
+  document:create
+  document:read
+  document:update
+```
+
+## Example: remove a permission from a role
+
+```erlang
+{ok, #{permissions := Permissions}} =
+    permitio_roles:remove_permissions(my_permit, ~"editor", [~"document:update"]),
+io:format("~0p~n", [Permissions]).
+```
+
+```text
+[<<"document:read">>]
+```
+
+> **Warning: Users with the role lose the permission**
+>
+> The change counts in every tenant, and also for the roles that extend this role. A user keeps the access only if another role or policy grants it.
+
+## Example: check a removed permission
+
+A policy decision point (PDP) gets the change after the call returns. When the PDP has it, the PDP denies the action:
+
+```erlang
+{ok, _} = permitio_roles:remove_permissions(my_permit, ~"editor", [~"document:update"]),
+timer:sleep(2000),
+case permitio:check(my_permit, ~"john@permit.io", ~"update", ~"document") of
+    {ok, true} -> io:format("allowed~n");
+    {ok, false} -> io:format("denied~n");
+    {error, #{message := Message}} -> io:format("denied, no decision: ~ts~n", [Message])
+end.
+```
+
+```text
+denied
+```
+
+These functions can't wait until the PDP has the change. `permitio:wait_for_sync/2` works only for calls that change facts, such as role assignments.
+
+## Permissions of a resource role
+
+The roles of a resource have functions of their own. There, a permission is the key of the action alone:
+
+```erlang
+{ok, #{permissions := Permissions}} = permitio_resource_roles:assign_permissions(
+    my_permit, ~"document", ~"viewer", [~"update"]
+),
+io:format("~0p~n", [lists:sort(Permissions)]).
+```
+
+```text
+[<<"read">>,<<"update">>]
+```
+
+See [Resource roles and relations](/sdk/erlang/resource/resource-roles-and-relations/).
+
+## Return value
+
+On success, both functions return `{ok, Role}`. `Role` is a `role_read()` map with the role after the change. [Get a role](/sdk/erlang/role/get/#role-read-fields) lists its fields. `permissions` has all the permissions of the role, and not only those of the call.
+
+## Errors
+
+| Kind | HTTP status | Cause |
+| --- | --- | --- |
+| `not_found` | 404 | The environment has no such role. For `permitio_roles:assign_permissions/3`, also if a resource or an action doesn't exist. |
+| `validation` | 422 | The Permit API refused a field. `fields` in the error lists each field with a message. |
+| `invalid_argument` | None | `Role` is blank or has a character such as `/`, or `Permissions` isn't a list of binaries. The SDK sends no request. |
+| `unauthorized`, `forbidden` | 401, 403 | The API key is not valid, or has no access to the environment. |
+| `rate_limited`, `server` | 429, 500 and higher | The Permit API is over its rate limit, or fails. |
+| `connection`, `timeout` | None | The client got no reply, or not in time. |
+
+The client repeats `permitio_roles:assign_permissions/3` only after status 429. It repeats `permitio_roles:remove_permissions/3` also after status 500, 502, 503, or 504, and after a lost connection. You can send both again yourself, because a permission that is there or gone already is no error. For the other fields of an error and the settings of the retries, see [Handle errors and retries in the Erlang SDK](/sdk/erlang/errors-and-retries/).
+
+## Common mistakes with the permissions of a role
+
+- **An action without its resource.** For a tenant role, write `~"document:create"`. The key `~"create"` alone works only for a resource role.
+- **A typing error in a removal.** `permitio_roles:remove_permissions/3` skips a permission that doesn't exist, so the call succeeds and removes nothing. Look at `permissions` in the reply.
+- **A single binary.** `Permissions` is a list, also for one permission.
+- **A permission from an extended role.** The call can't remove a permission that the role gets from a role that it extends. Change that role, or remove it from `extended_roles`.
+
+## Related role functions
+
+- [Update a role with the Erlang SDK](/sdk/erlang/role/update/)
+- [Get a role with the Erlang SDK](/sdk/erlang/role/get/)
+- [Define actions and attributes of a resource with the Erlang SDK](/sdk/erlang/resource/actions-and-attributes/)
+- [Check permissions with the Erlang SDK](/sdk/erlang/permission-checks/)

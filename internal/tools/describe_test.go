@@ -7,8 +7,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
+	"github.com/permitio/permit-mcp/v2/internal/docs"
 	"github.com/permitio/permit-mcp/v2/internal/valkey"
 )
 
@@ -116,6 +118,40 @@ func TestAWriteWithoutAPlan(t *testing.T) {
 	}
 }
 
+// TestTheRecordNamesWhatIsNeverRun calls every tool that takes an operation with one that is not
+// exposed. The record shows what somebody tried, although the tool refuses it.
+func TestTheRecordNamesWhatIsNeverRun(t *testing.T) {
+	t.Parallel()
+	b := described(t)
+	b.caller = member("dana", allScopes...)
+	b.registry.deps.Changes = &Changes{Plans: planSigner(), Claims: valkey.NewMemory()}
+	add(b.registry, read())
+	add(b.registry, planChange(b.registry.deps.Catalog))
+	add(b.registry, apply(catalog.TierDelete))
+	for tool, in := range map[string]map[string]any{
+		"describe_operation": {"operation": "get_secret"},
+		toolRead:             inOrg("get_secret", `{}`),
+		toolPlan:             inOrg("get_secret", `{}`),
+		"apply_delete":       inOrg("get_secret", `{}`),
+	} {
+		if tool == "apply_delete" {
+			in["plan_id"] = "planted"
+		}
+		if text, failed := b.call(tool, in); !failed || text != saysNeverRun {
+			t.Errorf("%s answers %q (an error: %t)", tool, text, failed)
+		}
+	}
+	records := b.records()
+	if len(records) != 4 {
+		t.Errorf("there are %d records", len(records))
+	}
+	for _, record := range records {
+		if record["operation"] != "get_secret" || record["outcome"] != "invalid_input" {
+			t.Errorf("the record is %v", record)
+		}
+	}
+}
+
 // TestDescribeAWriteHasNoOutputFields has a write whose answer has fields. No tool shows them: the
 // one that applies a plan says what changed.
 func TestDescribeAWriteHasNoOutputFields(t *testing.T) {
@@ -145,22 +181,65 @@ func TestDescribeSaysHowManyItems(t *testing.T) {
 	}
 }
 
-// TestDescribeHidesWhatIsNotExposed compares the answer for an operation that is not exposed with
-// that for one that does not exist.
-func TestDescribeHidesWhatIsNotExposed(t *testing.T) {
+// TestDescribeNamesPagesOfTheDocs has an operation with more pages than one answer names, one with
+// none, and one that the server never runs, whose refusal is the same with a page. One of the pages
+// has the link in its second part.
+func TestDescribeNamesPagesOfTheDocs(t *testing.T) {
+	t.Parallel()
+	const link = "[It](https://api.permit.io/v2/redoc#tag/Users/operation/"
+	files := fstest.MapFS{"about.json": {Data: []byte(`{"date": "2026-12-29", "pages": 4}`)}}
+	for name, before := range map[string]string{
+		"a": "", "b": strings.Repeat("A line.\n\n", 2500) + "## More\n\n", "c": "", "d": "",
+	} {
+		files[name+".md"] = &fstest.MapFile{Data: []byte("path: /" + name + "/\ntitle: Page " +
+			name + "\n\n" + before + link + "delete_user), " + link + "get_secret), " + link +
+			"gone).\n")}
+	}
+	index, err := docs.New(files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := described(t)
+	b.registry.deps.Docs = index
+	add(b.registry, readDoc())
+	want := []any{
+		map[string]any{"title": "Page a", "path": "/a/", "part": 1.0},
+		map[string]any{"title": "Page b", "path": "/b/", "part": 2.0},
+		map[string]any{"title": "Page c", "path": "/c/", "part": 1.0},
+	}
+	if got := describeText(t, b, "delete_user")["docs"]; !reflect.DeepEqual(got, want) {
+		t.Errorf("the pages are %v, want %v", got, want)
+	}
+	text, failed := b.call("read_doc", readDocInput{Path: "/b/", Part: 2})
+	if failed || !strings.Contains(text, "/operation/delete_user") {
+		t.Errorf("read_doc does not open the part with the link: %s", text)
+	}
+	if got, has := describeText(t, b, "get_user")["docs"]; has {
+		t.Errorf("an operation without a page has the pages %v", got)
+	}
+	text, failed = b.call("describe_operation", describeInput{"get_secret"})
+	if !failed || text != saysNeverRun {
+		t.Errorf("an operation that is not exposed gives %q", text)
+	}
+}
+
+// TestDescribeRefuses has an operation that is not exposed and one that does not exist.
+func TestDescribeRefuses(t *testing.T) {
 	b := described(t)
 	hiddenText, hiddenFailed := b.call("describe_operation", describeInput{"get_secret"})
 	missingText, missingFailed := b.call("describe_operation", describeInput{"planted_word"})
-	if !hiddenFailed || !missingFailed || hiddenText != missingText ||
-		!strings.Contains(hiddenText, "search_operations") {
-		t.Errorf("a hidden operation gives %q, and a missing one %q", hiddenText, missingText)
+	if !hiddenFailed || hiddenText != saysNeverRun {
+		t.Errorf("an operation that is not exposed gives %q", hiddenText)
+	}
+	if !missingFailed || missingText != saysNoOperation {
+		t.Errorf("an operation that does not exist gives %q", missingText)
 	}
 	describeText(t, b, "get_user")
 	var operations []any
 	for _, record := range b.records() {
 		operations = append(operations, record["operation"])
 	}
-	want := []any{"catalog.describe", "catalog.describe", "get_user"}
+	want := []any{"get_secret", "catalog.describe", "get_user"}
 	if !slices.Equal(operations, want) {
 		t.Errorf("the records name %v, want %v", operations, want)
 	}

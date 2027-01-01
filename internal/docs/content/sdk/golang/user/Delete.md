@@ -1,0 +1,79 @@
+path: /sdk/golang/user/Delete/
+title: Delete a user with the Go SDK
+
+# Delete a user with the Go SDK
+
+`client.Users.Delete()` deletes a user and all its related data from a Permit.io environment. This reference is for Go developers who remove users from backend code.
+
+> **Warning**
+>
+> `Users.Delete` removes the user and all its related data in one call. The Go SDK has no method to restore a deleted user.
+
+## `Users.Delete` signature
+
+`func (s *UsersService) Delete(ctx context.Context, userKey string) error`
+
+## `Users.Delete` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `userKey` | `string` | Yes | The key of the user to delete. The user ID also works. |
+
+## Example: delete a user with `Users.Delete`
+
+The example deletes the user `john@permit.io`. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	if err := client.Users.Delete(ctx, "john@permit.io"); err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println("the environment no longer has the user")
+}
+```
+
+The program prints `the environment no longer has the user`.
+
+## Delete a user that doesn't exist
+
+`Users.Delete` returns `nil` when the environment has no user with that key, so you can repeat a delete without handling a "not found" error. A mistyped key also returns `nil` and deletes nothing. If your code must know whether the user existed, call [`Users.Get`](/sdk/golang/user/Get/) first and check for `permit.ErrNotFound`.
+
+The policy decision point (PDP) gets the change a moment after the call returns. Until then, a check can still allow the user. If access must end at once, end the sessions of the user in your application.
+
+## `Users.Delete` return value and errors
+
+`Users.Delete` returns only an `error`, which is `nil` when the environment no longer has the user.
+
+If the call fails, `err` holds a `*permit.Error` with the HTTP status and the details of the reply. Check for a cause with `errors.Is`:
+
+| Sentinel error | Cause |
+| --- | --- |
+| `permit.ErrInvalidConfig` | `userKey` is empty or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | HTTP 401 or 403: the API key is invalid or has no access to the environment. |
+
+The SDK retries `Users.Delete` after HTTP 429, 500, 502, 503, or 504 and after a failed connection. [Errors and retries](/sdk/golang/errors-and-retries/) describes the error type and the retry rules.
+
+## Related user methods
+
+- [Get a user with the Go SDK](/sdk/golang/user/Get/)
+- [Unassign a role from a user with the Go SDK](/sdk/golang/user/UnassignRole/)
+- [Delete many users in one request](/sdk/golang/bulk-operations/)
+- [Create a user with the Go SDK](/sdk/golang/user/Create/)

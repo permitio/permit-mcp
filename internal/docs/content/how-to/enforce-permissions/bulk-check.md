@@ -1,0 +1,94 @@
+path: /how-to/enforce-permissions/bulk-check/
+title: Check many permissions with bulk check
+
+# Check many permissions with bulk check
+
+Send several permission checks to the policy decision point (PDP) in one request with `permit.bulkCheck()`. This page is for developers who already call [`permit.check()`](/how-to/enforce-permissions/check/) and need several decisions in the same request handler.
+
+## Prerequisites
+
+- A Permit SDK client connected to a PDP ([Run the PDP](/overview/run-pdp/), or [Deploy Nexus PDP](/concepts/pdp/nexus-pdp-deployment/) for [Permit Nexus PDP](/concepts/pdp/nexus-pdp/))
+- Your environment API key ([Get your API key](/overview/get-api-key/)). On Nexus PDP, use the environment's [Nexus PDP API key](/concepts/pdp/nexus-pdp-deployment/#prerequisites) instead.
+- Familiarity with the arguments of [`permit.check()`](/how-to/enforce-permissions/check/)
+
+## Run a bulk check
+
+Each item in the bulk check takes the same `user`, `action`, and `resource` arguments as `permit.check()`. Pass the items as an array (a `[]permit.CheckRequest` in Go, a list of `CheckRequest` in .NET, Java, and PHP, a `std::vector<permit::CheckRequest>` in C++, and a list in the other languages).
+
+| SDK | Function |
+| --- | --- |
+| Node.js | `permit.bulkCheck(checks, context?, config?)` |
+| Go | `client.BulkCheck(ctx, checks, opts...)` |
+| .NET | `permit.BulkCheckAsync(checks, context, cancellationToken)` |
+| Java | `permit.bulkCheck(List<CheckRequest> checks)` |
+| Python | `permit.bulk_check(checks, context=None)` |
+| [Ruby](/sdk/ruby/permission-checks/#bulk-check) | `permit.bulk_check(checks)` |
+| [PHP](/sdk/php/permission-checks/#bulk-check) | `$permit->bulkCheck(array $checks)` |
+| [Erlang](/sdk/erlang/permission-checks/#bulk-check) | `permitio:bulk_check(Client, Checks)` |
+| [C++](/sdk/cpp/permission-checks/#bulk-check) | `client.bulk_check(checks)` |
+
+No files found in the specified folder path.
+
+The SDK sends all items to the PDP in one request. To call the PDP without an SDK, use the `POST /allowed/bulk` endpoint described in the [PDP API reference](/api/pdp-api-reference/).
+
+## Read the bulk check result
+
+`bulkCheck()` returns an array of booleans. The result at index `i` is the decision for the check at index `i`. In Go, `client.BulkCheck()` returns a `[]bool` and an `error`. In .NET, `permit.BulkCheckAsync()` returns an `IReadOnlyList<bool>`. In Java, `permit.bulkCheck()` returns a `List<Boolean>`. In the examples, the results `true`, `false`, `false`, `true` mean Anna can read contracts, Anna can't create documents, John can't sign contracts, and Jane can authorize invoices.
+
+When the request to the PDP fails, the Node.js SDK throws. With `throwOnError: false`, on the client or in `config`, it returns `false` for every check instead. See [Behavior of throwOnError](/sdk/nodejs/configuration/#throw-on-error).
+
+In Go, a failed request returns an error and no decisions. The error matches `permit.ErrMalformedDecision` when the PDP's reply doesn't hold a decision for each check. See [Errors and retries in the Go SDK](/sdk/golang/errors-and-retries/).
+
+In .NET, a failed request throws a `PermitException` and returns no decisions. The exception is a `PermitUnexpectedResponseException` when the PDP's reply doesn't hold a decision for each check. See [Handle errors and retries in the .NET SDK](/sdk/dotnet/errors-and-retries/).
+
+In Java, a failed request throws a `PermitException` and returns no decisions. A reply that doesn't hold a decision for each check throws an `UnexpectedResponseException`. See [Handle errors and retries in the Java SDK](/sdk/java/errors-and-retries/). To give a check its own context in Java, call `CheckRequest.withContext()`.
+
+In Ruby, PHP, and Erlang, the result is a list of booleans. In C++, it is a `std::vector<permit::Decision>`, and `allowed` holds each decision. A failed request raises an exception, or returns an error in Erlang, and there are no decisions.
+
+To give every check of a Go bulk check the same context, pass the option `permit.WithDecisionContext()`. The SDK merges the `Context` of each `permit.CheckRequest` over the shared context. When both contexts set a key, the value of the check is sent, and nested `map[string]any` values are merged key by key. In .NET, the `context` argument of `permit.BulkCheckAsync()` and the `Context` of a `CheckRequest` work the same way.
+
+## Use cases
+
+### Reduce latency when a handler needs several checks
+
+When one API endpoint performs several actions, send all the checks in one bulk call instead of one `permit.check()` call per action. One request to the PDP replaces several round trips. This sample and the next ones use the client of the first sample.
+
+No files found in the specified folder path.
+
+### Combine ReBAC and ABAC checks for one operation
+
+Some operations depend on two policy models. In this example, a user can `edit` a document when a relationship-based access control (ReBAC) role on the document grants `edit`, or when an attribute-based access control (ABAC) rule grants `edit` to the user's subscription tier. The bulk check sends both checks at once, and the code allows the edit when either result is `true`.
+
+> **Note: ABAC needs a container PDP**
+>
+> The Cloud PDP and Nexus PDP don't evaluate ABAC policies. On them, the ABAC item returns a deny, not an error, so only the ReBAC check can allow the edit. Run a container PDP for this example. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/) and [Nexus PDP feature parity](/concepts/pdp/nexus-pdp-feature-parity/#abac).
+
+No files found in the specified folder path.
+
+### Filter a list of resources
+
+To return only the items a user can read, map each item to a check, run one bulk check, and keep the items whose result is `true`. The Node.js, Python, Go, .NET, Java, Ruby, PHP, Erlang, and C++ SDKs have a function that runs these steps for you. See [Filter a list of objects with the SDK](/how-to/enforce-permissions/data-filtering/#pdp-level-filtering). The Node.js sample shows the steps, and the other samples call that function. For other filtering approaches, see [Data filtering](/how-to/enforce-permissions/data-filtering/).
+
+The samples name no tenant, so the PDP checks each document in the [default tenant](/how-to/enforce-permissions/check/#tenants) of the client. If your items belong to tenants, pass the tenant of each item in its resource, and leave out an item that has none.
+
+No files found in the specified folder path.
+
+## Raise the PDP query timeout for large bulk checks
+
+A bulk check takes longer to evaluate than a single check. When evaluation exceeds the PDP's query timeout, the PDP returns a timeout error instead of decisions. The `PDP_OPA_CLIENT_QUERY_TIMEOUT` environment variable sets the timeout in seconds. The default is `1`.
+
+To allow 10 seconds, set the variable on the PDP container:
+
+```bash
+PDP_OPA_CLIENT_QUERY_TIMEOUT=10
+```
+
+If bulk checks still time out, give the PDP more CPU. See [PDP_OPA_CLIENT_QUERY_TIMEOUT](/concepts/pdp/configuration/#pdp_opa_client_query_timeout) and [System requirements and performance optimization](/how-to/deploy/deploy-to-production/#system-requirements-and-performance-optimization).
+
+A container PDP refuses a bulk check request larger than 2 MB, whatever the timeout. The request fails with HTTP 413, or the connection closes before the answer arrives. Split a larger list into several bulk checks.
+
+## Next steps
+
+- [Check a permission across all tenants](/how-to/enforce-permissions/all-tenants-check/)
+- [Filter data by permission](/how-to/enforce-permissions/data-filtering/)
+- [Get all permissions of a user](/how-to/enforce-permissions/user-permissions/)

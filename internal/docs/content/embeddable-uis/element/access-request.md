@@ -1,0 +1,111 @@
+path: /embeddable-uis/element/access-request/
+title: Access Request
+
+# Access Request
+
+Embed the Access Request element so users who lack a role can request it from inside your application. This page is for developers who add Permit Elements, the embeddable UI components, to an application. Reviewers approve or deny the requests in a connected User Management element.
+
+(Image: Access Request element showing Access Restricted, a message, and a Request Access button)
+
+## How access requests work
+
+1. A user without the access they need opens the Access Request element in your application and clicks **Request Access**.
+2. Permit sends the request to the User Management element that the Access Request element is connected to.
+3. A user whose role is at Level 1 (Workspace Owner) in that User Management element approves or denies the request. See [Permission levels](/embeddable-uis/permission-levels/).
+4. If the reviewer approves, Permit assigns the requested role to the user.
+
+For example, in a blog application, a user with the `viewer` role can't write articles, and a user with the `editor` role can. A viewer who wants to write requests access through the Access Request element. An admin reviews the request and approves it, and the user gets the `editor` role.
+
+(Image: Access request flow: a user with the viewer role requests access in the Access Request element, an admin reviews the request, approval grants the editor role, and denial keeps the viewer role)
+
+## Prerequisites
+
+- Roles for your policy, created on the [Roles page](https://app.permit.io/policy-editor/roles) of the Permit dashboard.
+- A [User Management element](/embeddable-uis/element/user-management/) with your reviewer roles at Level 1. Reviewers see pending access requests in this element.
+
+  (Image: User Management element listing users and a pending user)
+
+  (Image: Create form for a User Management element)
+- JWKS or a backend login route set up for element login. See [Embed Permit Elements](/embeddable-uis/embedding-elements/).
+
+## Create and connect the element
+
+### 1. Create the Access Request element
+
+In the [Elements](https://app.permit.io/elements) screen, under **Access Request**, click **Create Element**.
+
+(Image: Elements screen with the Create Element button under Access Request)
+
+### 2. Select the User Management element
+
+Select the User Management element that receives the requests from this Access Request element.
+
+(Image: Access Request element form with the User Management element dropdown)
+
+### 3. Name the element
+
+Enter a name for the element, and click **Create**.
+
+### 4. Open the User Management element
+
+Go back to the [Elements](https://app.permit.io/elements) screen, and open the User Management element you selected in step 2.
+
+### 5. Connect the Access Request element
+
+Under **Approval Component in user management**, select the Access Request element you created, and save the User Management element.
+
+The Access Request element is connected to the User Management element.
+
+## Customize the element
+
+In the Access Request element form, you can change:
+
+- The background color and the button color
+- The title, the message, and the button text
+
+(Image: Access Request element form with color, title, message, and button text settings)
+
+In the User Management element form, you can change the approval button color, and choose which request details the element displays.
+
+(Image: Approval settings in the User Management element form)
+
+The User Management element lists the users whose requests wait for approval.
+
+(Image: User Management element listing users awaiting approval)
+
+## Show the element in your application
+
+Log the user in and mount the element with the `@permitio/permit-js` package, as in [Log the user in and show the element](/embeddable-uis/embedding-elements/#client-side-login-method-using-frontendonly). For this element, pass these options to `mount()`:
+
+```ts
+permit.elements.mount(container, {
+  element: "<ELEMENT_KEY>",
+  envId: "<YOUR_ENV_ID>",
+  tenantKey: "<TENANT_KEY>",
+});
+```
+
+**Generate Code** on the element's page shows `<ELEMENT_KEY>` and `<YOUR_ENV_ID>` in the iframe `src`: `https://embed.permit.io/<ELEMENT_KEY>?envId=<YOUR_ENV_ID>`. To request a role on a resource instance, also pass `resourceKey` and `resourceInstanceKey`.
+
+> **Warning: Set the tenant**
+>
+> Set `<TENANT_KEY>` to the same tenant key that `permit.elements.login()` logs the user in to. When the two differ, the element loads, but Permit refuses the user's access request with HTTP 403.
+
+For the login methods that use a backend route, see [Log users in to Permit Elements](/embeddable-uis/element-login/).
+
+## Verify the access request flow
+
+1. Sign in to your application as a user without the role to request, and click **Request Access** in the Access Request element.
+
+   (Image: The Access Request element embedded in an application, showing Access Restricted and a Request Access button)
+2. Sign in as a user whose role is at Level 1 in the connected User Management element. The request appears in the list of users awaiting approval.
+
+   (Image: A pending access request in the User Management element, with the Editor role picked and Approve and Deny buttons)
+3. Approve the request.
+4. In the Permit dashboard, open **Directory**. The requesting user has the approved role.
+
+## Next steps
+
+- [Access requests and approvals walkthrough](/overview/access-requests-and-approvals/): build the full flow with videos.
+- [Access Request API](/api/elements/access-requests/): create and review access requests from your own interface.
+- [Configure webhooks](/embeddable-uis/webhooks/#access-request-webhook): get notified when a request is created or reviewed.

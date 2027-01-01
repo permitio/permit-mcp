@@ -1,0 +1,257 @@
+path: /overview/why-permit/
+title: Why Permit.io?
+
+# Why Permit.io?
+
+**Short answer:** Permit.io is an authorization service with three layers: a policy decision point your services call, a dashboard where your team changes access without code, and embeddable UI for your customers. Use it when several services share access rules that change often. Don't use it when one fixed role check in a single service covers your needs.
+
+| Fact | Value |
+| --- | --- |
+| Policy models | RBAC, ReBAC, and ABAC, plus policy as code through GitOps. |
+| Deployment modes | A managed Cloud PDP, a self-hosted Edge PDP, and Nexus PDP. The control plane runs in hybrid, light on-premise, or full on-premise deployments. See [Deployment options](/concepts/deployment-options/). |
+| SDK languages | Node.js, Go, .NET, Java, [Kotlin](/sdk/kotlin/quickstart-kotlin/) (with the Java SDK), Python, Ruby, PHP, Erlang, and C++ support permission checks. See [SDK feature parity](/sdk/sdks-overview/). |
+| Free tier | Community plan, labeled "Free Forever" on the [Permit.io pricing](https://www.permit.io/pricing) page: MAU 1000, Tenants 20, Authorization Queries No Limit, Environments 3, PDP Instances No Limit. |
+| Audit | Decision logs on the **Audit Log** screen. The pricing page lists Logs Retention 14 days for Community. |
+| Open-source components | The Edge PDP ([permitio/PDP](https://github.com/permitio/PDP)), [OPAL](https://github.com/permitio/opal), [cedar-agent](https://github.com/permitio/cedar-agent), the Permit SDKs, and the [Permit CLI](https://github.com/permitio/permit-cli) are open source. See [Open-source fallback](/concepts/oss-fallback/). |
+| Compliance | SOC 2 Type II attested and HIPAA compliant. |
+
+This page is for engineering leads and architects deciding whether to build application authorization in-house or use Permit.io. It explains what Permit provides and how each part works.
+
+## What authorization covers
+
+[Authorization](/overview/glossary/#authorization) decides what a signed-in user or service can do in your application. For example: can Macy, an editor in the `acme-corp` tenant, publish a document?
+
+Answering that question in production takes more than an `if` statement in your code:
+
+- Your services need a fast, consistent decision at every enforcement point.
+- Your product, support, and security teams need to change who can do what without a code release.
+- Your customers' administrators need to manage their own users and approve access requests.
+
+Permit provides one layer for each of these needs.
+
+## Decision infrastructure for your services
+
+Permit [decouples authorization policy from application code](/overview/how-does-it-work/#decoupling-policy-and-code). Your code calls `permit.check()`, and a [policy decision point (PDP)](/overview/how-does-it-work/#the-policy-decision-point-pdp) evaluates the policy and returns the decision.
+
+- **Control plane.** Permit's cloud stores your policy and the identifiers it refers to: users, roles, tenants, and resources. You manage it in the dashboard, the API, the [Terraform provider](/integrations/infra-as-code/terraform-provider/), or [GitOps](/integrations/gitops/overview/).
+- **PDP.** You run the PDP container in your own network, next to your services, or use the managed Cloud PDP. Open Policy Administration Layer (OPAL) pushes policy and data changes from the control plane to each PDP.
+- **SDKs and APIs.** SDKs for your backend language send checks to the PDP and manage users, roles, and tenants through the Permit API. See the [SDKs overview](/sdk/sdks-overview/).
+
+The call below asks whether `macy@acme.com`, an editor in the `acme-corp` tenant, can publish a document. Replace `<YOUR_API_KEY>` with your environment API key, and `http://localhost:7766` with your PDP URL:
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "<YOUR_API_KEY>", pdp: "http://localhost:7766" });
+
+const permitted = await permit.check("macy@acme.com", "publish", {
+  type: "document",
+  tenant: "acme-corp",
+});
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	permitted, err := client.Check(context.Background(),
+		permit.User{Key: "macy@acme.com"},
+		"publish",
+		permit.Resource{Type: "document", Tenant: "acme-corp"},
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(permitted)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "<YOUR_API_KEY>",
+        PdpUrl = new Uri("http://localhost:7766"),
+    }
+);
+
+bool permitted = await permit.CheckAsync(
+    "macy@acme.com",
+    "publish",
+    new Resource("document") { Tenant = "acme-corp" }
+);
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+import io.permit.client.User;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+boolean permitted = permit.check(
+    User.of("macy@acme.com"),
+    "publish",
+    Resource.of("document").inTenant("acme-corp"));
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    async with Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766") as permit:
+        permitted = await permit.check(
+            "macy@acme.com",
+            "publish",
+            {"type": "document", "tenant": "acme-corp"},
+        )
+        print(permitted)
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>', pdp_url: 'http://localhost:7766')
+
+permitted = permit.check('macy@acme.com', 'publish', { type: 'document', tenant: 'acme-corp' })
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+use Permit\Permit;
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>', pdpUrl: 'http://localhost:7766');
+
+$permitted = $permit->check(
+    'macy@acme.com',
+    'publish',
+    new CheckResource('document', tenant: 'acme-corp'),
+);
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+{ok, Permitted} = permitio:check(
+    Permit,
+    ~"macy@acme.com",
+    ~"publish",
+    #{type => ~"document", tenant => ~"acme-corp"}
+).
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  permit::Resource document("document");
+  document.tenant = "acme-corp";
+  const bool permitted = client.check("macy@acme.com", "publish", document);
+  std::cout << std::boolalpha << permitted << '\n';
+}
+```
+
+A PDP container answers thousands of checks per second with sub-millisecond latency. When it runs as a sidecar, checks go over the loopback interface, so there is no network latency. For the architecture, see [How Permit.io works](/overview/how-does-it-work/).
+
+## A back office for your team
+
+The Permit dashboard lets the people who manage access change authorization without writing code. A product manager can grant the `Editor` role `publish` on `Document` in the **Policy Editor**, and the change reaches every PDP without a deploy.
+
+[Member roles](/manage-your-account/workspace-settings/#member-management) (Workspace Owner, Workspace Editor, and Workspace Viewer) control which team members can change policy, for the whole workspace or for a single project or environment. For example, a product manager can be an editor in the staging environment and a viewer in production. The **Audit Log** screen shows the decisions your PDPs make, so the team can see why a user was allowed or denied.
+
+## Embeddable UI for your users
+
+[Permit Elements](/embeddable-uis/overview/) are embeddable UI components for user management, access requests, approvals, and audit logs. You embed them in your application so your customers' administrators can manage access in their own tenant, and your Permit policy controls what each administrator can do in those components.
+
+## Compliance
+
+Permit.io is SOC 2 Type II attested and HIPAA compliant. For security and compliance details, see [permit.io](https://www.permit.io).
+
+## Frequently asked questions
+
+### Should I build authorization myself or use Permit.io?
+
+Building it yourself fits one service with a few fixed roles. Use Permit when your services need a fast, consistent decision at every enforcement point, when product, support, and security teams must change access without a code release, or when your customers' administrators must manage their own users. The [Permit capabilities checklist](/concepts/differentiator-checklist/) compares each capability with a homegrown service.
+
+### What does Permit.io provide?
+
+Decision infrastructure (a policy decision point, SDKs, and APIs), a back office for your team (the dashboard with the Policy Editor and Audit Log), and embeddable UI for your users (Permit Elements).
+
+### Which authorization models does Permit.io support?
+
+RBAC, ReBAC, and ABAC. You can combine them in one policy. The managed Cloud PDP evaluates RBAC and ReBAC, and an Edge PDP also evaluates ABAC.
+
+### Can I run Permit.io inside my own network?
+
+Yes. You run the PDP container in your network, next to your services, and the control plane stays in Permit's cloud by default. Light on-premise and full on-premise deployments move more of the stack into your network. See [Deployment options](/concepts/deployment-options/).
+
+### Is Permit.io open source?
+
+Permit is not an open-core company, but the PDP, OPAL, and the Permit SDKs are open source. See [Open-source fallback](/concepts/oss-fallback/) for the exit path.
+
+### Does Permit.io have a free tier?
+
+Yes. The Community plan on the [Permit.io pricing](https://www.permit.io/pricing) page is labeled "Free Forever" and lists MAU 1000, Tenants 20, Authorization Queries No Limit, Environments 3, and PDP Instances No Limit.
+
+## Next steps
+
+- [How Permit.io works](/overview/how-does-it-work/)
+- [Quickstart](/quickstart/)
+- [Permit.io best practices](/overview/best-practices/)
+- [Talk to an engineer about your architecture](https://www.permit.io/demo)

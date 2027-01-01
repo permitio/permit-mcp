@@ -17,7 +17,7 @@ that these run, and what no tool offers.
 
 ### search_operations
 
-- What it does: Finds operations of the Permit.io API by a few words, best first. Use it first, to learn what there is. Then call describe_operation with the id of one, to see its input schema and the tool to call for it.
+- What it does: Finds operations of the Permit.io API by a few words, best first. Use it first, to learn what there is. Then call describe_operation with the id of one, to see its input schema and the tool to call for it. For how Permit works or how to use an SDK, use search_docs.
 - Scope: `permit:read`
 - Changes something: no
 - Listed: over stdio always; over HTTP to a token that grants `permit:read`
@@ -95,6 +95,20 @@ that these run, and what no tool offers.
 ### what_can
 
 - What it does: Lists what a user may do: the tenants and resources where they have permissions, with those and their roles. user is whom the question is about, not who asks. At most 50 of them are listed. Get project and environment from whoami. It changes no data and no policy. A change to roles or policies takes a while to reach the PDP, which answers.
+- Scope: `permit:read`
+- Changes something: no
+- Listed: over stdio always; over HTTP to a token that grants `permit:read`
+
+### search_docs
+
+- What it does: Searches the public docs of Permit.io: concepts, guides, SDKs, deployment and errors. Give 2 to 6 keywords in English. Name an SDK as the docs do: Node.js (not JavaScript), Python, Go, Java, .NET (not C#), PHP, Ruby, C++ or Erlang. Then open a page with read_doc. To find an operation to run, use search_operations.
+- Scope: `permit:read`
+- Changes something: no
+- Listed: over stdio always; over HTTP to a token that grants `permit:read`
+
+### read_doc
+
+- What it does: Shows a page of the public docs of Permit.io as Markdown. It takes the path and the part of a result of search_docs, or the path of a link in a page. When parts is more than 1, get the others with part. Link to the url when you answer from it.
 - Scope: `permit:read`
 - Changes something: no
 - Listed: over stdio always; over HTTP to a token that grants `permit:read`
@@ -322,12 +336,12 @@ plan. [Tools](#tools) says what each of them does.
 
 ### Members
 
-- `create_organization_members`: Gives a person access to the active organization or to projects or environments of it, or changes the level of that access. Name a member by id, and by email only a person who is not a member yet. delete_organization_permissions takes access away.
+- `create_organization_members`: Gives a person access to the active organization or to projects or environments of it, or changes the level of that access. Somebody without a Permit account gets an invite by e-mail. Name a member by id, and by email only a person who is not a member yet. delete_organization_permissions takes access away.
   - Scope `permit:admin`. Runs with `plan_change`, then [`apply_admin_change`](#apply_admin_change).
   - Side effects: Sets the access level on each object that is named, also when that lowers it; access to other objects stays. A pending invite gets the highest level that is named. For an email address that Permit does not know it also creates the member and sends an invite by e-mail. A person with a Permit account gets the access without an invite or an e-mail. A server with an API key cannot invite an address that Permit does not know: Permit then asks for the name and the address of the person who invites, and answers 400 without changing anything. A member who is signed in cannot change their own access.
   - Warning: This gives a person access to Permit itself, or changes the level of the access that they have.
   - Warning when `body.email` is given: Permit shows no member of this organization with this email address. A person who has a Permit account gets the access at once and without an e-mail. For anybody else, Permit creates a member and sends an invite to the address.
-- `delete_organization_member`: Removes a member, named by id or email address, from the active organization. delete_organization_permissions takes away only a part of the access.
+- `delete_organization_member`: Removes a member, named by id or email address, from the active organization. It is also the way to cancel an open invite, which then gives no access but stays in the list. delete_organization_permissions takes away only a part of the access.
   - Scope `permit:admin`. Runs with `plan_change`, then [`apply_admin_change`](#apply_admin_change).
   - Side effects: Takes away all access of the member to the organization, its projects and environments. The person's Permit account and access to other organizations stay. API keys that the member created keep working. A pending invite stays in the list, but gives no access any more. A member who is signed in cannot remove themselves.
 - `delete_organization_permissions`: Takes away a member's access to the objects that are named: the organization, projects or environments. delete_organization_member takes away all of it.
@@ -640,7 +654,7 @@ plan. [Tools](#tools) says what each of them does.
 
 ## What no tool offers
 
-`search_operations` does not find these, and no tool takes their ids. By reason:
+`search_operations` lists none of these, and no tool runs them. By reason:
 
 - API keys are for people to manage: deleting one cuts off whatever uses it.
   - `delete_api_key`

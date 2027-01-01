@@ -1,0 +1,83 @@
+path: /sdk/dotnet/role/CreateRole/
+title: Create a role with the .NET SDK
+
+# Create a role with the .NET SDK
+
+`permit.Roles.CreateAsync()` creates a role in a Permit.io environment. This reference is for .NET developers who define role-based access control (RBAC) roles from backend code. After you create a role, assign it to users with [`Users.AssignRoleAsync`](/sdk/dotnet/role/AssignRole/).
+
+`permit.Roles` manages the roles that users have in a tenant. For the roles that users have on resource instances, see [Roles of a resource](/sdk/dotnet/resource/#resource-roles).
+
+## `Roles.CreateAsync` signature
+
+`Task<RoleRead> CreateAsync(RoleCreate role, CancellationToken cancellationToken = default)`
+
+## `Roles.CreateAsync` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `role` | `RoleCreate` | Yes | The role to create. |
+| `cancellationToken` | `CancellationToken` | No | Ends the call. |
+
+## `RoleCreate` properties
+
+`RoleCreate` is in the namespace `PermitSDK.Api`:
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Key` | `string` | Yes | A URL-friendly name of the role, such as `editor`. You use the key to refer to the role in later calls. |
+| `Name` | `string` | Yes | The name of the role. |
+| `Description` | `string?` | No | What the role represents, or which permissions it grants. |
+| `Permissions` | `IReadOnlyList<string>?` | No | The permissions the role grants, each in the format `<resource-key>:<action-key>`, such as `document:read`. |
+| `ExtendedRoles` | `IReadOnlyList<string>?` | No | The keys of roles that this role extends. The role inherits all the permissions of those roles. |
+| `Attributes` | `IReadOnlyDictionary<string, object?>?` | No | Metadata about the role, with JSON values. |
+| `GrantedTo` | `DerivedRoleBlockEdit?` | No | How users get the role through the roles that they have on related resources, in relationship-based access control (ReBAC). |
+
+## Example: create a role
+
+The example creates the role `editor`, which can update documents and inherits the permissions of the role `viewer`. The resource `document`, its action, and the role `viewer` must exist. It uses a client named `permit`. See [Check permissions with the .NET SDK](/sdk/dotnet/quickstart-dotnet/).
+
+```csharp
+using PermitSDK.Api;
+
+var role = await permit.Roles.CreateAsync(
+    new RoleCreate
+    {
+        Key = "editor",
+        Name = "Editor",
+        Description = "Reads and updates documents",
+        Permissions = ["document:update"],
+        ExtendedRoles = ["viewer"],
+    }
+);
+Console.WriteLine($"{role.Key} has the ID {role.Id}");
+```
+
+## Change or delete a role
+
+| To do this | Use |
+| --- | --- |
+| Add or remove single permissions | [`Roles.AssignPermissionsAsync` and `Roles.RemovePermissionsAsync`](/sdk/dotnet/role/AssignPermissions/) |
+| Change the name, the description, the extended roles, or all permissions | [`Roles.UpdateAsync`](/sdk/dotnet/role/UpdateRole/) |
+| Delete the role with its permissions and its assignments to users | [`Roles.DeleteAsync`](/sdk/dotnet/role/DeleteRole/) |
+| Create or replace many roles in one request | [`Roles.BulkReplaceAsync`](/sdk/dotnet/bulk-operations/#bulk-roles) |
+
+## `Roles.CreateAsync` return value and errors
+
+On success, `Roles.CreateAsync` returns a `RoleRead` with the role as Permit stores it. [Get a role](/sdk/dotnet/role/GetRole/#roleread) lists its properties. A call that fails throws one of these exceptions:
+
+| Exception | Cause |
+| --- | --- |
+| `PermitConflictException` | HTTP 409: the environment already has a role, a user set, or a resource with this key. |
+| `PermitNotFoundException` | HTTP 404: `Permissions` or `ExtendedRoles` names a permission or a role that doesn't exist. |
+| `PermitValidationException` | HTTP 422: a property isn't valid, such as a key that isn't URL-friendly. `Errors` lists the properties. |
+
+After a server error or a lost reply, the SDK doesn't send the request again, and the role might exist already. Check with [`Roles.GetAsync`](/sdk/dotnet/role/GetRole/) before you create it again. [Errors and retries](/sdk/dotnet/errors-and-retries/) describes the other exceptions and the retry rules.
+
+## Related role methods
+
+- [Update a role with the .NET SDK](/sdk/dotnet/role/UpdateRole/)
+- [Delete a role with the .NET SDK](/sdk/dotnet/role/DeleteRole/)
+- [Get a role with the .NET SDK](/sdk/dotnet/role/GetRole/)
+- [List roles with the .NET SDK](/sdk/dotnet/role/ListRoles/)
+- [Assign a role to a user with the .NET SDK](/sdk/dotnet/role/AssignRole/)
+- [Manage resources with the .NET SDK](/sdk/dotnet/resource/)

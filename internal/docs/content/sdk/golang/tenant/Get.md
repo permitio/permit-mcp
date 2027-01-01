@@ -1,0 +1,92 @@
+path: /sdk/golang/tenant/Get/
+title: Get a tenant with the Go SDK
+
+# Get a tenant with the Go SDK
+
+`client.Tenants.Get()` fetches one tenant from the Permit.io environment that your API key belongs to. This reference is for Go developers who read tenant data from backend code. `Tenants.Get` takes the tenant key or the tenant ID.
+
+## `Tenants.Get` signature
+
+`func (s *TenantsService) Get(ctx context.Context, tenantKey string) (*models.TenantRead, error)`
+
+## `Tenants.Get` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `tenantKey` | `string` | Yes | The key of the tenant, such as `acme`, or its ID (a UUID). |
+
+## Example: get a tenant by key
+
+This program fetches the tenant `acme` and handles a missing tenant on its own. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	tenant, err := client.Tenants.Get(ctx, "acme")
+	if errors.Is(err, permit.ErrNotFound) {
+		fmt.Println("the environment has no tenant acme")
+		return
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(tenant.Key, tenant.Name, tenant.Attributes["tier"])
+}
+```
+
+For a tenant named `Acme` with the attribute `tier` set to `gold`, the program prints `acme Acme gold`.
+
+## Example: get a tenant by ID
+
+Pass the ID as a string. With a `client` and a `ctx` as in the example that gets a tenant by key:
+
+```go
+tenant, err := client.Tenants.Get(ctx, "<TENANT_ID>")
+if err != nil {
+	return err
+}
+fmt.Println(tenant.Key)
+```
+
+The code prints the key of the tenant.
+
+Replace `<TENANT_ID>` with the `ID` field of a `models.TenantRead`. If you hold the ID as a `uuid.UUID`, pass `id.String()`.
+
+## `Tenants.Get` return value and errors
+
+On success, `Tenants.Get` returns a `*models.TenantRead` with the tenant's `Key`, `ID`, `Name`, `Description`, `Attributes`, and times. For the type of each field, see [the return value of `Tenants.Create`](/sdk/golang/tenant/Create/).
+
+If the call fails, check the cause with `errors.Is`:
+
+| Error | HTTP status | Cause |
+| --- | --- | --- |
+| `permit.ErrNotFound` | 404 | The environment has no tenant with that key or ID. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | 401, 403 | The API key is invalid or has no access to the environment. |
+| `permit.ErrInvalidConfig` | No request | `tenantKey` is empty or holds a character that can't be part of a key, such as `/`. |
+
+For all the error types and the retry rules, see [Handle errors and retries with the Go SDK](/sdk/golang/errors-and-retries/).
+
+## Related tenant methods
+
+- [List tenants with the Go SDK](/sdk/golang/tenant/List/)
+- [Update a tenant with the Go SDK](/sdk/golang/tenant/Update/)
+- [Delete a tenant with the Go SDK](/sdk/golang/tenant/Delete/)
+- [List the users of a tenant with the Go SDK](/sdk/golang/tenant/ListUsers/)

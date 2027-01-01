@@ -1,0 +1,74 @@
+path: /manage-your-account/workspace-api/
+title: Workspace Management API
+
+# Workspace Management API
+
+Every action in the Permit.io dashboard is also available through the Permit API, including management of the workspace itself. This reference is for developers who automate Permit workspace setup, for example creating projects and environments or inviting members from a script. It lists the API endpoints for each management task, the API key level each one needs, and links to the full API reference.
+
+For how to authenticate and send requests, see [Use the Permit API](/api/api-with-cli/). For API key levels, see [Organization, project, and environment API keys](/manage-your-account/workspace-settings/#api-keys).
+
+## Workspace (aka organization)
+
+In the Permit API, a workspace is an organization (`org`).
+
+| Task | Endpoints | API reference |
+| --- | --- | --- |
+| Read, update, or delete the workspace | `GET`, `PATCH`, `DELETE /v2/orgs/{org_id}` | [Organizations API](https://api.permit.io/v2/redoc#tag/Organizations) |
+| Invite members and manage their access | `GET`, `POST`, `DELETE /v2/members`; `GET`, `PATCH`, `DELETE /v2/members/{member_id}` | [Members API](https://api.permit.io/v2/redoc#tag/Members) |
+| Create, rotate, and delete API keys | `GET`, `POST /v2/api-key`; `POST /v2/api-key/{api_key_id}/rotate-secret`; `DELETE /v2/api-key/{api_key_id}` | [API Keys API](https://api.permit.io/v2/redoc#tag/API-Keys) |
+| Read the log of requests to the Permit API | `GET /v2/history` | [API History API](https://api.permit.io/v2/redoc#tag/API-History) |
+| Read the audit log of changes in the workspace | `GET /v2/activity` | [Activity Log API](https://api.permit.io/v2/redoc#tag/Activity-Log) |
+
+`DELETE /v2/orgs/{org_id}` fails with a `403 Forbidden` error while any environment of the workspace is protected by a [Policy Guard](/how-to/policy-guard/policy_guard/).
+
+> **Info: Creating a workspace with the API**
+>
+> The Create Organization API (`POST /v2/orgs`) requires an API key with an extra permission that Permit adds on request. To request the permission, ask in the [Permit Slack community](https://io.permit.io/slack).
+
+For the activity log and API log in the dashboard, see [Permit logs](/manage-your-account/permit-logs/).
+
+## Projects
+
+The Projects API requires an organization-level (workspace-level) API key.
+
+| Task | Endpoints | API reference |
+| --- | --- | --- |
+| List and create projects | `GET`, `POST /v2/projects` | [Projects API](https://api.permit.io/v2/redoc#tag/Projects) |
+| Read, update, or delete a project | `GET`, `PATCH`, `DELETE /v2/projects/{proj_id}` | [Projects API](https://api.permit.io/v2/redoc#tag/Projects) |
+| Give a member access to a project | `POST /v2/members` with a permission whose `object_type` is `project` and whose `project_id` is the project | [Members API](https://api.permit.io/v2/redoc#tag/Members) |
+
+`DELETE /v2/projects/{proj_id}` fails with a `403 Forbidden` error while any of the project's environments is protected by a [Policy Guard](/how-to/policy-guard/policy_guard/).
+
+## Environments
+
+The Environments API requires a project-level or organization-level API key.
+
+| Task | Endpoints | API reference |
+| --- | --- | --- |
+| List and create environments | `GET`, `POST /v2/projects/{proj_id}/envs` | [Environments API](https://api.permit.io/v2/redoc#tag/Environments) |
+| Read, update, or delete an environment | `GET`, `PATCH`, `DELETE /v2/projects/{proj_id}/envs/{env_id}` | [Environments API](https://api.permit.io/v2/redoc#tag/Environments) |
+| Copy or merge an environment | `POST /v2/projects/{proj_id}/envs/{env_id}/copy` and `/copy/async` | [Environments API](https://api.permit.io/v2/redoc#tag/Environments) |
+| Give a member access to an environment | `POST /v2/members` with a permission whose `object_type` is `env` and whose `environment_id` is the environment | [Members API](https://api.permit.io/v2/redoc#tag/Members) |
+
+`PATCH` and `DELETE /v2/projects/{proj_id}/envs/{env_id}` fail with a `403 Forbidden` error when a [Policy Guard](/how-to/policy-guard/policy_guard/) protects the environment.
+
+For request samples that create, copy, and merge environments, see [Create, copy, and merge environments](/manage-your-account/creating-environments/).
+
+## Member permission fields
+
+`POST /v2/members` invites a member by `email` (or adds an existing member by `id`) and grants the listed `permissions`. Permit sends an invitation to a new member. Each permission has these fields:
+
+| Field | When to set | Values |
+| --- | --- | --- |
+| `organization_id` | Always (required) | The ID of your workspace |
+| `object_type` | Always (required) | `org`, `project`, or `env` |
+| `access_level` | Always (required) | `admin`, `write`, `read`, or `no_access` |
+| `project_id` | For `project` and `env` permissions | The ID of the project |
+| `environment_id` | For `env` permissions | The ID of the environment |
+
+## Related pages
+
+- [Workspace settings: members and API keys](/manage-your-account/workspace-settings/)
+- [Projects and environments](/manage-your-account/projects-and-env/)
+- [Administer an environment with the Node.js SDK](/sdk/nodejs/environment-administration/): manage API keys and copy environments from Node.js
+- [Get the project ID and environment ID](/api/examples/get-project-and-env/)

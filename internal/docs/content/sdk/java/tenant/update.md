@@ -1,0 +1,126 @@
+path: /sdk/java/tenant/update/
+title: Update a tenant with the Java SDK
+
+# Update a tenant with the Java SDK
+
+`permit.tenants().update()` changes the name, the description, or the attributes of a tenant in your Permit.io environment. Fields that you don't set keep their stored values. This reference is for Java developers who keep Permit up to date with the customers of an application, for example when a customer changes the plan. It describes version 3 of the SDK, `io.permit:permit-java`.
+
+## Signature
+
+`TenantRead update(String tenant, TenantUpdate update)`
+
+## Parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `tenant` | `String` | Yes | The key or the ID (UUID) of the tenant to update. |
+| `update` | `TenantUpdate` | Yes | The fields to change. They are listed in TenantUpdate fields. |
+
+## TenantUpdate fields
+
+`TenantUpdate.builder()` takes no arguments. Call the methods of the fields to change, then call `build()`. The class is in the package `io.permit.client.model`.
+
+| Field | Set it | Clear it | Type | Description |
+| --- | --- | --- | --- | --- |
+| `name` | `name()` | A tenant always has a name | `String` | The name of the tenant. |
+| `description` | `description()` | `clearDescription()` | `String` | A longer description of the tenant. |
+| `attributes` | `attributes()` | `clearAttributes()` | `Map<String, ?>` | The attributes of the tenant. The map replaces all stored attributes. |
+
+You can't change the key of a tenant. `description(null)` doesn't clear the description. It throws a `NullPointerException`, as every builder method does for null.
+
+> **Warning**
+>
+> `attributes()` replaces the whole map. Attributes that you leave out of the map are removed from the tenant, and attribute-based access control (ABAC) policies that read them can decide differently.
+
+## Example
+
+The program changes the name and the description of the tenant `acme-corp`, and keeps the attributes. Set the environment variable `PERMIT_API_KEY` to your [environment API key](/overview/get-api-key/):
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.model.TenantRead;
+import io.permit.client.model.TenantUpdate;
+
+public class UpdateTenant {
+    public static void main(String[] args) {
+        try (Permit permit = Permit.fromEnv()) {
+            TenantRead tenant = permit.tenants().update(
+                "acme-corp",
+                TenantUpdate.builder()
+                    .name("Acme Corporation")
+                    .description("Customer since 2024")
+                    .build());
+
+            System.out.println(tenant.name() + ": " + tenant.description());
+            System.out.println("Plan: " + tenant.attributes().get("plan"));
+        }
+    }
+}
+```
+
+For a tenant with the attribute `plan`, the program prints:
+
+```text
+Acme Corporation: Customer since 2024
+Plan: enterprise
+```
+
+## Change one attribute
+
+An update replaces the attributes as a whole. To change one attribute, fetch the tenant, and send all attributes with the new value. `attributes()` can be null for a tenant without attributes, and its map can't be changed, so copy it. With `permit` as in the first example:
+
+```java
+import io.permit.client.model.TenantRead;
+import io.permit.client.model.TenantUpdate;
+import java.util.TreeMap;
+
+TenantRead tenant = permit.tenants().get("acme-corp");
+
+TreeMap<String, Object> attributes = new TreeMap<>();
+if (tenant.attributes() != null) {
+    attributes.putAll(tenant.attributes());
+}
+attributes.put("plan", "trial");
+
+TenantRead updated = permit.tenants().update(
+    tenant.key(), TenantUpdate.builder().attributes(attributes).build());
+System.out.println(new TreeMap<>(updated.attributes()));
+```
+
+```text
+{plan=trial, region=eu}
+```
+
+If two processes change the attributes of one tenant at the same time, the last update wins, and the change of the other process is lost.
+
+## Return value
+
+`update()` returns a `TenantRead` object (`io.permit.client.model.TenantRead`) with the tenant after the update. [TenantRead fields](/sdk/java/tenant/get/#tenantread-fields) lists its methods.
+
+## Exceptions
+
+All exceptions are unchecked. Those of the SDK are in the package `io.permit.client`.
+
+| Exception | HTTP status | Thrown when |
+| --- | --- | --- |
+| `NotFoundException` | 404 | No tenant has this key or ID. |
+| `ValidationException` | 422 | A field isn't valid. `errors()` lists the fields. |
+| `IllegalArgumentException` | No request | The key is blank, or can't be part of a URL path, for example because it holds a slash. Or an attribute has a value that the client can't send, such as a `LocalDate`. |
+| `NullPointerException` | No request | A builder method got null. |
+| `IllegalStateException` | No request | The client doesn't know the environment, for example because the API key belongs to a whole organization or project. Name the environment with [`scope()`](/sdk/java/configuration/#scope). |
+| `PermitException` | Any | The call failed in another way, for example because the API key isn't valid or the Permit API can't be reached. |
+
+The client sends an update again only after status 429. After a server error or a lost connection, the server may have changed the tenant, and `update()` throws. An update sets fixed values, so your code can call it again. [Handle errors and retries in the Java SDK](/sdk/java/errors-and-retries/) lists the exceptions that every call can throw.
+
+## What often goes wrong
+
+- **Attributes disappear.** An update with one attribute removes the others. Send all of them, as in the example that changes one attribute.
+- **The tenant doesn't exist yet.** `update()` never creates a tenant. Use [`permit.tenants().create()`](/sdk/java/tenant/create/).
+- **A check right after the update uses the old attributes.** Permit sends the change to the policy decision point (PDP) after the call returns. No option of the SDK makes a tenant update wait for the PDP.
+
+## Related methods
+
+- [Fetch a tenant with the Java SDK](/sdk/java/tenant/get/)
+- [Create a tenant with the Java SDK](/sdk/java/tenant/create/)
+- [List tenants with the Java SDK](/sdk/java/tenant/list/)
+- [Delete a tenant with the Java SDK](/sdk/java/tenant/delete/)

@@ -1,0 +1,697 @@
+path: /how-to/enforce-permissions/user-permissions/
+title: Get all permissions of a user
+
+# Get all permissions of a user
+
+Get every permission a user has, in every tenant and on every resource instance, in one call to the policy decision point (PDP). This page is for developers who build permission-aware UIs or pre-filter data, and need "what can this user do?" instead of a single yes-or-no [`permit.check()`](/how-to/enforce-permissions/check/).
+
+## Prerequisites
+
+- A Permit SDK client connected to a PDP ([Run the PDP](/overview/run-pdp/), or [Deploy Nexus PDP](/concepts/pdp/nexus-pdp-deployment/) for [Permit Nexus PDP](/concepts/pdp/nexus-pdp/))
+- Your environment API key ([Get your API key](/overview/get-api-key/)). On Nexus PDP, use the environment's [Nexus PDP API key](/concepts/pdp/nexus-pdp-deployment/#prerequisites) instead.
+- Users with role assignments in Permit ([Sync users](/how-to/sync-users/))
+
+## Get user permissions function by SDK
+
+| SDK | Function |
+| --- | --- |
+| Node.js | `permit.getUserPermissions(user, tenants?, resources?, resource_types?, config?)` |
+| Go | `client.UserPermissions(ctx, user, opts...)` |
+| .NET | `permit.GetUserPermissionsAsync(UserPermissionsQuery query, cancellationToken)` |
+| Java | `permit.getUserPermissions(UserPermissionsQuery query)` |
+| Python | `permit.get_user_permissions(user, tenants=None, resources=None, resource_types=None, context=None)` |
+| Ruby | `permit.get_user_permissions(user, tenants:, resources:, resource_types:, context:)` |
+| PHP | `$permit->getUserPermissions($user, tenants:, resources:, resourceTypes:, context:)` |
+| Erlang | `permitio:get_user_permissions(Client, User, Options)` |
+| C++ | `client.get_user_permissions(permit::UserPermissionsQuery query)` |
+| PDP API | `POST /user-permissions` |
+
+The Node.js `config` argument takes `context` in `permitio` 3.0 or later. The Python `context` argument needs `permit` 3.1 or later. In Go, `client` is the `*permit.Client` that `permit.New()` returns, and the options are `permit.WithTenants()`, `permit.WithResources()`, `permit.WithResourceTypes()`, and `permit.WithDecisionContext()`, which passes the context. In .NET, version 2.0.0 or later, the `UserPermissionsQuery` has the properties `Tenants`, `Resources`, `ResourceTypes`, and `Context`. In Java, `UserPermissionsQuery.of(user)` creates the query, and `withTenants()`, `withResources()`, `withResourceTypes()`, and `withContext()` return a copy of the query with that setting. See Include ABAC permissions in the result.
+
+In Ruby and PHP, leave out the arguments that you don't need. In Erlang, `Options` is a map with `tenants`, `resources`, `resource_types`, and `context`, and in C++, these are members of the query. For the details, see the pages for [Ruby](/sdk/ruby/permission-checks/#user-permissions), [PHP](/sdk/php/permission-checks/#user-permissions), [Erlang](/sdk/erlang/permission-checks/#user-permissions), and [C++](/sdk/cpp/permission-checks/#user-permissions).
+
+## Get all permissions of a user
+
+Pass the user key. To limit the result to some tenants, see Filter the user permissions result.
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "<YOUR_API_KEY>", pdp: "http://localhost:7766" });
+const userPermissions = await permit.getUserPermissions("john@doe.com");
+
+for (const [key, entry] of Object.entries(userPermissions)) {
+  console.log(key, entry.permissions);
+}
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	permissions, err := client.UserPermissions(ctx, permit.User{Key: "john@doe.com"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	for key, entry := range permissions {
+		fmt.Println(key, entry.Roles, entry.Permissions)
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+
+var query = new UserPermissionsQuery("john@doe.com");
+var permissions = await permit.GetUserPermissionsAsync(query);
+foreach (var (key, entry) in permissions)
+{
+    Console.WriteLine($"{key}: {string.Join(", ", entry.Permissions)}");
+}
+```
+
+**Java**
+
+```java
+import io.permit.client.ObjectPermissions;
+import io.permit.client.Permit;
+import io.permit.client.User;
+import io.permit.client.UserPermissionsQuery;
+import java.util.Map;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+Map<String, ObjectPermissions> permissions = permit.getUserPermissions(
+    UserPermissionsQuery.of(User.of("john@doe.com")));
+
+permissions.forEach((key, entry) ->
+    System.out.println(key + " " + entry.roles() + " " + entry.permissions()));
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    # permit 3.1 or later
+    async with Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766") as permit:
+        user_permissions = await permit.get_user_permissions("john@doe.com")
+    for key, entry in user_permissions.items():
+        print(key, entry["permissions"])
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>', pdp_url: 'http://localhost:7766')
+permissions = permit.get_user_permissions('john@doe.com')
+
+permissions.each do |key, entry|
+  puts "#{key} #{entry.roles} #{entry.permissions}"
+end
+```
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>', pdpUrl: 'http://localhost:7766');
+$permissions = $permit->getUserPermissions('john@doe.com');
+
+foreach ($permissions as $key => $entry) {
+    echo $key, ' ', implode(', ', $entry->permissions), "\n";
+}
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+{ok, UserPermissions} = permitio:get_user_permissions(Permit, ~"john@doe.com").
+[
+    io:format("~ts ~ts~n", [Object, lists:join(", ", Permissions)])
+ || Object := #{permissions := Permissions} <- UserPermissions
+].
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+#include <string>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  const permit::UserPermissionsQuery query("john@doe.com");
+  for (const auto& [object, entry] : client.get_user_permissions(query)) {
+    std::cout << object;
+    for (const std::string& permission : entry.permissions) std::cout << ' ' << permission;
+    std::cout << '\n';
+  }
+}
+```
+
+## Read the user permissions result
+
+The result is an object keyed by the object the permissions apply to: a tenant or a resource instance. Each value contains:
+
+| Field | Description |
+| --- | --- |
+| `tenant` | The tenant `key` and tenant `attributes`. |
+| `resource` | For a resource instance: the resource `type`, `key`, and `attributes`. |
+| `permissions` | The permissions the user has on the object, in `resource:action` format, for example `document:read`. |
+| `roles` | The roles that grant the permissions. |
+
+The PDP lists what a tenant role allows under the tenant, such as `__tenant:default`, and not under each resource instance.
+
+An empty object means that the query found no permissions. Filters can leave permissions out, and permissions from attribute-based access control (ABAC) rules are in the result only if you ask for them. In Node.js, a failed request throws. With `throwOnError: false`, the method returns an empty object instead, so an empty object can also mean that the request failed.
+
+In Go, the result is a `map[string]permit.ObjectPermissions`. The key of a tenant's entry is `__tenant:<tenant_key>`, and the key of a resource instance's entry is `<resource_type>:<resource_key>`. Each entry has the fields `Tenant`, `Resource`, `Permissions`, and `Roles`. `Resource` is `nil` in a tenant's entry. A failed request returns an error and no map, so an empty map means that the query found no permissions.
+
+In .NET, the result is an `IReadOnlyDictionary<string, ObjectPermissions>` with the same keys and fields as in Go. `Resource` is `null` in a tenant's entry, and can be `null` where only ABAC rules allow something. The Cloud PDP doesn't return the attributes of a resource instance, so there the `Attributes` of `Resource` are always empty. In a reply of a container PDP, empty means that the resource instance has none. In `Roles`, the Cloud PDP can also name `tenant-association`, which stands for the membership in the tenant. A failed request throws a `PermitException`, so an empty dictionary means that the query found no permissions.
+
+In Java, the result is a `Map<String, ObjectPermissions>` with the same keys as in Go. Each entry has the methods `tenant()`, `resource()`, `permissions()`, and `roles()`. `resource()` is `null` in a tenant's entry, and can be `null` for an object that only an ABAC rule allows. `tenant()` is `null` when the PDP doesn't name the tenant. A failed request throws a `PermitException`, so an empty map means that the query found no permissions. See [Handle errors and retries in the Java SDK](/sdk/java/errors-and-retries/).
+
+In Python, Ruby, PHP, Erlang, and C++, the result has the same keys, and each entry has the fields of the table. A failed request raises an exception, or returns an error in Erlang, so an empty result means that the query found no permissions.
+
+## Include ABAC permissions in the result
+
+By default, the result includes only permissions from role assignments: role-based access control (RBAC) and relationship-based access control (ReBAC). To also include permissions granted by attribute-based access control (ABAC) rules, set `enable_abac_user_permissions` to `true` in the request context. ABAC evaluation takes more PDP resources, so enable the flag only on requests that need it.
+
+When you enable ABAC permissions:
+
+- Pass `resource_types`. The PDP needs the resource types to evaluate ABAC rules.
+- Add `__tenant` to `resource_types` to keep tenant-level (RBAC) permissions in the result.
+- Run a container PDP. The Cloud PDP and Nexus PDP don't evaluate ABAC policies ([Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/), [Nexus PDP feature parity](/concepts/pdp/nexus-pdp-feature-parity/#abac)).
+
+The Node.js SDK function takes `context` in its `config` argument in `permitio` 3.0 or later. The Go SDK method takes the context with `permit.WithDecisionContext()`. The .NET SDK method takes it in the `Context` property of the query. In Java, pass the context to `UserPermissionsQuery.withContext()`. The Python SDK function takes `context` in `permit` 3.1 or later. The Python SDK merges `context` over the base context of the SDK's context store, as `permit.check()` does. A call without `context` sends no context, and so doesn't send the base context either. Pass `context={}` to send the base context alone. The Ruby and PHP methods take the context as the argument `context:`. Erlang takes it as the option `context`, and C++ in the member `context` of the query.
+
+**cURL**
+
+Replace `localhost:7766` with the PDP address as seen from the caller, and `<api key>` with your environment API key.
+
+```text
+curl --location 'http://localhost:7766/user-permissions' \
+--header 'Content-Type: application/json' \
+--header 'Authorization: Bearer <api key>' \
+--data '{
+    "user": {
+        "key": "eddie"
+    },
+    "resource_types": [
+        "document",
+        "__tenant"
+    ],
+    "context": {
+        "enable_abac_user_permissions": true
+    }
+}'
+```
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "<YOUR_API_KEY>", pdp: "http://localhost:7766" });
+const userPermissions = await permit.getUserPermissions(
+  "eddie",
+  undefined, // tenants
+  undefined, // resources
+  ["document", "__tenant"], // resource_types
+  { context: { enable_abac_user_permissions: true } },
+);
+
+for (const [key, entry] of Object.entries(userPermissions)) {
+  console.log(key, entry.permissions);
+}
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	permissions, err := client.UserPermissions(ctx,
+		permit.User{Key: "eddie"},
+		permit.WithResourceTypes("document", "__tenant"),
+		permit.WithDecisionContext(map[string]any{"enable_abac_user_permissions": true}),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for key, entry := range permissions {
+		fmt.Println(key, entry.Permissions)
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+
+var query = new UserPermissionsQuery("eddie")
+{
+    ResourceTypes = ["document", "__tenant"],
+    Context = new Dictionary<string, object?> { ["enable_abac_user_permissions"] = true },
+};
+var permissions = await permit.GetUserPermissionsAsync(query);
+foreach (var (key, entry) in permissions)
+{
+    Console.WriteLine($"{key}: {string.Join(", ", entry.Permissions)}");
+}
+```
+
+**Java**
+
+```java
+import io.permit.client.ObjectPermissions;
+import io.permit.client.Permit;
+import io.permit.client.User;
+import io.permit.client.UserPermissionsQuery;
+import java.util.List;
+import java.util.Map;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+Map<String, ObjectPermissions> permissions = permit.getUserPermissions(
+    UserPermissionsQuery.of(User.of("eddie"))
+        .withResourceTypes(List.of("document", "__tenant"))
+        .withContext(Map.of("enable_abac_user_permissions", true)));
+
+permissions.forEach((key, entry) ->
+    System.out.println(key + " " + entry.permissions()));
+```
+
+**Python**
+
+This example needs `permit` 3.1 or later.
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    async with Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766") as permit:
+        user_permissions = await permit.get_user_permissions(
+            "eddie",
+            resource_types=["document", "__tenant"],
+            context={"enable_abac_user_permissions": True},
+        )
+    print(user_permissions)
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>', pdp_url: 'http://localhost:7766')
+permissions = permit.get_user_permissions(
+  'eddie',
+  resource_types: %w[document __tenant],
+  context: { enable_abac_user_permissions: true }
+)
+
+permissions.each { |key, entry| puts "#{key} #{entry.permissions}" }
+```
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>', pdpUrl: 'http://localhost:7766');
+$permissions = $permit->getUserPermissions(
+    'eddie',
+    resourceTypes: ['document', '__tenant'],
+    context: ['enable_abac_user_permissions' => true],
+);
+
+foreach ($permissions as $key => $entry) {
+    echo $key, ' ', implode(', ', $entry->permissions), "\n";
+}
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+{ok, UserPermissions} = permitio:get_user_permissions(Permit, ~"eddie", #{
+    resource_types => [~"document", ~"__tenant"],
+    context => #{enable_abac_user_permissions => true}
+}).
+[
+    io:format("~ts ~ts~n", [Object, lists:join(", ", Permissions)])
+ || Object := #{permissions := Permissions} <- UserPermissions
+].
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  permit::UserPermissionsQuery query("eddie");
+  query.resource_types = std::vector<std::string>{"document", "__tenant"};
+  query.context = {{"enable_abac_user_permissions", true}};
+
+  for (const auto& [object, entry] : client.get_user_permissions(query)) {
+    std::cout << object;
+    for (const std::string& permission : entry.permissions) std::cout << ' ' << permission;
+    std::cout << '\n';
+  }
+}
+```
+
+## Filter the user permissions result
+
+Limit the result with one or more filters:
+
+| Filter | Returns |
+| --- | --- |
+| `tenants` | Permissions in the listed tenants only. |
+| `resource_types` | Permissions on instances of the listed resource types only. To keep what tenant roles allow, add `__tenant`. To get tenant-level permissions only, use `__tenant` alone. |
+| `resources` | Permissions on the listed resource instances only, in `resource_type:resource_key` format. To keep what tenant roles allow, add the tenant too, such as `__tenant:tenant-1`. |
+
+The argument order differs by SDK. In Node.js and Python, the order is `tenants`, `resources`, `resource_types`. In Java, each filter is a method of `UserPermissionsQuery`, in any order: `withTenants()`, `withResources()`, and `withResourceTypes()`. In Go, each filter is an option of `client.UserPermissions()`, in any order: `permit.WithTenants()`, `permit.WithResources()`, and `permit.WithResourceTypes()`. A Go filter needs at least one key. A filter without keys, such as `permit.WithTenants()`, returns an error that matches `permit.ErrInvalidConfig`. In .NET, each filter is a property of the `UserPermissionsQuery`: `Tenants`, `Resources`, and `ResourceTypes`. An empty list as a filter throws an `ArgumentException`. In Ruby and PHP, each filter is a named argument, in Erlang an option, and in C++ a member of the query.
+
+A Java filter also needs at least one key. With an empty list, `withTenants()`, `withResources()`, and `withResourceTypes()` throw an `IllegalArgumentException`. The Ruby, PHP, Erlang, and C++ SDKs refuse an empty list too. In Node.js and Python, an empty list doesn't filter. In every SDK, if your list of tenants is empty because the user may see none, don't ask for the permissions.
+
+> **Warning: Compare the tenant of each entry**
+>
+> The filter for tenants narrows the result. It is not a permission check. Before you use an entry for one tenant, always compare the `key` of its `tenant` with the key of that tenant.
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "<YOUR_API_KEY>", pdp: "http://localhost:7766" });
+const userPermissions = await permit.getUserPermissions(
+  "john@doe.com",
+  ["tenant-1", "tenant-2"], // tenants
+  ["document:doc-1", "document:doc-2", "__tenant:tenant-1", "__tenant:tenant-2"], // resources
+  ["document", "__tenant"], // resource_types
+);
+
+for (const [key, entry] of Object.entries(userPermissions)) {
+  console.log(key, entry.permissions);
+}
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	permissions, err := client.UserPermissions(ctx,
+		permit.User{Key: "john@doe.com"},
+		permit.WithTenants("tenant-1", "tenant-2"),
+		permit.WithResources("document:doc-1", "document:doc-2", "__tenant:tenant-1", "__tenant:tenant-2"),
+		permit.WithResourceTypes("document", "__tenant"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for key, entry := range permissions {
+		fmt.Println(key, entry.Permissions)
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+
+var query = new UserPermissionsQuery("john@doe.com")
+{
+    Tenants = ["tenant-1", "tenant-2"],
+    Resources = ["document:doc-1", "document:doc-2", "__tenant:tenant-1", "__tenant:tenant-2"],
+    ResourceTypes = ["document", "__tenant"],
+};
+var permissions = await permit.GetUserPermissionsAsync(query);
+foreach (var (key, entry) in permissions)
+{
+    Console.WriteLine($"{key}: {string.Join(", ", entry.Permissions)}");
+}
+```
+
+**Java**
+
+```java
+import io.permit.client.ObjectPermissions;
+import io.permit.client.Permit;
+import io.permit.client.User;
+import io.permit.client.UserPermissionsQuery;
+import java.util.List;
+import java.util.Map;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+Map<String, ObjectPermissions> permissions = permit.getUserPermissions(
+    UserPermissionsQuery.of(User.of("john@doe.com"))
+        .withTenants(List.of("tenant-1", "tenant-2"))
+        .withResources(List.of(
+            "document:doc-1", "document:doc-2", "__tenant:tenant-1", "__tenant:tenant-2"))
+        .withResourceTypes(List.of("document", "__tenant")));
+
+permissions.forEach((key, entry) ->
+    System.out.println(key + " " + entry.permissions()));
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    # permit 3.1 or later
+    async with Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766") as permit:
+        user_permissions = await permit.get_user_permissions(
+            "john@doe.com",
+            tenants=["tenant-1", "tenant-2"],
+            resources=[
+                "document:doc-1",
+                "document:doc-2",
+                "__tenant:tenant-1",
+                "__tenant:tenant-2",
+            ],
+            resource_types=["document", "__tenant"],
+        )
+    print(user_permissions)
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(api_key: '<YOUR_API_KEY>', pdp_url: 'http://localhost:7766')
+permissions = permit.get_user_permissions(
+  'john@doe.com',
+  tenants: %w[tenant-1 tenant-2],
+  resources: %w[document:doc-1 document:doc-2 __tenant:tenant-1 __tenant:tenant-2],
+  resource_types: %w[document __tenant]
+)
+
+permissions.each { |key, entry| puts "#{key} #{entry.permissions}" }
+```
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+$permit = new Permit(apiKey: '<YOUR_API_KEY>', pdpUrl: 'http://localhost:7766');
+$permissions = $permit->getUserPermissions(
+    'john@doe.com',
+    tenants: ['tenant-1', 'tenant-2'],
+    resources: ['document:doc-1', 'document:doc-2', '__tenant:tenant-1', '__tenant:tenant-2'],
+    resourceTypes: ['document', '__tenant'],
+);
+
+foreach ($permissions as $key => $entry) {
+    echo $key, ' ', implode(', ', $entry->permissions), "\n";
+}
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+{ok, UserPermissions} = permitio:get_user_permissions(Permit, ~"john@doe.com", #{
+    tenants => [~"tenant-1", ~"tenant-2"],
+    resources => [
+        ~"document:doc-1", ~"document:doc-2", ~"__tenant:tenant-1", ~"__tenant:tenant-2"
+    ],
+    resource_types => [~"document", ~"__tenant"]
+}).
+[
+    io:format("~ts ~ts~n", [Object, lists:join(", ", Permissions)])
+ || Object := #{permissions := Permissions} <- UserPermissions
+].
+```
+
+**C++**
+
+```cpp
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include <permit/permit.h>
+
+int main() {
+  permit::ClientOptions options;
+  options.api_key = "<YOUR_API_KEY>";
+  options.pdp_url = "http://localhost:7766";
+  const permit::Client client(options);
+
+  permit::UserPermissionsQuery query("john@doe.com");
+  query.tenants = std::vector<std::string>{"tenant-1", "tenant-2"};
+  query.resources = std::vector<std::string>{"document:doc-1", "document:doc-2",
+                                             "__tenant:tenant-1", "__tenant:tenant-2"};
+  query.resource_types = std::vector<std::string>{"document", "__tenant"};
+
+  for (const auto& [object, entry] : client.get_user_permissions(query)) {
+    std::cout << object;
+    for (const std::string& permission : entry.permissions) std::cout << ' ' << permission;
+    std::cout << '\n';
+  }
+}
+```
+
+## Next steps
+
+- [List the users who can act on a resource](/how-to/enforce-permissions/authorized-users/)
+- [Check a permission across all tenants](/how-to/enforce-permissions/all-tenants-check/)
+- [Filter data by permission](/how-to/enforce-permissions/data-filtering/)

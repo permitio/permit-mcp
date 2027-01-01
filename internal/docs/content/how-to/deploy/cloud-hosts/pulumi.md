@@ -1,0 +1,71 @@
+path: /how-to/deploy/cloud-hosts/pulumi/
+title: Deploy the PDP on Kubernetes with Pulumi
+
+# Deploy the PDP on Kubernetes with Pulumi
+
+Install the Permit.io policy decision point (PDP) on Kubernetes with Pulumi. This page is for operators who manage cluster workloads with Pulumi in Python.
+
+The [Pulumi example in the permitio/examples repository](https://github.com/permitio/examples/tree/main/pdp-deployments/pulumi) is a Python program: `__main__.py` reads the config values, and `pdp.py` creates the resources. The program creates a `pdp` namespace and installs the PDP Helm chart (`pdp` `0.0.6` from `https://permitio.github.io/PDP`) into it as a release named `pdp`, with the image pinned to `permitio/pdp-v2:0.9.17`. The chart creates a Deployment, a Service, and a Secret, all named with the `permitio-pdp` prefix. For what the chart installs, see [Deploy the PDP on Kubernetes with Helm](/how-to/deploy/cloud-hosts/helm/).
+
+## Prerequisites
+
+- A Kubernetes cluster in your kubeconfig's current context.
+- The [Pulumi CLI](https://www.pulumi.com/docs/iac/download-install/) and [uv](https://docs.astral.sh/uv/getting-started/installation/). `Pulumi.yaml` runs the program with the uv toolchain, which installs Python 3.13 and the locked dependencies on the first run.
+- Git installed.
+- Your environment API key. See [Get your API key](/overview/get-api-key/).
+
+## Install the PDP with Pulumi
+
+1. Clone the examples repository:
+
+```bash
+git clone https://github.com/permitio/examples
+```
+
+2. Change to the `pdp-deployments/pulumi` directory of the cloned repository:
+
+```bash
+cd examples/pdp-deployments/pulumi
+```
+
+3. Create a stack. If you haven't logged in to Pulumi, `pulumi stack init` asks you to. `pulumi login --local` keeps the state on your machine:
+
+```bash
+pulumi stack init dev
+```
+
+4. Store your environment API key as an encrypted Pulumi secret. Replace `<YOUR_API_KEY>` with the key. The program reads the key from the `apiKey` config value:
+
+```bash
+pulumi config set --secret apiKey <YOUR_API_KEY>
+```
+
+5. Optional: set the other config values before you deploy:
+
+   | Command | Effect |
+   | --- | --- |
+   | `pulumi config set namespace <ns>` | Installs into another namespace instead of `pdp` |
+   | `pulumi config set controlPlane <url>` | Fetches the policy from another Permit API, such as a self-hosted one, instead of `https://api.permit.io` |
+   | `pulumi config set kubernetes:context <context>` | Uses another kubeconfig context |
+6. Preview and deploy the resources. Select `yes` to confirm:
+
+```bash
+pulumi up
+```
+
+To remove the PDP, run `pulumi destroy`.
+
+## Verify the PDP is running
+
+1. Run `kubectl get pods -n pdp`. The `permitio-pdp` pod shows `Running` in the `STATUS` column.
+2. Run `kubectl port-forward svc/permitio-pdp 7766:7766 -n pdp`, then send a `GET` request to `http://localhost:7766/health`. A healthy PDP returns HTTP `200` with `"status": "ok"`.
+
+## Connect to the PDP
+
+Inside the cluster, the PDP is at `http://permitio-pdp.pdp.svc.cluster.local:7766`. `pulumi stack output pdp_url` prints this address. To reach the PDP from outside the cluster, expose the `permitio-pdp` Service. See [Connect to the PDP](/how-to/deploy/cloud-hosts/helm/#interacting-with-the-pdp).
+
+## Next steps
+
+- [Size the PDP for production](/how-to/deploy/deploy-to-production/#system-requirements-and-performance-optimization)
+- [Configure the Helm chart values](/how-to/deploy/cloud-hosts/helm/#common-chart-values)
+- [Monitor your PDPs](/how-to/monitoring-pdps/)

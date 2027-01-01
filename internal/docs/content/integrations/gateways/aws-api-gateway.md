@@ -1,0 +1,187 @@
+path: /integrations/gateways/aws-api-gateway/
+title: Protect an AWS API Gateway with a Permit Lambda authorizer
+
+# Protect an AWS API Gateway with a Permit Lambda authorizer
+
+Authorize requests to an Amazon API Gateway REST API with a Lambda authorizer that calls Permit.io. This page is for developers who run APIs on AWS API Gateway and want each request checked against a Permit policy before it reaches the backend. You build a Python Lambda function that calls `permit.check()`, then attach the function to an API method as a Lambda authorizer.
+
+## Prerequisites
+
+- An AWS account with access to the Lambda and API Gateway consoles
+- Python and `venv` on your local machine, to build the Lambda layer
+- A Permit.io policy with the resources and actions the API exposes ([Configure your first RBAC policy](/overview/configure-your-first-rbac-policy/))
+- Your environment API key ([Get your API key](/overview/get-api-key/))
+
+## 1. Create the Permit authorizer function
+
+The authorizer is a Lambda function that uses the Permit Python SDK to check the caller's permissions.
+
+### Create a Lambda function
+
+Create a Lambda function. This example uses the Python 3.12 runtime. Since version 3.1.0, the `permit` package requires Python 3.11 or later, so choose a Python 3.11 or later runtime. Permit also has [SDKs for other languages](/sdk/sdks-overview/) that you can use with other Lambda runtimes.
+
+(Image: AWS Lambda console Create function page with the Python 3.12 runtime selected)
+
+### Build a Lambda layer with the Permit SDK
+
+The Lambda Python runtime doesn't include the `permit` package, so you package the SDK as a Lambda layer. You build the layer once, on your local machine.
+
+Create a directory and a virtual environment:
+
+```text
+mkdir permit-lambda
+cd permit-lambda
+python -m venv venv
+source venv/bin/activate
+```
+
+Install the Permit SDK into a `python` directory, the directory name Lambda layers use for Python packages. The SDK depends on packages with compiled extensions, such as `pydantic-core` and `aiohttp`, so install the builds for the Lambda runtime, not for your machine. This command installs them for the Python 3.12 runtime on the `x86_64` architecture:
+
+```bash
+pip install permit -t python \
+  --platform manylinux2014_x86_64 \
+  --implementation cp \
+  --python-version 3.12 \
+  --only-binary=:all:
+```
+
+For a function on the `arm64` architecture, use `--platform manylinux2014_aarch64`. Set `--python-version` to the Python version of your runtime. For a Python 3.10 runtime, pip installs `permit` 3.0.1, the last release that supports Python 3.10. A layer built for another platform or Python version fails to import in Lambda, for example with `No module named 'pydantic_core._pydantic_core'`.
+
+Create a zip file that contains the SDK and its dependencies:
+
+```bash
+zip -r layer python/
+```
+
+The command creates `layer.zip`.
+
+### Upload the layer
+
+1. In the AWS Lambda console, click **Layers** in the left-hand menu, then click **Create layer**.
+
+   (Image: AWS Lambda console Layers page with the Create layer button)
+2. Upload `layer.zip`, and give the layer a name and a description.
+
+   (Image: AWS Lambda Create layer form with the zip file upload field)
+
+### Attach the layer to the Lambda function
+
+Open the Lambda function, click **Add a layer**, choose the layer you uploaded, and click **Add**.
+
+(Image: AWS Lambda Add layer page with a custom layer selected)
+
+### Write the authorizer code
+
+The following function creates a Permit client and checks whether the user can perform an action on a resource:
+
+```python
+import asyncio
+from permit import Permit
+
+def lambda_handler(event, context):
+    permit = Permit(
+        pdp="https://cloudpdp.api.permit.io",
+        token="permit_key_xxxxx",  # Replace with your API key
+        pdp_timeout=2,  # In seconds. By default, Lambda stops the function after 3.
+    )
+
+    headers = event.get("headers") or {}
+    # Replace with the user key from your verified token
+    user_key = headers.get("x-user-key")
+    action = event["httpMethod"].lower()
+    resource = event["resource"].strip("/").split("/")[0] or "index"
+
+    allowed = False
+    if user_key:
+        try:
+            allowed = asyncio.run(permit.check(user_key, action, resource))
+        except Exception as error:
+            # A check that fails gives no access
+            print(f"The permission check failed: {error}")
+
+    return {
+        "principalId": user_key or "anonymous",
+        "policyDocument": {
+            "Version": "2012-10-17",
+            "Statement": [
+                {
+                    "Action": "execute-api:Invoke",
+                    "Effect": "Allow" if allowed else "Deny",
+                    "Resource": event["methodArn"],
+                }
+            ],
+        },
+    }
+```
+
+About the Lambda function code:
+
+- The function is named `lambda_handler`, because a function that you create in the Lambda console starts `lambda_function.lambda_handler`. If you use another name, change **Handler** in the runtime settings of the function.
+- Replace `permit_key_xxxxx` with your environment API key. In production, load the API key from an environment variable or AWS Secrets Manager. Anyone with the API key can change the policy of that environment through the Permit API.
+- `Permit` from `permit` is the asyncio client: its `permit.check()` returns a coroutine, so the function runs it with `asyncio.run()`. The blocking client, `Permit` from `permit.sync`, has the same methods and returns their results directly. See [Check permissions with the Python SDK (sync)](/sdk/python/quickstart_python_sync/).
+- The function reads the request fields of a `Request` authorizer event: the user key from a header (replace it with the user key from your verified token), the action from the HTTP method, and the resource type from the first path segment. A request without the header gets a `Deny` policy without a call to `permit.check()`, which takes a user key or a user object, not `None`.
+- When the check fails or takes longer than `pdp_timeout`, the function writes the error to its log in Amazon CloudWatch and returns a `Deny` policy.
+- The client sends checks to the Permit [Cloud PDP](/concepts/pdp/overview/#managed-cloud-pdp), which Permit hosts. The Cloud PDP evaluates role-based access control (RBAC) and relationship-based access control (ReBAC) policies. It doesn't evaluate attribute-based access control (ABAC) policies. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+- A REST API Lambda authorizer returns an AWS Identity and Access Management (IAM) policy that allows or denies `execute-api:Invoke` on the method. See [Lambda authorizer output](https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-lambda-authorizer-output.html) in the AWS documentation.
+
+### Deploy the Lambda function
+
+Click **Deploy** in the top-right corner of the Lambda function page.
+
+## 2. Attach the authorizer to API Gateway
+
+### Create a REST API
+
+In the AWS console, open the API Gateway service and click **Create API**. Choose **REST API** and create the API.
+
+### Create a Lambda authorizer
+
+1. In the API Gateway console, click **Authorizers** in the left-hand menu, then click **Create authorizer**.
+2. Set **Authorizer type** to **Lambda**, and choose the Lambda function you deployed.
+3. Set **Lambda event payload** to **Request**, and add `x-user-key` as a header identity source. The authorizer code on this page reads the user key from the `x-user-key` header, and API Gateway returns HTTP `401` without calling the authorizer when a request is missing an identity source. If you set the identity source to the `Authorization` header instead, change the authorizer code to verify that token and read the user key from its claims.
+4. Turn off **Authorization caching**. The function returns a policy for one method, and with caching on, API Gateway uses that policy for the user's requests to other methods too. A cached policy also stays in use after you change the user's permissions.
+5. Click **Create authorizer**.
+
+(Image: API Gateway Create authorizer form with the Lambda type, the permit-check function, the Request payload, and a header identity source)
+
+Two settings in the screenshot differ from these steps. It shows the `Authorization` header as the identity source: use `x-user-key` instead, so the identity source matches the header the example authorizer reads. It also shows **Authorization caching** turned on: turn it off.
+
+### Attach the authorizer to a method
+
+1. Click **Resources** in the left-hand menu, and select the resource to protect.
+2. Create a method, and under **Method request settings**, set **Authorization** to the authorizer you created.
+3. Click **Deploy API** to deploy the API to a stage.
+
+(Image: API Gateway Create method form with Authorization set to the Permit authorizer)
+
+## 3. Verify the authorizer
+
+1. In the API Gateway console, open **Authorizers**, select the authorizer, and click **Test**. In the `x-user-key` field, enter the Permit user key of a user who has permission for the action on the resource. The result shows a policy with `"Effect": "Allow"`.
+2. Test again with the user key of a user who doesn't have that permission. The result shows `"Effect": "Deny"`.
+3. Send a request to the deployed stage URL with the `x-user-key` header set to the user without permission. API Gateway returns HTTP `403`.
+4. Open the [Audit Log](https://app.permit.io/audit-log) screen in the Permit dashboard. Each check appears with the user, action, resource, and decision.
+
+## Check ABAC and ReBAC policies
+
+### Choose a PDP for ABAC and ReBAC checks
+
+The example checks an RBAC policy. The authorizer can also check ABAC and ReBAC policies:
+
+| Policy model | PDP to use |
+| --- | --- |
+| RBAC | Cloud PDP or an Edge PDP |
+| ReBAC | Cloud PDP or an Edge PDP |
+| ABAC | An Edge PDP that you deploy. Point the SDK `pdp` URL at the Edge PDP. |
+
+To pass attributes and resource instances to `permit.check()`, see [Check an ABAC permission with attributes](/how-to/enforce-permissions/check/#attributes) and [Check a ReBAC permission on a resource instance](/how-to/enforce-permissions/check/#relationships).
+
+### Deploy the PDP for production
+
+For production, deploy your own PDP and point the authorizer's SDK client at the PDP URL. Deploy the PDP in the same AWS Region as the Lambda function, and in the same VPC when the function runs in a VPC, so checks don't leave your network. See [Deploy the PDP to production](/how-to/deploy/deploy-to-production/) and the cloud host deployment guides.
+
+## Next steps
+
+- [Enforce permissions at an API gateway or proxy](/integrations/gateways/overview/)
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/)
+- [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/)
+- [Deploy the PDP to production](/how-to/deploy/deploy-to-production/)

@@ -1,0 +1,80 @@
+path: /sdk/dotnet/role/ListAssignedRoles/
+title: List the roles assigned to a user with the .NET SDK
+
+# List the roles assigned to a user with the .NET SDK
+
+`permit.Users.ListAllAssignedRolesAsync()` returns every role that a user of a Permit.io environment has, in tenants and on resource instances. To filter by role, resource, or several users, use `permit.RoleAssignments.ListAllAsync()`. This reference is for .NET developers who read a user's roles from backend code.
+
+If you only need the roles in tenants, [`Users.GetAsync`](/sdk/dotnet/user/GetUser/) returns their keys in the `Roles` property of the user.
+
+## `Users.ListAllAssignedRolesAsync` signature
+
+`IAsyncEnumerable<RoleAssignmentRead> ListAllAssignedRolesAsync(string user, string? tenant = null, CancellationToken cancellationToken = default)`
+
+## `Users.ListAllAssignedRolesAsync` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `user` | `string` | Yes | The key of the user. The user ID also works. |
+| `tenant` | `string?` | No | The key or the ID of a tenant, to get only the roles in that tenant and on its resource instances. |
+| `cancellationToken` | `CancellationToken` | No | Ends the loop. |
+
+## Example: list the roles of a user
+
+Read the roles with `await foreach`. The loop asks for the next page when it needs it. The example prints every role that the user has in the tenant `acme`. It uses a client named `permit`. See [Check permissions with the .NET SDK](/sdk/dotnet/quickstart-dotnet/).
+
+```csharp
+await foreach (var role in permit.Users.ListAllAssignedRolesAsync("john@permit.io", "acme"))
+{
+    Console.WriteLine($"{role.Role} on {role.ResourceInstance ?? "the whole tenant"}");
+}
+```
+
+For a user or a tenant that doesn't exist, the loop returns nothing and throws no exception.
+
+## Filter role assignments with `RoleAssignments.ListAllAsync`
+
+`permit.RoleAssignments.ListAllAsync()` takes a `RoleAssignmentListOptions`. A role assignment has to match every property that you set:
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `Users` | `IReadOnlyList<string>?` | Up to 100 user keys or IDs. |
+| `Roles` | `IReadOnlyList<string>?` | Up to 100 role keys or IDs. |
+| `Tenants` | `IReadOnlyList<string>?` | Up to 100 tenant keys or IDs. |
+| `Resource` | `string?` | The key or the ID of a resource, such as `document`. Keeps the roles on instances of the resource. |
+| `ResourceInstance` | `string?` | One resource instance, such as `document:report-7`, or its ID. If you also set `Tenants`, pass only the tenant of the instance. |
+
+This example prints the users who can edit in two tenants:
+
+```csharp
+using PermitSDK;
+
+var options = new RoleAssignmentListOptions
+{
+    Roles = ["editor"],
+    Tenants = ["acme", "example-corp"],
+};
+await foreach (var assignment in permit.RoleAssignments.ListAllAsync(options))
+{
+    Console.WriteLine($"{assignment.User} in {assignment.Tenant}");
+}
+```
+
+To read one page at a time, use `permit.RoleAssignments.ListAsync()`. A page has at most 1,000 role assignments. See [Lists and pagination](/sdk/dotnet/lists-and-pagination/).
+
+## Return values and errors of the role assignment lists
+
+Both methods return `RoleAssignmentRead` values. [Assign a role to a user](/sdk/dotnet/role/AssignRole/) lists their properties. The loop throws these exceptions:
+
+| Exception | Cause |
+| --- | --- |
+| `PermitNotFoundException` | HTTP 404: the environment doesn't have the `Resource` or the `ResourceInstance` of the options. |
+| `ArgumentException` | The user, the tenant, or a filter is blank. The SDK sends no request. |
+
+[Errors and retries](/sdk/dotnet/errors-and-retries/) describes the other exceptions and the retry rules.
+
+## Related role assignment methods
+
+- [Assign a role to a user with the .NET SDK](/sdk/dotnet/role/AssignRole/)
+- [Unassign a role from a user with the .NET SDK](/sdk/dotnet/role/UnassignRole/)
+- [Get a user with the .NET SDK](/sdk/dotnet/user/GetUser/)

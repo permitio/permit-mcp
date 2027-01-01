@@ -1,0 +1,114 @@
+path: /sdk/golang/user/List/
+title: List users with the Go SDK
+
+# List users with the Go SDK
+
+`client.Users.List()` returns one page of the users in a Permit.io environment, and `client.Users.All()` iterates over the users of every page. This reference is for Go developers who read user data from backend code. Both methods can search for users and filter them by role.
+
+## `Users.List` and `Users.All` signatures
+
+`func (s *UsersService) List(ctx context.Context, opts *UsersListOptions) (*Page[models.UserRead], error)`
+
+`func (s *UsersService) All(ctx context.Context, opts *UsersListOptions) iter.Seq2[models.UserRead, error]`
+
+## `Users.List` and `Users.All` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the requests. |
+| `opts` | `*permit.UsersListOptions` | No | The filters and the page. Pass `nil` for the first page with `List` or all pages with `All`. |
+
+## `UsersListOptions` fields
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `Search` | `string` | Matches part of an email address, user key, first name, or last name, regardless of case. |
+| `Role` | `string` | Matches a role by key or ID in any tenant. Roles on resource instances do not count. |
+| `Page` | `int` | The page to read, starting at 1. Set it through the embedded `permit.ListOptions`. |
+| `PerPage` | `int` | The number of users on each page, at most 100. `Users.List` gets 30 when you leave it out, and `Users.All` asks for 100. Set it through the embedded `permit.ListOptions`. |
+
+## Example: read every user with `Users.All`
+
+The example prints the key and the email of every user with the role `viewer`. `Users.All` requests the next page when the loop reaches it. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	for user, err := range client.Users.All(ctx, &permit.UsersListOptions{Role: "viewer"}) {
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(user.Key, user.Email)
+	}
+}
+```
+
+The program prints one line for each user, such as `john@permit.io john@permit.io`.
+
+Check `err` in each iteration. When a page fails, the loop gets the error once and ends.
+
+## Example: read one page with `Users.List`
+
+The example reads up to 50 users whose email, key, first name, or last name contains `permit.io`.
+
+```go
+page, err := client.Users.List(ctx, &permit.UsersListOptions{
+	ListOptions: permit.ListOptions{Page: 1, PerPage: 50},
+	Search:      "permit.io",
+})
+if err != nil {
+	return err
+}
+for _, user := range page.Data {
+	fmt.Println(user.Key)
+}
+if page.TotalCount != nil {
+	fmt.Println("users that match:", *page.TotalCount)
+}
+```
+
+For two matching users, the code prints:
+
+```text
+john@permit.io
+jane@permit.io
+users that match: 2
+```
+
+## `Users.List` and `Users.All` return values and errors
+
+`Users.List` returns a `*permit.Page[models.UserRead]`. Its `Data` field has the users of the page, and [Get a user](/sdk/golang/user/Get/#userread-fields) lists the fields of each. `Users.All` returns an iterator over the same `models.UserRead` values.
+
+Both user lists and [`Users.Get`](/sdk/golang/user/Get/) leave `ResourceInstanceRoles` empty. To read a user's roles on resource instances, [list the user's role assignments](/sdk/golang/user/GetAssignedRoles/).
+
+If a call fails, the error is a `*permit.Error` with the HTTP status and the details of the reply. Check for a cause with `errors.Is`:
+
+| Sentinel error | Cause |
+| --- | --- |
+| `permit.ErrValidation` | HTTP 422: an option failed validation, such as a `PerPage` above 100. |
+| `permit.ErrInvalidConfig` | `Page` or `PerPage` is less than 0. The SDK sends no request. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | HTTP 401 or 403: the API key is invalid or has no access to the environment. |
+
+[Lists and pagination](/sdk/golang/lists-and-pagination/) describes pages, counts, and iterators for every list of the SDK, and [Errors and retries](/sdk/golang/errors-and-retries/) describes the error type and the retry rules.
+
+## Related user methods
+
+- [Get a user with the Go SDK](/sdk/golang/user/Get/)
+- [Get the roles assigned to a user with the Go SDK](/sdk/golang/user/GetAssignedRoles/)
+- [Create, replace, or delete many users in one request](/sdk/golang/bulk-operations/)

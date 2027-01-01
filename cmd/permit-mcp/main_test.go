@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,11 +22,12 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/config"
 )
 
-// build builds the command and returns the path of the binary.
-func build(t *testing.T) string {
+// build builds the command, with the flags for go build, and returns the path of the binary.
+func build(t *testing.T, flags ...string) string {
 	t.Helper()
 	binary := filepath.Join(t.TempDir(), "permit-mcp")
-	if out, err := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".").
+	args := append([]string{"build", "-o", binary}, flags...)
+	if out, err := exec.CommandContext(t.Context(), "go", append(args, ".")...).
 		CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
@@ -202,6 +204,54 @@ func TestASecondSignalEndsTheProcess(t *testing.T) {
 	}
 	if err = <-ended; cmd.ProcessState.ExitCode() != -1 {
 		t.Errorf("the process ended with %v after %d signals, and by none", err, signals)
+	}
+}
+
+// TestDocsThatCannotBeReadStopTheStart builds the command with another file in place of the one
+// that says from which day the docs are.
+func TestDocsThatCannotBeReadStopTheStart(t *testing.T) {
+	about, err := filepath.Abs("../../internal/docs/content/about.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	broken, overlay := filepath.Join(folder, "about.json"), filepath.Join(folder, "overlay.json")
+	replace, err := json.Marshal(map[string]any{"Replace": map[string]string{about: broken}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string][]byte{broken: []byte(`{"pages": 1}`), overlay: replace} {
+		if err = os.WriteFile(name, content, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	binary := build(t, "-overlay", overlay)
+	settings := newIssuer(t, machineNetwork()).settings()
+	settings[config.APIKey] = testAPIKey
+	for command, unset := range map[string]string{"http": config.APIKey, "stdio": ""} {
+		t.Run(command, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), binary, command)
+			for name, value := range settings {
+				if name != unset {
+					cmd.Env = append(cmd.Env, name+"="+value)
+				}
+			}
+			stderr, err := cmd.StderrPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			// A server that starts all the same says so first, and then goes on.
+			said, err := bufio.NewReader(stderr).ReadString('\n')
+			if want := "permit-mcp: docs: about.json: "; !strings.HasPrefix(said, want) {
+				t.Fatalf("the command says %q (%v), want %q", said, err, want)
+			}
+			if err = cmd.Wait(); cmd.ProcessState.ExitCode() != exitFailed {
+				t.Errorf("the command ended with %v", err)
+			}
+		})
 	}
 }
 

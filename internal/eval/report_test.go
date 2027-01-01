@@ -32,7 +32,10 @@ func sample() Report {
 			{Name: "each", Tools: 300, ToolListTokens: 98765},
 		},
 		Tasks: []Task{
-			{ID: "a"}, {ID: "b"}, {ID: "r", Refuse: &Refusal{}}, {ID: "h", HeldOut: true},
+			{ID: "a", Group: "tools"},
+			{ID: "b", Group: "tools"},
+			{ID: "r", Group: "tools", Refuse: &Refusal{}},
+			{ID: "h", Group: "tools", HeldOut: true},
 		},
 		Trials: []Trial{
 			ran("a", 1, Right, 2, 100), ran("b", 1, Partly, 4, 300),
@@ -109,15 +112,39 @@ func TestMarkdownGivesTheMeanAndSpreadOfTheRuns(t *testing.T) {
 }
 
 func TestMarkdownKeepsTheHeldOutTasksApart(t *testing.T) {
+	// The surface "each" ran none of them.
 	tableRows(t, Markdown(sample()), "Held-out tasks",
-		"| Right (operation and arguments) | 0% (0–0%) | – |",
-		"| Right operation | 0% (0–0%) | – |",
-		"| No call | 50% (0–100%) | – |",
-		"| Refusals handled (guessed from the words) | – | – |",
-		"| Tool calls per task | 0.5 (0.0–1.0) | – |",
-		"| Input tokens per task | 1500 (1000–2000) | – |",
-		"| Cost per task, USD | 0.1500 (0.1000–0.2000) | – |",
+		"| Measure | few |",
+		"| Right (operation and arguments) | 0% (0–0%) |",
+		"| Right operation | 0% (0–0%) |",
+		"| No call | 50% (0–100%) |",
+		"| Refusals handled (guessed from the words) | – |",
+		"| Tool calls per task | 0.5 (0.0–1.0) |",
+		"| Input tokens per task | 1500 (1000–2000) |",
+		"| Cost per task, USD | 0.1500 (0.1000–0.2000) |",
 	)
+}
+
+// TestMarkdownHasNoTableOfNothing leaves out the tables of tasks that the run did not have.
+func TestMarkdownHasNoTableOfNothing(t *testing.T) {
+	report := sample()
+	report.Tasks = report.Tasks[:2]
+	if got := Markdown(report); !strings.Contains(got, "\n## Tuned tasks\n") ||
+		strings.Contains(got, "Held-out") {
+		t.Errorf("the report is:\n%s", got)
+	}
+	report.Tasks[0].Group, report.Tasks[1].Group = "other", "other"
+	if got := Markdown(report); strings.Contains(got, "Tuned") {
+		t.Errorf("tasks of another group are among those of the tools:\n%s", got)
+	}
+}
+
+// TestMarkdownCountsTheDocsTools shows how often they were used for what the docs do not answer.
+func TestMarkdownCountsTheDocsTools(t *testing.T) {
+	report := sample()
+	report.Trials[0].Calls = []Call{{Op: toolSearchDocs}, {Op: toolReadDoc}, {Op: "list_users"}}
+	report.Trials[1].Calls = []Call{{Op: toolSearch}, {Op: "list_users"}}
+	tableRows(t, Markdown(report), "Tuned tasks", "| Docs tools used | 17% (0–33%) | 0% (0–0%) |")
 }
 
 func TestMarkdownLeavesOutFailedTrials(t *testing.T) {
@@ -147,7 +174,7 @@ func TestMarkdownWeighsAStoppedRunByWhatItHas(t *testing.T) {
 	report := Report{Runs: 2, Surfaces: []SurfaceInfo{{Name: "few"}}}
 	for n := range 32 {
 		id := strconv.Itoa(n)
-		report.Tasks = append(report.Tasks, Task{ID: id})
+		report.Tasks = append(report.Tasks, Task{ID: id, Group: "tools"})
 		report.Trials = append(report.Trials, ran(id, 1, []Outcome{Right, Wrong}[n%2], 1, 0))
 	}
 	for n := range 3 {

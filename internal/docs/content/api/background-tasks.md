@@ -1,0 +1,155 @@
+path: /api/background-tasks/
+title: Background APIs
+
+# Background APIs
+
+Some Permit.io API operations take too long to finish within one HTTP request, so they run as background tasks. This page is for developers who call these endpoints: it shows how to start a background task, get its result, wait for it to finish, and handle a failed task. The examples use the Copy Environment endpoint.
+
+## Background task endpoints
+
+| Operation | Start the task | Get the task result |
+| --- | --- | --- |
+| Copy an environment | `POST /v2/projects/{proj_id}/envs/{env_id}/copy/async` | `GET /v2/projects/{proj_id}/envs/{env_id}/copy/async/{task_id}/result` |
+
+### Copy an environment from an SDK
+
+Each SDK has a call that starts the copy, and a call that gets its result. Both take the longest time to wait for the end of the task, up to 60 seconds:
+
+| SDK | Start the task | Get the task result | Wait |
+| --- | --- | --- | --- |
+| [Node.js](/sdk/nodejs/environment-administration/#copy-an-environment), 3.0 or later | `permit.api.environments.copyAsync()` | `permit.api.environments.getCopyResult()` | The last argument, in seconds |
+| [Go](/sdk/golang/environment-administration/#copy-an-environment), 2.0.0 or later | `client.Environments.CopyAsync()` | `client.Environments.CopyResult()` | `permit.TaskOptions`, with a `time.Duration` |
+| [.NET](/sdk/dotnet/environment-administration/#copy-an-environment), 2.0.0 or later | `permit.Environments.StartCopyAsync()` | `permit.Environments.GetCopyResultAsync()` | `wait`, a `TimeSpan` |
+| [Java](/sdk/java/environment-administration/#copy-an-environment), 3.0.0 or later | `permit.environments().startCopy()` | `permit.environments().getCopyResult()` | The last argument, a `Duration` |
+| [Python](/sdk/python/environment-administration/#copy-an-environment), 3.1 or later | `permit.api.environments.copy_async()` | `permit.api.environments.get_copy_result()` | `wait=`, in seconds |
+| [Ruby](/sdk/ruby/environment-administration/#copy-an-environment), 1.0.0 or later | `permit.environments.start_copy` | `permit.environments.get_copy_result` | `wait:`, in seconds |
+| [PHP](/sdk/php/environment-administration/#copy-an-environment), 1.0.0 or later | `$permit->environments()->startCopy()` | `$permit->environments()->getCopyResult()` | `wait:`, in seconds |
+| [Erlang](/sdk/erlang/environment-administration/#copy-an-environment), 1.0.0 or later | `permitio_environments:start_copy/5` | `permitio_environments:get_copy_result/5` | `wait`, in milliseconds |
+| [C++](/sdk/cpp/environment-administration/#copy-an-environment), 1.0.0 or later | `client.environments().start_copy()` | `client.environments().get_copy_result()` | The last argument, a `std::chrono` duration |
+
+For the request body of each endpoint, see the [Environments section of the API reference](https://api.permit.io/v2/redoc#tag/Environments).
+
+## Prerequisites
+
+- An API key with write access to the project that contains the environment. See [Get your API key](/api/api-with-cli/#get-your-api-key).
+- The keys or IDs of the project and the source environment. See [Get the project and environment](/api/examples/get-project-and-env/).
+
+## Start a background task
+
+Send the request to the `/async` endpoint. This example copies the `staging` environment of the `default` project into a new environment with the key `prod`. Replace `{API_SECRET_KEY}` with your API key.
+
+```bash
+curl --location 'https://api.permit.io/v2/projects/default/envs/staging/copy/async' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
+  -H 'Content-Type: application/json' \
+  --data '{
+  "target_env": {
+    "new": {
+        "key": "prod",
+        "name": "production"
+    }
+  }
+}'
+# Response: 202 Accepted
+```
+
+The API returns `202 Accepted`, which means Permit accepted the task and is running it in the background. The response body holds the task status and a `task_id`:
+
+```json
+{
+  "task_id": "adf8f4e3-5e01-4140-b512-142533007edd",
+  "status": "processing",
+  "result": null,
+  "error": null
+}
+```
+
+## Get the task result
+
+Call the result endpoint with the `task_id` from the start response:
+
+```bash
+curl --location 'https://api.permit.io/v2/projects/default/envs/staging/copy/async/{task_id}/result' \
+  -H 'authorization: Bearer {API_SECRET_KEY}'
+```
+
+While the task runs, `status` is `processing`. When the task finishes, `status` is `success` and `result` holds the created object. For Copy Environment, `result` is the new environment:
+
+```json
+{
+  "task_id": "string",
+  "status": "success",
+  "result": {
+    "key": "prod",
+    "id": "497f6eca-6276-4993-bfeb-53cbbbba6f08",
+    "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+    "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+    "created_at": "2019-08-24T14:15:22Z",
+    "updated_at": "2019-08-24T14:15:22Z",
+    "avp_policy_store_id": "",
+    "name": "production",
+    "description": "",
+    "custom_branch_name": "",
+    "jwks": {},
+    "settings": {}
+  }
+}
+```
+
+The task `status` field has one of these values:
+
+| Status | Meaning |
+| --- | --- |
+| `processing` | The task is still running. Check again later. |
+| `success` | The task finished. `result` holds the result. |
+| `failure` | The task failed. `error` holds the error details. |
+| `cancelled` | The task was cancelled. |
+
+## Wait for a background task to finish
+
+Add the `wait` query parameter to hold the request open until the task finishes. `wait` is the maximum number of seconds to wait. The API responds as soon as the task finishes, or when `wait` seconds pass, whichever comes first. The default, `wait=0`, returns the current status immediately.
+
+Both the start request and the result request accept `wait`:
+
+```bash
+curl --location 'https://api.permit.io/v2/projects/default/envs/staging/copy/async?wait=60' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
+  -H 'Content-Type: application/json' \
+  --data '{
+  "target_env": {
+    "new": {
+        "key": "prod",
+        "name": "production"
+    }
+  }
+}'
+```
+
+If the response still shows `processing` when the wait ends, call the result endpoint again. For a large environment, poll the result endpoint every few seconds instead of holding one long request open.
+
+## Handle a failed background task
+
+When a background task fails, the result endpoint still returns HTTP `200 OK`. Check the `status` field in the body, not the HTTP status code. For a failed task, `result` is `null` and `error` holds the error code, a title, and a message:
+
+```json
+{
+  "task_id": "adf8f4e3-5e01-4140-b512-142533007edd",
+  "status": "failure",
+  "result": null,
+  "error": {
+    "id": "adf8f4e3-5e01-4140-b512-142533007edd",
+    "error_code": "NOT_FOUND",
+    "title": "We could not find the requested object/s",
+    "message": "The requested data could not be found, we could not find 'Environment' with the given filters. Please try again with different filters.\nIf you are sure there is an object with the given filters, contact our support on Slack for further guidance.",
+    "support_link": "https://io.permit.io/slack"
+  }
+}
+```
+
+In this example, the source environment does not exist. Fix the cause named in `error.message`, then start a new task. If you can't resolve the error, ask in the [Permit Slack community](https://io.permit.io/slack).
+
+## Related pages
+
+- [Create, copy, and merge environments](/manage-your-account/creating-environments/)
+- [Call the Permit API](/api/api-with-cli/)
+- [Cloud API reference](/api/api-reference/)

@@ -1,0 +1,113 @@
+path: /sdk/golang/resource/Update/
+title: Update a resource with the Go SDK
+
+# Update a resource with the Go SDK
+
+`client.Resources.Update()` changes the fields you set on an existing resource in the Permit.io environment that your API key belongs to. This reference is for Go developers who maintain their policy schema from backend code. To send the whole definition of a resource instead, use [`Resources.Replace`](/sdk/golang/resource/Replace/).
+
+> **Warning**
+>
+> Each map you send in `Actions`, `Attributes`, `Roles`, or `Relations` replaces the entire set. Permit deletes any entries missing from that map and the data that depends on them. For an attribute, that includes the resource sets of this resource whose conditions use it, the resource sets below them, and the rules of all these sets. Permit keeps a resource set that uses the attribute only inside a `not`. An empty map removes every entry. Leave a map `nil` to keep the entire set.
+
+## `Resources.Update` signature
+
+`func (s *ResourcesService) Update(ctx context.Context, resourceKey string, update models.ResourceUpdate) (*models.ResourceRead, error)`
+
+## `Resources.Update` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `resourceKey` | `string` | Yes | The key of the resource to update. The resource ID also works. |
+| `update` | `models.ResourceUpdate` | Yes | The fields to change, as a struct literal. |
+
+## `ResourceUpdate` fields
+
+`Resources.Update` is a partial update. The request holds only the fields you set, and the resource keeps the others.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Name` | `string` | No | The name of the resource. |
+| `URN` | `string` | No | The Uniform Resource Name ([URN](https://en.wikipedia.org/wiki/Uniform_Resource_Name)) of the resource. |
+| `Description` | `models.Optional[string]` | No | A longer description of what the resource represents in your system. `models.Some(value)` stores the value, and `models.Null[string]()` clears the description. |
+| `Actions` | `map[string]models.ActionBlockEditable` | No | All the actions of the resource, by action key. A `nil` map leaves the actions as they are. |
+| `Attributes` | `map[string]models.AttributeBlockEditable` | No | All the attributes that each instance of the resource has, by attribute key, for use in attribute-based access control (ABAC) policies. |
+| `Roles` | `map[string]models.RoleBlockEditable` | No | All the roles defined on the resource, by role key. |
+| `Relations` | `map[string]string` | No | All the relations of the resource. Each map key is a relation key, and each value is the key of the related resource. |
+| `TypeAttributes` | `models.Optional[models.Attributes]` | No | Metadata about the resource itself. |
+
+For the fields of the types in the maps, see [the fields of `ResourceCreate`](/sdk/golang/resource/Create/#payload).
+
+## Example: rename a resource with `Resources.Update`
+
+This program changes the name and the description of the resource `document`, and leaves its actions as they are. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	resource, err := client.Resources.Update(ctx, "document", models.ResourceUpdate{
+		Name:        "Shared document",
+		Description: models.Some("A document that a team edits"),
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(resource.Key, "-", resource.Name)
+}
+```
+
+The program prints `document - Shared document`.
+
+## Example: add an action and keep the others
+
+To add one action, create it with [`ResourceActions.Create`](https://pkg.go.dev/github.com/permitio/permit-golang/v2#ResourceActionsService.Create), which leaves the other actions alone. With a `client` and a `ctx` as in the example that renames a resource:
+
+```go
+action, err := client.ResourceActions.Create(ctx, "document",
+	models.ResourceActionCreate{Key: "archive", Name: "Archive"})
+if err != nil {
+	return err
+}
+fmt.Println("added", action.Key)
+```
+
+The policy decision point (PDP) gets the change a moment after the call returns. Until then, a check can still use the old policy.
+
+## `Resources.Update` return value and errors
+
+On success, `Resources.Update` returns a `*models.ResourceRead` with the updated resource. For its fields, see [the return value of `Resources.Get`](/sdk/golang/resource/Get/).
+
+If the call fails, check the cause with `errors.Is`:
+
+| Error | HTTP status | Cause |
+| --- | --- | --- |
+| `permit.ErrNotFound` | 404 | The environment has no resource with that key or ID. |
+| `permit.ErrValidation` | 422 | A field failed validation. The `Validation` field of the `*permit.Error` names the field. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | 401, 403 | The API key is invalid or has no access to the environment. |
+| `permit.ErrInvalidConfig` | No request | `resourceKey` is empty or holds a character that can't be part of a key, such as `/`. |
+
+For all the error types and the retry rules, see [Handle errors and retries with the Go SDK](/sdk/golang/errors-and-retries/).
+
+## Related resource methods
+
+- [Replace a resource with the Go SDK](/sdk/golang/resource/Replace/)
+- [Create a resource with the Go SDK](/sdk/golang/resource/Create/)
+- [Delete a resource with the Go SDK](/sdk/golang/resource/Delete/)
+- [Update a role with the Go SDK](/sdk/golang/role/Update/)

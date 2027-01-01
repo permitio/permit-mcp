@@ -1,0 +1,68 @@
+path: /sdk/dotnet/tenant/CreateTenant/
+title: Create a tenant with the .NET SDK
+
+# Create a tenant with the .NET SDK
+
+`permit.Tenants.CreateAsync()` creates a tenant in a Permit.io environment. A tenant is a group of users and resources of your application, such as one of your customers. This reference is for .NET developers who manage tenants from backend code.
+
+## `Tenants.CreateAsync` signature
+
+`Task<TenantRead> CreateAsync(TenantCreate tenant, CancellationToken cancellationToken = default)`
+
+## `Tenants.CreateAsync` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `tenant` | `TenantCreate` | Yes | The tenant to create. |
+| `cancellationToken` | `CancellationToken` | No | Ends the call. |
+
+## `TenantCreate` properties
+
+`TenantCreate` is in the namespace `PermitSDK.Api`:
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Key` | `string` | Yes | A unique ID by which Permit identifies the tenant. The key must be URL-friendly (slugified). |
+| `Name` | `string` | Yes | A descriptive name for the tenant. |
+| `Description` | `string?` | No | A longer description of the tenant. |
+| `Attributes` | `IReadOnlyDictionary<string, object?>?` | No | Tenant attributes that attribute-based access control (ABAC) policies evaluate, with JSON values. |
+
+## Example: create a tenant
+
+The example creates the tenant `acme` with one attribute. It uses a client named `permit`. See [Check permissions with the .NET SDK](/sdk/dotnet/quickstart-dotnet/).
+
+```csharp
+using PermitSDK.Api;
+
+var tenant = await permit.Tenants.CreateAsync(
+    new TenantCreate
+    {
+        Key = "acme",
+        Name = "Acme",
+        Description = "A customer on the business plan",
+        Attributes = new Dictionary<string, object?> { ["plan"] = "business" },
+    }
+);
+Console.WriteLine($"{tenant.Key} has the ID {tenant.Id}");
+```
+
+After you create a tenant, [assign roles](/sdk/dotnet/role/AssignRole/) to users in it. The first role that a user gets in a tenant also makes the user a member of the tenant.
+
+## `Tenants.CreateAsync` return value and errors
+
+On success, `Tenants.CreateAsync` returns a `TenantRead` with the tenant as Permit stores it. [Get a tenant](/sdk/dotnet/tenant/GetTenant/#tenantread) lists its properties. A call that fails throws one of these exceptions:
+
+| Exception | Cause |
+| --- | --- |
+| `PermitConflictException` | HTTP 409: the environment already has a tenant with this key. |
+| `PermitValidationException` | HTTP 422: a property isn't valid, such as a key that isn't URL-friendly. `Errors` lists the properties. |
+
+After a server error or a lost reply, the SDK doesn't send the request again, and the tenant might exist already. Check with [`Tenants.GetAsync`](/sdk/dotnet/tenant/GetTenant/) before you create it again. [Errors and retries](/sdk/dotnet/errors-and-retries/) describes the other exceptions and the retry rules.
+
+## Related tenant methods
+
+- [Update a tenant with the .NET SDK](/sdk/dotnet/tenant/UpdateTenant/)
+- [Get a tenant with the .NET SDK](/sdk/dotnet/tenant/GetTenant/)
+- [Add a user to a tenant with the .NET SDK](/sdk/dotnet/tenant/AddUser/)
+- [Assign a role to a user with the .NET SDK](/sdk/dotnet/role/AssignRole/)
+- [Create many tenants in one request](/sdk/dotnet/bulk-operations/)

@@ -1,0 +1,825 @@
+path: /api/elements/operation_approval/
+title: Operation Approval API
+
+# Operation Approval API
+
+Require approval before a user performs a sensitive operation, and manage those approvals through the Permit Elements API. This page is for developers who build a custom approval flow on top of Permit Elements, the embeddable UI components. A user requests approval for an operation on a resource, and a reviewer approves or denies the request.
+
+The requests on this page run as a user signed in to an element, with the session that your server-side login route creates. If you already added a login route for the [Access Request API](/api/elements/access-requests/#server-side-login-route), skip to Operation approval endpoints. To send these requests with an SDK as the signed-in user, see the section for Node.js, Go, .NET, Java, Python, or Ruby, PHP, Erlang, and C++.
+
+> **Note: Related resources**
+>
+> - For every endpoint and schema, see [Operation Approval](https://api.permit.io/v2/redoc#tag/Operation-Approval-(EAP)) in the API reference.
+> - For the embedded UI, see the [Operation Approval element](/embeddable-uis/element/operation-approval/).
+> - For a working application that uses the Operation Approval element and its webhook, see the [Mesa Verde banking example](https://github.com/permitio/examples/tree/main/mesa-verde-banking) on GitHub and its walkthrough in [Banking app example: Mesa Verde](/modeling/mesa-verde/#authorization-ui-components).
+
+## Prerequisites
+
+- An environment API key with write or admin access, used to initialize the Permit SDK in your backend. Permit refuses the `loginAs` call with any other key. See [Get your API key](/overview/get-api-key/).
+- The ID or key of your project and environment. See [Get the project and environment IDs](/api/examples/get-project-and-env/).
+- The ID of the Operation Approval element configuration, used as `elements_config_id`. See [List the elements in an environment](/api/elements/overview/).
+
+## Sign in the element user
+
+### Initialize the Permit SDK
+
+1 Server-side
+
+Initialize one instance of the Permit SDK in your backend. The same instance serves your permission checks and Permit Elements. Replace `<YOUR_API_KEY>` with your environment API key.
+
+```javascript
+const { Permit } = require("permitio");
+const permit = new Permit({ token: "<YOUR_API_KEY>" });
+```
+
+### Add a server-side login route
+
+Create a route in your backend that signs the current user in to the element with `loginAs`. Match the route to the authentication method your application uses, such as a bearer token or cookies.
+
+In Node.js, pass the signed-in user's key as `userId` and the tenant key or ID as `tenantId`. Read the user key from a verified session or token.
+
+```js
+const ticket = await permit.elements.loginAs({ userId, tenantId });
+```
+
+For the call in each SDK, see [Add a backend login route](/embeddable-uis/element-login/#-server-side-login-method).
+
+> **Info: The user must belong to the tenant**
+>
+> If the user is not a member of the tenant passed to `loginAs`, the login fails. `loginAs` doesn't throw: the ticket's `error` is `User not found`, and its `token` is `null`.
+>
+> The session applies to one tenant. To switch a user to a different tenant, sign the user out and call `loginAs` again with the other tenant.
+
+For cookie login, add a `GET` route that redirects the browser to the ticket's redirect URL (`ticket.redirect_url` in Node.js). The redirect sets the session cookie used in the HTTP examples below. For complete routes in each SDK, see [Call loginAs from the login route](/embeddable-uis/element-login/#use-the-loginas-function).
+
+## Operation approval endpoints
+
+All paths start with `https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}`. Replace `<COOKIE FROM LOGIN>` in the examples with the session cookie from the login route.
+
+| Method | Path suffix | Operation | Who calls it |
+| --- | --- | --- | --- |
+| `POST` | `/operation_approval` | Create an operation approval | Requesting user |
+| `GET` | `/operation_approval/{operation_approval_id}` | Get an operation approval | Reviewer |
+| `GET` | `/operation_approval` | List operation approvals | Reviewer, or a user for their own approvals |
+| `PATCH` | `/operation_approval/{operation_approval_id}/reviewer` | Update the reviewer comment | Reviewer |
+| `PUT` | `/operation_approval/{operation_approval_id}/approve` | Approve an operation approval | Reviewer |
+| `PUT` | `/operation_approval/{operation_approval_id}/deny` | Deny an operation approval | Reviewer |
+| `PUT` | `/operation_approval/{operation_approval_id}/cancel` | Cancel an operation approval | Requesting user |
+
+An operation approval has one of these `status` values: `pending`, `approved`, `denied`, or `canceled`.
+
+## Create an operation approval
+
+Send a `POST` request to `/operation_approval` with the details of the operation.
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `access_request_details.tenant` | Yes | ID or key of the tenant the operation runs in |
+| `access_request_details.resource` | Yes | ID or key of the resource the operation applies to |
+| `access_request_details.resource_instance` | No | ID or key of the resource instance the operation applies to |
+| `reason` | No | Business justification from the requesting user |
+
+```bash
+curl -X POST \
+ 'https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval' \
+  -H 'cookie: <COOKIE FROM LOGIN>' \
+  -H 'Content-Type: application/json' \
+  --data-raw '{
+     "access_request_details": {
+        "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+        "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+        "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66"
+     },
+    "reason": "I need to make transfer for my client"
+  }'
+```
+
+The API returns the created operation approval, with `type` set to `operation_approval`:
+
+```json
+{
+    "id": "b7a6cfc2-6a4e-4d0f-9d0a-3f0f1f0b6a11",
+    "requesting_user_id": "1c1e4ada-f282-40e6-b3b7-20b3a51c93b5",
+     "access_request_details": {
+        "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+        "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+        "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66"
+    },
+    "reason": "I need to make transfer for my client",
+    "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+    "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+    "environment_id": "40ef0e48-a11f-4963-a229-e396c9f7e7c4",
+    "created_at": "2019-08-24T14:15:22Z",
+    "updated_at": "2019-08-24T14:15:22Z",
+    "status": "pending",
+    "reviewer_user_id": null,
+    "reviewed_at": null,
+    "reviewer_comment": null,
+    "type": "operation_approval"
+}
+```
+
+The response includes the approval's `id`, which you pass as `{operation_approval_id}` in the other calls.
+
+## Reviewer actions
+
+### Get an operation approval
+
+Send a `GET` request to `/operation_approval/{operation_approval_id}`.
+
+```bash
+curl 'https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}' \
+  -H 'cookie: <COOKIE FROM LOGIN>'
+```
+
+The API returns the operation approval:
+
+```json
+{
+    "id": "b7a6cfc2-6a4e-4d0f-9d0a-3f0f1f0b6a11",
+    "requesting_user_id": "1c1e4ada-f282-40e6-b3b7-20b3a51c93b5",
+     "access_request_details": {
+            "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+            "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+            "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66"
+        },
+    "reason": "string",
+    "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+    "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+    "environment_id": "40ef0e48-a11f-4963-a229-e396c9f7e7c4",
+    "created_at": "2019-08-24T14:15:22Z",
+    "updated_at": "2019-08-24T14:15:22Z",
+    "status": "approved",
+    "reviewer_user_id": "1b287364-14ff-4b72-8953-b40399093a6f",
+    "reviewed_at": "2019-08-24T14:15:22Z",
+    "reviewer_comment": "transfer for a new client",
+    "type": "operation_approval"
+}
+```
+
+### List operation approvals
+
+Send a `GET` request to `/operation_approval`. Filter and paginate the list with these query parameters:
+
+| Query parameter | Description |
+| --- | --- |
+| `status` | Only approvals with this status: `pending`, `approved`, `denied`, or `canceled` |
+| `resource` | Only approvals for this resource |
+| `resource_instance` | Only approvals for this resource instance |
+| `page` | Page number, starting at 1. Default `1`. |
+| `per_page` | Results per page, maximum 100. Default `30`. |
+
+```bash
+curl -G 'https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval' \
+  -H 'cookie: <COOKIE FROM LOGIN>' \
+  --data-urlencode 'status=pending' \
+  --data-urlencode 'resource=<RESOURCE_KEY>' \
+  --data-urlencode 'resource_instance=<RESOURCE_INSTANCE_KEY>' \
+  --data-urlencode 'page=1' \
+  --data-urlencode 'per_page=30'
+```
+
+The API returns a page of operation approvals. Each item also includes the requesting user's email, first name, and last name, and the resource and resource instance keys:
+
+```json
+{
+    "data": [
+        {
+            "id": "b7a6cfc2-6a4e-4d0f-9d0a-3f0f1f0b6a11",
+            "requesting_user_id": "1c1e4ada-f282-40e6-b3b7-20b3a51c93b5",
+            "access_request_details": {
+                "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+                "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+                "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66"
+            },
+            "reason": "I need to make transfer for my client",
+            "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+            "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+            "environment_id": "40ef0e48-a11f-4963-a229-e396c9f7e7c4",
+            "created_at": "2019-08-24T14:15:22Z",
+            "updated_at": "2019-08-24T14:15:22Z",
+            "status": "approved",
+            "reviewer_user_id": "1b287364-14ff-4b72-8953-b40399093a6f",
+            "reviewed_at": "2019-08-24T14:15:22Z",
+            "reviewer_comment": "transfer for a new client",
+            "type": "operation_approval",
+            "requesting_user_email": "john@permit.io",
+            "requesting_user_first_name": "John",
+            "requesting_user_last_name": "Doe",
+            "resource_key": "transfer",
+            "resource_instance_key": "transfer-1"
+        }
+    ],
+    "total_count": 1,
+    "page_count": 1
+}
+```
+
+> **Info: Visibility for non-reviewers**
+>
+> Users who are not reviewers see only their own operation approvals in the list.
+
+### Update the reviewer comment
+
+Send a `PATCH` request to `/operation_approval/{operation_approval_id}/reviewer`. The body is optional and accepts `reviewer_comment`.
+
+```bash
+curl -X PATCH \
+ 'https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/reviewer' \
+  -H 'cookie: <COOKIE FROM LOGIN>' \
+  -H 'Content-Type: application/json' \
+  --data-raw '{
+     "reviewer_comment": "transfer for a new client"
+  }'
+```
+
+The API returns the updated operation approval:
+
+```json
+{
+    "id": "b7a6cfc2-6a4e-4d0f-9d0a-3f0f1f0b6a11",
+    "requesting_user_id": "1c1e4ada-f282-40e6-b3b7-20b3a51c93b5",
+     "access_request_details": {
+        "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+        "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+        "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66"
+    },
+    "reason": "I need to make transfer for my client",
+    "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+    "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+    "environment_id": "40ef0e48-a11f-4963-a229-e396c9f7e7c4",
+    "created_at": "2019-08-24T14:15:22Z",
+    "updated_at": "2019-08-24T14:15:22Z",
+    "status": "approved",
+    "reviewer_user_id": "1b287364-14ff-4b72-8953-b40399093a6f",
+    "reviewed_at": "2019-08-24T14:15:22Z",
+    "reviewer_comment": "transfer for a new client",
+    "type": "operation_approval"
+}
+```
+
+### Approve an operation approval
+
+Send a `PUT` request to `/operation_approval/{operation_approval_id}/approve`. The body is optional and accepts `reviewer_comment`.
+
+The approval gives the requesting user the `_Approved_` role on the resource instance. The user keeps the role until your application unassigns it, and can repeat the operation until then. For an approval that counts once, unassign the role after the operation.
+
+```bash
+curl -X PUT \
+ 'https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/approve' \
+  -H 'cookie: <COOKIE FROM LOGIN>' \
+  -H 'Content-Type: application/json' \
+  --data-raw '{
+     "reviewer_comment": "transfer for a new client"
+  }'
+```
+
+The API returns the approved operation approval with `status` set to `approved`:
+
+```json
+{
+    "id": "b7a6cfc2-6a4e-4d0f-9d0a-3f0f1f0b6a11",
+    "requesting_user_id": "1c1e4ada-f282-40e6-b3b7-20b3a51c93b5",
+     "access_request_details": {
+        "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+        "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+        "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66"
+    },
+    "reason": "I need to make transfer for my client",
+    "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+    "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+    "environment_id": "40ef0e48-a11f-4963-a229-e396c9f7e7c4",
+    "created_at": "2019-08-24T14:15:22Z",
+    "updated_at": "2019-08-24T14:15:22Z",
+    "status": "approved",
+    "reviewer_user_id": "1b287364-14ff-4b72-8953-b40399093a6f",
+    "reviewed_at": "2019-08-24T14:15:22Z",
+    "reviewer_comment": "transfer for a new client",
+    "type": "operation_approval"
+}
+```
+
+### Deny an operation approval
+
+Send a `PUT` request to `/operation_approval/{operation_approval_id}/deny`. The body is optional and accepts `reviewer_comment`.
+
+```bash
+curl -X PUT \
+ 'https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/deny' \
+  -H 'cookie: <COOKIE FROM LOGIN>' \
+  -H 'Content-Type: application/json' \
+  --data-raw '{
+     "reviewer_comment": "need more info"
+  }'
+```
+
+The API returns the denied operation approval:
+
+```json
+{
+    "id": "b7a6cfc2-6a4e-4d0f-9d0a-3f0f1f0b6a11",
+    "requesting_user_id": "1c1e4ada-f282-40e6-b3b7-20b3a51c93b5",
+    "access_request_details": {
+        "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+        "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+        "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66"
+    },
+    "reason": "I need to make transfer for my client",
+    "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+    "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+    "environment_id": "40ef0e48-a11f-4963-a229-e396c9f7e7c4",
+    "created_at": "2019-08-24T14:15:22Z",
+    "updated_at": "2019-08-24T14:15:22Z",
+    "status": "denied",
+    "reviewer_user_id": "1b287364-14ff-4b72-8953-b40399093a6f",
+    "reviewed_at": "2019-08-24T14:15:22Z",
+    "reviewer_comment": "need more info",
+    "type": "operation_approval"
+}
+```
+
+## Requesting user actions
+
+### Cancel an operation approval
+
+Send a `PUT` request to `/operation_approval/{operation_approval_id}/cancel`. The request has no body.
+
+```bash
+curl -X PUT \
+ 'https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/operation_approval/{operation_approval_id}/cancel' \
+  -H 'cookie: <COOKIE FROM LOGIN>'
+```
+
+The API returns the canceled operation approval:
+
+```json
+{
+    "id": "b7a6cfc2-6a4e-4d0f-9d0a-3f0f1f0b6a11",
+    "requesting_user_id": "1c1e4ada-f282-40e6-b3b7-20b3a51c93b5",
+     "access_request_details": {
+        "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+        "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+        "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66"
+    },
+    "reason": "I need to make transfer for my client",
+    "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+    "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+    "environment_id": "40ef0e48-a11f-4963-a229-e396c9f7e7c4",
+    "created_at": "2019-08-24T14:15:22Z",
+    "updated_at": "2019-08-24T14:15:22Z",
+    "status": "canceled",
+    "reviewer_user_id": null,
+    "reviewed_at": null,
+    "reviewer_comment": null,
+    "type": "operation_approval"
+}
+```
+
+## Call the operation approval endpoints with the Node.js SDK
+
+In the Node.js SDK, `permit.elements.operationApprovals` sends the requests on this page as the user of an Elements login. The methods need `permitio` 3.1.0 or later. The endpoints are early access: the methods and their types can change in a minor release.
+
+The first argument of each method names the Operation Approval element, as `elementsConfig`, and the user's Elements token, as `elementsToken`. The token is the `element_bearer_token` that `permit.elements.loginAs()` returns.
+
+This example asks for approval as `alice` to run the `transfer-1` transfer in the `acme` tenant. Replace `<YOUR_API_KEY>` with your environment API key, and `<ELEMENT_KEY>` with the key or ID of the Operation Approval element:
+
+```ts
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "<YOUR_API_KEY>" });
+
+async function signIn(userId: string) {
+  const login = await permit.elements.loginAs({ userId, tenantId: "acme" });
+  if (!login.element_bearer_token) {
+    throw new Error(`Login refused: ${login.error}`);
+  }
+  return { elementsConfig: "<ELEMENT_KEY>", elementsToken: login.element_bearer_token };
+}
+
+const alice = await signIn("alice");
+const approval = await permit.elements.operationApprovals.create(alice, {
+  access_request_details: {
+    tenant: "acme",
+    resource: "transfer",
+    resource_instance: "transfer-1",
+  },
+  reason: "Pay the advertising supplier",
+});
+console.log(approval.id, approval.status);
+```
+
+The approval is pending. Assign a reviewer the `_Reviewer_` role on `transfer:transfer-1`, as [Assign a reviewer to each request](/embeddable-uis/element/operation-approval/#new-operation-approval) shows. The reviewer, here `bob`, then approves the pending approvals on that transfer:
+
+```ts
+const bob = await signIn("bob");
+const pending = await permit.elements.operationApprovals.list(bob, {
+  status: "pending",
+  resource: "transfer",
+  resourceInstance: "transfer-1",
+});
+for (const { id } of pending.data) {
+  await permit.elements.operationApprovals.approve(bob, id, { reviewer_comment: "Go ahead" });
+}
+```
+
+After the approval, `alice` has the `_Approved_` role on `transfer:transfer-1`, and keeps it until you unassign it.
+
+### Node.js operation approval methods
+
+In this table, `scope` is the object with `elementsConfig` and `elementsToken`. The last argument of `list()`, `approve()`, and `deny()` is optional.
+
+| Method | Endpoint | Returns |
+| --- | --- | --- |
+| `create(scope, { access_request_details, reason })` | `POST /operation_approval` | `OperationApprovalRead` |
+| `get(scope, operationApprovalId)` | `GET /operation_approval/{operation_approval_id}` | `OperationApprovalRead` |
+| `list(scope, { status, resource, resourceInstance, page, perPage })` | `GET /operation_approval` | `PaginatedResultOperationApprovalList` |
+| `updateReviewer(scope, operationApprovalId, { reviewer_comment })` | `PATCH /operation_approval/{operation_approval_id}/reviewer` | `OperationApprovalRead` |
+| `approve(scope, operationApprovalId, { reviewer_comment })` | `PUT /operation_approval/{operation_approval_id}/approve` | `OperationApprovalApproved` |
+| `deny(scope, operationApprovalId, { reviewer_comment })` | `PUT /operation_approval/{operation_approval_id}/deny` | `OperationApprovalDenied` |
+| `cancel(scope, operationApprovalId)` | `PUT /operation_approval/{operation_approval_id}/cancel` | `OperationApprovalCanceled` |
+
+- **Shared rules.** The keys, the token, the environment, the retries, and the errors work as for the access request methods. See [Call the access request endpoints with the Node.js SDK](/api/elements/access-requests/#nodejs-sdk).
+- **Creating.** `access_request_details` names the `tenant`, which must be the tenant of the login, the `resource`, and optionally the `resource_instance`, each by key or ID. The API creates the resource instance when no instance has that key, and creates an instance with a key of its own when you name none.
+- **Listing.** `list()` returns the operation approvals that the user may review. `page` defaults to 1 and `perPage` to 100, the maximum. Use `total_count` to find the last page, because a page can hold fewer approvals than `perPage`, or none.
+- **Reviewer comment.** `updateReviewer()` sets the `reviewer_comment`, and the approval stays pending. An earlier comment is removed when you leave out `reviewer_comment`.
+
+## Call the operation approval endpoints with the Go SDK
+
+In the Go SDK, version 2.0.0 or later, `client.Elements` sends the requests on this page as the user of an Elements login. The endpoints are early access, so the API may change.
+
+Each method takes a `permit.ElementsSession`, which names the Operation Approval element, as `ElementsConfigKey`, and the user's Elements token, as `Token`. The token is the `ElementBearerToken` that `client.Elements.LoginAs()` returns.
+
+This example asks for approval as `alice` to run the `transfer-1` transfer in the `acme` tenant. Replace `<YOUR_API_KEY>` with your environment API key, and `<ELEMENT_KEY>` with the key or ID of the Operation Approval element:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func signIn(
+	ctx context.Context, client *permit.Client, user string,
+) (permit.ElementsSession, error) {
+	login, err := client.Elements.LoginAs(ctx,
+		models.UserLoginRequestInput{UserID: user, TenantID: "acme"})
+	if err != nil {
+		return permit.ElementsSession{}, err
+	}
+	if login.Error != "" {
+		return permit.ElementsSession{}, fmt.Errorf("login refused: %s", login.Error)
+	}
+	return permit.ElementsSession{
+		ElementsConfigKey: "<ELEMENT_KEY>",
+		Token:             login.ElementBearerToken,
+	}, nil
+}
+
+func main() {
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+	ctx := context.Background()
+
+	alice, err := signIn(ctx, client, "alice")
+	if err != nil {
+		log.Fatal(err)
+	}
+	approval, err := client.Elements.CreateOperationApproval(ctx, alice,
+		models.OperationApprovalUserCreate{
+			Details: models.OperationApprovalCreateDetails{
+				Tenant:           "acme",
+				Resource:         "transfer",
+				ResourceInstance: "transfer-1",
+			},
+			Reason: "Pay the advertising supplier",
+		})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(approval.ID, approval.Status)
+}
+```
+
+The approval is pending. Assign a reviewer the `_Reviewer_` role on `transfer:transfer-1`, as [Assign a reviewer to each request](/embeddable-uis/element/operation-approval/#new-operation-approval) shows. This function then approves the pending approvals on that transfer. `reviewer` is the session that `signIn()` returns for the reviewer, here `bob`:
+
+```go
+func approvePending(
+	ctx context.Context, client *permit.Client, reviewer permit.ElementsSession,
+) error {
+	page, err := client.Elements.ListOperationApprovals(ctx, reviewer,
+		&permit.OperationApprovalsListOptions{
+			Status:           models.RequestStatusPending,
+			Resource:         "transfer",
+			ResourceInstance: "transfer-1",
+		})
+	if err != nil {
+		return err
+	}
+	for _, approval := range page.Data {
+		if _, err := client.Elements.ApproveOperationApproval(ctx, reviewer, approval.ID,
+			models.OperationApprovalReview{ReviewerComment: "Go ahead"}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+```
+
+After the approval, `alice` has the `_Approved_` role on `transfer:transfer-1`, and keeps it until you unassign it.
+
+### Go operation approval methods
+
+Every method takes a `context.Context` and a `permit.ElementsSession` as its first two arguments, which the table leaves out.
+
+| Method | Endpoint | Returns |
+| --- | --- | --- |
+| `CreateOperationApproval(models.OperationApprovalUserCreate{})` | `POST /operation_approval` | `*models.OperationApprovalRead` |
+| `GetOperationApproval(operationApprovalID)` | `GET /operation_approval/{operation_approval_id}` | `*models.OperationApprovalRead` |
+| `ListOperationApprovals(opts)` | `GET /operation_approval` | `*permit.Page[models.OperationApprovalList]` |
+| `AllOperationApprovals(opts)` | `GET /operation_approval` | An iterator over `models.OperationApprovalList` |
+| `UpdateOperationApprovalReviewer(operationApprovalID, models.OperationApprovalReview{})` | `PATCH /operation_approval/{operation_approval_id}/reviewer` | `*models.OperationApprovalRead` |
+| `ApproveOperationApproval(operationApprovalID, models.OperationApprovalReview{})` | `PUT /operation_approval/{operation_approval_id}/approve` | `*models.OperationApprovalApproved` |
+| `DenyOperationApproval(operationApprovalID, models.OperationApprovalReview{})` | `PUT /operation_approval/{operation_approval_id}/deny` | `*models.OperationApprovalDenied` |
+| `CancelOperationApproval(operationApprovalID)` | `PUT /operation_approval/{operation_approval_id}/cancel` | `*models.OperationApprovalCanceled` |
+
+- **Shared rules.** The keys, the token, the environment, the retries, and the errors work as for the access request methods. See [Call the access request endpoints with the Go SDK](/api/elements/access-requests/#go-sdk).
+- **Creating.** `Details` names the `Tenant`, which must be the tenant of the login, the `Resource`, and optionally the `ResourceInstance`, each by key or ID. The API creates the resource instance when no instance has that key, and creates an instance with a key of its own when you name none.
+- **Listing.** The list methods take a `*permit.OperationApprovalsListOptions`, or `nil` for no filters, and return the operation approvals that the user may review. A page of `ListOperationApprovals()` can hold fewer approvals than you ask for, or none, while a later page holds more. To read every approval, use `AllOperationApprovals()`.
+- **Reviewer comment.** `UpdateOperationApprovalReviewer()` sets the `ReviewerComment`, and the approval stays pending.
+
+## Call the operation approval endpoints with the .NET SDK
+
+In the .NET SDK, version 2.0.0 or later, `permit.Elements` sends the requests on this page as the user of an Elements login. The endpoints are early access: the methods and their types can change in a minor release.
+
+The first argument of each method is the key or ID of the Operation Approval element. The second argument is the user's Elements token: the `ElementsToken` of the login that `permit.Elements.LoginAsUserAsync()` returns.
+
+This example asks for approval as `alice` to run the `transfer-1` transfer in the `acme` tenant. Replace `<YOUR_API_KEY>` with your environment API key, and `<ELEMENT_KEY>` with the key or ID of the Operation Approval element:
+
+```csharp
+using PermitSDK;
+using PermitSDK.Api;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+const string Element = "<ELEMENT_KEY>";
+
+var alice = await SignInAsync("alice");
+var wanted = new OperationApprovalUserCreate
+{
+    Details = new OperationApprovalCreateDetails
+    {
+        Tenant = "acme",
+        Resource = "transfer",
+        ResourceInstance = "transfer-1",
+    },
+    Reason = "Pay the advertising supplier",
+};
+var approval = await permit.Elements.CreateOperationApprovalAsync(Element, alice, wanted);
+Console.WriteLine($"{approval.Id} {approval.Status}");
+
+async Task<Secret> SignInAsync(string user)
+{
+    var login = await permit.Elements.LoginAsUserAsync(user, "acme");
+    return login.ElementsToken ?? throw new InvalidOperationException($"Refused: {login.Error}");
+}
+```
+
+The approval is pending. Assign a reviewer the `_Reviewer_` role on `transfer:transfer-1`, as [Assign a reviewer to each request](/embeddable-uis/element/operation-approval/#new-operation-approval) shows. This code then approves the pending approvals on that transfer as the reviewer, here `bob`:
+
+```csharp
+var bob = await SignInAsync("bob");
+var options = new OperationApprovalListOptions
+{
+    Status = RequestStatus.Pending,
+    Resource = "transfer",
+    ResourceInstance = "transfer-1",
+};
+var list = permit.Elements.ListAllOperationApprovalsAsync(Element, bob, options);
+var review = new OperationApprovalReview { ReviewerComment = "Go ahead" };
+foreach (var pending in await list.ToListAsync())
+{
+    await permit.Elements.ApproveOperationApprovalAsync(Element, bob, pending.Id, review);
+}
+```
+
+The code reads the whole list before the first approval, because each approval takes an item off the list of pending ones. After the approval, `alice` has the `_Approved_` role on `transfer:transfer-1`, and keeps it until you unassign it.
+
+### .NET operation approval methods
+
+Every method takes the key or ID of the element and the user's Elements token as its first two arguments, and an optional `CancellationToken` as its last one, which the table leaves out.
+
+| Method | Endpoint | Returns |
+| --- | --- | --- |
+| `CreateOperationApprovalAsync(OperationApprovalUserCreate)` | `POST /operation_approval` | `OperationApprovalRead` |
+| `GetOperationApprovalAsync(approvalId)` | `GET /operation_approval/{operation_approval_id}` | `OperationApprovalRead` |
+| `ListOperationApprovalsAsync(options)` | `GET /operation_approval` | `Page<OperationApprovalListItem>` |
+| `ListAllOperationApprovalsAsync(options)` | `GET /operation_approval` | `IAsyncEnumerable<OperationApprovalListItem>` |
+| `UpdateOperationApprovalReviewerAsync(approvalId, OperationApprovalReview)` | `PATCH /operation_approval/{operation_approval_id}/reviewer` | `OperationApprovalRead` |
+| `ApproveOperationApprovalAsync(approvalId, OperationApprovalReview)` | `PUT /operation_approval/{operation_approval_id}/approve` | `OperationApprovalRead` |
+| `DenyOperationApprovalAsync(approvalId, OperationApprovalReview)` | `PUT /operation_approval/{operation_approval_id}/deny` | `OperationApprovalRead` |
+| `CancelOperationApprovalAsync(approvalId)` | `PUT /operation_approval/{operation_approval_id}/cancel` | `OperationApprovalRead` |
+
+- **Shared rules.** The keys, the token, the environment, the retries, and the errors work as for the access request methods. See [Call the access request endpoints with the .NET SDK](/api/elements/access-requests/#dotnet-sdk).
+- **Creating.** `OperationApprovalCreateDetails` names the `Tenant`, which must be the tenant of the login, the `Resource`, and optionally the `ResourceInstance`. Name the instance by its key. The API creates the resource instance when no instance has that key, and creates an instance with a key of its own when you name none.
+- **Listing.** The list methods take an `OperationApprovalListOptions`, or no options for no filters, and return the operation approvals that the user may review. A page of `ListOperationApprovalsAsync()` can hold fewer approvals than you ask for, or none, while a later page holds more. To read every approval, use `ListAllOperationApprovalsAsync()`.
+- **Reviewer comment.** `UpdateOperationApprovalReviewerAsync()` sets the `ReviewerComment`, and the approval stays pending.
+
+For more details, see [Operation approvals in the .NET SDK](/sdk/dotnet/early-access/#operation-approvals).
+
+## Call the operation approval endpoints with the Java SDK
+
+In the Java SDK, version 3.0.0 or later, `permit.elements()` sends the requests on this page as the user of an Elements login. The endpoints are early access, so the API may change.
+
+The first argument of each method is the key or ID of the Operation Approval element. The second argument is the user's Elements token: the `elementsToken()` of the login that `permit.elements().loginAs()` returns.
+
+This example asks for approval as `alice` to run the `transfer-1` transfer in the `acme` tenant. Replace `<YOUR_API_KEY>` with your environment API key, and `<ELEMENT_KEY>` with the key or ID of the Operation Approval element:
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.model.ElementsLogin;
+import io.permit.client.model.OperationApprovalCreateDetails;
+import io.permit.client.model.OperationApprovalRead;
+import io.permit.client.model.OperationApprovalUserCreate;
+import io.permit.client.model.Secret;
+
+public class OperationApprovals {
+    static Secret signIn(Permit permit, String user) {
+        ElementsLogin login = permit.elements().loginAs(user, "acme");
+        Secret token = login.elementsToken();
+        if (token == null) {
+            throw new IllegalStateException("Login refused: " + login.error());
+        }
+        return token;
+    }
+
+    public static void main(String[] args) {
+        try (Permit permit = Permit.builder().apiKey("<YOUR_API_KEY>").build()) {
+            Secret alice = signIn(permit, "alice");
+            OperationApprovalRead approval = permit.elements().createOperationApproval(
+                "<ELEMENT_KEY>",
+                alice,
+                OperationApprovalUserCreate.builder(
+                        OperationApprovalCreateDetails.builder("acme", "transfer")
+                            .resourceInstance("transfer-1")
+                            .build())
+                    .reason("Pay the advertising supplier")
+                    .build());
+            System.out.println(approval.id() + " " + approval.status());
+        }
+    }
+}
+```
+
+The approval is pending. Assign a reviewer the `_Reviewer_` role on `transfer:transfer-1`, as [Assign a reviewer to each request](/embeddable-uis/element/operation-approval/#new-operation-approval) shows. This method then approves the pending approvals on the first page of the list for that transfer. `reviewer` is the token that `signIn()` returns for the reviewer, here `bob`. To read more pages, see **Listing** in Java operation approval methods.
+
+```java
+import io.permit.client.OperationApprovalListOptions;
+import io.permit.client.Page;
+import io.permit.client.model.OperationApprovalListItem;
+import io.permit.client.model.OperationApprovalReview;
+import io.permit.client.model.RequestStatus;
+
+static void approvePending(Permit permit, Secret reviewer) {
+    Page<OperationApprovalListItem> page = permit.elements().listOperationApprovals(
+        "<ELEMENT_KEY>",
+        reviewer,
+        OperationApprovalListOptions.builder()
+            .status(RequestStatus.PENDING)
+            .resource("transfer")
+            .resourceInstance("transfer-1")
+            .build());
+    for (OperationApprovalListItem approval : page.items()) {
+        permit.elements().approveOperationApproval(
+            "<ELEMENT_KEY>",
+            reviewer,
+            approval.id(),
+            OperationApprovalReview.builder().reviewerComment("Go ahead").build());
+    }
+}
+```
+
+After the approval, `alice` has the `_Approved_` role on `transfer:transfer-1`. The role stays until you unassign it. For an approval that counts once, call `permit.roleAssignments().unassign()` after the operation.
+
+### Java operation approval methods
+
+Every method takes the key or ID of the element and the user's Elements token as its first two arguments, which the table leaves out.
+
+| Method | Endpoint | Returns |
+| --- | --- | --- |
+| `createOperationApproval(OperationApprovalUserCreate)` | `POST /operation_approval` | `OperationApprovalRead` |
+| `getOperationApproval(operationApprovalId)` | `GET /operation_approval/{operation_approval_id}` | `OperationApprovalRead` |
+| `listOperationApprovals(options)` | `GET /operation_approval` | `Page<OperationApprovalListItem>` |
+| `updateOperationApprovalReviewer(operationApprovalId, OperationApprovalReview)` | `PATCH /operation_approval/{operation_approval_id}/reviewer` | `OperationApprovalRead` |
+| `approveOperationApproval(operationApprovalId, OperationApprovalReview)` | `PUT /operation_approval/{operation_approval_id}/approve` | `OperationApprovalRead` |
+| `denyOperationApproval(operationApprovalId, OperationApprovalReview)` | `PUT /operation_approval/{operation_approval_id}/deny` | `OperationApprovalRead` |
+| `cancelOperationApproval(operationApprovalId)` | `PUT /operation_approval/{operation_approval_id}/cancel` | `OperationApprovalRead` |
+
+- **Shared rules.** The token, the environment, the retries, and the errors work as for the access request methods. See [Call the access request endpoints with the Java SDK](/api/elements/access-requests/#java-sdk).
+- **Creating.** `OperationApprovalCreateDetails` names the tenant, which must be the tenant of the login, the resource, and optionally the `resourceInstance()`, each by key or ID. The API creates the resource instance when no instance has that key, and creates an instance with a key of its own when you name none.
+- **Listing.** `listOperationApprovals()` takes an `OperationApprovalListOptions`, or no options for no filters, and returns the operation approvals that the user may review. A page can hold fewer approvals than you ask for, or none, while a later page holds more. To read every approval, set `perPage()` in the `ListOptions`, and request the next page while the page number times `perPage()` is less than the page's `totalCount()`.
+- **Reviewer comment.** `updateOperationApprovalReviewer()` sets the `reviewerComment()`, and the approval stays pending.
+
+## Call the operation approval endpoints with the Python SDK
+
+In the Python SDK, `permit.elements` sends the requests on this page as the user of an Elements login. The methods need `permit` 3.2 or later. The endpoints are early access, so the API may change.
+
+Each method takes the user's Elements token: the `element_bearer_token` of the ticket that `permit.elements.login_as(user_id, tenant_id)` returns. The SDK sends the token in the `Authorization` header, in place of the session cookie and the API key, so the API applies that user's roles.
+
+This example asks for approval as `alice` to run the `transfer-1` transfer in the `acme` tenant. Replace `<YOUR_API_KEY>` with your environment API key, and `<ELEMENT_KEY>` with the key or ID of the Operation Approval element:
+
+```python
+import asyncio
+
+from permit import Permit
+
+permit = Permit(token="<YOUR_API_KEY>")
+
+
+async def request_approval():
+    alice = await permit.elements.login_as("alice", "acme")
+    approval = await permit.elements.create_operation_approval(
+        {
+            "access_request_details": {
+                "tenant": "acme",
+                "resource": "transfer",
+                "resource_instance": "transfer-1",
+            },
+            "reason": "Pay the advertising supplier",
+        },
+        elements_config_key="<ELEMENT_KEY>",
+        elements_token=alice.element_bearer_token,
+    )
+    print(approval.id, approval.status)
+
+
+asyncio.run(request_approval())
+```
+
+The approval is pending. Assign a reviewer the `_Reviewer_` role on `transfer:transfer-1`, as [Assign a reviewer to each request](/embeddable-uis/element/operation-approval/#new-operation-approval) shows. The reviewer, here `bob`, then lists the pending approvals and approves the request. Like every call of the asyncio client, these calls run inside an `async` function:
+
+```python
+from permit import RequestStatus
+
+bob = await permit.elements.login_as("bob", "acme")
+pending = await permit.elements.list_operation_approvals(
+    elements_config_key="<ELEMENT_KEY>",
+    elements_token=bob.element_bearer_token,
+    status=RequestStatus.pending,
+    resource="transfer",
+    resource_instance="transfer-1",
+)
+await permit.elements.approve_operation_approval(
+    pending.data[0].id,
+    {"reviewer_comment": "Go ahead"},
+    elements_config_key="<ELEMENT_KEY>",
+    elements_token=bob.element_bearer_token,
+)
+```
+
+After the approval, `alice` has the `_Approved_` role on `transfer:transfer-1`, and keeps it until you unassign it.
+
+### Python operation approval methods
+
+| Method | Endpoint | Returns |
+| --- | --- | --- |
+| `create_operation_approval(operation_approval, *, elements_config_key, elements_token)` | `POST /operation_approval` | `OperationApprovalRead` |
+| `get_operation_approval(operation_approval_id, *, elements_config_key, elements_token)` | `GET /operation_approval/{operation_approval_id}` | `OperationApprovalRead` |
+| `list_operation_approvals(*, elements_config_key, elements_token, status=None, resource=None, resource_instance=None, page=1, per_page=100)` | `GET /operation_approval` | `PaginatedResultOperationApprovalList` |
+| `update_operation_approval_reviewer(operation_approval_id, reviewer, *, elements_config_key, elements_token)` | `PATCH /operation_approval/{operation_approval_id}/reviewer` | `OperationApprovalRead` |
+| `approve_operation_approval(operation_approval_id, review, *, elements_config_key, elements_token)` | `PUT /operation_approval/{operation_approval_id}/approve` | `OperationApprovalApproved` |
+| `deny_operation_approval(operation_approval_id, review, *, elements_config_key, elements_token)` | `PUT /operation_approval/{operation_approval_id}/deny` | `OperationApprovalDenied` |
+| `cancel_operation_approval(operation_approval_id, *, elements_config_key, elements_token)` | `PUT /operation_approval/{operation_approval_id}/cancel` | `OperationApprovalCanceled` |
+
+- **Shared arguments.** Every method takes `elements_config_key` and `elements_token` as keyword arguments only. The element key, the token checks, the token redaction in logs and errors, the API context, and the errors work as for the access request methods. See [Call the access request endpoints with the Python SDK](/api/elements/access-requests/#python-sdk).
+- **Creating.** `access_request_details` names the `tenant`, which must be the tenant of the login, the `resource`, and optionally the `resource_instance`, each by key or ID. The API creates the resource instance when no instance has that key, and creates an instance with a key of its own when you name none.
+- **Approval IDs.** `operation_approval_id` is a UUID, such as the `id` of the approval that `create_operation_approval()` returns.
+- **Listing.** `list_operation_approvals()` lists the operation approvals on resource instances where the user holds the resource's `_Reviewer_` role. It sends a filter only when you give one. `resource_instance` takes the instance's ID, or its key alone, such as `"transfer-1"`, not `"transfer:transfer-1"`. `per_page` defaults to 100.
+- **Reviewer comment.** `update_operation_approval_reviewer()` takes a `reviewer_comment`, and the approval stays pending.
+
+The blocking client, `permit.sync.Permit`, has the same methods. Call them without `await`.
+
+## Call the operation approval endpoints with the Ruby, PHP, Erlang, or C++ SDK
+
+In the Ruby, PHP, Erlang, and C++ SDKs, version 1.0.0 or later, these methods and functions send the requests on this page as the user of an Elements login. The endpoints are early access, so the API may change.
+
+| SDK | Send the requests with | Example |
+| --- | --- | --- |
+| Ruby | Methods of `permit.elements` | [Ruby](/sdk/ruby/early-access/#operation-approvals) |
+| PHP | Methods of `$permit->elements()` | [PHP](/sdk/php/early-access/#operation-approvals) |
+| Erlang | Functions of the module `permitio_elements` | [Erlang](/sdk/erlang/early-access/#operation-approvals) |
+| C++ | Methods of `client.elements()` | [C++](/sdk/cpp/early-access/#operation-approvals) |
+
+Log the user in with `login_as` (`loginAs()` in PHP) first. Then pass the key or ID of the element, and the `elements_token` of the login (`elementsToken` in PHP), to each call. The SDK sends this token in place of your API key, so the API applies what the user can do in the element. When Permit refuses the login, the call doesn't fail: `error` of the result holds the reason, and there is no token.
+
+## Related pages
+
+- [Operation Approval element](/embeddable-uis/element/operation-approval/)
+- [Approval Management element](/embeddable-uis/element/approval-management/)
+- [Access Request API](/api/elements/access-requests/)

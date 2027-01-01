@@ -1,0 +1,94 @@
+path: /sdk/golang/user/GetAssignedRoles/
+title: Get the roles assigned to a user with the Go SDK
+
+# Get the roles assigned to a user with the Go SDK
+
+`client.RoleAssignments.List()` returns one page of role assignments in a Permit.io environment, and `client.RoleAssignments.All()` iterates over every page. To get the roles of one user, set the `Users` filter to the user's key. This reference is for Go developers who read a user's roles from backend code.
+
+If you only need tenant-level roles, [`Users.Get`](/sdk/golang/user/Get/) returns their keys in the user's `AssociatedTenants` field.
+
+## `RoleAssignments.List` and `RoleAssignments.All` signatures
+
+`func (s *RoleAssignmentsService) List(ctx context.Context, opts *RoleAssignmentsListOptions) (*Page[models.RoleAssignmentRead], error)`
+
+`func (s *RoleAssignmentsService) All(ctx context.Context, opts *RoleAssignmentsListOptions) iter.Seq2[models.RoleAssignmentRead, error]`
+
+## `RoleAssignmentsListOptions` fields
+
+Both methods take a `ctx` and a `*permit.RoleAssignmentsListOptions`. Each field that you set keeps only the role assignments that match it:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `Users` | `[]string` | Up to 100 user keys or IDs. |
+| `Roles` | `[]string` | Up to 100 role keys or IDs. A key can match both a tenant role and a resource role. |
+| `Tenants` | `[]string` | Up to 100 tenant keys or IDs. Use `default` for the default tenant. When you leave it out, the list has the role assignments of every tenant. |
+| `Resource` | `string` | The key or ID of a resource type. Keeps the role assignments on instances of that resource. |
+| `ResourceInstance` | `string` | One resource instance, such as `document:doc-1`, or its ID. If you also set `Tenants`, pass only the tenant of that instance. |
+| `Page` | `int` | The page to read, starting at 1. Set it through the embedded `permit.ListOptions`. |
+| `PerPage` | `int` | The number of role assignments on each page, at most 1000. `List` gets 30 when you leave it out, and `All` asks for 1000. Set it through the embedded `permit.ListOptions`. |
+
+## Example: get a user's roles in a tenant
+
+The example prints every role that the user `john@permit.io` has in the `default` tenant. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	opts := &permit.RoleAssignmentsListOptions{
+		Users:   []string{"john@permit.io"},
+		Tenants: []string{"default"},
+	}
+	for assignment, err := range client.RoleAssignments.All(ctx, opts) {
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(assignment.Role, assignment.ResourceInstance)
+	}
+}
+```
+
+For a user with one role in the tenant and one role on a document, the program prints:
+
+```text
+viewer
+editor document:doc-1
+```
+
+The list includes the user's roles on resource instances of the tenant. `ResourceInstance` is empty for a role that applies to the whole tenant.
+
+## Return values and errors of the role assignment lists
+
+`RoleAssignments.List` returns a `*permit.Page[models.RoleAssignmentRead]`, whose `Data` field has the role assignments of the page. `RoleAssignments.All` returns an iterator over the same values. [Assign a role to a user](/sdk/golang/user/AssignRole/) lists the fields of `models.RoleAssignmentRead`. If nothing matches the filters, `Data` is empty and the iterator yields nothing.
+
+If a call fails, the error is a `*permit.Error` with the HTTP status and the details of the reply. Check for a cause with `errors.Is`:
+
+| Sentinel error | Cause |
+| --- | --- |
+| `permit.ErrNotFound` | HTTP 404: the environment doesn't have the `Resource` or the `ResourceInstance` of the options. |
+| `permit.ErrValidation` | HTTP 422: an option failed validation, such as a `PerPage` above 1000. |
+| `permit.ErrInvalidConfig` | `Page` or `PerPage` is less than 0. The SDK sends no request. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | HTTP 401 or 403: the API key is invalid or has no access to the environment. |
+
+[Lists and pagination](/sdk/golang/lists-and-pagination/) describes pages, counts, and iterators for every list of the SDK, and [Errors and retries](/sdk/golang/errors-and-retries/) describes the error type and the retry rules.
+
+## Related role assignment methods
+
+- [Assign a role to a user with the Go SDK](/sdk/golang/user/AssignRole/)
+- [Unassign a role from a user with the Go SDK](/sdk/golang/user/UnassignRole/)
+- [Get a user with the Go SDK](/sdk/golang/user/Get/)

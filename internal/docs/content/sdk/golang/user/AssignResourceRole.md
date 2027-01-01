@@ -1,0 +1,103 @@
+path: /sdk/golang/user/AssignResourceRole/
+title: Assign a resource role to a user with the Go SDK
+
+# Assign a resource role to a user with the Go SDK
+
+`client.Users.AssignRole()` assigns a resource role to a user on one resource instance in Permit.io, such as a single document, when you set the `ResourceInstance` field. Resource roles are the roles you define on a resource for relationship-based access control (ReBAC). This reference is for Go developers who grant instance-level permissions from backend code. To assign a role that applies across a whole tenant, see [Assign a role to a user](/sdk/golang/user/AssignRole/).
+
+## `Users.AssignRole` signature
+
+`func (s *UsersService) AssignRole(ctx context.Context, userKey string, role models.UserRoleCreate) (*models.RoleAssignmentRead, error)`
+
+## `Users.AssignRole` parameters for a resource role
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `userKey` | `string` | Yes | The key of the user who gets the role. The user ID also works. |
+| `role` | `models.UserRoleCreate` | Yes | The resource role, the tenant, and the resource instance. |
+
+For a resource role, set the fields of `models.UserRoleCreate` like this:
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Role` | `string` | Yes | The key of the resource role, as defined on the resource type. |
+| `ResourceInstance` | `string` | Yes | The resource instance, in the format `<resource-type-key>:<instance-key>`. For example, `document:doc-1` is the instance `doc-1` of the resource type `document`. The ID of the instance also works. |
+| `Tenant` | `string` | When the instance doesn't exist yet | The key of the tenant that the resource instance belongs to. |
+
+If the resource instance doesn't exist and you set `Tenant`, the Permit API creates the instance in that tenant. A mistyped instance key therefore creates an instance instead of returning an error.
+
+## Example: assign a resource role with `Users.AssignRole`
+
+The example gives the user `john@permit.io` the role `editor` on the document `doc-1` in the `default` tenant. The user, the tenant, and the resource type `document` with its role `editor` must exist in the environment. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	assignment, err := client.Users.AssignRole(ctx, "john@permit.io", models.UserRoleCreate{
+		Role:             "editor",
+		Tenant:           "default",
+		ResourceInstance: "document:doc-1",
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(assignment.Role, "on", assignment.ResourceInstance)
+}
+```
+
+The program prints `editor on document:doc-1`.
+
+## `Users.AssignRole` return value and errors for a resource role
+
+On success, `Users.AssignRole` returns a `*models.RoleAssignmentRead` that describes the role assignment. Its `ResourceInstance` and `ResourceInstanceID` fields name the resource instance.
+
+If the call fails, `err` holds a `*permit.Error` with the HTTP status and the details of the reply. Check for a cause with `errors.Is`:
+
+| Sentinel error | Cause |
+| --- | --- |
+| `permit.ErrNotFound` | HTTP 404: the Permit API can't find an object that the call references, such as the user or the resource role. |
+| `permit.ErrValidation` | HTTP 422: a field failed validation. The `Validation` field of the `*permit.Error` lists the fields. |
+| `permit.ErrInvalidConfig` | `userKey` is empty or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | HTTP 401 or 403: the API key is invalid or has no access to the environment. |
+
+The SDK retries the call only after HTTP 429. [Errors and retries](/sdk/golang/errors-and-retries/) describes the error type and the retry rules.
+
+## Remove a resource role from a user
+
+To remove the role, call [`Users.UnassignRole`](/sdk/golang/user/UnassignRole/) with the same role, tenant, and resource instance:
+
+```go
+err := client.Users.UnassignRole(ctx, "john@permit.io", models.UserRoleRemove{
+	Role:             "editor",
+	Tenant:           "default",
+	ResourceInstance: "document:doc-1",
+})
+if err != nil {
+	return err
+}
+```
+
+## Related role assignment methods
+
+- [Assign a role to a user with the Go SDK](/sdk/golang/user/AssignRole/)
+- [Get the roles assigned to a user with the Go SDK](/sdk/golang/user/GetAssignedRoles/)
+- [Manage resource instances with the Go SDK](/sdk/golang/resource-instance/resource-instances/)
+- [Create a resource with the Go SDK](/sdk/golang/resource/Create/)

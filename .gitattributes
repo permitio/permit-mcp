@@ -1,0 +1,4 @@
+# GitHub folds the pages of the docs in a diff. The pull request that refreshes them lists in its
+# description what changed. Git leaves their line breaks alone, also in a clone on Windows: the
+# server reads the pages strictly and does not start with other ones.
+internal/docs/content/** linguist-generated -text

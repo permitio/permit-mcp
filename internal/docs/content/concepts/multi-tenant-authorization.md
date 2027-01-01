@@ -1,0 +1,530 @@
+path: /concepts/multi-tenant-authorization/
+title: Multi-Tenant Authorization
+
+# Multi-Tenant Authorization
+
+**Short answer:** Permit.io is an authorization service that models each customer as a tenant, so one policy keeps users and resources separate per customer. Use it when one user can be admin in one organization and viewer in another, and you want to change access without a code release. Don't use it when your app has one tenant and a few fixed roles that rarely change.
+
+| Fact | Value |
+| --- | --- |
+| Tenant model | A tenant is a first-class object that you manage in the Permit UI, the SDKs, and the API. A tenant belongs to an environment. |
+| Different roles in different tenants | Supported. A role assignment gives a user a role in one tenant. |
+| How a check names the tenant | The `tenant` field of the resource object, in every Permit SDK. |
+| Policy models | RBAC, ReBAC, and ABAC. Multi-tenant authorization works on the Cloud PDP and on an Edge PDP. ABAC needs an Edge PDP. |
+| Per-tenant role schemas | Not supported. Tenants are data, not policy. Use separate projects or environments. |
+| SDK languages | Node.js, Go, .NET, Java, [Kotlin](/sdk/kotlin/quickstart-kotlin/) (with the Java SDK), Python, Ruby, PHP, Erlang, and C++ support permission checks. See [SDK feature parity](/sdk/sdks-overview/). |
+| Free tier | Community plan, labeled "Free Forever" on the [Permit.io pricing](https://www.permit.io/pricing) page: MAU 1000, Tenants 20, Authorization Queries No Limit, Environments 3, PDP Instances No Limit. |
+| Audit | Each check is recorded as a decision log that appears on the **Audit Log** screen. |
+| Open-source components | The Edge PDP ([permitio/PDP](https://github.com/permitio/PDP)), [OPAL](https://github.com/permitio/opal), [cedar-agent](https://github.com/permitio/cedar-agent), the Permit SDKs, and the [Permit CLI](https://github.com/permitio/permit-cli) are open source. See [Open-source fallback](/concepts/oss-fallback/). |
+
+Learn how Permit.io models tenants, so you can isolate each customer's users and resources in a shared application. This page is for developers who add authorization to a multi-tenant service.
+
+## What is multi-tenant authorization?
+
+Multi-tenant authorization lets every service in your application serve multiple customers without a separate deployment for each customer. For background, read [multitenancy in the cloud](https://www.permit.io/blog/multitenancy-in-cloud) on the Permit blog.
+
+Multi-tenancy gives you:
+
+- **Access separation** between customers, enforced by policy.
+- **Multiple customers on shared infrastructure** and shared services.
+- **Load balancing and scaling** across that shared infrastructure.
+
+An authorization layer lets you move from a single-tenant to a multi-tenant application. One policy applies tenant separation across all relevant services, so each service doesn't implement tenant checks of its own.
+
+## Tenants in Permit.io
+
+Tenants are a first-class object in Permit.io: you manage them in the Permit UI, the SDKs, and the API. A tenant usually represents one of your customers. Several tenants can also represent one logical customer, for example one tenant per department.
+
+Tenants belong to an environment. See [Projects and environments](/manage-your-account/projects-and-env/) for the Permit hierarchy.
+
+### Tenants as silos of resources and users
+
+A tenant is a silo of resources and users. In policy terms, **only users in a tenant can act on the resources in that tenant.** Tenants are isolated from one another.
+
+> **Info: Tenants are data, not policy**
+>
+> In Permit, tenants belong to the facts (data) layer. You can assign users to tenants, but you can't define a different policy for each tenant's roles.
+>
+> To isolate role schemas per tenant, use separate [projects and environments](/manage-your-account/projects-and-env/), or [filter tenant roles by role attributes through the API](/api/examples/filter-role-associations/#list-tenant-roles-filter-by-role-attributes).
+
+### Assign users to tenants
+
+A user belongs to a tenant through a role assignment in that tenant. For example, user `alice` has role `admin` in tenant `my-customer`. The same user can hold roles in several tenants in the same environment.
+
+Assign roles with the [assign role API endpoint](https://api.permit.io/v2/redoc#tag/Role-Assignments/operation/assign_role), an SDK, or the Directory screen. See [Sync users](/how-to/sync-users/) for each method.
+
+### Pass the tenant in a permission check
+
+To mark a resource as belonging to a tenant, pass the tenant key in the resource object when you call `permit.check()`. In the examples below, `tenantKey` is the key of the tenant:
+
+**Node.js**
+
+```js
+const userKey = "alice";
+const tenantKey = "acme";
+const permitted = await permit.check(userKey, "create", {
+  type: "document",
+  tenant: tenantKey,
+});
+```
+
+**Go**
+
+```go
+userKey := "alice"
+tenantKey := "acme"
+permitted, err := client.Check(ctx,
+	permit.User{Key: userKey},
+	"create",
+	permit.Resource{Type: "document", Tenant: tenantKey},
+)
+if err != nil {
+	log.Fatal(err)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+string userKey = "alice";
+string tenantKey = "acme";
+var document = new Resource("document") { Tenant = tenantKey };
+bool permitted = await permit.CheckAsync(userKey, "create", document);
+```
+
+**Java**
+
+```java
+import io.permit.client.Resource;
+import io.permit.client.User;
+
+String userKey = "alice";
+String tenantKey = "acme";
+boolean permitted = permit.check(
+    User.of(userKey), "create", Resource.of("document").inTenant(tenantKey));
+```
+
+**Python**
+
+```python
+user_key = "alice"
+tenant_key = "acme"
+document = {"type": "document", "tenant": tenant_key}
+permitted = await permit.check(user_key, "create", document)
+```
+
+**Ruby**
+
+```ruby
+user_key = 'alice'
+tenant_key = 'acme'
+document = { type: 'document', tenant: tenant_key }
+permitted = permit.check(user_key, 'create', document)
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+
+$userKey = 'alice';
+$tenantKey = 'acme';
+$document = new CheckResource('document', tenant: $tenantKey);
+$permitted = $permit->check($userKey, 'create', $document);
+```
+
+**Erlang**
+
+```erlang
+UserKey = ~"alice".
+TenantKey = ~"acme".
+Document = #{type => ~"document", tenant => TenantKey}.
+{ok, Permitted} = permitio:check(Permit, UserKey, ~"create", Document).
+```
+
+**C++**
+
+```cpp
+const std::string user_key = "alice";
+const std::string tenant_key = "acme";
+permit::Resource document("document");
+document.tenant = tenant_key;
+
+const bool permitted = client.check(user_key, "create", document);
+```
+
+The PDP evaluates the check against the user's roles in the `tenantKey` tenant. A role the user holds in a different tenant doesn't grant access to resources in `tenantKey`.
+
+For a document that exists already, take the tenant key from the stored document, not from the user's request. When a resource names no tenant, every SDK checks the [default tenant](/how-to/enforce-permissions/check/#tenants), so refuse a record whose tenant is missing or empty before you check it.
+
+Resource types belong to an environment, not to a tenant. Resource instances belong to a tenant.
+
+### Example: admin in one organization, viewer in another
+
+A user can hold a different role in each tenant. This example gives the user `alice` the `admin` role in the `acme` tenant and the `viewer` role in the `globex` tenant. It uses the default `admin` and `viewer` roles and a `document` resource with the default permissions (see [Default permissions](/how-to/build-policies/policy-basics/#default-permissions)). Replace `<YOUR_API_KEY>` with your environment API key, and `http://localhost:7766` with your PDP URL.
+
+**Node.js**
+
+```javascript
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "<YOUR_API_KEY>", pdp: "http://localhost:7766" });
+
+await permit.api.users.sync({ key: "alice", email: "alice@example.com" });
+await permit.api.tenants.create({ key: "acme", name: "Acme" });
+await permit.api.tenants.create({ key: "globex", name: "Globex" });
+
+await permit.api.roleAssignments.assign({ user: "alice", role: "admin", tenant: "acme" });
+await permit.api.roleAssignments.assign({ user: "alice", role: "viewer", tenant: "globex" });
+```
+
+**Go**
+
+```go
+ctx := context.Background()
+client, err := permit.New(
+	permit.WithAPIKey("<YOUR_API_KEY>"),
+	permit.WithPDPURL("http://localhost:7766"),
+)
+if err != nil {
+	log.Fatal(err)
+}
+defer client.Close()
+
+alice := models.UserCreate{Key: "alice", Email: "alice@example.com"}
+if _, err := client.Users.Sync(ctx, alice); err != nil {
+	log.Fatal(err)
+}
+
+for _, tenant := range []models.TenantCreate{
+	{Key: "acme", Name: "Acme"},
+	{Key: "globex", Name: "Globex"},
+} {
+	if _, err := client.Tenants.Create(ctx, tenant); err != nil {
+		log.Fatal(err)
+	}
+}
+
+for _, assignment := range []models.RoleAssignmentCreate{
+	{User: "alice", Role: "admin", Tenant: "acme"},
+	{User: "alice", Role: "viewer", Tenant: "globex"},
+} {
+	if _, err := client.RoleAssignments.Assign(ctx, assignment); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+using PermitSDK.Api;
+
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "<YOUR_API_KEY>",
+        PdpUrl = new Uri("http://localhost:7766"),
+    }
+);
+
+await permit.Users.SyncAsync(new UserCreate { Key = "alice", Email = "alice@example.com" });
+await permit.Tenants.CreateAsync(new TenantCreate { Key = "acme", Name = "Acme" });
+await permit.Tenants.CreateAsync(new TenantCreate { Key = "globex", Name = "Globex" });
+
+await permit.RoleAssignments.AssignAsync(
+    new RoleAssignmentCreate { User = "alice", Role = "admin", Tenant = "acme" }
+);
+await permit.RoleAssignments.AssignAsync(
+    new RoleAssignmentCreate { User = "alice", Role = "viewer", Tenant = "globex" }
+);
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.model.RoleAssignmentCreate;
+import io.permit.client.model.TenantCreate;
+import io.permit.client.model.UserCreate;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("http://localhost:7766")
+    .build();
+
+permit.users().sync(UserCreate.builder("alice").email("alice@example.com").build());
+permit.tenants().create(TenantCreate.builder("acme", "Acme").build());
+permit.tenants().create(TenantCreate.builder("globex", "Globex").build());
+
+permit.roleAssignments().assign(
+    RoleAssignmentCreate.builder("admin", "alice").tenant("acme").build());
+permit.roleAssignments().assign(
+    RoleAssignmentCreate.builder("viewer", "alice").tenant("globex").build());
+```
+
+**Python**
+
+```python
+from permit import Permit
+
+permit = Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766")
+
+await permit.api.users.sync({"key": "alice", "email": "alice@example.com"})
+await permit.api.tenants.create({"key": "acme", "name": "Acme"})
+await permit.api.tenants.create({"key": "globex", "name": "Globex"})
+
+await permit.api.role_assignments.assign({"user": "alice", "role": "admin", "tenant": "acme"})
+await permit.api.role_assignments.assign({"user": "alice", "role": "viewer", "tenant": "globex"})
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(
+  api_key: '<YOUR_API_KEY>',
+  pdp_url: 'http://localhost:7766'
+)
+
+permit.users.sync(key: 'alice', email: 'alice@example.com')
+permit.tenants.create(key: 'acme', name: 'Acme')
+permit.tenants.create(key: 'globex', name: 'Globex')
+
+permit.role_assignments.assign(user: 'alice', role: 'admin', tenant: 'acme')
+permit.role_assignments.assign(user: 'alice', role: 'viewer', tenant: 'globex')
+```
+
+**PHP**
+
+```php
+use Permit\Model\RoleAssignmentCreate;
+use Permit\Model\TenantCreate;
+use Permit\Model\UserCreate;
+use Permit\Permit;
+
+$permit = new Permit(
+    apiKey: '<YOUR_API_KEY>',
+    pdpUrl: 'http://localhost:7766',
+);
+
+$permit->users()->sync(new UserCreate('alice', email: 'alice@example.com'));
+$permit->tenants()->create(new TenantCreate('acme', 'Acme'));
+$permit->tenants()->create(new TenantCreate('globex', 'Globex'));
+
+$permit->roleAssignments()->assign(new RoleAssignmentCreate('admin', 'alice', tenant: 'acme'));
+$permit->roleAssignments()->assign(new RoleAssignmentCreate('viewer', 'alice', tenant: 'globex'));
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"http://localhost:7766"
+}).
+
+{ok, _} = permitio_users:sync(Permit, #{key => ~"alice", email => ~"alice@example.com"}).
+{ok, _} = permitio_tenants:create(Permit, #{key => ~"acme", name => ~"Acme"}).
+{ok, _} = permitio_tenants:create(Permit, #{key => ~"globex", name => ~"Globex"}).
+
+{ok, _} = permitio_role_assignments:assign(Permit, #{
+    user => ~"alice",
+    role => ~"admin",
+    tenant => ~"acme"
+}).
+{ok, _} = permitio_role_assignments:assign(Permit, #{
+    user => ~"alice",
+    role => ~"viewer",
+    tenant => ~"globex"
+}).
+```
+
+**C++**
+
+```cpp
+permit::ClientOptions options;
+options.api_key = "<YOUR_API_KEY>";
+options.pdp_url = "http://localhost:7766";
+const permit::Client client(options);
+
+permit::UserCreate alice("alice");
+alice.email = "alice@example.com";
+client.users().sync(alice);
+client.tenants().create(permit::TenantCreate("acme", "Acme"));
+client.tenants().create(permit::TenantCreate("globex", "Globex"));
+
+permit::RoleAssignmentCreate admin("admin", "alice");
+admin.tenant = "acme";
+client.role_assignments().assign(admin);
+
+permit::RoleAssignmentCreate viewer("viewer", "alice");
+viewer.tenant = "globex";
+client.role_assignments().assign(viewer);
+```
+
+Check the same action in each tenant. The PDP evaluates only the roles that `alice` holds in the tenant named in the check:
+
+**Node.js**
+
+```js
+const inAcme = { type: "document", tenant: "acme" };
+const inGlobex = { type: "document", tenant: "globex" };
+
+console.log(await permit.check("alice", "delete", inAcme)); // true
+console.log(await permit.check("alice", "delete", inGlobex)); // false
+console.log(await permit.check("alice", "read", inGlobex)); // true
+```
+
+**Go**
+
+```go
+checks := []permit.CheckRequest{
+	{Action: "delete", Resource: permit.Resource{Type: "document", Tenant: "acme"}},   // true
+	{Action: "delete", Resource: permit.Resource{Type: "document", Tenant: "globex"}}, // false
+	{Action: "read", Resource: permit.Resource{Type: "document", Tenant: "globex"}},   // true
+}
+for _, check := range checks {
+	permitted, err := client.Check(ctx, permit.User{Key: "alice"}, check.Action, check.Resource)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(permitted)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+var inAcme = new Resource("document") { Tenant = "acme" };
+var inGlobex = new Resource("document") { Tenant = "globex" };
+
+Console.WriteLine(await permit.CheckAsync("alice", "delete", inAcme)); // True
+Console.WriteLine(await permit.CheckAsync("alice", "delete", inGlobex)); // False
+Console.WriteLine(await permit.CheckAsync("alice", "read", inGlobex)); // True
+```
+
+**Java**
+
+```java
+import io.permit.client.Resource;
+import io.permit.client.User;
+
+User alice = User.of("alice");
+Resource inAcme = Resource.of("document").inTenant("acme");
+Resource inGlobex = Resource.of("document").inTenant("globex");
+
+System.out.println(permit.check(alice, "delete", inAcme)); // true
+System.out.println(permit.check(alice, "delete", inGlobex)); // false
+System.out.println(permit.check(alice, "read", inGlobex)); // true
+```
+
+**Python**
+
+```python
+in_acme = {"type": "document", "tenant": "acme"}
+in_globex = {"type": "document", "tenant": "globex"}
+
+print(await permit.check("alice", "delete", in_acme))  # True
+print(await permit.check("alice", "delete", in_globex))  # False
+print(await permit.check("alice", "read", in_globex))  # True
+```
+
+**Ruby**
+
+```ruby
+in_acme = { type: 'document', tenant: 'acme' }
+in_globex = { type: 'document', tenant: 'globex' }
+
+puts permit.check('alice', 'delete', in_acme) # true
+puts permit.check('alice', 'delete', in_globex) # false
+puts permit.check('alice', 'read', in_globex) # true
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+
+$inAcme = new CheckResource('document', tenant: 'acme');
+$inGlobex = new CheckResource('document', tenant: 'globex');
+
+echo json_encode($permit->check('alice', 'delete', $inAcme)), "\n"; // true
+echo json_encode($permit->check('alice', 'delete', $inGlobex)), "\n"; // false
+echo json_encode($permit->check('alice', 'read', $inGlobex)), "\n"; // true
+```
+
+**Erlang**
+
+```erlang
+InAcme = #{type => ~"document", tenant => ~"acme"}.
+InGlobex = #{type => ~"document", tenant => ~"globex"}.
+
+{ok, DeleteInAcme} = permitio:check(Permit, ~"alice", ~"delete", InAcme).
+{ok, DeleteInGlobex} = permitio:check(Permit, ~"alice", ~"delete", InGlobex).
+{ok, ReadInGlobex} = permitio:check(Permit, ~"alice", ~"read", InGlobex).
+io:format("~p ~p ~p~n", [DeleteInAcme, DeleteInGlobex, ReadInGlobex]). %% true false true
+```
+
+**C++**
+
+```cpp
+permit::Resource in_acme("document");
+in_acme.tenant = "acme";
+permit::Resource in_globex("document");
+in_globex.tenant = "globex";
+
+std::cout << std::boolalpha << client.check("alice", "delete", in_acme) << '\n';  // true
+std::cout << client.check("alice", "delete", in_globex) << '\n';                  // false
+std::cout << client.check("alice", "read", in_globex) << '\n';                    // true
+```
+
+### Tenant APIs
+
+| Task | API reference |
+| --- | --- |
+| Create, list, update, and delete tenants | [Tenants API](https://api.permit.io/v2/redoc#tag/Tenants) |
+| Assign a user to a tenant through a role | [Role Assignments API](https://api.permit.io/v2/redoc#tag/Role-Assignments/operation/assign_role) |
+
+### Tenants in the Permit UI
+
+Manage tenants and their users in the [Directory](https://app.permit.io/user-management) screen. Select a tenant to see its users, or select **All Tenants** to see users across tenants.
+
+## Frequently asked questions
+
+### Can one user have different roles in different tenants?
+
+Yes. A role assignment ties a user to a role in one tenant, so the user `alice` can be `admin` in tenant `acme` and `viewer` in tenant `globex` in the same environment. A permission check names the tenant, and the PDP evaluates only the roles the user holds in that tenant.
+
+### How do I pass the tenant in a permission check?
+
+Set the tenant of the resource object in `permit.check()`, for example `{ type: "document", tenant: "acme" }` in Node.js. Every Permit SDK accepts a tenant there. See Pass the tenant in a permission check.
+
+### Can each tenant have its own roles or policy?
+
+No. Tenants are data, so a tenant gets role assignments but not a policy of its own. To isolate role schemas per customer, use separate projects or environments.
+
+### Does the Cloud PDP support multi-tenant authorization?
+
+Yes. Multi-tenant authorization is supported on the Cloud PDP and on an Edge PDP. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+
+### How many tenants does the free plan include?
+
+The Community plan on the [Permit.io pricing](https://www.permit.io/pricing) page lists Tenants 20 and MAU 1000.
+
+### Should I use a library or a service for per-organization roles?
+
+A library that reads roles from your own database keeps every decision in-process, which fits a single service with simple roles. Use Permit when several services need the same tenant-aware decisions, when people outside engineering change access, or when your customers' administrators manage their own users with [Permit Elements](/embeddable-uis/overview/).
+
+## Next steps
+
+- [Sync users](/how-to/sync-users/): create users and assign them roles in a tenant.
+- [Check permissions](/how-to/enforce-permissions/check/): call `permit.check()` with a tenant.
+- [Check permissions across all tenants](/how-to/enforce-permissions/all-tenants-check/): find every tenant where a user is allowed an action.
+- [Projects and environments](/manage-your-account/projects-and-env/): when to separate policy by project or environment instead of by tenant.

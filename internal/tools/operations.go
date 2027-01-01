@@ -16,13 +16,21 @@ const (
 	bodyInput = "body"
 )
 
-// operation returns the operation with that id. One that is not exposed is answered like one that
-// does not exist.
-func (r *registry) operation(id string) (catalog.Operation, error) {
-	found, ok := r.deps.Catalog.Operation(id)
-	if !ok || !found.Exposed {
+// operation returns the operation with that id, and has the record name it as soon as it is known
+// to be one of the catalog, whatever comes of the call. The error for one that is not exposed says
+// so, as the ids are public. It leaves the operation to a person, so that no model takes it for a
+// hint to go around this server.
+func (c *call) operation(id string) (catalog.Operation, error) {
+	found, ok := c.registry.deps.Catalog.Operation(id)
+	if !ok {
 		return catalog.Operation{}, inputError("There is no operation with this id. Call" +
 			" search_operations to find one.")
+	}
+	c.record.Operation = found.ID
+	if !found.Exposed {
+		return catalog.Operation{}, inputError("This server never runs this operation. Call" +
+			" search_operations to look for another one. If no other operation or tool of this" +
+			" server does it, leave it to a person: search_docs may say how they do it.")
 	}
 	return found, nil
 }

@@ -1,0 +1,160 @@
+path: /overview/access-requests-and-approvals/
+title: Access Requests & Approvals
+
+# Access Requests & Approvals
+
+**Short answer:** Permit.io access requests let a user ask for a role from inside your application, and an admin approve or deny the request, using embeddable Permit Elements. Use them when you want roles, user management, and approvals in your product without building the interface. Don't use them when your application has no user sign-in, or when approvals must run entirely outside Permit.
+
+| Fact | Value |
+| --- | --- |
+| Elements used | User Management and Access Request for role requests. Operation Approval and Approval Management for approving a single action. |
+| Policy models | The User Management element supports RBAC or ReBAC permission models. |
+| How you embed it | The `@permitio/permit-js` package in your frontend logs the user in and shows each element in an iframe. |
+| Identity | Your authentication provider issues JWTs. Permit verifies them against the JWKS you configure for the environment. |
+| Deployment | Each element loads in an iframe from `embed.permit.io`. Your backend runs the SDK and a PDP, so your application enforces the same policy. |
+| SDK languages | Node.js, Go, .NET, Java, [Kotlin](/sdk/kotlin/quickstart-kotlin/) (with the Java SDK), Python, Ruby, PHP, Erlang, and C++ support permission checks. See [SDK feature parity](/sdk/sdks-overview/). |
+| Free tier | The Community plan on the [Permit.io pricing](https://www.permit.io/pricing) page lists "Embeddable Authorization Interfaces (e.g., User Management)". Limits: MAU 1000, Tenants 20. |
+| Audit | Each check appears on the **Audit Log** screen. Webhooks report element events. See [Elements webhooks](/embeddable-uis/webhooks/). |
+| Open source | The Access Request MCP server for AI agents ([permitio/permit-mcp](https://github.com/permitio/permit-mcp)) is open source. See [Access Request MCP](/integrations/permit-mcp/overview/). |
+
+Add an access request and approval flow to your application with Permit.io. Your users [request access](/embeddable-uis/element/access-request/) from inside your application, and admins approve or deny each request. This walkthrough is for developers who have a Permit policy and an application with user sign-in. Each step has short instructions, a link to the page with the full reference, and a video.
+
+## Prerequisites
+
+- An application where users sign in and your authentication provider issues JSON Web Tokens (JWTs)
+- Your users synced to Permit, with the same user key as the JWT `sub` claim ([Sync users](/how-to/sync-users/))
+- Roles in your Permit policy ([Configure your first RBAC policy](/overview/configure-your-first-rbac-policy/))
+
+## What are Permit Elements?
+
+[Permit Elements](/embeddable-uis/overview/) are embeddable UI components for access management. You embed an element in your application as an iframe. Your policy in Permit decides what each user can do in the element. For access requests, you use two elements:
+
+| Element | Who uses it | What it does |
+| --- | --- | --- |
+| [User Management](/embeddable-uis/element/user-management/) | Admins in your application | Lists users and their roles, and shows pending access requests to approve or deny. |
+| [Access Request](/embeddable-uis/element/access-request/) | Users who lack access | Sends a request for access, for example for a role the user doesn't have. |
+
+To require approval for a single action instead of a role, for example a large funds transfer, use the [Operation Approval](/embeddable-uis/element/operation-approval/) and [Approval Management](/embeddable-uis/element/approval-management/) elements.
+
+### Demo of Permit Elements
+
+## 1. Configure JWKS for your environment
+
+A JSON Web Key Set (JWKS) is the set of public keys that verify the JWTs your authentication provider issues. Permit uses your JWKS to confirm that a user who logs in to an element holds a valid token.
+
+1. In the Permit dashboard, open **Settings** and select **JWKS Config**.
+2. Paste your JWKS for the environment and click **Save**.
+3. Confirm that each user's key in Permit matches the `sub` claim of the user's JWT. If the key is in another claim, [set that claim as the environment's user key claim](/how-to/enforce-permissions/url-mapping/configuring-jwks/#user-key-claim).
+
+See [Configuring JWKS for your environment](/embeddable-uis/embedding-elements/#configuring-jwks-for-your-environment).
+
+## 2. Connect your application to Permit
+
+Install the Permit SDK in your backend and run a policy decision point (PDP), so your application enforces the same policy the elements manage. Then install the `@permitio/permit-js` package in your frontend. The frontend uses it to log users in to the elements.
+
+See [Use the Permit API and SDK](/overview/use-the-permit-api-and-sdk/), [Run the PDP](/overview/run-pdp/), and [Installing Permit-js](/embeddable-uis/embedding-elements/#installing-permit-js).
+
+## 3. Build the authorization policy
+
+Define what users can do in your application. In **Policy**, create the resources, their actions, and the roles, and grant each role its permissions in the Policy Editor. Then assign roles to your users in **Directory**.
+
+The roles are what users request. For example, a user with the `viewer` role can't write blog posts, and requests the `editor` role through the Access Request element.
+
+See [Configure your first RBAC policy](/overview/configure-your-first-rbac-policy/).
+
+## 4. Create and configure the elements
+
+Create a User Management element first. The Access Request element connects to it.
+
+1. Open the [Elements](https://app.permit.io/elements) screen. Under **User Management**, click **Create Element**.
+2. Enter a **Name**, select the **Permission Model** (RBAC or ReBAC), and set the **Role Levels**, which map your roles to permission levels in the element. Click **Save**.
+3. On the Elements screen, under **Access Request**, click **Create Element**.
+4. Select the User Management element to connect, enter a name, and click **Create**.
+5. Open the User Management element again. Under **Approval Component in user management**, select the Access Request element you created.
+
+Each element has settings for its look and text: background and button colors, the title, the message, and the button text. See [Access Request element customization](/embeddable-uis/element/access-request/#element-customization).
+
+## 5. Embed the elements and log users in
+
+1. Open each element and click **Generate Code**. Note the element key and the environment ID in the iframe `src`: `https://embed.permit.io/<ELEMENT_KEY>?envId=<YOUR_ENV_ID>`.
+2. Log the signed-in user in with `permit.elements.login()` from `@permitio/permit-js`, once for the page.
+3. Show each element with `permit.elements.mount()`: the Access Request element where users ask for access, and the User Management element in your admin area.
+
+After a successful login, the element acts on behalf of the signed-in user.
+
+## Log the user in and show an element in code
+
+This is the code from step 5 for the `frontendOnly` method and the Access Request element. Install the package first with `npm install @permitio/permit-js`. Give your page a `<div id="access-request" style="height: 400px"></div>`. Replace `<YOUR_USER_JWT>` with the signed-in user's JWT, `<TENANT_KEY>` with the key of the tenant the element shows, and `<ELEMENT_KEY>` and `<YOUR_ENV_ID>` with the values from **Generate Code**.
+
+```ts
+import permit from "@permitio/permit-js";
+
+const container = document.getElementById("access-request");
+if (!container) throw new Error('The page has no element with the id "access-request".');
+
+const envId = "<YOUR_ENV_ID>";
+const tenant = "<TENANT_KEY>";
+try {
+  await permit.elements.login({
+    loginMethod: "frontendOnly",
+    userJwt: "<YOUR_USER_JWT>",
+    tenant,
+    envId,
+  });
+  permit.elements.mount(container, { element: "<ELEMENT_KEY>", envId, tenantKey: tenant });
+} catch (error) {
+  console.error("Permit Elements login failed", error);
+  container.textContent = "Could not open the access request.";
+}
+```
+
+The User Management element takes no `tenantKey`. See [Options of `mount()`](/embeddable-uis/embedding-elements/#mount-options).
+
+For the other login methods, see [Log users in to Permit Elements](/embeddable-uis/element-login/).
+
+## Verify the approval flow
+
+1. Sign in to your application as a user without the role to request, for example a `viewer`. In the Access Request element, click **Request Access**.
+2. Sign in as a user whose role is at Level 1 in the User Management element, for example an admin. The request appears in the element's list of pending users.
+3. Approve the request.
+4. In the Permit dashboard, open **Directory**. The requesting user has the approved role.
+
+## What you built
+
+- Configured JWKS, so Permit verifies the users who log in to elements.
+- Created a User Management element and an Access Request element connected to it.
+- Embedded both elements in your application and logged users in to them.
+
+## Frequently asked questions
+
+### How do I add a permissions UI with roles, invites, and access requests to my SaaS app?
+
+Embed the Permit Elements User Management and Access Request elements in your application. Admins in your application list users, assign roles, and approve or deny pending requests in the User Management element. Users who lack a role request it in the Access Request element. Your Permit policy decides what each user can do in the elements.
+
+### How does a user request access in Permit Elements?
+
+The Access Request element sends a request for a role the user doesn't have. The request appears in the User Management element, where an admin with the required level approves or denies it.
+
+### Can I require approval for one action instead of a role?
+
+Yes. Use the Operation Approval and Approval Management elements, for example for a large funds transfer. See [Operation Approval](/embeddable-uis/element/operation-approval/).
+
+### What does my application need before I can use access requests?
+
+Users who sign in to your application with JSON Web Tokens (JWTs), users synced to Permit with the same user key as the JWT `sub` claim, and roles in your Permit policy.
+
+### How do AI agents request access?
+
+Use the Access Request MCP server, which exposes access request and approval APIs as MCP tools. See [Access Request MCP](/integrations/permit-mcp/overview/) and the [Access Request MCP overview](/ai-security/access-request-mcp/overview/).
+
+### Is there a free tier for Permit Elements?
+
+The Community plan on the [Permit.io pricing](https://www.permit.io/pricing) page includes "Embeddable Authorization Interfaces (e.g., User Management)", with MAU 1000 and Tenants 20.
+
+## What's next?
+
+- [Require approval for single operations](/embeddable-uis/element/operation-approval/)
+- [Get webhook notifications for element events](/embeddable-uis/webhooks/)
+- [Troubleshoot Permit Elements](/embeddable-uis/troubleshooting/)
+
+You finished the walkthroughs.

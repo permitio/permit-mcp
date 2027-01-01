@@ -1,0 +1,60 @@
+path: /api/elements/overview/
+title: Permit Elements API overview
+
+# Permit Elements API overview
+
+Call the Permit Elements APIs from your backend to run approval workflows without the embedded UI. This section is for developers who build their own interface on top of Permit Elements, the embeddable UI components for user management, access requests, and approvals. Most element API calls take the ID of an element configuration, so start by listing the elements in your environment.
+
+## Prerequisites
+
+- An environment API key. See [Get your API key](/overview/get-api-key/).
+- The ID or key of your project and environment. See [Get the project and environment IDs](/api/examples/get-project-and-env/).
+- At least one element created in the Permit dashboard. See [Embed Permit Elements](/embeddable-uis/embedding-elements/).
+
+## List the elements in an environment
+
+Send a `GET` request to `/v2/elements/{proj_id}/{env_id}/config`. Replace `<project_id>`, `<env_id>`, and `<API secret key>` with your project ID or key, environment ID or key, and API key.
+
+```bash
+curl 'https://api.permit.io/v2/elements/<project_id>/<env_id>/config' \
+  -H 'authorization: Bearer <API secret key>' \
+  -H 'origin: https://app.permit.io'
+```
+
+The response lists each element configuration in the environment. Each item includes these fields:
+
+| Field | Description |
+| --- | --- |
+| `id` | Unique ID of the element configuration. Use it as `elements_config_id` in the other element API calls. |
+| `key` | URL-friendly key of the element configuration. The API also accepts the key in place of the ID. |
+| `name` | The element name shown in the dashboard. |
+| `elements_type` | The element type: `user_management`, `audit_log`, `approval_flow`, `operation_approval`, or `approval_management`. |
+| `is_active` | Whether the element is active. |
+
+The endpoint accepts the `page` and `per_page` query parameters (default 30, maximum 100 per page).
+
+## Element API pages
+
+| Page | Use it to |
+| --- | --- |
+| [Operation Approval API](/api/elements/operation_approval/) | Create, review, approve, deny, and cancel operation approvals as a signed-in element user. |
+| [Access Request API](/api/elements/access-requests/) | Create, review, approve, deny, and cancel access requests as a signed-in element user. |
+| [Access Request API with an API key](/api/elements/access-request-api/) | Run the same access request operations from a backend with your API key, without an element user session. |
+
+## Send the requests with an SDK
+
+Each SDK has methods or functions for these requests. The links go to an example:
+
+| SDK | Operation approvals, as a signed-in user | Access requests, as a signed-in user | Access requests, with your API key |
+| --- | --- | --- | --- |
+| Node.js, 3.1.0 or later | [`permit.elements.operationApprovals`](/api/elements/operation_approval/#nodejs-sdk) | [`permit.elements.accessRequests`](/api/elements/access-requests/#nodejs-sdk) | [`permit.api.accessRequests`](/api/elements/access-request-api/#nodejs-sdk) |
+| Go, 2.0.0 or later | [`client.Elements`](/api/elements/operation_approval/#go-sdk) | [`client.Elements`](/api/elements/access-requests/#go-sdk) | [`client.AccessRequests`](/api/elements/access-request-api/#go-sdk) |
+| .NET, 2.0.0 or later | [`permit.Elements`](/api/elements/operation_approval/#dotnet-sdk) | [`permit.Elements`](/api/elements/access-requests/#dotnet-sdk) | [`permit.AccessRequests`](/api/elements/access-request-api/#dotnet-sdk) |
+| Java, 3.0.0 or later | [`permit.elements()`](/api/elements/operation_approval/#java-sdk) | [`permit.elements()`](/api/elements/access-requests/#java-sdk) | [`permit.accessRequests()`](/api/elements/access-request-api/#java-sdk) |
+| Python, 3.2 or later | [`permit.elements`](/api/elements/operation_approval/#python-sdk) | [`permit.elements`](/api/elements/access-requests/#python-sdk) | [`permit.api.access_requests`](/api/elements/access-request-api/#python-sdk), 3.1 or later |
+| Ruby, 1.0.0 or later | [`permit.elements`](/sdk/ruby/early-access/#operation-approvals) | [`permit.elements`](/sdk/ruby/early-access/#elements-session) | [`permit.access_requests`](/sdk/ruby/early-access/#access-requests) |
+| PHP, 1.0.0 or later | [`$permit->elements()`](/sdk/php/early-access/#operation-approvals) | [`$permit->elements()`](/sdk/php/early-access/#elements-session) | [`$permit->accessRequests()`](/sdk/php/early-access/#access-requests) |
+| Erlang, 1.0.0 or later | [`permitio_elements`](/sdk/erlang/early-access/#operation-approvals) | [`permitio_elements`](/sdk/erlang/early-access/#elements-session) | [`permitio_access_requests`](/sdk/erlang/early-access/#access-requests) |
+| C++, 1.0.0 or later | [`client.elements()`](/sdk/cpp/early-access/#operation-approvals) | [`client.elements()`](/sdk/cpp/early-access/#elements-session) | [`client.access_requests()`](/sdk/cpp/early-access/#access-requests) |
+
+For every element endpoint and schema, see [Elements Configs](https://api.permit.io/v2/redoc#tag/Elements-Configs-(EAP)) in the API reference.

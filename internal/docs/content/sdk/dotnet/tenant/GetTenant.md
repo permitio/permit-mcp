@@ -1,0 +1,74 @@
+path: /sdk/dotnet/tenant/GetTenant/
+title: Get a tenant with the .NET SDK
+
+# Get a tenant with the .NET SDK
+
+`permit.Tenants.GetAsync()` fetches one tenant from a Permit.io environment. This reference is for .NET developers who read tenants from backend code.
+
+## `Tenants.GetAsync` signature
+
+`Task<TenantRead> GetAsync(string tenant, CancellationToken cancellationToken = default)`
+
+## `Tenants.GetAsync` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `tenant` | `string` | Yes | The key of the tenant. The tenant ID also works. |
+| `cancellationToken` | `CancellationToken` | No | Ends the call. |
+
+## Example: get a tenant
+
+The example prints the name and one attribute of the tenant `acme`. It uses a client named `permit`. See [Check permissions with the .NET SDK](/sdk/dotnet/quickstart-dotnet/).
+
+```csharp
+var tenant = await permit.Tenants.GetAsync("acme");
+Console.WriteLine(tenant.Name);
+if (tenant.Attributes is { } attributes && attributes.TryGetValue("plan", out var plan))
+{
+    Console.WriteLine(plan.GetString());
+}
+```
+
+## `TenantRead` properties
+
+On success, `Tenants.GetAsync` returns a `TenantRead`:
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `Key` | `string` | The key of the tenant, such as `acme`. |
+| `Id` | `string` | The ID that Permit assigned to the tenant, a UUID. |
+| `Name` | `string` | The name of the tenant. |
+| `Description` | `string?` | The description of the tenant. |
+| `Attributes` | `IReadOnlyDictionary<string, JsonElement>?` | The attributes of the tenant. `null` for a tenant without attributes. |
+| `CreatedAt`, `UpdatedAt` | `DateTimeOffset` | The times of creation and of the last change. |
+| `LastActionAt` | `DateTimeOffset` | The time of the creation. Permit never updates it, so it doesn't say when the tenant was last used. |
+
+## List tenants and their users
+
+`permit.Tenants.ListAllAsync()` returns all tenants, and filters them by a name, a key, or attributes. See [List tenants](/sdk/dotnet/tenant/ListTenants/).
+
+`permit.Tenants.ListAllTenantUsersAsync()` returns the users who belong to a tenant, and filters them by a role. See [List the users of a tenant](/sdk/dotnet/tenant/ListTenantUsers/).
+
+## Add or remove a user of a tenant
+
+A user belongs to a tenant from the first role that the user gets there. `permit.Tenants.AddUserAsync()` creates a user who belongs to a tenant without a role. See [Add a user to a tenant](/sdk/dotnet/tenant/AddUser/).
+
+`permit.Tenants.RemoveUserAsync()` removes a user with all roles in the tenant, and deletes the user when the user belongs to no other tenant. See [Remove a user from a tenant](/sdk/dotnet/tenant/RemoveUser/).
+
+## `Tenants.GetAsync` errors
+
+A call that fails throws one of these exceptions:
+
+| Exception | Cause |
+| --- | --- |
+| `PermitNotFoundException` | HTTP 404: the environment has no tenant with that key or ID. |
+| `ArgumentException` | `tenant` is blank or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+
+[Errors and retries](/sdk/dotnet/errors-and-retries/) describes the other exceptions and the retry rules.
+
+## Related tenant methods
+
+- [List tenants with the .NET SDK](/sdk/dotnet/tenant/ListTenants/)
+- [Create a tenant with the .NET SDK](/sdk/dotnet/tenant/CreateTenant/)
+- [Update a tenant with the .NET SDK](/sdk/dotnet/tenant/UpdateTenant/)
+- [Delete a tenant with the .NET SDK](/sdk/dotnet/tenant/DeleteTenant/)

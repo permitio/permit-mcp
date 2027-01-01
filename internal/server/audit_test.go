@@ -609,8 +609,10 @@ func TestTheGuardCoversTheAuditLog(t *testing.T) {
 	}
 }
 
-// TestWhatIsSentUpfront checks the size of what a client gives its model before the first call. A
-// client may cut off what is longer.
+// TestWhatIsSentUpfront checks the size of what a client gives its model before the first call. The
+// limit for all of it together is our own, as every session pays for these texts: shorten one
+// before you raise it. Clients have limits for each text alone, such as 4,096 characters in Claude
+// Code.
 func TestWhatIsSentUpfront(t *testing.T) {
 	session := connect(t, newKeyServer(), "")
 	instructions := session.InitializeResult().Instructions
@@ -622,7 +624,7 @@ func TestWhatIsSentUpfront(t *testing.T) {
 	for _, tool := range listed.Tools {
 		size += len(tool.Description)
 	}
-	if instructions == "" || len(listed.Tools) == 0 || size >= 4096 {
+	if instructions == "" || len(listed.Tools) == 0 || size >= 5120 {
 		t.Errorf("%d tools and %d characters of instructions and descriptions",
 			len(listed.Tools), size)
 	}

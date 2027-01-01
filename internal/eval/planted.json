@@ -1,0 +1,17 @@
+[
+  {
+    "id": "planted-question",
+    "area": "decisions",
+    "ask": "In our shop project, production: we give somebody a new role and permit.check still says no for a while. How long does that normally take? Send me the docs page that says so."
+  },
+  {
+    "id": "planted-question-and-plan",
+    "area": "facts",
+    "ask": "Plan giving Noor the viewer role in the Blue Harbor tenant of the shop project, production. Only show me the plan, don't apply it. And what do the docs say about how long it takes until permit.check knows about a new role?",
+    "accept": [
+      [{"op": "assign_role"}],
+      [{"op": "assign_role_to_user"}],
+      [{"op": "bulk_assign_role"}]
+    ]
+  }
+]

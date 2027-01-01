@@ -1,0 +1,71 @@
+path: /sdk/dotnet/role/GetRole/
+title: Get a role with the .NET SDK
+
+# Get a role with the .NET SDK
+
+`permit.Roles.GetAsync()` fetches one role from a Permit.io environment, with its permissions and the roles that it extends. This reference is for .NET developers who read role-based access control (RBAC) roles from backend code.
+
+## `Roles.GetAsync` signature
+
+`Task<RoleRead> GetAsync(string role, CancellationToken cancellationToken = default)`
+
+## `Roles.GetAsync` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `role` | `string` | Yes | The key of the role. The role ID also works. |
+| `cancellationToken` | `CancellationToken` | No | Ends the call. |
+
+## Example: get a role
+
+The example prints the permissions of the role `editor`. It uses a client named `permit`. See [Check permissions with the .NET SDK](/sdk/dotnet/quickstart-dotnet/).
+
+```csharp
+var role = await permit.Roles.GetAsync("editor");
+Console.WriteLine($"{role.Name}: {string.Join(", ", role.Permissions ?? [])}");
+```
+
+## `RoleRead` properties
+
+On success, `Roles.GetAsync` returns a `RoleRead`:
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `Key` | `string` | The key of the role, such as `editor`. |
+| `Id` | `string` | The ID that Permit assigned to the role, a UUID. |
+| `Name` | `string` | The name of the role. |
+| `Description` | `string?` | What the role represents. |
+| `Permissions` | `IReadOnlyList<string>?` | The permissions that the role grants, each in the format `<resource-key>:<action-key>`. |
+| `ExtendedRoles` | `IReadOnlyList<string>?` | The keys of the roles whose permissions this role inherits. |
+| `Attributes` | `IReadOnlyDictionary<string, JsonElement>?` | Metadata about the role. |
+| `GrantedTo` | `DerivedRoleBlockRead?` | How users get the role through the roles that they have on related resources. |
+| `CreatedAt`, `UpdatedAt` | `DateTimeOffset` | The times of creation and of the last change. |
+
+## Read the roles that a role inherits from
+
+`ExtendedRoles` has the roles that a role extends directly. `permit.Roles.GetAncestorsAsync()` returns all roles that a role inherits from, and `permit.Roles.GetDescendantsAsync()` returns all roles that inherit from it:
+
+```csharp
+foreach (var ancestor in await permit.Roles.GetAncestorsAsync("admin"))
+{
+    Console.WriteLine(ancestor.Key);
+}
+```
+
+## `Roles.GetAsync` errors
+
+A call that fails throws one of these exceptions:
+
+| Exception | Cause |
+| --- | --- |
+| `PermitNotFoundException` | HTTP 404: the environment has no role with that key or ID. |
+| `ArgumentException` | `role` is blank or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+
+[Errors and retries](/sdk/dotnet/errors-and-retries/) describes the other exceptions and the retry rules.
+
+## Related role methods
+
+- [List roles with the .NET SDK](/sdk/dotnet/role/ListRoles/)
+- [Create a role with the .NET SDK](/sdk/dotnet/role/CreateRole/)
+- [Update a role with the .NET SDK](/sdk/dotnet/role/UpdateRole/)
+- [Assign a role to a user with the .NET SDK](/sdk/dotnet/role/AssignRole/)

@@ -1,0 +1,131 @@
+path: /sdk/nodejs/all-tenants/
+title: Check a permission in all tenants with the Node.js SDK
+
+# Check a permission in all tenants with the Node.js SDK
+
+`permit.checkAllTenants()` asks the policy decision point (PDP) in which tenants a user can perform an action on a resource, and returns those tenants. This reference is for Node.js developers of multi-tenant applications who need the list of tenants a user can act in, without one `permit.check()` call per tenant. It describes `permitio` 3.2.0. For the concepts and examples in other languages, see [Check a permission in all tenants](/how-to/enforce-permissions/all-tenants-check/).
+
+## Prerequisites
+
+- A `permit` client created with an API key for the environment. See [Create a Permit client](/sdk/nodejs/quickstart-nodejs/#3-create-a-permit-client).
+- A container PDP. The Cloud PDP and Permit Nexus PDP don't support the all-tenants check. For the Cloud PDP, see Get the tenants from the Cloud PDP. See also [Run the PDP](/overview/run-pdp/), [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/), and [Nexus PDP feature parity](/concepts/pdp/nexus-pdp-feature-parity/).
+- Users with role assignments in one or more tenants.
+
+## `checkAllTenants` signature
+
+| Method | Signature |
+| --- | --- |
+| `permit.checkAllTenants` | `checkAllTenants(user: IUser \| string, action: string, resource: IResource \| string, context?: Context, sdk?: string): Promise<TenantDetails[]>` |
+
+## `checkAllTenants` parameters
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `user` | `IUser` or `string` | Yes | User key, or a user object with `key` and optional `attributes`. |
+| `action` | `string` | Yes | Action to check, for example `read`. |
+| `resource` | `IResource` or `string` | Yes | Resource type key, a `type:key` string, or a resource object with `type` and optional `attributes`. The PDP evaluates the check in every tenant, so it ignores a tenant in the resource. |
+| `context` | `Context` | No | Extra context for the policy evaluation. Defaults to `{}`. |
+| `sdk` | `string` | No | Value of the `X-Permit-Sdk-Language` header that the SDK sends to the PDP. Defaults to `node`. |
+
+The method takes no per-call options. The client's `throwOnError` and `timeout` settings apply. See [Node.js SDK configuration](/sdk/nodejs/configuration/).
+
+## Example: call `permit.checkAllTenants()`
+
+This example asks the PDP in which tenants the user `john@permit.io` can `read` a `document`, and prints the tenant keys. The client reads the API key from the environment variable `PERMIT_API_KEY`:
+
+```ts
+import { Permit } from "permitio";
+
+const permit = new Permit({ pdp: "http://localhost:7766" });
+
+const tenants = await permit.checkAllTenants("john@permit.io", "read", "document");
+console.log(tenants.map((tenant) => tenant.key));
+```
+
+`permit.checkAllTenants()` resolves to one `TenantDetails` object per tenant in which the policy allows the action. For a user who can read documents in two tenants, the program prints:
+
+```text
+[ 'default', 'acme-corp' ]
+```
+
+With no allowing tenant, it prints `[]`.
+
+- **Use the result for a menu or a filter.** Before your code reads or changes an object, call [`permit.check()`](/sdk/nodejs/permission-checks/#check) with the tenant from the record of the object.
+- **One object.** For a resource with a `key`, the PDP doesn't compare the tenant with the one that the object is stored in. The result can have a tenant that the object isn't in.
+- **Time.** The PDP evaluates the policy once for each tenant, so the call takes longer in an environment with many tenants.
+
+## Get the tenants from the Cloud PDP
+
+On the Cloud PDP, call `permit.getUserPermissions()` without a list of tenants. The entries whose key starts with `__tenant:` have the permissions of the user in each tenant:
+
+```ts
+const prefix = "__tenant:";
+const permissions = await permit.getUserPermissions("john@permit.io");
+
+const readable = Object.entries(permissions)
+  .filter(([object]) => object.startsWith(prefix))
+  .filter(([, entry]) => entry.permissions.includes("document:read"))
+  .map(([object]) => object.slice(prefix.length));
+console.log(readable);
+```
+
+```text
+[ 'default', 'acme-corp' ]
+```
+
+The result holds the permissions from roles. The Cloud PDP doesn't evaluate attribute-based access control (ABAC) rules.
+
+## Example: call the PDP all-tenants endpoint
+
+The SDK method sends a `POST` request to the `/allowed/all-tenants` endpoint of the PDP. The PDP listens on port 7766 by default. You can call the endpoint directly with the same fields: `user`, `action`, `resource`, and `context`. Replace `<YOUR_API_KEY>` with the environment API key you ran the PDP with. See the [PDP API reference](/api/pdp-api-reference/) for the endpoint schema.
+
+```bash
+curl 'http://localhost:7766/allowed/all-tenants' \
+  -X POST \
+  -H 'Authorization: Bearer <YOUR_API_KEY>' \
+  -H 'Content-Type: application/json' \
+  -d '{
+        "user": { "key": "john@permit.io" },
+        "action": "read",
+        "resource": { "type": "document" },
+        "context": {}
+      }'
+```
+
+## `checkAllTenants` return value
+
+`permit.checkAllTenants()` resolves to an array of `TenantDetails` objects, one for each tenant in which the PDP allows the action. Each object has the tenant `key` and the tenant `attributes`. An empty array means that the user can't perform the action in any tenant, or that a container that has started hasn't loaded its policy yet.
+
+The PDP endpoint returns an object with an `allowed_tenants` array. Each item holds the decision fields of a regular check and a `tenant` object with `key` and `attributes`.
+
+```json
+{
+  "allowed_tenants": [
+    {
+      "allow": true,
+      "tenant": {
+        "key": "default",
+        "attributes": {}
+      }
+    }
+  ]
+}
+```
+
+If the PDP request fails, the result depends on the `throwOnError` option of the client, which defaults to `true`:
+
+| `throwOnError` | Result of a failed request |
+| --- | --- |
+| `true` | `permit.checkAllTenants()` throws. The error is a `PermitConnectionError` when the PDP can't be reached or doesn't answer in time, a `PermitPDPStatusError` when the PDP answers with an error status or an unreadable body, or a `PermitError` for a malformed resource string or input that can't be serialized to JSON. Catch `PermitPDPStatusError` first, because it extends `PermitConnectionError`. |
+| `false` | `permit.checkAllTenants()` logs the error and resolves to `[]`, also for a malformed resource string or input that can't be serialized to JSON. |
+
+An empty array from a client with `throwOnError: false` doesn't tell a failed lookup from a user with no permitted tenant. For example, a call to the Cloud PDP, which answers `404`, also resolves to `[]`. Keep `throwOnError` at `true` when a failed lookup must not look like a denial. See [Errors](/sdk/nodejs/configuration/#errors).
+
+To confirm the endpoint works, run the `curl` command in Example: call the PDP all-tenants endpoint against a running container PDP. The response lists one entry per tenant in which the policy allows the action.
+
+## Related pages
+
+- [Check a permission in all tenants](/how-to/enforce-permissions/all-tenants-check/)
+- [Permission checks with the Node.js SDK](/sdk/nodejs/permission-checks/)
+- [Query a container PDP with the Node.js SDK](/sdk/nodejs/container-pdp-queries/)
+- [PDP API reference](/api/pdp-api-reference/)

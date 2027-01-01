@@ -1,0 +1,81 @@
+path: /how-to/deploy/cloud-hosts/aws-ecs-fargate/
+title: Deploy the PDP on AWS ECS Fargate
+
+# Deploy the PDP on AWS ECS Fargate
+
+Run the Permit.io policy decision point (PDP) as an Amazon Elastic Container Service (ECS) service on AWS Fargate. This page is for operators who run workloads on AWS and want a PDP inside their VPC, including for applications on AWS Lambda.
+
+## Prerequisites
+
+- An AWS account with permission to create ECS clusters, task definitions, and services.
+- A VPC that your application runs in.
+- Your environment API key. See [Get your API key](/overview/get-api-key/).
+
+## Example task definition
+
+The [ECS task definition example](https://github.com/permitio/examples/blob/main/pdp-deployments/aws/ecs-task-definition.json) in the permitio/examples repository is a working starting point. The example:
+
+- Runs `permitio/pdp-v2:0.9.17` on Fargate (ARM64) with 1 vCPU and 2 GiB of memory.
+- Maps only container port `7000`, the PDP API.
+- Reads `PDP_API_KEY` from a JSON key of an AWS Secrets Manager secret.
+- Marks the container unhealthy when `/healthy` stops answering.
+- Sends logs to the CloudWatch Logs group `/ecs/permit-pdp`.
+
+To use the example, replace the `<ACCOUNT_ID>`, `<REGION>`, and `<SECRET_NAME>` placeholders with your own values, then register it:
+
+```bash
+aws ecs register-task-definition --cli-input-json file://ecs-task-definition.json
+```
+
+The [example's README](https://github.com/permitio/examples/tree/main/pdp-deployments/aws) has the secret, the execution role, and the `create-service` command. The steps below create the same setup in the ECS console.
+
+## 1. Create an ECS cluster
+
+In the ECS console, create a cluster. Under **Infrastructure**, select **AWS Fargate (serverless)**.
+
+(Image: ECS Create cluster form with the cluster name pdp-example and AWS Fargate (serverless) selected under Infrastructure)
+
+## 2. Create a task definition for the PDP
+
+In the ECS console, create a task definition with a Fargate launch type and these settings:
+
+| Setting | Value |
+| --- | --- |
+| Image URI | A pinned tag, such as `permitio/pdp-v2:0.9.17` |
+| Container port `7000` | Required. The PDP API port. The SDKs send `permit.check()` requests to this port. |
+| Container port `8181` | Optional. The port of Open Policy Agent (OPA) inside the PDP. Open it only to call OPA directly. |
+| CPU and memory | Start with 1 vCPU. Increase CPU and memory for high load. See [System requirements and performance](/how-to/deploy/deploy-to-production/#system-requirements-and-performance-optimization). |
+| `PDP_API_KEY` environment variable | Your environment API key. Store the key in AWS Secrets Manager and reference it, as the example task definition does, so the key doesn't appear in plain text in the task definition. |
+| `PDP_OPA_CLIENT_QUERY_TIMEOUT` environment variable | Optional. Timeout in seconds for each query from the PDP to OPA. The default is `1`. Raise it for heavy queries, such as bulk checks or listing a user's tenants. |
+
+(Image: ECS task definition Infrastructure requirements section with AWS Fargate as the launch type and CPU and memory task size fields) (Image: ECS container details form with a permitio/pdp-v2 image, port mappings 7000 and 8181, and the PDP_API_KEY environment variable)
+
+## 3. Create an ECS service that runs the PDP
+
+1. Open the cluster, go to the **Services** tab, and click **Create**.
+2. Under **Deployment configuration**, choose **Service** as the application type, select the PDP task definition family, name the service, and set **Desired tasks**.
+3. Under networking, choose the VPC and subnets your application runs in. Choose a security group that allows inbound TCP on port `7000` from your application.
+4. Create the service.
+
+(Image: ECS cluster page with the Services tab open and the Create button) (Image: ECS create service form with Service selected as the application type, a task definition family, the service name pdp-service, and one desired task)
+
+> **Warning: Network access to the PDP**
+>
+> Anyone who can reach port `7000` on the PDP can send it permission checks. Allow inbound traffic only from your application's security group, and don't assign a public IP address unless you need one.
+
+## 4. Verify the PDP is running
+
+1. In the cluster's **Tasks** tab, confirm the PDP task has the status **Running**.
+2. From a host in the same VPC, send a `GET` request to `http://<PDP_TASK_ADDRESS>:7000/health`. Replace `<PDP_TASK_ADDRESS>` with the task's private IP address. A healthy PDP returns HTTP `200` with `"status": "ok"`.
+
+If the task stops, read the container logs, for example in CloudWatch Logs when the task definition uses the `awslogs` log driver. An invalid `PDP_API_KEY` stops the PDP at startup.
+
+## 5. Connect your application to the PDP
+
+Set the PDP URL in your SDK to `http://<PDP_ADDRESS>:7000`, where `<PDP_ADDRESS>` is the address your application uses to reach the service, such as a load balancer or a service discovery name. See [Connect your SDK to the PDP](/how-to/deploy/deploy-to-production/#using-the-pdp).
+
+## Next steps
+
+- [Choose a PDP deployment model](/how-to/deploy/overview/)
+- [Run the PDP in offline mode](/how-to/deploy/offline-mode/)
+- [Monitor your PDPs](/how-to/monitoring-pdps/)

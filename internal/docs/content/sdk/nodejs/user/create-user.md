@@ -1,0 +1,135 @@
+path: /sdk/nodejs/user/create-user/
+title: Create a user with the Node.js SDK
+
+# Create a user with the Node.js SDK
+
+`permit.api.users.create()` creates a user in the Permit.io environment that your Node.js SDK client is connected to. After Permit has the user, `permit.check()` can evaluate permission checks for that user. This reference is for backend developers who add users to Permit from code.
+
+`permit.api.users.create()` fails if a user with the same key exists. To create a user or update an existing one in a single call, use [Sync a user with the Node.js SDK](/sdk/nodejs/user/sync-user/).
+
+## Prerequisites
+
+- The `permitio` package, version 3 or later, and the `PERMIT_API_KEY` environment variable with your [environment API key](/overview/get-api-key/). See [Create a Permit client](/sdk/nodejs/quickstart-nodejs/#3-create-a-permit-client).
+- An ES module for the examples, because they use `await` outside a function: a `.ts` file with `"type": "module"` in `package.json`, or an `.mjs` file.
+- The roles and tenants of `role_assignments`. See [Create a role with the Node.js SDK](/sdk/nodejs/role/create-role/) and [Create a tenant with the Node.js SDK](/sdk/nodejs/tenant/create-tenant/).
+
+## Method signature
+
+| Method | Signature |
+| --- | --- |
+| `permit.api.users.create` | `create<Attributes extends object = object>(userData: UserCreate): Promise<UserRead<Attributes>>` |
+
+In TypeScript, pass a type argument to type the `attributes` of the result, for example `permit.api.users.create<{ department?: string }>(user)`. The SDK doesn't check the values at run time. See [TypeScript types for attribute values](/sdk/nodejs/user/user-attributes-and-invites/#attribute-types).
+
+`permit.api.createUser()` is deprecated in version 2.x, and version 3.0 removes it. Call `permit.api.users.create()` instead. See [Upgrading from 2.x](/sdk/nodejs/quickstart-nodejs/#upgrading-from-2x).
+
+## Parameters
+
+The method takes one argument: a `UserCreate` object.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string` | Yes | Unique identifier of the user in the environment, such as the user ID from your identity provider. Pass the same key to `permit.check()`. A key holds ASCII letters, digits, and the characters `\|`, `@`, `+`, `-`, `.`, and `_`. You can't change the key later. |
+| `email` | `string` or `null` | No | Email of the user. It doesn't have to be unique, because the key identifies the user. |
+| `first_name` | `string` or `null` | No | First name of the user. |
+| `last_name` | `string` or `null` | No | Last name of the user. |
+| `attributes` | `object` or `null` | No | User attributes that attribute-based access control (ABAC) policies can evaluate. The values are JSON values. A `Date` is stored as its ISO 8601 text. |
+| `role_assignments` | `UserRoleCreate[]` or `null` | No | Roles to assign to the user in the same request. |
+
+### Role assignment fields
+
+Each item of `role_assignments` is a `UserRoleCreate` object:
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `role` | `string` | Yes | Key of the role. |
+| `tenant` | `string` or `null` | For a role in a tenant | Key of the tenant in which the role applies. |
+| `resource_instance` | `string` or `null` | For a resource role | Resource instance on which the role applies, in the format `resource_type:resource_instance_key`, such as `document:budget`. Leave it out for a role in a tenant. |
+
+The role and the tenant must exist. A resource instance that doesn't exist is created in the tenant that you name with it.
+
+## Example
+
+The example creates the user `jane@permit.io` with two attributes and the role `viewer` in the tenant `acme-corp`:
+
+```ts
+import { Permit } from "permitio";
+
+const permit = new Permit();
+
+const user = await permit.api.users.create({
+  key: "jane@permit.io",
+  email: "jane@permit.io",
+  first_name: "Jane",
+  last_name: "Doe",
+  attributes: { department: "sales", level: 2 },
+  role_assignments: [{ role: "viewer", tenant: "acme-corp" }],
+});
+
+console.log(user.key);
+for (const { tenant, roles } of user.associated_tenants ?? []) {
+  console.log(`${roles.join(", ")} in ${tenant}`);
+}
+```
+
+```text
+jane@permit.io
+viewer in acme-corp
+```
+
+The next example uses the same `permit` client.
+
+## Tell an existing user from other failures
+
+A second `create()` with the same key throws a `PermitApiError`, also when all the fields are the same:
+
+```ts
+import { ApiErrorCode, PermitApiError } from "permitio";
+
+try {
+  await permit.api.users.create({ key: "john@permit.io" });
+} catch (error) {
+  if (error instanceof PermitApiError && error.errorCode === ApiErrorCode.DuplicateEntity) {
+    console.log(`The user exists (status ${error.status})`);
+  } else {
+    throw error;
+  }
+}
+```
+
+```text
+The user exists (status 409)
+```
+
+If the next step of your code is to update the user, call `permit.api.users.sync()` and leave out the `catch`.
+
+## Return value
+
+The method resolves to a `UserRead` object: the fields you sent, plus `id`, `organization_id`, `project_id`, `environment_id`, `created_at`, `updated_at`, and `associated_tenants` with the roles of the user. [Get a user](/sdk/nodejs/user/get-user/#user-fields) describes each field.
+
+## Errors
+
+| Error | Cause |
+| --- | --- |
+| `PermitApiError` with `status` `409` | A user with this key exists, or a role assignment names a resource instance that belongs to another tenant. |
+| `PermitApiError` with `status` `404` | A role, a tenant, or a resource of a role assignment doesn't exist. |
+| `PermitApiError` with `status` `422` | A field failed the validation of the Permit API, such as a space in the key or an email that isn't an email address. `validationErrors` names the fields. |
+| `PermitApiError` with `status` `400` | A role assignment names a resource instance that doesn't exist, and no tenant to create it in. |
+| `PermitApiError` without a `status` | No answer arrived, and the change can be made all the same. `code` holds the reason, such as `ECONNRESET`. |
+| `PermitApiError` with `status` `401` or `403` | The API key has no access to the environment. |
+| `PermitContextError` | The SDK can't read what the API key gives access to, and doesn't send the call. The key is wrong, the Permit API can't be reached, or the key is for a project or an organization and no [environment is selected](/sdk/nodejs/environment-administration/#select-an-environment). |
+
+The SDK never sends `create()` a second time by itself. After an error without a `status`, or with a `status` of `500` or higher, the user can exist already. Read the user with [`permit.api.users.get()`](/sdk/nodejs/user/get-user/), or use `permit.api.users.sync()`, which you can repeat.
+
+The SDK also writes one log line at the `error` level for each request that fails. The outputs on this page leave it out. See [Logging](/sdk/nodejs/configuration/#logging) and [Handle errors and retries in the Node.js SDK](/sdk/nodejs/errors-and-retries/).
+
+The policy decision point (PDP) gets the user from Permit a moment after `create()` resolves, and a check in that moment can deny. To wait until the PDP has the user, see [Wait for one write](/how-to/manage-data/local-facts-uploader/#operation-specific-configuration).
+
+## Related pages
+
+- [Sync a user with the Node.js SDK](/sdk/nodejs/user/sync-user/)
+- [Update a user with the Node.js SDK](/sdk/nodejs/user/update-user/)
+- [Assign a role to a user with the Node.js SDK](/sdk/nodejs/role/assign-role/)
+- [Bulk create users](/sdk/nodejs/bulk-requests-examples/#3-bulk-create-users)
+- [Sync users](/how-to/sync-users/)
+- [Create user API endpoint](https://api.permit.io/v2/redoc#tag/Users/operation/create_user)

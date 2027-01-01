@@ -1,0 +1,61 @@
+path: /sdk/dotnet/role/ListRoles/
+title: List roles with the .NET SDK
+
+# List roles with the .NET SDK
+
+`permit.Roles.ListAsync()` returns one page of the roles in a Permit.io environment, and `permit.Roles.ListAllAsync()` returns all of them. This reference is for .NET developers who read role-based access control (RBAC) roles from backend code.
+
+## `Roles.ListAsync` and `Roles.ListAllAsync` signatures
+
+`Task<Page<RoleRead>> ListAsync(RoleListOptions? options = null, CancellationToken cancellationToken = default)`
+
+`IAsyncEnumerable<RoleRead> ListAllAsync(RoleListOptions? options = null, CancellationToken cancellationToken = default)`
+
+## `RoleListOptions` properties
+
+All properties are optional:
+
+| Property | Type | Default | Description |
+| --- | --- | --- | --- |
+| `Search` | `string?` | `null` | Text to search for in the role name or key. A `*` stands for any text. See [Filter a list](/sdk/dotnet/lists-and-pagination/#filters). |
+| `Attributes` | `IReadOnlyDictionary<string, object?>?` | `null` | Keeps the roles whose attributes have all these values. See [Filter by attribute](/sdk/dotnet/lists-and-pagination/#filter-by-attribute). |
+| `IncludeTotalCount` | `bool` | `false` | Whether the page has a `TotalCount`. |
+| `Page` | `int` | `1` | The page to read, or the page that `ListAllAsync` starts at. |
+| `PerPage` | `int?` | `null` | The number of roles on each page, at most 100. Without it, a page of `ListAsync` has 30 roles. |
+
+## Example: list all roles
+
+The example prints the key of every role. It uses a client named `permit`. See [Check permissions with the .NET SDK](/sdk/dotnet/quickstart-dotnet/).
+
+```csharp
+await foreach (var role in permit.Roles.ListAllAsync())
+{
+    Console.WriteLine(role.Key);
+}
+```
+
+After a [`Roles.BulkReplaceAsync`](/sdk/dotnet/bulk-operations/#bulk-roles) that creates more roles than a page holds, the loop can miss a role or return one twice, even when nothing changes. Before you act on a missing role, read it with [`Roles.GetAsync`](/sdk/dotnet/role/GetRole/).
+
+This example reads the first page of the roles that have `admin` in their name or key:
+
+```csharp
+using PermitSDK;
+
+var page = await permit.Roles.ListAsync(
+    new RoleListOptions { Search = "admin", PerPage = 10, IncludeTotalCount = true }
+);
+Console.WriteLine($"{page.Items.Count} of {page.TotalCount} roles");
+```
+
+## Return values and errors of the role lists
+
+`Roles.ListAsync` returns a `Page<RoleRead>`, and `Roles.ListAllAsync` returns the `RoleRead` values of all pages. [Get a role](/sdk/dotnet/role/GetRole/#roleread) lists the properties of a `RoleRead`, and [Lists and pagination](/sdk/dotnet/lists-and-pagination/) those of a `Page<T>`.
+
+Both methods throw an `ArgumentException` when a filter is blank, `Page` is less than 1, or `PerPage` isn't between 1 and 100. The SDK then sends no request. [Errors and retries](/sdk/dotnet/errors-and-retries/) describes the other exceptions and the retry rules.
+
+## Related role methods
+
+- [Get a role with the .NET SDK](/sdk/dotnet/role/GetRole/)
+- [Create a role with the .NET SDK](/sdk/dotnet/role/CreateRole/)
+- [Delete a role with the .NET SDK](/sdk/dotnet/role/DeleteRole/)
+- [List the roles assigned to a user with the .NET SDK](/sdk/dotnet/role/ListAssignedRoles/)

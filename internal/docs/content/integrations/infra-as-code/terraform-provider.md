@@ -1,0 +1,1111 @@
+path: /integrations/infra-as-code/terraform-provider/
+title: Manage Permit.io policies with Terraform
+
+# Manage Permit.io policies with Terraform
+
+(Image: Terraform logo next to the Permit.io logo)
+
+Define your Permit.io authorization model (resources, actions, roles, condition sets, relations, users, groups, and relationship tuples) as Terraform code, and apply it to a Permit environment with the Permit.io Terraform provider. With a project-level or organization-level API key, the provider also manages projects, environments, API keys, and policy repositories. This page is for developers and platform engineers who manage infrastructure with Terraform or OpenTofu and want the same review and version control for their authorization policy.
+
+With the provider, a policy change is a change to a `.tf` file. You review it in a pull request, see the planned changes with `terraform plan`, and apply the same configuration to each environment.
+
+This page describes version 1.x of the provider. A resource type, argument, or behavior that needs version 1.1.0, 1.2.0, or 1.3.0 or later says so. If your configuration pins a 0.0.x version, see Upgrade from 0.0.x. If it pins 1.0.x, see Upgrade from 1.0.x to 1.1.0. If it pins 1.1.x, see Upgrade from 1.1.x to 1.2.0. If it pins 1.2.x, see Upgrade from 1.2.x to 1.3.0.
+
+> **Tip: Export an existing environment**
+>
+> If you already configured an environment in the Permit dashboard, the Permit CLI can [export the environment to a Terraform file](/how-to/permit-cli/permit-cli-envs/#terraform-and-iac). Start from the exported file instead of writing the configuration by hand. The exported file always pins `version = "~> 0.0.12"`, which selects 0.0.x. Its provider block sets `api_url` and `api_key`, which in 1.0 take precedence over `PERMITIO_API_URL` and `PERMITIO_API_KEY`. Read Upgrade from 0.0.x first, then set the constraint to `~> 1.0`.
+
+## Prerequisites
+
+- [Terraform](https://developer.hashicorp.com/terraform/install) 1.5.7 through 1.17, or [OpenTofu](https://opentofu.org/docs/intro/install/) 1.11 through 1.13. On a Mac, macOS 13 or later. See Supported versions and platforms.
+- A [Permit.io account](https://app.permit.io).
+- Basic knowledge of [Terraform configuration syntax](https://developer.hashicorp.com/terraform/language).
+
+### Supported versions and platforms
+
+Versions 1.0 through 1.3 of the provider support Terraform 1.5.7 through 1.17 and OpenTofu 1.11 through 1.13. The provider is tested on Terraform 1.5.7 and 1.17, and on OpenTofu 1.11, 1.12, and 1.13.
+
+A newer Terraform or OpenTofu release isn't tested with the provider. If you use one, read each plan before you apply it.
+
+Each provider release is published for 13 platforms: `darwin_amd64`, `darwin_arm64`, `freebsd_386`, `freebsd_amd64`, `freebsd_arm`, `freebsd_arm64`, `linux_386`, `linux_amd64`, `linux_arm`, `linux_arm64`, `windows_386`, `windows_amd64`, and `windows_arm64`. The tests run on `linux_amd64` with each tested Terraform and OpenTofu version, and on `darwin_arm64` and `windows_amd64` with Terraform 1.17. The other platforms are cross-compiled and not tested.
+
+On macOS, the provider needs macOS 13 (Ventura) or later, because it is built with Go 1.27. On macOS 12, the newest release that runs is 0.0.27, and on macOS 11 it is 0.0.25. Neither gets security fixes, and 0.0.25 has known vulnerabilities. Use one only until you can run Terraform on macOS 13 or later, or on another machine, such as a Linux CI runner. To pin one, see Upgrade from 0.0.x.
+
+## 1. Get your API key
+
+The provider changes the objects of one Permit environment. The level of the API key, together with the `project` and `environment` provider arguments, decides which environment that is:
+
+| API key level | `project` | `environment` | Environment the provider manages |
+| --- | --- | --- | --- |
+| Environment | Optional. Must name the key's project. | Optional. Must name the key's environment. | The key's environment. |
+| Project | Optional. Must name the key's project. | Needed by the resource types and data sources that work in an environment. | The environment that `environment` names, in the key's project. |
+| Organization | Needed together with `environment`. | Needed by the resource types and data sources that work in an environment. | The environment that `environment` names, in the project that `project` names. |
+
+`project` and `environment` each take a key or an ID. Set them in the provider block, or in the `PERMITIO_PROJECT` and `PERMITIO_ENVIRONMENT` environment variables. See Provider arguments. Version 1.1.0 takes keys of all three levels. Version 1.0 takes environment-level keys only.
+
+The key level that each resource type needs:
+
+- Resource types and data sources that work in an environment, such as `permitio_resource` and `permitio_role`: an environment-level key, or a project-level or organization-level key with `environment` set. A project-level or organization-level key without `environment` fails them with `Missing Permit.io environment`.
+- `permitio_project`: an organization-level key creates a project. A project-level key of the project can import, update, and delete it.
+- `permitio_environment`: a project-level or organization-level key of the environment's project creates an environment. An environment-level key can import, update, and delete its own environment.
+- `permitio_policy_repo`: a project-level or organization-level key of the repository's project.
+- `permitio_api_key`: an admin key whose scope covers the new key.
+- `permitio_environment_api_key` data source: a key of the organization, the project, or the environment that it reads.
+
+To copy the API key of an environment, see [Get your API key](/overview/get-api-key/). For project-level and organization-level keys, see [API key levels](/manage-your-account/workspace-settings/#organization-vs-project-vs-environment-keys).
+
+Each time the provider starts, on every `plan` and `apply`, it asks the Permit API which organization, project, and environment the key belongs to, and checks the project and environment that `project` and `environment` name. A project or environment that doesn't exist, that the key can't read, or that doesn't match the key's own project or environment fails the run before the provider reads or changes any object. The error names the argument or environment variable that set it.
+
+> **Warning: Keep the API key out of your repository**
+>
+> Anyone with an API key can change what the key covers through the Permit API. An organization-level key covers every project and environment of the workspace. Use the lowest key level that covers your configuration, and don't commit the key to your repository.
+
+## 2. Write your first configuration
+
+Create a directory for the Terraform project and add the following files. The steps use an environment-level API key. For a project-level or organization-level key, see Projects and environments.
+
+`main.tf` requires the Permit.io provider, configures it, and defines a `document` resource with three actions and three roles:
+
+```hcl
+terraform {
+  required_providers {
+    permitio = {
+      source  = "permitio/permit-io"
+      version = "~> 1.0"
+    }
+  }
+}
+
+# Configure the Permit.io provider
+provider "permitio" {
+  api_key = var.permit_api_key
+  api_url = var.permit_api_url
+}
+
+# Define a resource (e.g., documents in your application)
+resource "permitio_resource" "document" {
+  key         = "document"
+  name        = "Document"
+  description = "A confidential document that users can read and write"
+
+  actions = {
+    "read" = {
+      "name"        = "Read"
+      "description" = "Read a document"
+    }
+    "write" = {
+      "name"        = "Write"
+      "description" = "Write to a document"
+    }
+    "delete" = {
+      "name"        = "Delete"
+      "description" = "Delete a document"
+    }
+  }
+
+  attributes = {
+    "title" = {
+      "description" = "The title of the document"
+      "type"        = "string"
+    }
+    "owner" = {
+      "description" = "The owner of the document"
+      "type"        = "string"
+    }
+  }
+}
+
+# Define roles with specific permissions
+resource "permitio_role" "reader" {
+  key         = "reader"
+  name        = "Reader"
+  description = "Can read documents but cannot modify them"
+  permissions = ["document:read"]
+
+  depends_on = [permitio_resource.document]
+}
+
+resource "permitio_role" "writer" {
+  key         = "writer"
+  name        = "Writer"
+  description = "Can read and write documents"
+  permissions = ["document:read", "document:write"]
+
+  depends_on = [permitio_resource.document]
+}
+
+resource "permitio_role" "admin" {
+  key         = "admin"
+  name        = "Administrator"
+  description = "Full access to documents including deletion"
+  permissions = ["document:read", "document:write", "document:delete"]
+
+  depends_on = [permitio_resource.document]
+}
+```
+
+In `main.tf`:
+
+- `source = "permitio/permit-io"` has no registry host name, so Terraform installs the provider from the Terraform Registry, and OpenTofu installs it from the OpenTofu Registry.
+- `version = "~> 1.0"` accepts version 1.0.0 and every later 1.x release, such as 1.1.0, and never 2.0.0 or later. `terraform init -upgrade` moves to the newest release that the constraint accepts. For the latest release, see the [provider page in the Terraform Registry](https://registry.terraform.io/providers/permitio/permit-io/latest).
+- `api_key` and `api_url` read the `permit_api_key` and `permit_api_url` variables, which `variables.tf` declares and `terraform.tfvars` sets. To pass the API key in an environment variable instead, see Pass the API key in environment variables.
+
+`variables.tf` declares input variables for the API key and API URL. `sensitive = true` keeps Terraform from printing the key in plan output:
+
+```hcl
+variable "permit_api_key" {
+  description = "Permit.io API key"
+  type        = string
+  sensitive   = true
+}
+
+variable "permit_api_url" {
+  description = "Permit.io API URL"
+  type        = string
+  default     = "https://api.permit.io"
+}
+```
+
+`terraform.tfvars` sets the variable values. Add `terraform.tfvars` to `.gitignore`, because the file contains your API key:
+
+```hcl
+permit_api_key = "your-actual-api-key-here"
+permit_api_url = "https://api.permit.io"
+```
+
+## 3. Initialize and apply the configuration
+
+Download the provider, review the planned changes, and apply them:
+
+```bash
+# Initialize Terraform
+terraform init
+
+# Plan your changes
+terraform plan
+
+# Apply the configuration
+terraform apply
+```
+
+`terraform apply` asks you to confirm the plan. Type `yes`.
+
+An environment can already have the top-level roles `admin`, `editor`, and `viewer`, because Permit creates them where [default roles](/manage-your-account/creating-environments/#default-role-creation) are turned on. Creating a role that already exists fails. If your environment has an `admin` role, import it before you apply:
+
+```bash
+terraform import permitio_role.admin admin
+```
+
+## 4. Verify the policy in Permit
+
+1. Open the [Policy Editor](https://app.permit.io/policy-editor) of the environment that the API key belongs to.
+2. Confirm that the `Document` resource has the **Read**, **Write**, and **Delete** actions, and that the **Reader**, **Writer**, and **Administrator** roles have the permissions from `main.tf`.
+3. Run `terraform plan` again. Terraform reports that no changes are needed, because the environment matches the configuration.
+
+## Provider resource reference
+
+Each block type below maps to an object in the Permit policy model. For every argument and attribute, see the [provider documentation in the Terraform Registry](https://registry.terraform.io/providers/permitio/permit-io/latest/docs).
+
+### Resource types and data sources
+
+The provider has 29 resource types. Version 1.0 has these 14:
+
+| Resource type | What it manages |
+| --- | --- |
+| [`permitio_resource`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_resource) | A resource: a type of object that your application protects, with its actions and attributes. |
+| [`permitio_role`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_role) | A top-level role, or, with `resource`, a resource role on that resource. |
+| [`permitio_user_attribute`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_user_attribute) | A typed attribute on users. |
+| [`permitio_user_set`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_user_set) | A user set: a condition set that selects users by their attributes. |
+| [`permitio_resource_set`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_resource_set) | A resource set: a condition set that selects the instances of a resource by their attributes. |
+| [`permitio_condition_set_rule`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_condition_set_rule) | A rule that grants a permission to the users in a user set on the resources in a resource set. |
+| [`permitio_relation`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_relation) | A relation between two resources, such as "folder is parent of file". |
+| [`permitio_role_derivation`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_role_derivation) | A role derivation: users who have a role on one resource instance get a role on the instances that a relation links to it. |
+| [`permitio_tenant`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_tenant) | A tenant, with its attributes. |
+| [`permitio_resource_instance`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_resource_instance) | One instance of a resource, such as one document, in a tenant. `tenant` is required. |
+| [`permitio_role_assignment`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_role_assignment) | The assignment of a top-level role to a user in a tenant. |
+| [`permitio_resource_instance_role_assignment`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_resource_instance_role_assignment) | The assignment of a resource role to a user on one resource instance. |
+| [`permitio_group_resource_instance_role_assignment`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_group_resource_instance_role_assignment) | The assignment of a resource role to a group on one resource instance. `group` is the key of a group of the resource type `group`, such as one that `permitio_group` manages. |
+| [`permitio_proxy_config`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_proxy_config) | A proxy config: how the Permit Proxy authenticates to a backend service, and which requests to the service map to which resource actions. |
+
+Version 1.1.0 adds these 12 resource types:
+
+| Resource type | What it manages |
+| --- | --- |
+| [`permitio_user`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_user) | A user, such as a service account or a test user, with an email, names, and attributes. Roles are assigned with a role assignment resource type, not on the user. |
+| [`permitio_group`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_group) | A group: a resource instance of a group resource type, in a tenant. |
+| [`permitio_group_member`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_group_member) | The membership of a user in a group. |
+| [`permitio_group_nesting`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_group_nesting) | One group nested in another: Permit makes the members of `parent_group` members of `child_group`, so they get the roles of `child_group`. |
+| [`permitio_relationship_tuple`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_relationship_tuple) | A relation between two resource instances, such as "the `reports` folder is the parent of the `q3-summary` document". |
+| [`permitio_resource_action_group`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_resource_action_group) | An action group: a named set of the actions of a resource that a role grants as one permission. |
+| [`permitio_role_derivation_conditions`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_role_derivation_conditions) | The conditions of the role derivations that grant a role, such as whether a role assigned directly on an instance takes precedence. |
+| [`permitio_elements_config`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_elements_config) | The configuration of a Permit Elements component, such as user management: its settings and the permission level of each role. In early access. |
+| [`permitio_project`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_project) | A project of your organization. |
+| [`permitio_environment`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_environment) | An environment of a project. |
+| [`permitio_api_key`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_api_key) | An API key of the organization, of a project, or of an environment. |
+| [`permitio_policy_repo`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_policy_repo) | A Git repository that holds the policy of a project, for the GitOps flow. |
+
+Version 1.2.0 adds these 3 resource types:
+
+| Resource type | What it manages |
+| --- | --- |
+| [`permitio_tenant_attribute`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_tenant_attribute) | A typed attribute on tenants, for use in ABAC conditions. |
+| [`permitio_email_template`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_email_template) | The email Permit sends for one template type of an environment. Permit has no API to create or delete a template: applying updates it in place, and destroying removes it from Terraform state only. |
+| [`permitio_email_configuration`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_email_configuration) | The SMTP or Mailgun server Permit sends email through for one environment. Destroying it removes it from Terraform state only. |
+
+Every resource type supports `terraform import`. The registry page of each resource type shows its import ID.
+
+The provider has eight data sources, which read objects that already exist in Permit, such as objects created in the dashboard. Version 1.0 has these five:
+
+| Data source | What it reads |
+| --- | --- |
+| [`permitio_resource`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/data-sources/permitio_resource) | A resource, by key, with its actions and attributes. |
+| [`permitio_role`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/data-sources/permitio_role) | A top-level role by key, or, with `resource`, a resource role. |
+| [`permitio_condition_set`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/data-sources/permitio_condition_set) | A user set or a resource set, by key. |
+| [`permitio_user_attribute`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/data-sources/permitio_user_attribute) | A user attribute, by key. |
+| [`permitio_user`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/data-sources/permitio_user) | A user, by key. |
+
+Version 1.1.0 adds the [`permitio_environment_api_key`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/data-sources/permitio_environment_api_key) data source, which reads the API key that Permit makes for an environment.
+
+Version 1.2.0 adds the [`permitio_tenant_attribute`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/data-sources/permitio_tenant_attribute) data source, which reads a tenant attribute by key, and the [`permitio_email_template`](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/data-sources/permitio_email_template) data source, which reads an email template by its template type.
+
+Version 1.3.0 adds no resource type and no data source. It adds the read-only `render_issue` attribute to `permitio_user_set`, `permitio_resource_set`, and the `permitio_condition_set` data source. See Sets that Permit can't apply.
+
+A configuration that uses a resource type, a data source, an argument, or an attribute that 1.1.0 adds needs 1.1.0 or later, one that 1.2.0 adds needs 1.2.0 or later, and one that 1.3.0 adds needs 1.3.0 or later. The constraint `~> 1.0` accepts all of them, and `terraform init -upgrade` selects the newest. A lock file that still pins 1.0.x keeps 1.0.x, and the plan fails on what 1.0.x lacks. To make `terraform init` fail on such a lock file instead, set `version = "~> 1.1"`.
+
+Arguments that name another object take the object's key, such as `permitio_resource.document.key`, not its ID. In relations, role derivations, resource instances, and role assignments, an argument that names a resource, a role, or a relation fails the plan with `Expected a key, got an ID` when its value has the form of a UUID. The resource types that 1.1.0 adds, such as `permitio_relationship_tuple` and `permitio_resource_action_group`, apply the same check to their arguments that name a resource, a role, or a relation. An ID that isn't known until apply, such as the `id` of a resource that the same apply creates, passes the plan, and the apply fails on it.
+
+### Resources
+
+A `permitio_resource` is a type of object that users act on in your application, such as a document or a project. The `actions` map lists what users can do on the resource, and the optional `attributes` map lists typed attributes for attribute-based access control (ABAC):
+
+```hcl
+resource "permitio_resource" "example" {
+  key         = "unique_key"
+  name        = "Human Readable Name"
+  description = "Description of what this resource represents"
+
+  actions = {
+    "action_key" = {
+      "name"        = "Human Readable Action"
+      "description" = "What this action does"
+    }
+  }
+
+  attributes = {
+    "attribute_name" = {
+      "description" = "Description of the attribute"
+      "type"        = "string" # or "bool", "number", "time", "array", "json"
+    }
+  }
+}
+```
+
+An attribute's `type` is `bool`, `number`, `string`, `time`, `array`, `json`, `object`, or `object_array`. The `object` and `object_array` types need version 1.1.0 or later: on 1.0.x, the provider can't read a resource that has an attribute of either type, and its `type` argument rejects both.
+
+In version 1.1.0 or later, each action also takes an optional `attributes` argument: a JSON object, such as `jsonencode({ risk = "high" })`. Leaving it out keeps the attributes that the action has in Permit, including ones set in the dashboard. To clear them, set `attributes = jsonencode({})`.
+
+### Roles
+
+A `permitio_role` grants a set of permissions. For a top-level role, each permission has the format `resource_key:action_key`. Add `depends_on` so Terraform creates the resource before the role that references its actions:
+
+```hcl
+resource "permitio_role" "example" {
+  key         = "role_key"
+  name        = "Role Name"
+  description = "What this role allows users to do"
+  permissions = ["resource:action"] # Format: "resource_key:action_key"
+
+  depends_on = [permitio_resource.resource_name]
+}
+```
+
+For a resource role, set `resource` to the key of the resource, and list action keys, such as `read`, in `permissions`. See Relationship-based access control (ReBAC) for an example.
+
+`permissions` can also list the key of an action group: `document:editors` on a top-level role, `editors` on a resource role. In version 1.1.0 or later, `permitio_resource_action_group` manages action groups. On 1.0.x, the provider doesn't manage them: create the action group in Permit before a role lists it.
+
+When a role sets `permissions`, the list is the role's full set of permissions. An apply removes any permission or action group that the role has in Permit and the list doesn't have, including one granted in the dashboard. Leave `permissions` out to keep the permissions the role has in Permit.
+
+In version 1.1.0 or later, a role also takes an optional `attributes` argument: a JSON object, such as `jsonencode({ tier = "gold" })`. Leaving it out keeps the attributes that the role has in Permit, including ones set in the dashboard. To clear them, set `attributes = jsonencode({})`.
+
+### User sets and resource sets
+
+A `permitio_user_set` groups users, and a `permitio_resource_set` groups resource instances, by conditions on their attributes. `conditions` takes a JSON string, so wrap the conditions in `jsonencode()`. A resource set also needs the `resource` it applies to:
+
+```hcl
+# Group users by a text in their email
+resource "permitio_user_set" "admins" {
+  key  = "admins"
+  name = "Administrators"
+  conditions = jsonencode({
+    "allOf" = [
+      {
+        "user.email" = {
+          contains = "@admin.com"
+        }
+      }
+    ]
+  })
+}
+
+# Group resources by attribute
+resource "permitio_resource_set" "public_docs" {
+  key      = "public_docs"
+  name     = "Public Documents"
+  resource = permitio_resource.document.key
+  conditions = jsonencode({
+    "allOf" = [
+      {
+        "resource.visibility" = {
+          equals = "public"
+        }
+      }
+    ]
+  })
+}
+```
+
+`contains` matches the text at any place in the value, so the `admins` set also has a user with the email `eve@admin.com.example.org`. To select one exact domain, keep the domain in a user attribute of its own, and compare it with `equals`.
+
+A condition on a user attribute starts with `user.`, such as `user.email`, and a condition on a resource attribute starts with `resource.`. A user attribute other than `email` and `key` must exist before a user set can use it.
+
+The `public_docs` condition uses a `visibility` attribute, which the `document` resource in `main.tf` doesn't define. Add `visibility` to the `attributes` map of the resource.
+
+#### Sets that Permit can't apply
+
+Permit can store a user set or a resource set and then find that it can't generate a policy from the conditions. PDPs then keep the policy they last received for the set, if any, and changes to the set don't take effect. In version 1.3.0 or later, the provider shows this in two ways, for the two resource types and for the `permitio_condition_set` data source:
+
+- `terraform plan` and `terraform apply` print the warning `Permit cannot apply the user set` or `Permit cannot apply the resource set`, with the key of the set and what is wrong. The run doesn't fail.
+- The read-only `render_issue` attribute holds the issue. It is `null` when Permit knows of no issue.
+
+| Attribute of `render_issue` | Description |
+| --- | --- |
+| `code` | `opa_check`: the policy that Permit generated from the set isn't valid. `unreadable`: Permit can't read the stored conditions of the set or of one of its parent sets, or they hold a condition that Permit doesn't support. `portability`: the conditions can't be written as a policy that every PDP can load. `too_large`: the set with the conditions of its parent sets is too large. Permit can add other codes. |
+| `message` | What is wrong, in plain text. |
+| `since` | When Permit first found the issue, as an RFC 3339 time. |
+
+To see the issue of a set in the output of a run, add an output:
+
+```hcl
+output "admins_render_issue" {
+  value = permitio_user_set.admins.render_issue
+}
+```
+
+To fix an issue, change the `conditions` of the set, or those of its parent set, and apply. Permit checks a set shortly after a change, and the provider doesn't wait for the check. The apply that creates a set with an issue therefore usually prints no warning, and the apply that fixes a set can still print the old one. Run `terraform plan` again to see the result of the check.
+
+### Condition set rules
+
+A `permitio_condition_set_rule` grants a permission to the users in a user set on the resources in a resource set:
+
+```hcl
+resource "permitio_condition_set_rule" "admin_access" {
+  user_set     = permitio_user_set.admins.key
+  resource_set = permitio_resource_set.public_docs.key
+  permission   = "document:read"
+}
+```
+
+In version 1.1.0 or later, two optional arguments change what a rule names. With `is_role = true`, `user_set` is the key of a top-level role, and the rule grants the permission to every user who has the role. With `is_resource = true`, `resource_set` is the key of a resource, and the rule grants the permission on every instance of the resource. Both default to `false`. A rule that sets either one has a fourth part in its import ID: `is_role`, `is_resource`, or `is_role+is_resource`. For example: `auditor,document:read,classified_documents,is_role`.
+
+### Relationship-based access control (ReBAC)
+
+For relationship-based access control (ReBAC), define resource roles (roles with a `resource` argument), a `permitio_relation` between two resources, and a `permitio_role_derivation` that grants a role on one resource from a role on a related resource. In this example, an admin of a folder becomes an admin of each file in the folder:
+
+```hcl
+# Define resources with relationships
+resource "permitio_resource" "folder" {
+  key  = "folder"
+  name = "Folder"
+  actions = {
+    "list"   = { "name" = "List" }
+    "create" = { "name" = "Create" }
+  }
+}
+
+resource "permitio_resource" "file" {
+  key  = "file"
+  name = "File"
+  actions = {
+    "read"  = { "name" = "Read" }
+    "write" = { "name" = "Write" }
+  }
+}
+
+# Define the relationship
+resource "permitio_relation" "parent" {
+  key              = "parent"
+  name             = "parent of"
+  subject_resource = permitio_resource.folder.key
+  object_resource  = permitio_resource.file.key
+}
+
+# Define roles for each resource
+resource "permitio_role" "folder_admin" {
+  key         = "admin"
+  name        = "Folder Administrator"
+  permissions = ["list", "create"]
+  resource    = permitio_resource.folder.key
+}
+
+resource "permitio_role" "file_admin" {
+  key         = "admin"
+  name        = "File Administrator"
+  permissions = ["read", "write"]
+  resource    = permitio_resource.file.key
+}
+
+# Derive file permissions from folder permissions
+resource "permitio_role_derivation" "folder_to_file" {
+  role        = permitio_role.folder_admin.key
+  on_resource = permitio_resource.folder.key
+  to_role     = permitio_role.file_admin.key
+  resource    = permitio_resource.file.key
+  linked_by   = permitio_relation.parent.key
+}
+```
+
+A role derivation gives each user who has `role` on an `on_resource` instance the `to_role` role on every `resource` instance that the `linked_by` relation links to it. `role` belongs to `on_resource`, and `to_role` belongs to `resource`.
+
+In version 1.1.0 or later, a `permitio_role_derivation_conditions` sets what happens when a user also has a role assigned directly on the instance. With `no_direct_roles_on_object = true`, the direct assignment takes precedence, and the user doesn't get the derived role on that instance. With `false`, Permit's default, the derivations grant the role either way:
+
+```hcl
+resource "permitio_role_derivation_conditions" "file_admins" {
+  resource                  = permitio_resource.file.key
+  role                      = permitio_role.file_admin.key
+  no_direct_roles_on_object = true
+
+  depends_on = [permitio_role_derivation.folder_to_file]
+}
+```
+
+`role` is the derived role, the `to_role` of the derivations, and `resource` is its resource. The conditions apply to every derivation that grants the role, so set them once for each role. Permit keeps conditions only for a role that a derivation grants. With `depends_on`, Terraform creates the derivation first and destroys it after the conditions. Destroying the conditions sets `no_direct_roles_on_object` back to `false`.
+
+For the concepts, see [ReBAC policies](/how-to/build-policies/rebac/overview/).
+
+### User attributes
+
+A `permitio_user_attribute` defines a typed attribute on users, for use in user set conditions:
+
+```hcl
+resource "permitio_user_attribute" "department" {
+  key         = "department"
+  description = "The department the user belongs to"
+  type        = "string"
+}
+
+resource "permitio_user_attribute" "security_level" {
+  key         = "security_level"
+  description = "User's security clearance level"
+  type        = "number"
+}
+```
+
+### Tenant attributes
+
+A `permitio_tenant_attribute` defines a typed attribute on tenants, for use in ABAC conditions. It takes the same attribute types as `permitio_user_attribute`, and needs version 1.2.0 or later:
+
+```hcl
+resource "permitio_tenant_attribute" "tier" {
+  key         = "tier"
+  type        = "string"
+  description = "The subscription tier of the tenant"
+}
+```
+
+### Users and groups
+
+In version 1.1.0 or later, a `permitio_user` creates a user, such as a service account or a test user. Roles aren't an argument of the user. Assign them with `permitio_role_assignment` or `permitio_resource_instance_role_assignment`, and set `user` from the user's `key` attribute, so that Terraform creates the user first:
+
+```hcl
+resource "permitio_tenant" "acme" {
+  key  = "acme"
+  name = "Acme"
+}
+
+resource "permitio_user" "deploy_bot" {
+  key        = "deploy-bot@example.com"
+  email      = "deploy-bot@example.com"
+  first_name = "Deploy"
+  attributes = jsonencode({ department = "platform" })
+}
+
+resource "permitio_role_assignment" "deploy_bot_writer" {
+  user   = permitio_user.deploy_bot.key
+  role   = permitio_role.writer.key
+  tenant = permitio_tenant.acme.key
+}
+```
+
+`attributes` is a JSON object. Each apply replaces the user's attributes in Permit with it, and removing the argument clears them. Destroying the user also removes its role assignments and its membership in every tenant. When an application also syncs the user, such as with the `sync_user` call of an SDK, that change is a change made outside Terraform: the next apply sets the user back to the configuration. Creating a user whose key already exists in Permit fails. Import the user instead, such as with `terraform import permitio_user.deploy_bot deploy-bot@example.com`.
+
+A `permitio_group` is a resource instance of a group resource type, in a tenant. The type is `group` unless `resource_type` names another. A `permitio_group_member` adds a user to a group, and a `permitio_group_nesting` makes the members of one group members of another:
+
+```hcl
+resource "permitio_group" "engineering" {
+  key    = "engineering"
+  tenant = permitio_tenant.acme.key
+}
+
+resource "permitio_group" "platform" {
+  key    = "platform"
+  tenant = permitio_tenant.acme.key
+}
+
+resource "permitio_group_member" "bot_in_engineering" {
+  group = permitio_group.engineering.key
+  user  = permitio_user.deploy_bot.key
+}
+
+resource "permitio_group_nesting" "engineering_in_platform" {
+  parent_group = permitio_group.engineering.key
+  child_group  = permitio_group.platform.key
+}
+```
+
+With the nesting, Permit makes the members of `engineering` members of `platform`, so they get the roles assigned to `platform`. To give a group a role on a resource instance, use `permitio_group_resource_instance_role_assignment`. It takes only groups of the resource type `group`, and so do `permitio_group_member` and `permitio_group_nesting`.
+
+Permit can't change a group, so a change to any argument of `permitio_group` replaces it, and Permit removes the group's members and its links to other groups. Permit creates the group's resource type and the type's `member` role when they don't exist, and deletes the `member` role when the last group of the type is deleted. Leave the `member` role to Permit: a `permitio_role` that manages it is deleted with the last group, and the next plan creates it again.
+
+### Relationship tuples
+
+In version 1.1.0 or later, a `permitio_relationship_tuple` relates two resource instances, such as a folder that is the parent of a file. A role derivation linked by the relation then gives the users who have a role on the subject instance a role on the object instance. This example uses the `folder` and `file` resources and the `parent` relation from ReBAC, and the `acme` tenant from Users and groups:
+
+```hcl
+resource "permitio_resource_instance" "reports" {
+  key      = "reports"
+  resource = permitio_resource.folder.key
+  tenant   = permitio_tenant.acme.key
+}
+
+resource "permitio_resource_instance" "summary" {
+  key      = "q3-summary"
+  resource = permitio_resource.file.key
+  tenant   = permitio_tenant.acme.key
+}
+
+resource "permitio_relationship_tuple" "reports_holds_summary" {
+  subject  = "${permitio_resource.folder.key}:${permitio_resource_instance.reports.key}"
+  relation = permitio_relation.parent.key
+  object   = "${permitio_resource.file.key}:${permitio_resource_instance.summary.key}"
+}
+```
+
+Write `subject` and `object` as `resource_key:instance_key`. `relation` is a `permitio_relation` whose `subject_resource` is the subject's resource and whose `object_resource` is the object's resource. Create the instances with `permitio_resource_instance` and refer to them, as the example does. Permit creates an instance that a tuple names and that doesn't exist, and Terraform wouldn't manage or destroy that instance. Both instances must be in the same tenant. The optional `tenant` argument names it, and the tuple takes the instances' tenant when the argument is left out. Every argument forces replacement.
+
+### Action groups
+
+In version 1.1.0 or later, a `permitio_resource_action_group` is a named set of the actions of a resource, which a role grants as one permission. A role lists the group by its key in `permissions`, as it lists an action:
+
+```hcl
+resource "permitio_resource_action_group" "editors" {
+  resource = permitio_resource.document.key
+  key      = "editors"
+  name     = "Editors"
+  actions  = ["read", "write"]
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+resource "permitio_role" "document_editor" {
+  key         = "editor"
+  name        = "Editor"
+  resource    = permitio_resource.document.key
+  permissions = [permitio_resource_action_group.editors.key]
+}
+```
+
+`actions` is the group's full set of action keys: each apply replaces the group's actions in Permit with it, and `[]` leaves the group empty. A top-level role lists the group as `resource_key:group_key`, such as `document:editors`. Permit doesn't delete a group that a role still grants. Set the role's permissions from the group's `key` attribute, as the example does, so that Terraform creates the group before the role and removes the grant before it deletes the group. Changing `key` replaces the group. `create_before_destroy` makes Terraform create the new group and move the grant to it before it deletes the old group.
+
+### Proxy configs
+
+A `permitio_proxy_config` sets how the Permit Proxy authenticates to a backend service and which requests map to which resource actions. `auth_mechanism` is `Bearer`, `Basic`, or `Headers`, and `auth_secret` sets the matching attribute: `bearer`, `basic`, or `headers`, and only one of them. Headers authentication needs version 1.1.0 or later. On 1.0.x, `auth_mechanism = "Headers"` fails at plan time. `headers` is a map from header name to value, and the Permit Proxy sends each header to the service:
+
+```hcl
+variable "ledger_api_key" {
+  type      = string
+  sensitive = true
+}
+
+resource "permitio_proxy_config" "ledger" {
+  key            = "ledger"
+  name           = "Ledger API"
+  auth_mechanism = "Headers"
+  auth_secret = {
+    headers = {
+      "x-api-key" = var.ledger_api_key
+    }
+  }
+  mapping_rules = [
+    {
+      url         = "https://ledger.example.com/v1/documents"
+      http_method = "get"
+      resource    = permitio_resource.document.key
+      action      = "read"
+    },
+  ]
+}
+```
+
+`auth_secret` is sensitive, so an output that references it needs `sensitive = true`. Terraform stores it in plain text in the state. The Permit API returns the secret only to an API key that may update the proxy config, and returns `********` to any other key. With any other key, the provider keeps the secret that the state has, so Terraform doesn't detect a secret that changed outside Terraform.
+
+### Elements configs
+
+> **Note: Early access**
+>
+> Permit's Elements configuration API is in early access, so its behavior can change between Permit releases.
+
+In version 1.1.0 or later, a `permitio_elements_config` manages the configuration of a [Permit Elements](/embeddable-uis/overview/) component that your application embeds. `elements_type` is `user_management`, `audit_log`, `approval_flow`, or `approval_management`. `roles_to_levels` maps a permission level, `LEVEL_1` to `LEVEL_4` or `HIDDEN`, to the keys of the roles at that level:
+
+```hcl
+resource "permitio_elements_config" "user_management" {
+  key           = "user-management"
+  name          = "User management"
+  elements_type = "user_management"
+  settings      = jsonencode({ configureType = "RBAC" })
+  roles_to_levels = {
+    LEVEL_1 = [permitio_role.admin.key]
+    LEVEL_2 = [permitio_role.reader.key]
+  }
+}
+```
+
+A role is at one level at most. A role that `roles_to_levels` leaves out has no level in the component, and a role that you remove from the map is taken off its level in Permit. For what each level lets a user do, see [Permission Levels](/embeddable-uis/permission-levels/). `settings` is a JSON object whose values are strings, whole numbers, or booleans.
+
+An optional `webhook` sets a URL that Permit calls for the component, with an optional `bearer_token`. Permit never returns the token, so Terraform keeps the value of the configuration, stores it in plain text in the state, and hides it in plan output. Take it from a variable marked `sensitive = true`. Permit can't remove the webhook of a configuration, so removing the `webhook` argument replaces the configuration.
+
+### Email configuration and templates
+
+In version 1.2.0 or later, a `permitio_email_configuration` sets the SMTP or Mailgun server that Permit sends email through for one environment. An environment has one email configuration. Permit returns the SMTP password and the Mailgun API key masked, so the state keeps the value you applied last, and a change made to it outside Terraform isn't detected. Take the secret from a sensitive variable:
+
+```hcl
+variable "smtp_password" {
+  type      = string
+  sensitive = true
+}
+
+resource "permitio_email_configuration" "production" {
+  project_id          = "billing"
+  environment_id      = "production"
+  email_provider_type = "smtp"
+  smtp = {
+    host         = "smtp.example.com"
+    port         = 587
+    username     = "permit@example.com"
+    password     = var.smtp_password
+    from_address = "no-reply@example.com"
+  }
+}
+```
+
+A `permitio_email_template` sets the email that Permit sends for one template type: `approval_flows`, `user_management`, or `test_email`. Each environment already holds one template of each type, so applying updates it in place. Permit has no API to delete an email template or an email configuration: `terraform destroy` removes either one from the state and leaves it in Permit.
+
+Permit sanitizes a template when it stores it. It escapes HTML characters in the `subject`, and removes tags such as `html`, `head`, and `body` from the `messages`. When Permit stores a value in another form, the apply fails and names the subject or message that changed, so write the value as Permit stores it:
+
+```hcl
+resource "permitio_email_template" "user_management" {
+  template_type = "user_management"
+  from_address  = "no-reply@example.com"
+  subject       = "You have been invited to Example"
+  redirect_to   = "https://app.example.com/accept-invite"
+  url_ttl       = "86400"
+
+  messages = {
+    user_management_invite = "<p>You have been invited to Example.</p><p><a href=\"{{ redirect_to }}\">Accept your invitation</a></p>"
+  }
+}
+```
+
+### Projects and environments
+
+In version 1.1.0 or later, the provider manages projects, environments, API keys, and policy repositories. They are objects outside an environment. Creating a project needs an organization-level API key, and creating an environment needs a project-level or organization-level key. See Get your API key for the key level each resource type needs. With an organization-level key in `PERMITIO_API_KEY`, this configuration creates a project and an environment in it:
+
+```hcl
+provider "permitio" {}
+
+resource "permitio_project" "billing" {
+  key  = "billing"
+  name = "Billing"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "permitio_environment" "staging" {
+  project = permitio_project.billing.key
+  key     = "staging"
+  name    = "Staging"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+```
+
+A `permitio_project` creates the project without environments: add each environment with a `permitio_environment`. Destroying or replacing a project or an environment deletes it in Permit with everything in it, such as its policy, tenants, users, and role assignments. Set `prevent_destroy` in the `lifecycle` block, as the example does, and remove it before you destroy one on purpose. After Permit deletes an environment, wait an hour before you create another with the same key in the same project.
+
+The `project` argument of `permitio_environment` defaults to the provider's project: the project of a project-level key, or the one that the provider's `project` argument names. With an organization-level key and no `project` in the provider, set it.
+
+A `permitio_api_key` creates an API key of the organization (`object_type = "org"`), of a project (`"project"`), or of an environment (`"env"`). The provider's own key must be an admin key whose scope covers the new key. The Permit API can't change an API key, so a change to any argument replaces it with a new key and a new secret, and whatever uses the old secret stops working:
+
+```hcl
+resource "permitio_api_key" "ci" {
+  name         = "ci-staging"
+  object_type  = "env"
+  project      = permitio_project.billing.key
+  environment  = permitio_environment.staging.key
+  access_level = "read"
+}
+
+output "ci_api_key" {
+  value     = permitio_api_key.ci.secret
+  sensitive = true
+}
+```
+
+Terraform stores `secret` in plain text in the state, as it does every attribute. Keep the state where only the people who may use the key can read it. The `permitio_environment_api_key` data source reads the API key that Permit makes for an environment, such as for the PDP that serves it, and stores its `secret` the same way.
+
+A `permitio_policy_repo` registers the Git repository that holds the policy of a project, for the [GitOps flow](/integrations/gitops/overview/). Permit checks a new repository some time after it is created. The read-only `status` attribute then shows `pending`, `valid`, or `invalid`, and `active` shows whether the repository is the project's active policy repository. Both change on a refresh after the apply, because the provider doesn't wait for the check. See the [`permitio_policy_repo` page](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/resources/permitio_policy_repo) for its arguments.
+
+To manage the objects inside one environment of the project, add a provider configuration with `environment`. With a project-level key, the provider manages the environment that `environment` names in the key's project:
+
+```hcl
+provider "permitio" {
+  alias       = "production"
+  environment = "production"
+}
+
+resource "permitio_tenant" "acme" {
+  provider = permitio.production
+  key      = "acme"
+  name     = "Acme"
+}
+```
+
+The provider reads that environment when it starts, so the environment must exist before the plan, such as one that you created in the Permit dashboard. An environment that the same apply creates isn't there yet when the provider starts.
+
+### Examples in the provider repository
+
+The [Permit.io Terraform provider repository](https://github.com/permitio/terraform-provider-permit-io) has complete configurations:
+
+- [Basic example](https://github.com/permitio/terraform-provider-permit-io/tree/main/examples/basic-example): resources with actions and attributes, roles, user sets, resource sets, condition set rules, and a proxy configuration.
+- [ReBAC example](https://github.com/permitio/terraform-provider-permit-io/tree/main/examples/rebac): relations between resources and role derivations.
+- [Groups example](https://github.com/permitio/terraform-provider-permit-io/tree/main/examples/groups): with an environment-level key, tenants, users, groups, group membership, group nesting, and a group role assignment.
+- [Projects and environments example](https://github.com/permitio/terraform-provider-permit-io/tree/main/examples/project-environments): with a project-level key, an environment, its API keys, and a second provider configuration for the objects inside an environment.
+- [Resource examples](https://github.com/permitio/terraform-provider-permit-io/tree/main/examples/resources) and [data source examples](https://github.com/permitio/terraform-provider-permit-io/tree/main/examples/data-sources): one example for each resource type and data source, which its page in the Terraform Registry shows.
+
+## Provider arguments
+
+The `provider "permitio"` block takes five optional arguments. You can set each one in the block or in an environment variable:
+
+| Argument | Environment variable | Default | Value |
+| --- | --- | --- | --- |
+| `api_key` | `PERMITIO_API_KEY` | None. The provider needs a key in the argument or in the environment variable. | An environment-level, project-level, or organization-level API key. With an environment-level key, the provider manages the key's environment. For the other levels, see Get your API key. Version 1.0 takes environment-level keys only. |
+| `api_url` | `PERMITIO_API_URL` | `https://api.permit.io` | The base URL of the Permit API: an `http` or `https` URL with a host and an optional port, and nothing after them but an optional trailing `/`. A URL with a path, a query, a fragment, or user information fails. With an `http` URL of a host other than `localhost` or a loopback address, the provider warns that it sends the API key unencrypted. |
+| `timeout` | `PERMITIO_TIMEOUT` | `10` | The time limit, in seconds, for each request to the Permit API, retries included. Must be greater than 0. |
+| `project` | `PERMITIO_PROJECT` | None. | The key or ID of the project of the environment to manage. With an organization-level key, `environment` needs it. With an environment-level or project-level key, it is optional and must name the key's project. Must not be empty. Needs version 1.1.0 or later. |
+| `environment` | `PERMITIO_ENVIRONMENT` | None. | The key or ID of the environment to manage: in the key's project with a project-level key, and in `project` with an organization-level key. With either key, the resource types and data sources that work in an environment fail without it. With an environment-level key, it is optional and must name the key's environment. Must not be empty. Needs version 1.1.0 or later. |
+
+The provider takes each value from the provider block first, then from the environment variable, then from the default. An empty environment variable counts as unset. The provider checks the environment variables with the same rules as the arguments.
+
+The provider retries a request after a 429 response, and after some server and connection errors. A request is sent at most 6 times, and `timeout` covers the request together with its retries. If plans fail with 429 errors, raise `timeout` so that more retries fit in it. For the retry rules, see the [provider documentation in the Terraform Registry](https://registry.terraform.io/providers/permitio/permit-io/latest/docs).
+
+### Pass the API key in environment variables
+
+When the `provider "permitio"` block doesn't set `api_key`, `api_url`, `timeout`, `project`, or `environment`, the provider reads the `PERMITIO_API_KEY`, `PERMITIO_API_URL`, `PERMITIO_TIMEOUT`, `PERMITIO_PROJECT`, and `PERMITIO_ENVIRONMENT` environment variables. Set them in your shell or CI job:
+
+```bash
+export PERMITIO_API_KEY="your-api-key"
+export PERMITIO_API_URL="https://api.permit.io"  # Optional
+```
+
+Then leave the arguments out of the provider block:
+
+```hcl
+provider "permitio" {
+  # Terraform will automatically use the environment variables
+}
+```
+
+With a project-level or organization-level key, also set the environment to manage. With an organization-level key, also set `PERMITIO_PROJECT` to the key or ID of the environment's project:
+
+```bash
+export PERMITIO_API_KEY="your-project-api-key"
+export PERMITIO_ENVIRONMENT="staging"  # The key or ID of an environment of the key's project
+```
+
+> **Warning: A value in the provider block takes precedence over the environment variable**
+>
+> A placeholder such as `api_key = "<YOUR_API_KEY>"`, or an empty string from a Terraform variable, is a value. The provider uses it instead of `PERMITIO_API_KEY`, and the plan fails. A real key or URL in the block also wins over its environment variable. If a run relied on `PERMITIO_API_KEY` or `PERMITIO_API_URL` to override the block in 0.0.x, that run now reads and changes the environment that the block names: the refresh removes from the state the objects that are missing there, and the plan creates them there and updates the objects that differ there. To take the key from `PERMITIO_API_KEY`, leave `api_key` out of the provider block. If the block reads the key from a variable that only some runs set, give the variable `default = null`: a null value leaves the argument out.
+
+## Recommended practices
+
+### Use input variables for values that change per environment
+
+```hcl
+variable "environment" {
+  description = "Environment name (dev, staging, prod)"
+  type        = string
+}
+
+resource "permitio_resource" "document" {
+  key         = "document"
+  name        = "Document"
+  description = "Documents for ${var.environment} environment"
+  # ... rest of configuration
+}
+```
+
+### Reference existing objects with data sources
+
+Use a data source to read an object that Terraform doesn't manage, such as a resource created in the dashboard:
+
+```hcl
+data "permitio_resource" "existing_document" {
+  key = "document"
+}
+
+resource "permitio_role" "reader" {
+  key         = "reader"
+  name        = "Reader"
+  permissions = ["${data.permitio_resource.existing_document.key}:read"]
+}
+```
+
+### Output values you need elsewhere
+
+```hcl
+output "resource_id" {
+  value = permitio_resource.document.id
+}
+
+output "role_permissions" {
+  value = permitio_role.admin.permissions
+}
+```
+
+### Keep a separate state per environment
+
+Terraform workspaces keep a separate state for each workspace. Create one workspace per Permit environment:
+
+```bash
+# Create separate workspaces for different environments
+terraform workspace new dev
+terraform workspace new staging
+terraform workspace new prod
+
+# Switch between workspaces
+terraform workspace select dev
+```
+
+> **Warning: Point each workspace at its own environment**
+>
+> A workspace doesn't change the API key or `environment`. If every workspace uses the same `PERMITIO_API_KEY` and `PERMITIO_ENVIRONMENT`, every workspace applies to the same Permit environment, and each state file tracks the same objects. Before you run `terraform plan` or `terraform apply` in a workspace, set the API key of the matching environment. With a project-level or organization-level key, set `PERMITIO_ENVIRONMENT` to the matching environment instead.
+
+## Use the provider with OpenTofu
+
+[OpenTofu](https://opentofu.org/) is an open-source fork of Terraform. The Permit.io provider and the configuration files on this page work with OpenTofu without changes. Versions 1.0 through 1.3 of the provider support OpenTofu 1.11 through 1.13.
+
+### Install OpenTofu
+
+On macOS or Linux, install OpenTofu with Homebrew:
+
+```bash
+brew update
+brew install opentofu
+```
+
+On Debian, Ubuntu, and other `.deb`-based Linux, the OpenTofu installer script adds the OpenTofu package repository and installs the `tofu` package. Download the script, inspect it, and run it with `--install-method deb`. On RHEL, Fedora, and other `.rpm`-based Linux, use `--install-method rpm`:
+
+```bash
+# Download the installer script
+curl --proto '=https' --tlsv1.2 -fsSL https://get.opentofu.org/install-opentofu.sh -o install-opentofu.sh
+
+# Give it execution permissions
+chmod +x install-opentofu.sh
+
+# Inspect the downloaded script, then run the installer
+./install-opentofu.sh --install-method deb
+
+# Remove the installer
+rm -f install-opentofu.sh
+```
+
+For other systems, and for the steps to add the package repository by hand, see the [OpenTofu installation guide](https://opentofu.org/docs/intro/install/).
+
+### Run OpenTofu commands
+
+Use `tofu` in place of `terraform`:
+
+```bash
+# Initialize OpenTofu
+tofu init
+
+# Plan your changes
+tofu plan
+
+# Apply the configuration
+tofu apply
+
+# Show current state
+tofu show
+
+# Destroy resources
+tofu destroy
+```
+
+`tofu destroy` (and `terraform destroy`) deletes every Permit object in the state from the environment. Check the plan it prints before you confirm.
+
+The workspace commands also use `tofu`:
+
+```bash
+tofu workspace new dev
+tofu workspace select dev
+```
+
+### Configuration compatibility
+
+The `terraform` block and provider source are the same for OpenTofu. With the source `permitio/permit-io`, OpenTofu installs the provider from the OpenTofu Registry:
+
+```hcl
+terraform {
+  required_providers {
+    permitio = {
+      source  = "permitio/permit-io"
+      version = "~> 1.0"
+    }
+  }
+}
+
+provider "permitio" {
+  api_key = var.permit_api_key
+}
+
+# All your resources remain the same
+resource "permitio_resource" "document" {
+  key         = "document"
+  name        = "Document"
+  description = "A confidential document"
+  # ... rest of configuration
+}
+```
+
+## Upgrade from 0.0.x
+
+Version 1.0 follows the 0.0.x releases. It fixes bugs, checks more of the configuration at plan time, and declares the Terraform, OpenTofu, and operating system versions it supports. The provider's upgrade test applies 26 objects, of all 14 resource types, with 0.0.27 against a mock of the Permit API. It then plans the same configuration with 1.0 and expects an empty plan.
+
+Before you change the version constraint, read the [version 1 upgrade guide](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/guides/version-1-upgrade) in the Terraform Registry. Each change in the guide says who is affected, what to do, and what the plan shows, including any replacement.
+
+These changes fail the plan until you change the configuration or the state:
+
+- `permitio_user_set` has no `resource` argument. Remove it from each user set, and from the `ignore_changes` of the user set's `lifecycle` block, where it fails with `Unsupported attribute`.
+- A user set whose key belongs to a resource set in Permit, or a resource set whose key belongs to a user set, fails with `Condition set of another type`, for example after an import of the wrong type. Remove it from the state and import it as the right type.
+- `updated_at` is read-only on every resource and data source that has it. Remove it from the configuration.
+- In relations, role derivations, resource instances, and role assignments, arguments that name a resource, a role, or a relation reject IDs, and keys that have the form of an ID. Use keys. A resource, role, or relation whose own key has the form of an ID can't be named there: give it a new key, which replaces it and deletes what depends on it in Permit, or stay on 0.0.27.
+- `permitio_resource_instance` requires `tenant`.
+- On `permitio_proxy_config`, `auth_secret` is sensitive, so an output that references it needs `sensitive = true`. Each mapping rule's `http_method` must be a lower-case method, such as `get`, and two mapping rules can't have the same `url` and `http_method`. Each mapping rule's `priority` must be from -2147483648 to 2147483647.
+- The provider block takes precedence over `PERMITIO_API_KEY`, `PERMITIO_API_URL`, and `PERMITIO_TIMEOUT`. A placeholder or an empty string in the block fails the plan.
+- The provider checks the API key on every run, and fails with a key that the Permit API rejects, or when it can't reach the API.
+- `api_url` must be an `http` or `https` URL of a host and an optional port, and `timeout` must be greater than 0.
+
+On 1.0.x, `auth_mechanism = "Headers"`, a project-level or organization-level API key, and removing `parent_id` from a user set or a resource set that has a parent also fail the plan. Version 1.1.0 lifts all three. See Upgrade from 1.0.x to 1.1.0.
+
+These changes can replace or update objects:
+
+- A real key or URL in the provider block, which an environment variable overrode in 0.0.x, now selects the environment that the provider reads and changes. The refresh removes from the state the objects that are missing in that environment, and the plan creates them there and updates the objects that differ there.
+- Changing `key` replaces the object, and so does changing a relation's `name` or `description`. Permit deletes what depends on the object, such as role assignments, role derivations, and condition set rules. A dependent whose own arguments didn't change stays in the state although Permit deleted it: run a second apply, which creates it again, or replace it in the same apply with `replace_triggered_by`.
+- Changing a resource set's `resource` to another resource replaces the set, and Permit deletes the condition set rules on it.
+- Leaving `attributes` out of a tenant, a resource instance, or a resource clears the attributes in Permit. On a resource, removing an attribute, or listing fewer attributes than Permit holds, also makes Permit delete the resource sets whose conditions use the attributes it removes. Leaving `description` out of a user set or a resource set clears the description.
+- An object deleted outside Terraform is created again.
+- A role derivation whose `resource` or `to_role` was an ID is replaced when you change it to the key. To keep it, remove it from the state and import it by its keys instead. A group resource instance role assignment whose `role` or `resource` was an ID isn't in the state, so the plan creates it. Import it by its keys instead.
+- An update of a `permitio_proxy_config` leaves Permit with exactly the configured mapping rules, so it removes the rules added outside Terraform.
+- A resource role that sets `permissions` loses the action groups granted to it outside Terraform that the list doesn't have. Add their keys to `permissions`, or leave `permissions` out.
+- The role derivation examples in the 0.0.25 provider docs and in earlier versions of this page had `role` and `to_role` reversed. Swapping them in a derivation replaces the derivation.
+
+The upgrade guide has the complete list of changes.
+
+To upgrade:
+
+1. Use Terraform 1.5.7 through 1.17, or OpenTofu 1.11 through 1.13. On a Mac, use macOS 13 or later.
+2. Set the version constraint to `~> 1.0`, and run `terraform init -upgrade`, which also updates `.terraform.lock.hcl`.
+3. Run `terraform plan`. Fix each plan error, and compare each planned change with the upgrade guide. Stop at any replacement (`-/+`) that you didn't expect.
+4. Run `terraform apply`. If the state has user sets, also run `terraform apply -refresh-only`, so that the state no longer holds their `resource`.
+
+To stay on 0.0.x until you can upgrade, set `version = "~> 0.0.27"`. On macOS 12, that constraint selects the newest release that runs there. On macOS 11, the newest release that runs is 0.0.25: set `version = "0.0.25"`. 0.0.x releases get no security fixes, and 0.0.25 has known vulnerabilities.
+
+## Upgrade from 1.0.x to 1.1.0
+
+Version 1.1.0 adds resource types, data sources, and arguments, and removes or renames none. A `~> 1.0` constraint selects it on the next `terraform init -upgrade`. A configuration that plans no change on 1.0.x plans none on 1.1.0, with one exception: 1.0.x ignores the `PERMITIO_PROJECT` and `PERMITIO_ENVIRONMENT` environment variables, and 1.1.0 reads them. A run that sets either one to a project or environment other than the environment-level key's own fails the plan. Unset the variable, or correct it.
+
+Version 1.1.0 fixes these issues of 1.0.x:
+
+| 1.0.x | 1.1.0 |
+| --- | --- |
+| A resource or user attribute with an `object` or `object_array` type fails to refresh, and so does a resource set on such a resource. The `type` arguments reject both types. | The provider reads and sends both types, and the `type` arguments accept them. |
+| `auth_mechanism = "Headers"` fails at plan time. | Headers authentication works, with the headers in `auth_secret.headers`. |
+| Removing the `description` of an action or an attribute of a `permitio_resource` doesn't clear it in Permit, and the apply can fail with an inconsistent result. | Removing it clears it. A `permitio_tenant` still keeps its description when you leave the argument out: set `description = ""` to clear it. |
+| Removing `parent_id` from a user set or a resource set that has a parent fails at plan time. | Removing it updates the set in place and detaches it from its parent. |
+
+Version 1.1.0 also changes:
+
+- The provider takes project-level and organization-level API keys, with the `project` and `environment` arguments or the `PERMITIO_PROJECT` and `PERMITIO_ENVIRONMENT` environment variables. On 1.0.x, such a key fails with `Permit.io API key is not environment-level`. See Get your API key.
+- Importing a `permitio_group_resource_instance_role_assignment` fails when its `tenant` isn't the group's tenant, and the error gives the import ID to use. Permit keeps a group's roles in the group's tenant, whatever tenant the assignment names.
+- `permitio_resource_action_group` manages the action groups that the `permissions` of a role list.
+- `permitio_role` and the actions of `permitio_resource` take an `attributes` argument, which keeps the attributes that Permit holds while the configuration leaves it out. `permitio_condition_set_rule` takes `is_role` and `is_resource`, and its import ID takes a fourth part for them.
+- Once 1.1.0 has written a state that holds a `permitio_condition_set_rule`, version 1.0.x can't read that state, and Terraform reports that the resource was managed by a newer provider version. If you may need to go back to 1.0.x, keep a copy of the state from before the upgrade.
+
+A configuration that uses a fix or an addition of 1.1.0 needs 1.1.0 or later. Set `version = "~> 1.1"`, so that `terraform init` fails on a lock file that still selects 1.0.x, instead of the plan or the apply. For who each change affects and what the plan shows, see the [Upgrading from 1.0.x to 1.1.0](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/guides/version-1-upgrade#upgrading-from-10x-to-110) section of the version 1 upgrade guide.
+
+## Upgrade from 1.1.x to 1.2.0
+
+Version 1.2.0 adds resource types and data sources, and removes or renames none. A `~> 1.1` constraint selects it on the next `terraform init -upgrade`. A configuration that plans no change on 1.1.x plans none on 1.2.0.
+
+Check the `conditions` of your `permitio_user_set` and `permitio_resource_set` for keys written with the `subject.` prefix, such as `subject.email`. Permit stores such a condition but leaves it out of the policy, so it never has an effect. Name user attributes with the `user.` prefix, such as `user.email`, and resource attributes with the `resource.` prefix.
+
+A configuration that uses an addition of 1.2.0 needs 1.2.0 or later. Set `version = "~> 1.2"`, so that `terraform init` fails on a lock file that still selects 1.1.x, instead of the plan or the apply. For the details, see the [Upgrading from 1.1.x to 1.2.0](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/guides/version-1-upgrade#upgrading-from-11x-to-120) section of the version 1 upgrade guide.
+
+## Upgrade from 1.2.x to 1.3.0
+
+Version 1.3.0 adds the `render_issue` attribute, and removes or renames none. A `~> 1.2` constraint selects it on the next `terraform init -upgrade`. A configuration that plans no change on 1.2.x plans none on 1.3.0.
+
+- The first plan on 1.3.0 can print a warning for a user set or a resource set that Permit couldn't apply before the upgrade either. See Sets that Permit can't apply for how to fix the set.
+- A change to the `permissions` of a `permitio_role` fails the apply when the answer has a success status but isn't a role, such as the page of a proxy.
+- An error with a long answer from the Permit API shows the message of the API too.
+
+A configuration that reads `render_issue` needs 1.3.0 or later. Set `version = "~> 1.3"`, so that `terraform init` fails on a lock file that still selects 1.2.x, instead of the plan. For the details, see the [Upgrading from 1.2.x to 1.3.0](https://registry.terraform.io/providers/permitio/permit-io/latest/docs/guides/version-1-upgrade#upgrading-from-12x-to-130) section of the version 1 upgrade guide.
+
+## Troubleshooting
+
+| Problem | Cause | Fix |
+| --- | --- | --- |
+| `Unable to read the Permit.io API key scope` | The Permit API rejected the API key, with `401` or `403` in the message: for example, the key is mistyped or revoked. | Check the `api_key` argument or the `PERMITIO_API_KEY` environment variable. See [Get your API key](/overview/get-api-key/). For other statuses, follow the hint in the error message. |
+| `Permit.io API key is not environment-level` | Version 1.0.x with a project-level or organization-level API key. | Use the API key of the environment you manage, or upgrade to 1.1.0 or later, which takes all three key levels. See Upgrade from 1.0.x to 1.1.0. |
+| `Missing Permit.io environment` | The API key is a project-level or organization-level key, and neither `environment` nor `PERMITIO_ENVIRONMENT` is set, for a resource type or data source that works in an environment. | Set `environment`, or `PERMITIO_ENVIRONMENT`, to the key or ID of the environment to manage. See Get your API key. |
+| `Missing Permit.io project` | The API key is an organization-level key, and `environment` or `PERMITIO_ENVIRONMENT` is set without a project. | Set `project`, or `PERMITIO_PROJECT`, to the key or ID of the environment's project. |
+| `Wrong Permit.io project` or `Wrong Permit.io environment` | `project` or `environment`, or its environment variable, names a project or environment that the API key doesn't belong to, or an environment of another project. | Leave it out, set it to the key's own project or environment, or use a key of the project or environment to manage. |
+| `Permit.io project not found` or `Permit.io environment not found` | The Permit API has no project or environment with that key or ID that the API key can read. | Set it to the key or ID of a project or environment that the key can read. |
+| `Missing Permit.io API key` | Neither the provider block nor `PERMITIO_API_KEY` has a key, or the block sets `api_key` to an empty string. | Set `api_key`, or leave it out of the provider block and set `PERMITIO_API_KEY`. See Provider arguments. |
+| `Invalid Permit.io API URL` or `Invalid PERMITIO_API_URL environment variable` | `api_url` or `PERMITIO_API_URL` isn't an absolute `http` or `https` URL, or it has a path, a query, a fragment, or user information. | Set it to the scheme and host of the API, with an optional port, such as `https://api.permit.io`. |
+| `Expected a key, got an ID` | An argument that names a resource, a role, or a relation has an ID, such as `permitio_resource.document.id`. | Reference the key, such as `permitio_resource.document.key`. An `id` that the same apply creates passes the plan, and the apply fails on it, so use the key there too. |
+| `value must be between -2147483648 and 2147483647` | A mapping rule's `priority` on a `permitio_proxy_config` doesn't fit in 32 bits. | Use a priority in that range. Only the order of the priorities matters. |
+| `value must be one of: ["get" "post" "put" "patch" "delete" "head" "options"]` | A mapping rule's `http_method` on a `permitio_proxy_config` isn't one of these lower-case methods. | Use one of them, such as `get`. |
+| `The argument "tenant" is required` | A `permitio_resource_instance` has no `tenant`. | Set `tenant` to the key of the instance's tenant. |
+| `Cannot remove the parent of a condition set` | The plan leaves `parent_id` out of a user set or a resource set that has a parent in Permit. | Keep `parent_id`, or detach the set from its parent outside Terraform and then remove `parent_id`. To create the set again without a parent, run `terraform taint` on it and apply. Permit then deletes the set's condition set rules. |
+| The warning `Permit cannot apply the user set` or `Permit cannot apply the resource set` | Permit stored the set, but can't generate a policy from its conditions. Version 1.3.0 or later shows it. | Change the `conditions` of the set or of its parent set as the warning says, and apply. The next plan shows whether the issue is gone. See Sets that Permit can't apply. |
+| `Condition set of another type` | The state holds a user set under `permitio_resource_set`, or a resource set under `permitio_user_set`, for example after an import of the wrong type. | Remove it from the state with `terraform state rm`, and import it as the right type. |
+| Requests fail with 429 errors | The Permit API rate limit rejected each attempt that fit in `timeout`. | Raise `timeout`, so that more retries fit in it. |
+| Creating a role fails because the role already exists | The environment has a role with this key, such as the default role `admin`, `editor`, or `viewer`. | Import the role, for example with `terraform import permitio_role.admin admin`, and apply. |
+| Creating a role fails because its resource or action isn't found | Terraform created the role before the resource it references. | Add `depends_on` with the resource to the role. |
+| A permission isn't found | The permission string doesn't match the resource and action keys. | Use `resource_key:action_key` for top-level roles, with keys that match exactly. |
+
+For provider bugs, open an issue in the [provider repository](https://github.com/permitio/terraform-provider-permit-io/issues). For questions, ask in the [Permit Slack community](https://io.permit.io/slack).
+
+## Next steps
+
+- [Export an environment to Terraform with the Permit CLI](/how-to/permit-cli/permit-cli-envs/#terraform-and-iac)
+- [Install and use the Permit CLI](/how-to/permit-cli/)
+- [ABAC policies](/how-to/build-policies/abac/overview/)
+- [ReBAC policies](/how-to/build-policies/rebac/overview/)
+- [Manage policy as code with GitOps](/integrations/gitops/overview/)

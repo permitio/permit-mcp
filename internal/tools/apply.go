@@ -138,11 +138,10 @@ func apply(tier catalog.Tier) definition[applyInput, applyOutput] {
 func runApply(
 	ctx context.Context, c *call, tier catalog.Tier, in applyInput,
 ) (applyOutput, error) {
-	operation, err := c.registry.operation(in.Operation)
+	operation, err := c.operation(in.Operation)
 	if err != nil {
 		return applyOutput{}, err
 	}
-	c.record.Operation = operation.ID
 	if err = c.registry.runsWith(operation, toolPlan); err != nil {
 		return applyOutput{}, err
 	}

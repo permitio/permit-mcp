@@ -1,0 +1,414 @@
+path: /sdk/nodejs/environment-administration/
+title: Administer an environment with the Node.js SDK
+
+# Administer an environment with the Node.js SDK
+
+The `permit.api` clients on this page manage a Permit.io workspace and its environments rather than your users: organizations and their members, projects, API keys, audit logs, proxy configurations, many roles in one call, data refreshes of policy decision points (PDPs), and background copies of an environment. This reference is for developers who automate the administration of Permit from scripts or CI/CD pipelines.
+
+## Prerequisites
+
+- `permitio` 3.0 or later, and a `permit` client. See [Create a Permit client](/sdk/nodejs/quickstart-nodejs/#3-create-a-permit-client).
+- An API key with the level that the methods need. See [API key levels](/manage-your-account/workspace-settings/#organization-vs-project-vs-environment-keys).
+
+| Methods | API key |
+| --- | --- |
+| `permit.api.auditLogs`, `permit.api.proxyConfigs`, `permit.api.pdps`, and `permit.api.roles.bulkCreateOrReplace()` | Environment API key. A project or organization API key works after you select the environment. |
+| `permit.api.projects.create()` | Organization API key. |
+| `permit.api.projects.update()` and `delete()`, and `permit.api.environments.create()`, `copy()`, and `copyAsync()` | Project or organization API key. |
+| The other methods of `permit.api.projects` and `permit.api.environments` | Any API key. An environment API key reaches only its own project and environment. |
+| `permit.api.environments.getCopyResult()` | Any API key with access to the source environment. |
+| `permit.api.organizations` and `permit.api.members` | An API key, or the access token of a member who signed in to the Permit dashboard. See Organizations and members. |
+| `permit.api.apiKeys` | The Permit API decides which keys your API key can read and change. |
+
+No method on this page needs a PDP. The requests go to the Permit API, also when the client has `proxyFactsViaPdp: true`.
+
+Each example calls `await` with the `permit` client from the prerequisites.
+
+## Select an environment for a project or organization API key
+
+With an environment API key, the SDK selects the environment of the key. With a project or organization API key, select the environment before you call a method that needs one. `permit.api.ensureContext()` makes the SDK read the scope of the API key, which the selection is checked against:
+
+```ts
+import { ApiContextLevel } from "permitio";
+
+await permit.api.ensureContext(ApiContextLevel.ORGANIZATION);
+
+const { apiContext } = permit.config;
+const { organization } = apiContext;
+if (organization === null) throw new Error("Missing organization in the API key scope");
+apiContext.setEnvironmentLevelContext(organization, "<PROJECT_ID>", "<ENVIRONMENT_ID>");
+```
+
+Replace `<PROJECT_ID>` and `<ENVIRONMENT_ID>` with the IDs from [Get the project ID and environment ID](/api/examples/get-project-and-env/). The selection applies to every later `permit.api` call of the client. A project outside the scope of the API key throws a `PermitContextChangeError`.
+
+## Organizations and members
+
+`permit.api.organizations` reads and creates organizations. `permit.api.members` reads the members of an organization, who sign in to the Permit dashboard. The users of your application are in [`permit.api.users`](/sdk/nodejs/users-and-roles/). Both need `permitio` 3.2.0 or later.
+
+| Method | Signature |
+| --- | --- |
+| `permit.api.organizations.list` | `list(params?: IListOrganizations): Promise<OrganizationRead[]>` |
+| `permit.api.organizations.get` | `get(organizationKey: string): Promise<OrganizationRead>` |
+| `permit.api.organizations.create` | `create(organizationData: OrganizationCreate): Promise<OrganizationReadWithAPIKey>` |
+| `permit.api.members.list` | `list(params?: IListMembers): Promise<OrgMemberReadWithGrants[]>` |
+| `permit.api.members.getAuthenticated` | `getAuthenticated(): Promise<OrgMemberReadWithGrants>` |
+
+### List the members of an organization
+
+`permit.api.members.list()` returns the members of the organization of the API key, each with their grants. A grant has an `object_type` (`org`, `project`, or `env`) and an `access_level` (`admin`, `write`, `read`, or `no_access`):
+
+```ts
+for (const member of await permit.api.members.list()) {
+  const grants = member.grants.map((grant) => `${grant.access_level} (${grant.object_type})`);
+  console.log(`${member.email}: ${grants.join(", ")}`);
+}
+```
+
+```text
+john@permit.io: admin (org)
+jane@permit.io: read (env)
+sam@permit.io: no_access (project)
+```
+
+- **A member in the list can be without access.** A member whose grants all have the level `no_access` is listed too. So are people with an invitation who never signed in.
+- **Filters.** `projId` and `envId` take the UUID of a project or environment, not its key. They also match grants on what contains it.
+- **One call is enough.** The Permit API answers with every match, whatever `page` you ask for. A loop that asks for pages until one is empty doesn't end.
+- **The `invite` of a member can have an `invite_code`.** Treat it as a secret, and don't log it.
+- **Status 403** means that the API key has no admin access to the organization, or to the project or environment in the filter.
+
+### Create an organization
+
+An API key needs a permission to create organizations, which Permit adds on request. Without it, the call throws a `PermitApiError` with status 403.
+
+The API key that creates an organization can't access it. The result has the secret of another API key that can:
+
+```ts
+const organization = await permit.api.organizations.create({
+  key: "acme-corp",
+  name: "Acme Corp",
+});
+
+if (organization.api_key_secret) {
+  await storeSecret(organization.id, organization.api_key_secret);
+}
+```
+
+`storeSecret()` stands for a call to your secret store. Don't log `api_key_secret`: it gives access to the organization. The SDK doesn't repeat this call after a failure, and hides the secret in its own logs.
+
+When another organization has the `key`, the call throws a `PermitApiError` with status 409. Don't rely on the status to find a `key` that you used before. Keep a list of your keys, and check it first.
+
+### Use the access token of a member
+
+A backend that signs members in can create a client with the access token of the member. `getAuthenticated()` returns the member with their grants in all organizations, and `organizations.list()` returns the organizations that the member can access:
+
+```ts
+import { Permit } from "permitio";
+
+async function organizationsOf(memberToken: string | undefined) {
+  if (!memberToken) throw new Error("The member isn't signed in");
+
+  const { members, organizations } = new Permit({ token: memberToken }).api;
+  const member = await members.getAuthenticated();
+  const found = await organizations.list({ search: "acme" });
+  return { email: member.email, organizations: found.map(({ key }) => key) };
+}
+```
+
+> **Warning: Check the token before you create the client**
+>
+> Without `token`, the SDK uses `PERMIT_API_KEY`. The calls then have the access of your API key, and the member can see what the key can see.
+
+- With an API key in place of the token, `getAuthenticated()` throws a `PermitApiError` with status 403.
+- `organizations.get()` throws one with status 404 for an organization that the token can't access.
+- Most other `permit.api` clients read the scope of an API key first, and fail with the token of a member.
+
+## Projects and environments
+
+`permit.api.projects` has the methods `list()`, `get()`, `create()`, `update()`, and `delete()`. This code creates a project with one environment:
+
+```ts
+const project = await permit.api.projects.create({
+  key: "billing",
+  name: "Billing",
+  initial_environments: [{ key: "dev", name: "Development" }],
+});
+console.log(`Created ${project.key}`);
+```
+
+Without `initial_environments`, Permit creates the environments Development and Production. An empty array creates none.
+
+The methods of `permit.api.environments` take the key or ID of the project first, and `list()` takes it as `projectKey`. This code creates an environment, and prints every environment of the project:
+
+```ts
+await permit.api.environments.create("my-project", { key: "qa", name: "QA" });
+
+const environments = await permit.api.environments.list({ projectKey: "my-project" });
+for (const { key, name } of environments) {
+  console.log(`${key}: ${name}`);
+}
+```
+
+```text
+staging: Staging
+production: Production
+qa: QA
+```
+
+`permit.api.environments` also has `get()`, `update()`, `delete()`, `getStats()` with the number of objects and the PDP configurations, `getApiKey()` with the API key of the environment, and the copy methods.
+
+> **Danger: Deleting a project deletes its environments**
+>
+> `permit.api.projects.delete("billing")` deletes the project with all its environments and their data. `permit.api.environments.delete("billing", "dev")` deletes one environment with all its data. The SDK has no method that restores them.
+
+## API keys
+
+`permit.api.apiKeys` manages the API keys of your Permit workspace.
+
+| Method | Signature |
+| --- | --- |
+| `permit.api.apiKeys.getScope` | `getScope(): Promise<APIKeyScopeRead>` |
+| `permit.api.apiKeys.list` | `list(params?: IListApiKeys): Promise<PaginatedResultAPIKeyRead>` |
+| `permit.api.apiKeys.get` | `get(apiKeyId: string): Promise<APIKeyRead>` |
+| `permit.api.apiKeys.create` | `create(apiKey: APIKeyCreate): Promise<APIKeyRead>` |
+| `permit.api.apiKeys.rotate` | `rotate(apiKeyId: string): Promise<APIKeyRead>` |
+| `permit.api.apiKeys.delete` | `delete(apiKeyId: string): Promise<void>` |
+
+`apiKeyId` is the `id` of the API key, not its name or its secret. `list()` takes the optional fields `objectType` (`org`, `project`, or `env`), `projId`, `page`, and `perPage`, which defaults to `100`, the maximum.
+
+`create()` takes an `APIKeyCreate` object. The SDK doesn't fill in the IDs from the client:
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `organization_id` | `string` | Yes | ID of the organization. `getScope()` returns it. |
+| `project_id` | `string` | No | ID of the project. Set it for a project or environment API key. |
+| `environment_id` | `string` | No | ID of the environment. Set it for an environment API key. |
+| `object_type` | `MemberAccessObj` | No | Level of the API key: `org`, `project`, or `env`. Defaults to `env`. |
+| `access_level` | `MemberAccessLevel` | No | `admin`, `write`, `read`, or `no_access`. Defaults to `admin`. |
+| `owner_type` | `APIKeyOwnerType` | No | Defaults to `member`. |
+| `name` | `string` | No | Name of the API key. |
+
+This example creates a read-only API key for one environment. Replace `<PROJECT_ID>` and `<ENVIRONMENT_ID>` with the IDs of your project and environment.
+
+```ts
+import { MemberAccessLevel, MemberAccessObj } from "permitio";
+
+const scope = await permit.api.apiKeys.getScope();
+const apiKey = await permit.api.apiKeys.create({
+  organization_id: scope.organization_id,
+  project_id: "<PROJECT_ID>",
+  environment_id: "<ENVIRONMENT_ID>",
+  object_type: MemberAccessObj.Env,
+  access_level: MemberAccessLevel.Read,
+  name: "Reporting job",
+});
+console.log(apiKey.id);
+```
+
+`create()`, `get()`, and `rotate()` resolve to an `APIKeyRead` object with the fields that you sent, plus `id`, `created_at`, `last_used_at`, and `secret`. `secret` can be `null` or absent. `list()` resolves to a page with `data`, `total_count`, and `page_count`.
+
+> **Warning: Rotating an API key revokes the old secret**
+>
+> After `rotate()`, every application and PDP that uses the old secret fails to call Permit until you configure the new one. The `permit` client also keeps its own `token`. If you rotate the API key that the client uses, create a new client with the new `secret`.
+
+## Audit logs
+
+`permit.api.auditLogs` reads the permission decisions that PDPs sent to Permit.
+
+| Method | Signature |
+| --- | --- |
+| `permit.api.auditLogs.list` | `list(params?: IListAuditLogs): Promise<LimitedPaginatedResultAuditLogModel>` |
+| `permit.api.auditLogs.get` | `get(logId: string): Promise<DetailedAuditLogModel>` |
+
+`list()` takes one object, and every field is optional:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `users` | `string[]` | Keys or emails of users. |
+| `resources` | `string[]` | Resources to filter by. |
+| `action` | `string` | Key of the action. |
+| `tenant` | `string` | Key of the tenant. |
+| `decision` | `boolean` | `true` for allowed requests, `false` for denied requests. |
+| `query` | `AuditLogQueryType` | `check` (the API default), `get_user_permissions`, `get_authorized_users`, or `none` for all of them. |
+| `pdpId` | `string` | ID of the PDP configuration. |
+| `timestampFrom`, `timestampTo` | `number` | Timestamp range of the logs. |
+| `sortBy` | `AuditLogSortKey` | `timestamp` (the API default) or `None`. |
+| `page`, `perPage` | `number` | Page number, and results per page up to 100. Default to `1` and `100`. |
+
+```ts
+const denied = await permit.api.auditLogs.list({
+  users: ["jane@permit.io"],
+  tenant: "acme-corp",
+  decision: false,
+});
+for (const log of denied.data) {
+  console.log(log.timestamp, log.action, log.resource_type);
+}
+
+if (denied.data[0]) {
+  const detail = await permit.api.auditLogs.get(denied.data[0].id);
+  console.log(detail.raw_data);
+}
+```
+
+`list()` resolves to a page with `data`, `total_count`, `pagination_count`, and `page_count`. You can fetch only the first 10,000 matching logs, so `pagination_count` stops at 10,000 and `page_count` is the number of pages that you can fetch. To read the others, narrow the filters.
+
+`get()` resolves to the same fields as an item of `data`, plus `raw_data`, the decision log of the policy engine. For what the fields mean, see [View and filter audit logs](/how-to/use-audit-logs/types-and-filtering/).
+
+## Proxy configurations
+
+A proxy configuration holds URL mapping rules, which [`permit.checkUrl()`](/sdk/nodejs/container-pdp-queries/#check-url) evaluates, and the secret that the Permit Proxy adds to the requests that it forwards.
+
+| Method | Signature |
+| --- | --- |
+| `permit.api.proxyConfigs.list` | `list(params?: IPagination): Promise<ProxyConfigRead[]>` |
+| `permit.api.proxyConfigs.get` | `get(proxyConfigKeyOrId: string): Promise<ProxyConfigRead>` |
+| `permit.api.proxyConfigs.create` | `create(proxyConfig: ProxyConfigCreate): Promise<ProxyConfigRead>` |
+| `permit.api.proxyConfigs.update` | `update(proxyConfigKeyOrId: string, proxyConfig: ProxyConfigUpdate): Promise<ProxyConfigRead>` |
+| `permit.api.proxyConfigs.delete` | `delete(proxyConfigKeyOrId: string): Promise<void>` |
+
+`create()` takes a `ProxyConfigCreate` object:
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string` | Yes | Unique key in the environment. Letters, digits, `-`, and `_` only. |
+| `name` | `string` | Yes | Name of the proxy configuration. |
+| `secret` | `string`, `object`, or `null` | Yes | A token for `Bearer`, a `username:password` string for `Basic`, or an object of headers for `Headers`. `permit.checkUrl()` doesn't use the secret. |
+| `auth_mechanism` | `AuthMechanism` | No | `Bearer`, `Basic`, or `Headers`. Defaults to `Bearer`. |
+| `mapping_rules` | `MappingRule[]` | No | Each rule has `url`, `http_method`, and `resource`, and optionally `action`, `priority`, `headers`, and `url_type`. Set `url_type` to `regex` for a regular expression. |
+
+```ts
+import { AuthMechanism, MappingRuleHttpMethod } from "permitio";
+
+const proxyConfig = await permit.api.proxyConfigs.create({
+  key: "documents-api",
+  name: "Documents API",
+  secret: "<API_TOKEN>",
+  auth_mechanism: AuthMechanism.Bearer,
+  mapping_rules: [
+    {
+      url: "https://api.example.com/documents/{document_id}",
+      http_method: MappingRuleHttpMethod.Get,
+      resource: "document",
+      action: "read",
+    },
+  ],
+});
+console.log(proxyConfig.id);
+```
+
+Replace `<API_TOKEN>` with the token that the API at `https://api.example.com` expects. `create()`, `get()`, and `update()` resolve to a `ProxyConfigRead` object: the fields that you sent, plus `id` and the creation and update times. The `secret` in the result is `********` when your API key can't update the proxy configuration. `list()` resolves to an array, with up to 100 items per page.
+
+`update()` changes only the fields that you pass, and can't change `key`. To remove a mapping rule, pass the rule with `should_delete: true`. If the key already exists, `create()` throws a `PermitApiError` with the status `409`. In an environment that a [Policy Guard](/how-to/policy-guard/policy_guard/#how-permit-applies-a-policy-guard) protects, `create()`, `update()`, and `delete()` throw one with the status `403`.
+
+## Write roles in bulk
+
+`permit.api.roles.bulkCreateOrReplace()` creates many roles in one request, and replaces the roles that exist.
+
+| Method | Signature |
+| --- | --- |
+| `permit.api.roles.bulkCreateOrReplace` | `bulkCreateOrReplace(roles: RoleCreateBulk[]): Promise<RoleCreateBulkOperationResult>` |
+
+Each `RoleCreateBulk` object has these fields. For the number of roles in one call, see [Bulk limits](/how-to/bulk-operations/#bulk-limits).
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `key` | `string` | Yes | Key of the role. |
+| `name` | `string` | Yes | Name of the role. |
+| `resource` | `string` | No | Key of the resource, for a resource role. Omit it for a tenant role. |
+| `permissions` | `string[]` | No | `resource:action` strings for a tenant role, or action keys for a resource role. Action group keys aren't accepted. |
+| `extends` | `string[]` | No | Keys of roles whose permissions this role inherits. |
+| `description`, `attributes`, `granted_to` |  | No | Description, metadata, and role derivation of the role. |
+
+```ts
+const result = await permit.api.roles.bulkCreateOrReplace([
+  { key: "viewer", name: "Viewer", permissions: ["document:read"] },
+  { key: "editor", name: "Editor", resource: "document", permissions: ["read", "update"] },
+]);
+console.log(result.created, result.updated);
+```
+
+The method resolves to an object with two string arrays: `created` for the roles that the request created, and `updated` for the roles that it replaced. Don't rely on the order of the strings. For the HTTP request, see [Bulk role operations](/how-to/bulk-operations/#bulk-role-operations). For the errors, see [Errors from bulk methods](/sdk/nodejs/bulk-requests-examples/#6-possible-errors).
+
+> **Warning: A replaced role loses the permissions that its entry leaves out**
+>
+> To add a permission and keep the others, use `permit.api.roles.assignPermissions()`. See [Create resources and roles](/sdk/nodejs/users-and-roles/#resources-and-roles).
+
+## Refresh the data of PDPs
+
+`permit.api.pdps` makes PDPs fetch all of their authorization data again, instead of at their next periodic update. Use it when the data that the PDPs decide on changed outside Permit, such as in an [external data source](/how-to/manage-data/use-external-data-source/).
+
+| Method | Signature |
+| --- | --- |
+| `permit.api.pdps.refresh` | `refresh(request?: { reason?: string }): Promise<PDPDataRefreshResponse>` |
+| `permit.api.pdps.refreshPdp` | `refreshPdp(pdpId: string, options?: { reason?: string; shardId?: number }): Promise<PDPDataRefreshResponse>` |
+
+`refresh()` refreshes the PDPs of every PDP configuration in the environment. `refreshPdp()` refreshes the PDPs of one PDP configuration, and needs `permitio` 3.1.0 or later.
+
+```ts
+const { pdp_configs: pdps } = await permit.api.environments.getStats("my-project", "production");
+for (const { id } of pdps) {
+  const refreshed = await permit.api.pdps.refreshPdp(id, { reason: "nightly import" });
+  console.log(refreshed.update_id, refreshed.pdp_ids);
+}
+```
+
+- `pdpId` is the ID of a PDP configuration. `permit.api.environments.getStats()`, called with the keys of your project and environment, returns the configurations in `pdp_configs`. `refresh()` returns their IDs in `pdp_ids`.
+- `reason` is at most 512 characters. `shardId` refreshes one shard of a sharded PDP, counted from `0`. Without `shardId`, `refreshPdp()` refreshes all shards.
+- Both methods resolve to an object with the `update_id` of the refresh and the `pdp_ids` that it was sent to. They resolve when Permit accepts the request, not when the PDPs have the data. A check sent right after can still get an answer from the old data.
+- The API key needs write or admin access. `refreshPdp()` throws a `PermitApiError` when the environment has no PDP configuration with that ID.
+
+## Copy an environment in the background
+
+`permit.api.environments.copyAsync()` starts a background task that copies an environment into a new or existing environment of the same project. `permit.api.environments.getCopyResult()` reads the state of the task. For a copy that finishes within one request, call `permit.api.environments.copy()`, which takes the first three arguments of `copyAsync()` and resolves to the target environment.
+
+| Method | Signature |
+| --- | --- |
+| `permit.api.environments.copyAsync` | `copyAsync(projectKey: string, environmentKey: string, copyParams: EnvironmentCopy, wait?: number): Promise<TaskResultEnvironmentRead>` |
+| `permit.api.environments.getCopyResult` | `getCopyResult(projectKey: string, environmentKey: string, taskId: string, wait?: number): Promise<TaskResultEnvironmentRead>` |
+
+| Argument | Description |
+| --- | --- |
+| `projectKey`, `environmentKey` | Keys or IDs of the project and of the source environment. Pass the same values to both methods. |
+| `copyParams` | `target_env` is required: `{ new: { key, name } }` or `{ existing: "<environment key>" }`. Optional: `conflict_strategy`, `scope`, and `delete_target_only_condition_sets`. See [Copy and merge environments](/manage-your-account/creating-environments/#coping--merging-environments). |
+| `taskId` | The `task_id` that `copyAsync()` returned. |
+| `wait` | Seconds that the Permit API waits for the task before it answers, from `0` to `60`. Any other value throws a `RangeError`. Keep it shorter than [`apiTimeout`](/sdk/nodejs/configuration/#timeouts), which is in milliseconds. |
+
+```ts
+let task = await permit.api.environments.copyAsync("my-project", "staging", {
+  target_env: { new: { key: "prod", name: "Production" } },
+});
+while (task.status === "processing") {
+  task = await permit.api.environments.getCopyResult("my-project", "staging", task.task_id, 30);
+}
+
+if (task.status === "success") {
+  console.log("Created", task.result?.key);
+} else {
+  console.error(task.status, task.error?.error_code, task.error?.message);
+}
+```
+
+Both methods resolve to a `TaskResultEnvironmentRead` object with `task_id`, `status`, `result`, and `error`. `status` is `processing`, `success`, `failure`, or `cancelled`. A failed copy doesn't throw, so check `status`. The end of `wait` doesn't stop the task. For the HTTP requests, see [Background APIs](/api/background-tasks/).
+
+For a copy into an existing environment, `conflict_strategy` decides about the objects that both environments have:
+
+- **`fail`** is the default. At a conflict, the copy fails and changes nothing. A role that both environments have isn't always a conflict. It then gets each permission that only the source has, so its users can do more than before. `fail` doesn't copy custom policy files.
+- **`overwrite`** gives these objects the values of the source. In the copied resources, it also deletes what only the target has: attributes, actions with their permissions, and relations with their relationship tuples. Users of the target environment can gain or lose access. The SDK has no method that takes the copy back, so copy the target into a new environment first.
+
+## Errors
+
+| Error | Cause |
+| --- | --- |
+| `PermitApiError` | The Permit API returned an error status code, or the request failed. Read `status` and `code`. |
+| `PermitContextError` | The level of the API key is too low for the method, no environment is selected, or the SDK can't read the scope of the API key. The methods of `permit.api.apiKeys`, `permit.api.organizations`, and `permit.api.members` don't throw this error. |
+
+For the details of these errors, see [Handle errors and retries in the Node.js SDK](/sdk/nodejs/errors-and-retries/).
+
+The `throwOnError` option doesn't apply to `permit.api` methods. With the `retry` option, the SDK repeats the reads, the `delete()` methods, and `bulkCreateOrReplace()`. It never repeats `create()`, `update()`, `rotate()`, `refresh()`, `refreshPdp()`, `copy()`, or `copyAsync()`. See [Retry failed requests](/sdk/nodejs/errors-and-retries/#retries).
+
+## Related pages
+
+- [Configure the Node.js SDK](/sdk/nodejs/configuration/)
+- [Workspace management API](/manage-your-account/workspace-api/)
+- [Create a role with the Node.js SDK](/sdk/nodejs/role/create-role/)
+- [Query a container PDP with the Node.js SDK](/sdk/nodejs/container-pdp-queries/)

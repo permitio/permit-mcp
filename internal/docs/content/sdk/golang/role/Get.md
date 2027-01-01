@@ -1,0 +1,120 @@
+path: /sdk/golang/role/Get/
+title: Get a role with the Go SDK
+
+# Get a role with the Go SDK
+
+`client.Roles.Get()` fetches one role from a Permit.io environment, with its permissions and the roles that it extends. This reference is for Go developers who read role-based access control (RBAC) roles from backend code. `Roles.Get` takes the role key or the role ID (a UUID) in the same parameter.
+
+## `Roles.Get` signature
+
+`func (s *RolesService) Get(ctx context.Context, roleKey string) (*models.RoleRead, error)`
+
+## `Roles.Get` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `roleKey` | `string` | Yes | The key of the role, or the ID that Permit assigned to the role. |
+
+## Example: get a role by key
+
+The example gets the role `editor`. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	role, err := client.Roles.Get(ctx, "editor")
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(role.Name, role.Permissions)
+}
+```
+
+For a role with two permissions, the program prints:
+
+```text
+Editor [document:read document:update]
+```
+
+## Example: get a role by ID
+
+Pass the role ID as a string. If your code holds the ID as a `uuid.UUID`, pass `id.String()`. Replace `<ROLE_ID>` with the `ID` field of a role that you created or listed:
+
+```go
+role, err := client.Roles.Get(ctx, "<ROLE_ID>")
+if err != nil {
+	return err
+}
+fmt.Println(role.Key)
+```
+
+The code prints the key of the role.
+
+## `RoleRead` fields
+
+On success, `Roles.Get` returns a `*models.RoleRead`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `Key` | `string` | The role key, such as `editor`. |
+| `ID` | `string` | The ID that Permit assigned to the role, a UUID. |
+| `Name` | `string` | The name of the role. |
+| `Description` | `string` | What the role represents. Empty when the role has no description. |
+| `Permissions` | `[]string` | The permissions that the role grants, each in the format `<resource-key>:<action-key>`. |
+| `Extends` | `[]string` | The keys of the roles whose permissions this role inherits. |
+| `Attributes` | `models.Attributes` | Metadata about the role, a `map[string]any`. Numbers in the map have the type `json.Number`. |
+| `GrantedTo` | `*models.DerivedRoleBlockRead` | How users get the role through the roles that they have on related resources. |
+| `CreatedAt`, `UpdatedAt` | `models.Time` | The times of creation and of the last change. `models.Time` embeds `time.Time`. |
+| `OrganizationID`, `ProjectID`, `EnvironmentID` | `string` | The IDs of the organization, the project, and the environment of the role. |
+
+## Read the roles that a role inherits from
+
+`Extends` has the roles that a role extends directly. `Roles.Ancestors` returns the roles that a role inherits from, and `Roles.Descendants` returns the roles that inherit from it:
+
+```go
+ancestors, err := client.Roles.Ancestors(ctx, "admin")
+if err != nil {
+	return err
+}
+for _, role := range ancestors {
+	fmt.Println(role.Key)
+}
+```
+
+For a role `admin` that extends `editor`, the code prints `editor`.
+
+## `Roles.Get` errors
+
+If the call fails, `err` holds a `*permit.Error` with the HTTP status and the details of the reply. Check for a cause with `errors.Is`:
+
+| Sentinel error | Cause |
+| --- | --- |
+| `permit.ErrNotFound` | HTTP 404: no role with that key or ID exists in the environment. |
+| `permit.ErrInvalidConfig` | `roleKey` is empty or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | HTTP 401 or 403: the API key is invalid or has no access to the environment. |
+
+The SDK retries `Roles.Get` after HTTP 429, 500, 502, 503, or 504 and after a failed connection. [Errors and retries](/sdk/golang/errors-and-retries/) describes the error type and the retry rules.
+
+## Related role methods
+
+- [List roles with the Go SDK](/sdk/golang/role/List/)
+- [Create a role with the Go SDK](/sdk/golang/role/Create/)
+- [Update a role with the Go SDK](/sdk/golang/role/Update/)
+- [Delete a role with the Go SDK](/sdk/golang/role/Delete/)

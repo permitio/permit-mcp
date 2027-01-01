@@ -1,0 +1,171 @@
+path: /sdk/nodejs/relationship-tuple/list-relationship-tuples/
+title: List relationship tuples with the Node.js SDK
+
+# List relationship tuples with the Node.js SDK
+
+`permit.api.relationshipTuples.list()` lists the relationship tuples in the Permit.io environment that your Node.js SDK client is connected to. A relationship tuple states that a relation, such as `parent` or `owner`, exists between a subject resource instance and an object resource instance. Relationship-based access control (ReBAC) policies derive permissions from these tuples. This reference is for backend developers who read the relationship graph from code.
+
+## Prerequisites
+
+- The `permitio` package, version 3 or later, and the `PERMIT_API_KEY` environment variable with your [environment API key](/overview/get-api-key/). See [Create a Permit client](/sdk/nodejs/quickstart-nodejs/#3-create-a-permit-client).
+- An ES module for the examples, because they use `await` outside a function: a `.ts` file with `"type": "module"` in `package.json`, or an `.mjs` file.
+- A ReBAC policy with resource relations. See [Build ReBAC policies](/how-to/build-policies/rebac/building-rebac-policies/).
+
+## Method signature
+
+| Method | Signature |
+| --- | --- |
+| `permit.api.relationshipTuples.list` | `list(params: IListRelationshipTuples): Promise<RelationshipTupleRead[]>` |
+| `permit.api.relationshipTuples.listDetailed` | `listDetailed(params?: IListRelationshipTuples): Promise<PaginatedResultRelationshipTupleDetailedRead>` |
+
+`listDetailed()` returns the total count and the details of each tuple too. It is part of `permitio` since version 3.0.
+
+## Parameters
+
+Both methods take one object. Every field is optional. Pass `{}` to `list()` to list tuples without filters.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `tenant` | `string` | No | Key or ID of the tenant. |
+| `relation` | `string` | No | Key or ID of the relation. |
+| `subject` | `string` | No | Subject resource instance, as an ID or in the format `resource_type:resource_instance_key`. |
+| `subjectType` | `string` | No | Key or ID of the subject resource type. |
+| `object` | `string` | No | Object resource instance, as an ID or in the format `resource_type:resource_instance_key`. |
+| `objectType` | `string` | No | Key or ID of the object resource type. |
+| `page` | `number` | No | Page number of the results, starting at 1. Defaults to `1`. |
+| `perPage` | `number` | No | Number of results per page, up to 100. Defaults to `100`. |
+
+If you pass several filters, a tuple has to match all of them. A filter that is `undefined` doesn't filter, and the call then returns tuples that the filter would have excluded.
+
+Without `perPage`, the method returns up to 100 tuples. In version 2.x, it returned up to 30. See [Upgrading from 2.x](/sdk/nodejs/quickstart-nodejs/#upgrading-from-2x).
+
+## Example
+
+The example prints the documents in a folder, and then the folder of a document:
+
+```ts
+import { Permit } from "permitio";
+
+const permit = new Permit();
+
+const inFolder = await permit.api.relationshipTuples.list({
+  subject: "folder:finance",
+  relation: "parent",
+  objectType: "document",
+});
+for (const { object, tenant } of inFolder) {
+  console.log(`${object} in ${tenant}`);
+}
+
+const [parent] = await permit.api.relationshipTuples.list({
+  object: "document:budget",
+  relation: "parent",
+});
+console.log(parent ? `The parent is ${parent.subject}` : "The document is in no folder");
+```
+
+```text
+document:budget in acme-corp
+The parent is folder:finance
+```
+
+- **One tuple.** The SDK has no method that reads one tuple by its parts. Pass `subject`, `relation`, and `object` together, and look at the length of the result.
+- **One level.** The list has the direct relationships only. If a folder is in another folder, call `list()` again for each folder.
+- **Unknown names.** A filter that names something that doesn't exist gives an empty list and doesn't throw. Check the spelling when a list is empty.
+
+The next examples use the same `permit` client.
+
+## Read every page
+
+`list()` doesn't return a total count. Request the next page until a page has fewer items than `perPage`:
+
+```ts
+const perPage = 100;
+const objects: string[] = [];
+
+for (let page = 1, count = perPage; count === perPage; page += 1) {
+  const tuples = await permit.api.relationshipTuples.list({ tenant: "acme-corp", page, perPage });
+  objects.push(...tuples.map(({ object }) => object));
+  count = tuples.length;
+}
+console.log(objects);
+```
+
+```text
+[ 'document:budget' ]
+```
+
+## List tuples with details and a total count
+
+Each item of `listDetailed()` can also have `subject_details`, `relation_details`, `object_details`, and `tenant_details`. This example reads an attribute of each document without another request:
+
+```ts
+const result = await permit.api.relationshipTuples.listDetailed({ subject: "folder:finance" });
+
+console.log("Tuples:", result.total_count);
+for (const { object, object_details } of result.data) {
+  console.log(object, object_details?.attributes);
+}
+```
+
+```text
+Tuples: 1
+document:budget { classification: 'internal', pages: 12 }
+```
+
+To count tuples without reading them all, pass `perPage: 1` and use `total_count`.
+
+## Return value
+
+`list()` resolves to an array of `RelationshipTupleRead` objects, one per tuple on the requested page. A page after the last one is an empty array.
+
+### Fields of a relationship tuple
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `subject`, `relation`, `object`, `tenant` | `string` | Subject instance, such as `folder:finance`, key of the relation, object instance, and key of the tenant. |
+| `id` | `string` | Unique ID of the tuple. No method takes this ID. |
+| `subject_id`, `relation_id`, `tenant_id` | `string` | IDs of the subject instance, the relation, and the tenant. |
+| `object_id` | `string` or `null` | ID of the object instance. `null` or missing when the object stands for every instance of its resource type. |
+| `organization_id`, `project_id`, `environment_id` | `string` | IDs of the organization, project, and environment. |
+| `created_at`, `updated_at` | `string` | ISO 8601 timestamps. |
+
+### Paginated result of listDetailed()
+
+`listDetailed()` resolves to an object:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `data` | `RelationshipTupleDetailedRead[]` | Tuples on the requested page. |
+| `total_count` | `number` | Number of tuples that match the filters. |
+| `page_count` | `number` or `undefined` | Number of result pages at the requested `perPage`. `0` when no tuple matches, and when `page` is past the last page. |
+
+Each tuple in `data` has the fields of a relationship tuple and these, each of which can be `null` or missing:
+
+| Field | Has |
+| --- | --- |
+| `subject_details`, `object_details` | `key`, `resource`, `tenant`, and `attributes` of the instance |
+| `relation_details` | `key`, `name`, and `description` of the relation |
+| `tenant_details` | `key`, `name`, `description`, and `attributes` of the tenant |
+
+## Errors
+
+| Error | Cause |
+| --- | --- |
+| `PermitApiError` with `status` `422` | `perPage` is above 100, or `page` is below 1. |
+| `PermitApiError` without a `status` | No answer arrived. `code` holds the reason, such as `ECONNRESET`. |
+| `PermitApiError` with `status` `401` or `403` | The API key has no access to the environment. |
+| `PermitContextError` | The SDK can't read what the API key gives access to, and doesn't send the call. The key is wrong, the Permit API can't be reached, or the key is for a project or an organization and no [environment is selected](/sdk/nodejs/environment-administration/#select-an-environment). |
+
+The SDK sends the request once, unless you turn on [retries](/sdk/nodejs/configuration/#retries).
+
+The SDK also writes one log line at the `error` level for each request that fails. The outputs on this page leave it out. See [Logging](/sdk/nodejs/configuration/#logging) and [Handle errors and retries in the Node.js SDK](/sdk/nodejs/errors-and-retries/).
+
+## Related pages
+
+- [Create a relationship tuple with the Node.js SDK](/sdk/nodejs/relationship-tuple/create-relationship-tuple/)
+- [Delete a relationship tuple with the Node.js SDK](/sdk/nodejs/relationship-tuple/delete-relationship-tuple/)
+- [List resource instances with the Node.js SDK](/sdk/nodejs/resource-instance/list-resource-instances/)
+- [Lists and pagination in the Node.js SDK](/sdk/nodejs/lists-and-pagination/)
+- [Build ReBAC policies](/how-to/build-policies/rebac/building-rebac-policies/)
+- [List relationship tuples API endpoint](https://api.permit.io/v2/redoc#tag/Relationship-tuples/operation/list_relationship_tuples)

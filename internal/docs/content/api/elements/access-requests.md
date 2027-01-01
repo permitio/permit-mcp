@@ -1,0 +1,858 @@
+path: /api/elements/access-requests/
+title: Access Request API
+
+# Access Request API
+
+Manage access requests through the Permit Elements API from your own interface. This page is for developers who build a custom access request flow on top of Permit Elements, the embeddable UI components. A user asks for a role on a tenant, resource, or resource instance, and a reviewer approves or denies the request.
+
+The requests on this page run as a user signed in to an element, with the session that your server-side login route creates. To call the same operations from a backend with your API key and no element user session, see [Access Request API with an API key](/api/elements/access-request-api/). To send these requests with an SDK as the signed-in user, see the section for Node.js, Go, .NET, Java, Python, or Ruby, PHP, Erlang, and C++.
+
+## Prerequisites
+
+- An environment API key with write or admin access, used to initialize the Permit SDK in your backend. Permit refuses the `loginAs` call with any other key. See [Get your API key](/overview/get-api-key/).
+- The ID or key of your project and environment. See [Get the project and environment IDs](/api/examples/get-project-and-env/).
+- The ID of the element configuration, used as `elements_config_id`. See [List the elements in an environment](/api/elements/overview/).
+- Users synced to Permit and assigned to the tenant they request access in.
+
+## Sign in the element user
+
+### Initialize the Permit SDK
+
+1 Server-side
+
+Initialize one instance of the Permit SDK in your backend. The same instance serves your permission checks and Permit Elements. Replace `<YOUR_API_KEY>` with your environment API key.
+
+```javascript
+const { Permit } = require("permitio");
+const permit = new Permit({ token: "<YOUR_API_KEY>" });
+```
+
+### Add a server-side login route
+
+Create a route in your backend that signs the current user in to the element with `loginAs`. Match the route to the authentication method your application uses, such as a bearer token or cookies.
+
+In Node.js, pass the signed-in user's key as `userId` and the tenant key or ID as `tenantId`. Read the user key from a verified session or token.
+
+```js
+const ticket = await permit.elements.loginAs({ userId, tenantId });
+```
+
+For the call in each SDK, see [Add a backend login route](/embeddable-uis/element-login/#-server-side-login-method).
+
+> **Info: The user must belong to the tenant**
+>
+> If the user is not a member of the tenant passed to `loginAs`, the login fails. `loginAs` doesn't throw: the ticket's `error` is `User not found`, and its `token` is `null`.
+>
+> The session applies to one tenant. To switch a user to a different tenant, sign the user out and call `loginAs` again with the other tenant.
+
+For cookie login, add a `GET` route that redirects the browser to the ticket's redirect URL (`ticket.redirect_url` in Node.js). The redirect sets the session cookie used in the HTTP examples below. For complete routes in each SDK, see [Call loginAs from the login route](/embeddable-uis/element-login/#use-the-loginas-function).
+
+## Access request endpoints
+
+All paths start with `https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}`. Replace `<COOKIE FROM LOGIN>` in the examples with the session cookie from the login route.
+
+| Method | Path suffix | Operation | Who calls it |
+| --- | --- | --- | --- |
+| `POST` | `/access_requests` | Create an access request | Requesting user |
+| `GET` | `/access_requests/{access_request_id}` | Get an access request | Reviewer |
+| `GET` | `/access_requests` | List access requests | Reviewer, or a user for their own requests |
+| `PATCH` | `/access_requests/{access_request_id}/reviewer` | Update the reviewer comment or role | Reviewer |
+| `PUT` | `/access_requests/{access_request_id}/approve` | Approve an access request | Reviewer |
+| `PUT` | `/access_requests/{access_request_id}/deny` | Deny an access request | Reviewer |
+| `PUT` | `/access_requests/{access_request_id}/cancel` | Cancel an access request | Requesting user |
+
+Reviewers are users with the permission level that the element allows to manage requests, such as an admin. See [Permission levels](/embeddable-uis/permission-levels/).
+
+An access request has one of these `status` values: `pending`, `approved`, `denied`, or `canceled`.
+
+## Create an access request
+
+Send a `POST` request to `/access_requests` with the details of the requested access.
+
+| Field | Required | Description |
+| --- | --- | --- |
+| `access_request_details.tenant` | Yes | ID or key of the tenant the user requests access in |
+| `access_request_details.role` | Yes | ID or key of the requested role |
+| `access_request_details.resource` | No | ID or key of the resource the role applies to |
+| `access_request_details.resource_instance` | No | ID or key of the resource instance the role applies to |
+| `reason` | No | Business justification from the requesting user |
+
+```bash
+curl -X POST 'https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests' \
+  -H 'cookie: <COOKIE FROM LOGIN>' \
+  -H 'origin: https://api.permit.io' \
+  -H 'Content-Type: application/json' \
+  --data-raw '{
+    "access_request_details": {
+        "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+        "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+        "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66",
+        "role": "ac4e70c8-d5be-48af-93eb-760f58fc91a9"
+    },
+    "reason": "done onboarding"
+  }'
+```
+
+The API returns the created access request:
+
+```json
+{
+    "id": "b7a6cfc2-6a4e-4d0f-9d0a-3f0f1f0b6a11",
+    "requesting_user_id": "1c1e4ada-f282-40e6-b3b7-20b3a51c93b5",
+    "access_request_details": {
+        "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+        "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+        "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66",
+        "role": "ac4e70c8-d5be-48af-93eb-760f58fc91a9"
+    },
+    "reason": "done onboarding",
+    "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+    "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+    "environment_id": "40ef0e48-a11f-4963-a229-e396c9f7e7c4",
+    "created_at": "2019-08-24T14:15:22Z",
+    "updated_at": "2019-08-24T14:15:22Z",
+    "type": "access_request",
+    "status": "pending",
+    "reviewer_user_id": null,
+    "reviewed_at": null,
+    "reviewer_comment": null
+}
+```
+
+The response includes the request's `id`, which you pass as `{access_request_id}` in the other calls.
+
+> **Info: Tenant membership**
+>
+> The user who creates the access request must be a member of the tenant that the request is for.
+
+## Reviewer actions
+
+### Get an access request
+
+Send a `GET` request to `/access_requests/{access_request_id}`.
+
+```bash
+curl 'https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}' \
+    -H 'cookie: <COOKIE FROM LOGIN>' \
+  -H 'origin: https://api.permit.io'
+```
+
+The API returns the access request:
+
+```json
+{
+    "id": "b7a6cfc2-6a4e-4d0f-9d0a-3f0f1f0b6a11",
+    "requesting_user_id": "1c1e4ada-f282-40e6-b3b7-20b3a51c93b5",
+    "access_request_details": {
+        "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+        "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+        "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66",
+        "role": "ac4e70c8-d5be-48af-93eb-760f58fc91a9"
+    },
+    "reason": "string",
+    "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+    "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+    "environment_id": "40ef0e48-a11f-4963-a229-e396c9f7e7c4",
+    "created_at": "2019-08-24T14:15:22Z",
+    "updated_at": "2019-08-24T14:15:22Z",
+    "type": "access_request",
+    "status": "approved",
+    "reviewer_user_id": "1b287364-14ff-4b72-8953-b40399093a6f",
+    "reviewed_at": "2019-08-24T14:15:22Z",
+    "reviewer_comment": "new employee"
+}
+```
+
+### List access requests
+
+Send a `GET` request to `/access_requests`. Filter and paginate the list with these query parameters:
+
+| Query parameter | Description |
+| --- | --- |
+| `status` | Only requests with this status: `pending`, `approved`, `denied`, or `canceled` |
+| `tenant` | Only requests in this tenant |
+| `role` | Only requests for this role |
+| `resource` | Only requests for this resource |
+| `resource_instance_id` | For ReBAC elements, only requests for this resource instance ID or key |
+| `page` | Page number, starting at 1. Default `1`. |
+| `per_page` | Results per page, maximum 100. Default `30`. |
+
+```bash
+curl -G 'https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests' \
+  -H 'cookie: <COOKIE FROM LOGIN>' \
+  -H 'origin: https://api.permit.io' \
+  --data-urlencode 'status=pending' \
+  --data-urlencode 'tenant=<TENANT_KEY>' \
+  --data-urlencode 'role=<ROLE_KEY>' \
+  --data-urlencode 'resource=<RESOURCE_KEY>' \
+  --data-urlencode 'resource_instance_id=<RESOURCE_INSTANCE_KEY>' \
+  --data-urlencode 'page=1' \
+  --data-urlencode 'per_page=30'
+```
+
+The API returns a page of access requests:
+
+```json
+{
+    "data": [
+        {
+            "id": "b7a6cfc2-6a4e-4d0f-9d0a-3f0f1f0b6a11",
+            "requesting_user_id": "1c1e4ada-f282-40e6-b3b7-20b3a51c93b5",
+            "access_request_details": {
+                "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+                "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+                "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66",
+                "role": "ac4e70c8-d5be-48af-93eb-760f58fc91a9"
+            },
+            "reason": "done onboarding",
+            "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+            "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+            "environment_id": "40ef0e48-a11f-4963-a229-e396c9f7e7c4",
+            "created_at": "2019-08-24T14:15:22Z",
+            "updated_at": "2019-08-24T14:15:22Z",
+            "type": "access_request",
+            "status": "approved",
+            "reviewer_user_id": "1b287364-14ff-4b72-8953-b40399093a6f",
+            "reviewed_at": "2019-08-24T14:15:22Z",
+            "reviewer_comment": "new employee"
+        }
+    ],
+    "total_count": 1,
+    "page_count": 1
+}
+```
+
+> **Info: Visibility for non-reviewers**
+>
+> Users who are not reviewers see only their own access requests in the list.
+
+### Update the reviewer comment or role
+
+Send a `PATCH` request to `/access_requests/{access_request_id}/reviewer`. Both body fields are optional:
+
+| Field | Description |
+| --- | --- |
+| `reviewer_comment` | Comment from the reviewer |
+| `role` | ID or key of the role for the access request |
+
+```bash
+curl -X PATCH 'https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}/reviewer' \
+  -H 'cookie: <COOKIE FROM LOGIN>' \
+  -H 'origin: https://api.permit.io' \
+  -H 'Content-Type: application/json' \
+  --data-raw '{
+     "reviewer_comment": "new employee",
+     "role": "ac4e70c8-d5be-48af-93eb-760f58fc91a9"
+  }'
+```
+
+The API returns the updated access request:
+
+```json
+{
+    "id": "b7a6cfc2-6a4e-4d0f-9d0a-3f0f1f0b6a11",
+    "requesting_user_id": "1c1e4ada-f282-40e6-b3b7-20b3a51c93b5",
+    "access_request_details": {
+        "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+        "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+        "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66",
+        "role": "ac4e70c8-d5be-48af-93eb-760f58fc91a9"
+    },
+    "reason": "done onboarding",
+    "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+    "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+    "environment_id": "40ef0e48-a11f-4963-a229-e396c9f7e7c4",
+    "created_at": "2019-08-24T14:15:22Z",
+    "updated_at": "2019-08-24T14:15:22Z",
+    "type": "access_request",
+    "status": "approved",
+    "reviewer_user_id": "1b287364-14ff-4b72-8953-b40399093a6f",
+    "reviewed_at": "2019-08-24T14:15:22Z",
+    "reviewer_comment": "new employee"
+}
+```
+
+### Approve an access request
+
+Send a `PUT` request to `/access_requests/{access_request_id}/approve`. The body is optional and accepts `reviewer_comment` and `role`.
+
+```bash
+curl -X PUT 'https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}/approve' \
+  -H 'cookie: <COOKIE FROM LOGIN>' \
+  -H 'origin: https://api.permit.io' \
+  -H 'Content-Type: application/json' \
+  --data-raw '{
+     "reviewer_comment": "new employee"
+  }'
+```
+
+The API returns the approved access request with `status` set to `approved`:
+
+```json
+{
+    "id": "b7a6cfc2-6a4e-4d0f-9d0a-3f0f1f0b6a11",
+    "requesting_user_id": "1c1e4ada-f282-40e6-b3b7-20b3a51c93b5",
+    "access_request_details": {
+        "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+        "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+        "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66",
+        "role": "ac4e70c8-d5be-48af-93eb-760f58fc91a9"
+    },
+    "reason": "done onboarding",
+    "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+    "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+    "environment_id": "40ef0e48-a11f-4963-a229-e396c9f7e7c4",
+    "created_at": "2019-08-24T14:15:22Z",
+    "updated_at": "2019-08-24T14:15:22Z",
+    "type": "access_request",
+    "status": "approved",
+    "reviewer_user_id": "1b287364-14ff-4b72-8953-b40399093a6f",
+    "reviewed_at": "2019-08-24T14:15:22Z",
+    "reviewer_comment": "new employee"
+}
+```
+
+### Deny an access request
+
+Send a `PUT` request to `/access_requests/{access_request_id}/deny`. The body is optional and accepts `reviewer_comment`.
+
+```bash
+curl -X PUT 'https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}/deny' \
+  -H 'cookie: <COOKIE FROM LOGIN>' \
+  -H 'origin: https://api.permit.io' \
+  -H 'Content-Type: application/json' \
+  --data-raw '{
+     "reviewer_comment": "need more info"
+  }'
+```
+
+The API returns the denied access request:
+
+```json
+{
+    "id": "b7a6cfc2-6a4e-4d0f-9d0a-3f0f1f0b6a11",
+    "requesting_user_id": "1c1e4ada-f282-40e6-b3b7-20b3a51c93b5",
+    "access_request_details": {
+        "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+        "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+        "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66",
+        "role": "ac4e70c8-d5be-48af-93eb-760f58fc91a9"
+    },
+    "reason": "done onboarding",
+    "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+    "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+    "environment_id": "40ef0e48-a11f-4963-a229-e396c9f7e7c4",
+    "created_at": "2019-08-24T14:15:22Z",
+    "updated_at": "2019-08-24T14:15:22Z",
+    "type": "access_request",
+    "status": "denied",
+    "reviewer_user_id": "1b287364-14ff-4b72-8953-b40399093a6f",
+    "reviewed_at": "2019-08-24T14:15:22Z",
+    "reviewer_comment": "need more info"
+}
+```
+
+## Requesting user actions
+
+### Cancel an access request
+
+Send a `PUT` request to `/access_requests/{access_request_id}/cancel`. The request has no body.
+
+```bash
+curl -X PUT 'https://api.permit.io/v2/elements/{proj_id}/{env_id}/config/{elements_config_id}/access_requests/{access_request_id}/cancel' \
+  -H 'cookie: <COOKIE FROM LOGIN>' \
+  -H 'origin: https://api.permit.io'
+```
+
+The API returns the canceled access request:
+
+```json
+{
+    "id": "b7a6cfc2-6a4e-4d0f-9d0a-3f0f1f0b6a11",
+    "requesting_user_id": "1c1e4ada-f282-40e6-b3b7-20b3a51c93b5",
+    "access_request_details": {
+        "tenant": "34f5c98e-f430-457b-a812-92637d0c6fd0",
+        "resource": "4d5215ed-38bb-48ed-879a-fdb9ca58522f",
+        "resource_instance": "2d98d9f8-e1b7-4f1d-baad-2edbf6fa6c66",
+        "role": "ac4e70c8-d5be-48af-93eb-760f58fc91a9"
+    },
+    "reason": "done onboarding",
+    "organization_id": "7c60d51f-b44e-4682-87d6-449835ea4de6",
+    "project_id": "405d8375-3514-403b-8c43-83ae74cfe0e9",
+    "environment_id": "40ef0e48-a11f-4963-a229-e396c9f7e7c4",
+    "created_at": "2019-08-24T14:15:22Z",
+    "updated_at": "2019-08-24T14:15:22Z",
+    "type": "access_request",
+    "status": "canceled",
+    "reviewer_user_id": null,
+    "reviewed_at": null,
+    "reviewer_comment": null
+}
+```
+
+## Call the access request endpoints with the Node.js SDK
+
+In the Node.js SDK, `permit.elements.accessRequests` sends the requests on this page as the user of an Elements login. The methods need `permitio` 3.1.0 or later. The endpoints are early access: the methods and their types can change in a minor release.
+
+The first argument of each method names the element and the login. `elementsConfig` is the key or ID of the element. `elementsToken` is the user's Elements token: the `element_bearer_token` that `permit.elements.loginAs()` returns. The SDK sends the token in place of the session cookie and the API key. The API then applies the roles that the user has in the tenant of the login, and the permission levels that the element gives those roles.
+
+This example files a request as `alice` for the `auditor` role in the `acme` tenant, then approves the request as `bob`, a reviewer in the element. Replace `<YOUR_API_KEY>` with your environment API key, and `<ELEMENT_KEY>` with the key or ID of the element:
+
+```ts
+import { Permit } from "permitio";
+
+const permit = new Permit({ token: "<YOUR_API_KEY>" });
+
+async function signIn(userId: string) {
+  const login = await permit.elements.loginAs({ userId, tenantId: "acme" });
+  if (!login.element_bearer_token) {
+    throw new Error(`Login refused: ${login.error}`);
+  }
+  return { elementsConfig: "<ELEMENT_KEY>", elementsToken: login.element_bearer_token };
+}
+
+const alice = await signIn("alice");
+const filed = await permit.elements.accessRequests.create(alice, {
+  access_request_details: { tenant: "acme", role: "auditor" },
+  reason: "Audit",
+});
+
+const bob = await signIn("bob");
+await permit.elements.accessRequests.approve(bob, filed.id, { reviewer_comment: "Welcome" });
+```
+
+After the approval, `alice` has the `auditor` role in the `acme` tenant.
+
+To list the pending requests in the tenant, pass filters as the second argument:
+
+```ts
+const pending = await permit.elements.accessRequests.list(bob, {
+  status: "pending",
+  tenant: "acme",
+});
+for (const request of pending.data) {
+  console.log(request.id, request.requesting_user_email, request.access_request_details.role);
+}
+```
+
+The role in the details of a request is the ID of the role, not its key.
+
+### Node.js access request methods
+
+In this table, `scope` is the object with `elementsConfig` and `elementsToken`. The last argument of `list()`, `approve()`, and `deny()` is optional.
+
+| Method | Endpoint | Returns |
+| --- | --- | --- |
+| `create(scope, { access_request_details, reason })` | `POST /access_requests` | `AccessRequestRead` |
+| `get(scope, accessRequestId)` | `GET /access_requests/{access_request_id}` | `AccessRequestRead` |
+| `list(scope, { status, tenant, role, resource, resourceInstance, page, perPage })` | `GET /access_requests` | `PaginatedResultAccessRequestList` |
+| `updateReviewer(scope, accessRequestId, { role, reviewer_comment })` | `PATCH /access_requests/{access_request_id}/reviewer` | `AccessRequestRead` |
+| `approve(scope, accessRequestId, { reviewer_comment })` | `PUT /access_requests/{access_request_id}/approve` | `AccessRequestApproved` |
+| `deny(scope, accessRequestId, { reviewer_comment })` | `PUT /access_requests/{access_request_id}/deny` | `AccessRequestDenied` |
+| `cancel(scope, accessRequestId)` | `PUT /access_requests/{access_request_id}/cancel` | `AccessRequestCanceled` |
+
+- **Keys.** Pass keys as they are, not percent-encoded. An empty key, or a key with a character that a URL path can't hold as it is, throws a `TypeError` before a request is sent.
+- **Token.** A missing or empty `elementsToken` throws a `TypeError` before a request is sent. The SDK doesn't keep the token, and shows `[REDACTED]` in its place in logs and errors. Keep the token, and the answer of `loginAs()`, out of your own logs.
+- **Request IDs.** `accessRequestId` is the `id` that `create()` and `list()` return.
+- **List filters.** Every field of the second `list()` argument is optional. Set `tenant` to the tenant of the login in every call. `page` defaults to 1 and `perPage` to 100, the maximum. `resourceInstance` takes the instance's ID, or its key alone, such as `"readme"`, not `"document:readme"`. The API requires `resourceInstance` for an element of resource instances (ReBAC).
+- **Another role.** `approve()` grants the role that the request asks for, and takes no `role`. To grant another role, call `updateReviewer()` with the `role` first. The request stays pending. An earlier comment is removed when you leave out `reviewer_comment`.
+- **Environment.** The API key of the client must reach the environment of the login: use an environment API key, or a project or organization API key with the SDK's API context set to the environment. The requests go to the Permit API, even with `proxyFactsViaPdp` on.
+- **Errors.** For an error status, the SDK throws a [`PermitApiError`](/sdk/nodejs/configuration/#errors), such as 401 when the token isn't a valid login, 403 when the user's permission level in the element doesn't allow the call, and 404 when there is no such element or request. When the API context isn't an environment, the SDK throws a `PermitContextError`.
+- **Retries.** With the [`retry` option](/sdk/nodejs/configuration/#retries) on, the SDK can send `approve()`, `deny()`, and `cancel()` again. When the answer to the first request is lost, the repeated request throws a `PermitApiError` with status 403, although the change was made.
+- **API key variant.** `permit.api.accessRequests` calls the [API key variant](/api/elements/access-request-api/#nodejs-sdk) of these endpoints, with no login.
+
+## Call the access request endpoints with the Go SDK
+
+In the Go SDK, version 2.0.0 or later, `client.Elements` sends the requests on this page as the user of an Elements login. The endpoints are early access, so the API may change.
+
+Each method takes a `permit.ElementsSession`, which names the element and the login. `ElementsConfigKey` is the key or ID of the element. `Token` is the user's Elements token: the `ElementBearerToken` that `client.Elements.LoginAs()` returns. The SDK sends the token in place of the session cookie and the API key. The API then applies the roles that the user has in the tenant of the login, and the permission levels that the element gives those roles.
+
+This example files a request as `alice` for the `auditor` role in the `acme` tenant, then approves the request as `bob`, a reviewer in the element. Replace `<YOUR_API_KEY>` with your environment API key, and `<ELEMENT_KEY>` with the key or ID of the element:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func signIn(
+	ctx context.Context, client *permit.Client, user string,
+) (permit.ElementsSession, error) {
+	login, err := client.Elements.LoginAs(ctx,
+		models.UserLoginRequestInput{UserID: user, TenantID: "acme"})
+	if err != nil {
+		return permit.ElementsSession{}, err
+	}
+	if login.Error != "" {
+		return permit.ElementsSession{}, fmt.Errorf("login refused: %s", login.Error)
+	}
+	return permit.ElementsSession{
+		ElementsConfigKey: "<ELEMENT_KEY>",
+		Token:             login.ElementBearerToken,
+	}, nil
+}
+
+func main() {
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+	ctx := context.Background()
+
+	alice, err := signIn(ctx, client, "alice")
+	if err != nil {
+		log.Fatal(err)
+	}
+	filed, err := client.Elements.CreateAccessRequest(ctx, alice, models.AccessRequestUserCreate{
+		Details: models.AccessRequestCreateDetails{Tenant: "acme", Role: "auditor"},
+		Reason:  "Audit",
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	bob, err := signIn(ctx, client, "bob")
+	if err != nil {
+		log.Fatal(err)
+	}
+	approved, err := client.Elements.ApproveAccessRequest(ctx, bob, filed.ID,
+		models.AccessRequestReview{ReviewerComment: "Welcome"})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(approved.Status) // approved
+}
+```
+
+After the approval, `alice` has the `auditor` role in the `acme` tenant.
+
+To read the pending requests in the tenant, pass filters to `AllAccessRequests()`, which returns an iterator over every page. `reviewer` is the session that `signIn()` returns for `bob`:
+
+```go
+func printPending(
+	ctx context.Context, client *permit.Client, reviewer permit.ElementsSession,
+) error {
+	pending := &permit.ElementsAccessRequestsListOptions{
+		Status: models.RequestStatusPending,
+		Tenant: "acme",
+	}
+	for request, err := range client.Elements.AllAccessRequests(ctx, reviewer, pending) {
+		if err != nil {
+			return err
+		}
+		fmt.Println(request.ID, request.RequestingUserEmail, request.Details.Role)
+	}
+	return nil
+}
+```
+
+The role in the details of a request is the ID of the role, not its key.
+
+### Go access request methods
+
+Every method takes a `context.Context` and a `permit.ElementsSession` as its first two arguments, which the table leaves out.
+
+| Method | Endpoint | Returns |
+| --- | --- | --- |
+| `CreateAccessRequest(models.AccessRequestUserCreate{})` | `POST /access_requests` | `*models.AccessRequestRead` |
+| `GetAccessRequest(accessRequestID)` | `GET /access_requests/{access_request_id}` | `*models.AccessRequestRead` |
+| `ListAccessRequests(opts)` | `GET /access_requests` | `*permit.Page[models.AccessRequestList]` |
+| `AllAccessRequests(opts)` | `GET /access_requests` | An iterator over `models.AccessRequestList` |
+| `UpdateAccessRequestReviewer(accessRequestID, models.AccessRequestReview{})` | `PATCH /access_requests/{access_request_id}/reviewer` | `*models.AccessRequestRead` |
+| `ApproveAccessRequest(accessRequestID, models.AccessRequestReview{})` | `PUT /access_requests/{access_request_id}/approve` | `*models.AccessRequestApproved` |
+| `DenyAccessRequest(accessRequestID, models.AccessRequestReviewDeny{})` | `PUT /access_requests/{access_request_id}/deny` | `*models.AccessRequestDenied` |
+| `CancelAccessRequest(accessRequestID)` | `PUT /access_requests/{access_request_id}/cancel` | `*models.AccessRequestCanceled` |
+
+- **Keys and IDs.** `ElementsConfigKey` takes the element's key or ID: a UUID, or a string of ASCII letters, digits, and the characters `|@+-._`, other than `.` and `..`. `accessRequestID` is the `ID` of a request that the methods return. Any other value returns an error that matches `permit.ErrInvalidConfig`, and the SDK sends nothing.
+- **Token.** A token that is empty or shorter than 12 characters, or one with a space, a control character, or a non-ASCII character, returns an error that matches `permit.ErrInvalidConfig`, and the SDK sends nothing. `Token` is a `models.Secret`, which prints `[REDACTED]`. The SDK doesn't keep the token, and shows `[REDACTED]` in its place in logs and errors.
+- **Refused logins.** Check `login.Error` before you use the token: the API answers a refused login, such as one made with a read-only API key, with status 200, and `LoginAs()` then returns no error.
+- **List filters.** `ListAccessRequests()` and `AllAccessRequests()` take a `*permit.ElementsAccessRequestsListOptions`, or `nil` for no filters. Set `Tenant` to the tenant of the login in every call. `ResourceInstance` takes the instance's ID, or its key alone, such as `"readme"`, not `"document:readme"`. The API requires `ResourceInstance` for an element of resource instances (ReBAC) and ignores it for an element of tenants. `ListAccessRequests()` returns 30 requests a page by default, and at most 100.
+- **Another role.** `ApproveAccessRequest()` grants the role that the request asks for, and returns an error for a review that sets `Role`. To grant another role, call `UpdateAccessRequestReviewer()` with the `Role` first. The request stays pending.
+- **Environment.** The API key of the client must reach the environment of the login: use an environment API key with write or admin access, which `LoginAs()` needs. The requests go to the Permit API, even with `permit.WithFactsViaPDP()`.
+- **Errors.** For an error status, the SDK returns a `*permit.Error`, which matches `permit.ErrUnauthorized` when the token isn't a valid login, `permit.ErrForbidden` when the user's permission level in the element doesn't allow the call, and `permit.ErrNotFound` when there is no such element or request. See [Errors and retries in the Go SDK](/sdk/golang/errors-and-retries/).
+- **Retries.** The SDK sends `ApproveAccessRequest()`, `DenyAccessRequest()`, and `CancelAccessRequest()` again after a failed connection or a status of 500, 502, 503, or 504. When the answer to the first request is lost, the repeated request returns an error that matches `permit.ErrForbidden`, although the change was made.
+- **API key variant.** `client.AccessRequests` calls the [API key variant](/api/elements/access-request-api/#go-sdk) of these endpoints, with no login.
+
+## Call the access request endpoints with the .NET SDK
+
+In the .NET SDK, version 2.0.0 or later, `permit.Elements` sends the requests on this page as the user of an Elements login. The endpoints are early access: the methods and their types can change in a minor release.
+
+The first argument of each method is the key or ID of the element. The second argument is the user's Elements token: the `ElementsToken` of the login that `permit.Elements.LoginAsUserAsync()` returns. The SDK sends the token in place of the session cookie and the API key. The API then applies the roles that the user has in the tenant of the login, and the permission levels that the element gives those roles.
+
+This example files a request as `alice` for the `auditor` role in the `acme` tenant, then approves the request as `bob`, a reviewer in the element. Replace `<YOUR_API_KEY>` with your environment API key, and `<ELEMENT_KEY>` with the key or ID of the element:
+
+```csharp
+using PermitSDK;
+using PermitSDK.Api;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+const string Element = "<ELEMENT_KEY>";
+
+var alice = await SignInAsync("alice");
+var wanted = new AccessRequestUserCreate
+{
+    Details = new AccessRequestCreateDetails { Tenant = "acme", Role = "auditor" },
+    Reason = "Audit",
+};
+var filed = await permit.Elements.CreateAccessRequestAsync(Element, alice, wanted);
+
+var bob = await SignInAsync("bob");
+var review = new AccessRequestReview { ReviewerComment = "Welcome" };
+var approved = await permit.Elements.ApproveAccessRequestAsync(Element, bob, filed.Id, review);
+Console.WriteLine(approved.Status); // approved
+
+async Task<Secret> SignInAsync(string user)
+{
+    var login = await permit.Elements.LoginAsUserAsync(user, "acme");
+    return login.ElementsToken ?? throw new InvalidOperationException($"Refused: {login.Error}");
+}
+```
+
+After the approval, `alice` has the `auditor` role in the `acme` tenant.
+
+To read the pending requests in the tenant, pass filters to `ListAllAccessRequestsAsync()`, which requests every page as you read the result:
+
+```csharp
+var pending = new ElementsAccessRequestListOptions
+{
+    Status = RequestStatus.Pending,
+    Tenant = "acme",
+};
+await foreach (var request in permit.Elements.ListAllAccessRequestsAsync(Element, bob, pending))
+{
+    Console.WriteLine($"{request.Id} {request.RequestingUserEmail} {request.Details.Role}");
+}
+```
+
+The role in the details of a request is the ID of the role, not its key.
+
+### .NET access request methods
+
+Every method takes the key or ID of the element and the user's Elements token as its first two arguments, and an optional `CancellationToken` as its last one, which the table leaves out.
+
+| Method | Endpoint | Returns |
+| --- | --- | --- |
+| `CreateAccessRequestAsync(AccessRequestUserCreate)` | `POST /access_requests` | `AccessRequestRead` |
+| `GetAccessRequestAsync(requestId)` | `GET /access_requests/{access_request_id}` | `AccessRequestRead` |
+| `ListAccessRequestsAsync(options)` | `GET /access_requests` | `Page<AccessRequestListItem>` |
+| `ListAllAccessRequestsAsync(options)` | `GET /access_requests` | `IAsyncEnumerable<AccessRequestListItem>` |
+| `UpdateAccessRequestReviewerAsync(requestId, AccessRequestReview)` | `PATCH /access_requests/{access_request_id}/reviewer` | `AccessRequestRead` |
+| `ApproveAccessRequestAsync(requestId, AccessRequestReview)` | `PUT /access_requests/{access_request_id}/approve` | `AccessRequestRead` |
+| `DenyAccessRequestAsync(requestId, AccessRequestReviewDeny)` | `PUT /access_requests/{access_request_id}/deny` | `AccessRequestRead` |
+| `CancelAccessRequestAsync(requestId)` | `PUT /access_requests/{access_request_id}/cancel` | `AccessRequestRead` |
+
+- **Keys.** Pass keys as they are: the SDK encodes each key it puts in a URL path. A key that is blank, is `.` or `..`, or has a `/` or a control character throws an `ArgumentException`, and the SDK sends no request.
+- **Token.** `ElementsToken` is a `Secret`, which prints `[REDACTED]`. The SDK doesn't keep the token. Don't log the text that `Reveal()` returns.
+- **Refused logins.** The API answers a refused login, such as one for a user who doesn't belong to the tenant, with status 200. `LoginAsUserAsync()` then doesn't throw, `ElementsToken` is `null`, and `Error` holds the reason.
+- **List filters.** `ListAccessRequestsAsync()` and `ListAllAccessRequestsAsync()` take an `ElementsAccessRequestListOptions`, or no options for no filters. Set `Tenant` to the tenant of the login in every call. `ResourceInstance` takes the instance's ID, or its key alone, such as `"readme"`, not `"document:readme"`. The API requires `ResourceInstance` for an element of resource instances (ReBAC) and ignores it for an element of tenants. `ListAccessRequestsAsync()` returns 30 requests a page by default, and at most 100.
+- **Another role.** `ApproveAccessRequestAsync()` grants the role that the request asks for, and throws an `ArgumentException` for a review that sets `Role`. To grant another role, call `UpdateAccessRequestReviewerAsync()` with the `Role` first. The request stays pending.
+- **Environment.** The API key of the client must belong to the environment of the login: use an environment API key with write or admin access, which `LoginAsUserAsync()` needs. The requests go to the Permit API, even with [`FactsViaPdp`](/sdk/dotnet/configuration/#facts-via-pdp).
+- **Errors.** For an error status, the SDK throws a `PermitApiException`: a `PermitUnauthorizedException` when the token isn't a valid login, a `PermitForbiddenException` when the user's permission level in the element doesn't allow the call or the request isn't pending, and a `PermitNotFoundException` when there is no such element or request. See [Handle errors and retries in the .NET SDK](/sdk/dotnet/errors-and-retries/).
+- **Retries.** After a server error or a lost connection, the SDK doesn't send `ApproveAccessRequestAsync()`, `DenyAccessRequestAsync()`, or `CancelAccessRequestAsync()` again, because the API may have made the change. Read the status of the request before you repeat the call.
+- **API key variant.** `permit.AccessRequests` calls the [API key variant](/api/elements/access-request-api/#dotnet-sdk) of these endpoints, with no login.
+
+For more details, see [Log a user in to Permit Elements with the .NET SDK](/sdk/dotnet/early-access/#elements-login).
+
+## Call the access request endpoints with the Java SDK
+
+In the Java SDK, version 3.0.0 or later, `permit.elements()` sends the requests on this page as the user of an Elements login. The endpoints are early access, so the API may change.
+
+The first argument of each method is the key or ID of the element. The second argument is the user's Elements token: the `elementsToken()` of the login that `permit.elements().loginAs()` returns. The SDK sends the token in place of the session cookie and the API key. The API then applies the roles that the user has in the tenant of the login, and the permission levels that the element gives those roles.
+
+This example files a request as `alice` for the `auditor` role in the `acme` tenant, then approves the request as `bob`, a reviewer in the element. Replace `<YOUR_API_KEY>` with your environment API key, and `<ELEMENT_KEY>` with the key or ID of the element:
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.model.AccessRequestCreateDetails;
+import io.permit.client.model.AccessRequestRead;
+import io.permit.client.model.AccessRequestReview;
+import io.permit.client.model.AccessRequestUserCreate;
+import io.permit.client.model.ElementsLogin;
+import io.permit.client.model.Secret;
+
+public class AccessRequests {
+    static Secret signIn(Permit permit, String user) {
+        ElementsLogin login = permit.elements().loginAs(user, "acme");
+        Secret token = login.elementsToken();
+        if (token == null) {
+            throw new IllegalStateException("Login refused: " + login.error());
+        }
+        return token;
+    }
+
+    public static void main(String[] args) {
+        try (Permit permit = Permit.builder().apiKey("<YOUR_API_KEY>").build()) {
+            Secret alice = signIn(permit, "alice");
+            AccessRequestRead filed = permit.elements().createAccessRequest(
+                "<ELEMENT_KEY>",
+                alice,
+                AccessRequestUserCreate.builder(
+                        AccessRequestCreateDetails.builder("acme", "auditor").build())
+                    .reason("Audit")
+                    .build());
+
+            Secret bob = signIn(permit, "bob");
+            AccessRequestRead approved = permit.elements().approveAccessRequest(
+                "<ELEMENT_KEY>",
+                bob,
+                filed.id(),
+                AccessRequestReview.builder().reviewerComment("Welcome").build());
+            System.out.println(approved.status()); // approved
+        }
+    }
+}
+```
+
+After the approval, `alice` has the `auditor` role in the `acme` tenant.
+
+To read the pending requests in the tenant, pass filters to `allAccessRequests()`, which requests every page as you read the result. `reviewer` is the token that `signIn()` returns for `bob`:
+
+```java
+import io.permit.client.ElementsAccessRequestListOptions;
+import io.permit.client.model.AccessRequestListItem;
+import io.permit.client.model.RequestStatus;
+
+static void printPending(Permit permit, Secret reviewer) {
+    ElementsAccessRequestListOptions pending = ElementsAccessRequestListOptions.builder()
+        .status(RequestStatus.PENDING)
+        .tenant("acme")
+        .build();
+    for (AccessRequestListItem request :
+            permit.elements().allAccessRequests("<ELEMENT_KEY>", reviewer, pending)) {
+        System.out.println(request.id() + " " + request.requestingUserEmail()
+            + " " + request.details().role());
+    }
+}
+```
+
+The role in the details of a request is the ID of the role, not its key.
+
+### Java access request methods
+
+Every method takes the key or ID of the element and the user's Elements token as its first two arguments, which the table leaves out.
+
+| Method | Endpoint | Returns |
+| --- | --- | --- |
+| `createAccessRequest(AccessRequestUserCreate)` | `POST /access_requests` | `AccessRequestRead` |
+| `getAccessRequest(accessRequestId)` | `GET /access_requests/{access_request_id}` | `AccessRequestRead` |
+| `listAccessRequests(options)` | `GET /access_requests` | `Page<AccessRequestListItem>` |
+| `allAccessRequests(options)` | `GET /access_requests` | `Paged<AccessRequestListItem>` |
+| `updateAccessRequestReviewer(accessRequestId, AccessRequestReview)` | `PATCH /access_requests/{access_request_id}/reviewer` | `AccessRequestRead` |
+| `approveAccessRequest(accessRequestId, AccessRequestReview)` | `PUT /access_requests/{access_request_id}/approve` | `AccessRequestRead` |
+| `denyAccessRequest(accessRequestId, AccessRequestReviewDeny)` | `PUT /access_requests/{access_request_id}/deny` | `AccessRequestRead` |
+| `cancelAccessRequest(accessRequestId)` | `PUT /access_requests/{access_request_id}/cancel` | `AccessRequestRead` |
+
+- **Token.** The token is a `Secret`, which prints `[REDACTED]`. Don't log its `reveal()` value.
+- **Refused logins.** The API answers a refused login, such as one made with a read-only API key, with status 200. `loginAs()` then doesn't throw, `elementsToken()` returns `null`, and `error()` returns the reason.
+- **List filters.** `listAccessRequests()` and `allAccessRequests()` take an `ElementsAccessRequestListOptions`, or no options for no filters. Set `tenant()` to the tenant of the login in every call. `resourceInstance()` takes the instance's ID, or its key alone, such as `"readme"`, not `"document:readme"`. The API requires `resourceInstance()` for an element of resource instances (ReBAC) and ignores it for an element of tenants.
+- **Another role.** `approveAccessRequest()` grants the role that the request asks for, and throws an `IllegalArgumentException` for a review that sets `role()`. To grant another role, call `updateAccessRequestReviewer()` with the `role()` first. The request stays pending.
+- **Reading one request.** `getAccessRequest()` works for a user who may review the request, not for the user who filed it. That user finds the request with `listAccessRequests()`.
+- **Reviewer comment.** A review without a `reviewerComment()` removes the comment of an earlier review.
+- **Environment.** The API key of the client must belong to the environment of the login: use an environment API key with write or admin access, which `loginAs()` needs. The requests go to the Permit API, even with `factsViaPdp(true)`.
+- **Errors.** For an error status, the SDK throws a `PermitApiException`: an `UnauthorizedException` when the token isn't a valid login, a `ForbiddenException` when the user's permission level in the element doesn't allow the call or the request isn't pending, and a `NotFoundException` when there is no such element or request. See [Handle errors and retries in the Java SDK](/sdk/java/errors-and-retries/).
+- **Retries.** After a server error or a lost connection, the SDK doesn't send `approveAccessRequest()`, `denyAccessRequest()`, or `cancelAccessRequest()` again, because the API may have made the change. Read the status of the request before you repeat the call.
+- **API key variant.** `permit.accessRequests()` calls the [API key variant](/api/elements/access-request-api/#java-sdk) of these endpoints, with no login.
+
+## Call the access request endpoints with the Python SDK
+
+In the Python SDK, `permit.elements` sends the requests on this page as the user of an Elements login. The methods need `permit` 3.2 or later. The endpoints are early access, so the API may change.
+
+Each method takes the user's Elements token: the `element_bearer_token` of the ticket that `permit.elements.login_as(user_id, tenant_id)` returns. The SDK sends the token in the `Authorization` header, in place of the session cookie and the API key. The API then applies the roles that the user has in the tenant of the login, and the permission levels that the element gives those roles.
+
+This example files a request as `alice` for the `auditor` role in the `acme` tenant, then approves the request as `bob`, a reviewer in the element. Replace `<YOUR_API_KEY>` with your environment API key, and `<ELEMENT_KEY>` with the key or ID of the element:
+
+```python
+import asyncio
+
+from permit import Permit
+
+permit = Permit(token="<YOUR_API_KEY>")
+
+
+async def file_and_approve():
+    alice = await permit.elements.login_as("alice", "acme")
+    filed = await permit.elements.create_access_request(
+        {"access_request_details": {"tenant": "acme", "role": "auditor"}, "reason": "Audit"},
+        elements_config_key="<ELEMENT_KEY>",
+        elements_token=alice.element_bearer_token,
+    )
+    bob = await permit.elements.login_as("bob", "acme")
+    await permit.elements.approve_access_request(
+        filed.id,
+        {"reviewer_comment": "Welcome"},
+        elements_config_key="<ELEMENT_KEY>",
+        elements_token=bob.element_bearer_token,
+    )
+
+
+asyncio.run(file_and_approve())
+```
+
+After the approval, `alice` has the `auditor` role in the `acme` tenant.
+
+To list the pending requests that a reviewer can review, pass `status`. Like every call of the asyncio client, these calls run inside an `async` function:
+
+```python
+from permit import RequestStatus
+
+bob = await permit.elements.login_as("bob", "acme")
+pending = await permit.elements.list_access_requests(
+    elements_config_key="<ELEMENT_KEY>",
+    elements_token=bob.element_bearer_token,
+    status=RequestStatus.pending,
+    tenant="acme",
+)
+for request in pending.data:
+    print(request.id, request.requesting_user_email, request.access_request_details.role)
+```
+
+The role in the details of a request is the ID of the role, not its key.
+
+### Python access request methods
+
+| Method | Endpoint | Returns |
+| --- | --- | --- |
+| `create_access_request(access_request, *, elements_config_key, elements_token)` | `POST /access_requests` | `AccessRequestRead` |
+| `get_access_request(access_request_id, *, elements_config_key, elements_token)` | `GET /access_requests/{access_request_id}` | `AccessRequestRead` |
+| `list_access_requests(*, elements_config_key, elements_token, status=None, tenant=None, role=None, resource=None, resource_instance=None, page=1, per_page=100)` | `GET /access_requests` | `PaginatedResultAccessRequestList` |
+| `update_access_request_reviewer(access_request_id, reviewer, *, elements_config_key, elements_token)` | `PATCH /access_requests/{access_request_id}/reviewer` | `AccessRequestRead` |
+| `approve_access_request(access_request_id, review, *, elements_config_key, elements_token)` | `PUT /access_requests/{access_request_id}/approve` | `AccessRequestApproved` |
+| `deny_access_request(access_request_id, review, *, elements_config_key, elements_token)` | `PUT /access_requests/{access_request_id}/deny` | `AccessRequestDenied` |
+| `cancel_access_request(access_request_id, *, elements_config_key, elements_token)` | `PUT /access_requests/{access_request_id}/cancel` | `AccessRequestCanceled` |
+
+- **Keyword-only arguments.** Every method takes `elements_config_key` and `elements_token` as keyword arguments only. `elements_config_key` takes the element's key or ID, as [List the elements in an environment](/api/elements/overview/) returns them: a UUID, or a string of letters, digits, and the characters `|@+-._`, other than `.` and `..`. Any other value raises pydantic's `ValidationError` before the SDK sends anything: `pydantic.ValidationError` in `permit` 4.0, and `pydantic.v1.ValidationError`, a different class, in `permit` 3.2 with pydantic 2 installed.
+- **Token.** A token shorter than 12 characters, or one with a space, a control character, or a non-ASCII character, raises the same `ValidationError` before the SDK sends anything. The error doesn't show the token. Check `ticket.error` before you pass the token: the API answers a refused login, such as one made with a read-only API key, with status 200 and `error` set.
+- **Token in logs and errors.** The client doesn't keep the token. While a call runs, the SDK's log records and the exceptions it raises show `[REDACTED]` in place of the token, as they do for the API key. A traceback that shows the local values of each frame, such as `loguru` with `diagnose=True` or an error tracker that records local variables, still shows the token as the method's argument.
+- **Request IDs.** `access_request_id` is a UUID, such as the `id` of the request that `create_access_request()` returns.
+- **List filters.** `list_access_requests()` sends a filter only when you give one. Set `tenant` to the tenant of the login in every call. `status` takes a `RequestStatus`, such as `RequestStatus.pending`. `resource_instance` takes the instance's ID, or its key alone, such as `"readme"`, not `"document:readme"`. The SDK sends it as the `resource_instance_id` query parameter. The API requires `resource_instance` for an element of resource instances (ReBAC) and ignores it for an element of tenants. `per_page` defaults to 100.
+- **Environment.** The SDK's API context must be the environment of the login. With an environment API key, which `login_as()` needs, the SDK looks the environment up with the key on its first call. The requests go to the Permit API, even with `proxy_facts_via_pdp` on.
+- **Errors.** For an error status, the SDK raises `PermitApiError`, such as 401 when the token isn't a valid login, 403 when the user's permission level in the element doesn't allow the call, and 404 when there is no such element or request. A 404 or 409 whose body carries a message raises `PermitNotFoundError` or `PermitAlreadyExistsError`, both subclasses of `PermitApiError`, so `except PermitApiError` catches every error status. When the request fails or runs past `api_timeout`, the SDK raises `PermitConnectionError`. When the SDK's API context isn't an environment, the SDK raises `PermitContextError`.
+- **API key variant.** `permit.api.access_requests` calls the [API key variant](/api/elements/access-request-api/) of these endpoints, with no login. Its `user_key` and `tenant_key` arguments name the user and the tenant that each call acts as.
+
+The blocking client, `permit.sync.Permit`, has the same methods. Call them without `await`.
+
+## Call the access request endpoints with the Ruby, PHP, Erlang, or C++ SDK
+
+In the Ruby, PHP, Erlang, and C++ SDKs, version 1.0.0 or later, these methods and functions send the requests on this page as the user of an Elements login. The endpoints are early access, so the API may change.
+
+| SDK | Send the requests with | Example |
+| --- | --- | --- |
+| Ruby | Methods of `permit.elements` | [Ruby](/sdk/ruby/early-access/#elements-session) |
+| PHP | Methods of `$permit->elements()` | [PHP](/sdk/php/early-access/#elements-session) |
+| Erlang | Functions of the module `permitio_elements` | [Erlang](/sdk/erlang/early-access/#elements-session) |
+| C++ | Methods of `client.elements()` | [C++](/sdk/cpp/early-access/#elements-session) |
+
+Log the user in with `login_as` (`loginAs()` in PHP) first. Then pass the key or ID of the element, and the `elements_token` of the login (`elementsToken` in PHP), to each call. The SDK sends this token in place of your API key, so the API applies what the user can do in the element. When Permit refuses the login, the call doesn't fail: `error` of the result holds the reason, and there is no token.
+
+## Related pages
+
+- [Access Request element](/embeddable-uis/element/access-request/)
+- [Access Request API with an API key](/api/elements/access-request-api/)
+- [Access Requests API reference](https://api.permit.io/v2/redoc#tag/Access-Requests-(EAP)/operation/list_access_requests_v2_elements__proj_id___env_id__config__elements_config_id__access_requests_get)

@@ -193,7 +193,7 @@ func writeOperation(page *bytes.Buffer, operation catalog.Operation) {
 
 func writeNotOffered(page *bytes.Buffer, leftOut map[string][]string) {
 	fmt.Fprintf(page, "\n## %s\n\n"+
-		"`search_operations` does not find these, and no tool takes their ids. By reason:\n\n",
+		"`search_operations` lists none of these, and no tool runs them. By reason:\n\n",
 		partNotOffered)
 	for _, reason := range slices.Sorted(maps.Keys(leftOut)) {
 		fmt.Fprintf(page, "- %s\n  - %s\n", markdown(reason), codes(leftOut[reason]))

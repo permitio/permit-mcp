@@ -1,0 +1,766 @@
+path: /api/rebac/groups/
+title: Groups API
+
+# Groups API
+
+Use the Permit.io Groups API to give a set of users the same access in one call: assign a role to a group, and every member of the group derives that role. This page is for developers who manage relationship-based access control (ReBAC) groups through the API. To manage groups in the Permit dashboard instead, see [Groups UI](/api/rebac/groups-ui/).
+
+Every Permit SDK has calls for groups. To manage groups from code, see the section or the page of your SDK:
+
+| SDK | Calls | Where to read about them |
+| --- | --- | --- |
+| Node.js | `permit.api.groups` | Manage groups with the Node.js SDK and [Groups in the Node.js SDK](/sdk/nodejs/groups/) |
+| Go | `client.Groups` | Manage groups with the Go SDK and [Groups in the Go SDK](/sdk/golang/groups/) |
+| .NET | `permit.Groups` | Manage groups with the .NET SDK and [every group method of the .NET SDK](/sdk/dotnet/groups/) |
+| Java | `permit.groups()` | Manage groups with the Java SDK and [Groups in the Java SDK](/sdk/java/groups/) |
+| Python | `permit.api.groups` | Manage groups with the Python SDK and [Groups in the Python SDK](/sdk/python/groups/) |
+| Ruby | `permit.groups` | [Groups in the Ruby SDK](/sdk/ruby/groups/) |
+| PHP | `$permit->groups()` | [Groups in the PHP SDK](/sdk/php/groups/) |
+| Erlang | `permitio_groups` | [Groups in the Erlang SDK](/sdk/erlang/groups/) |
+| C++ | `client.groups()` | [Groups in the C++ SDK](/sdk/cpp/groups/) |
+
+The Go, .NET, Java, Ruby, PHP, Erlang, and C++ SDKs also have calls for the early-access endpoints on this page. In Node.js and Python, send those requests with an HTTP client. To compare the SDKs, see [SDK feature parity](/sdk/sdks-overview/).
+
+## How groups work
+
+A group is a resource instance of a group resource type, in one tenant. For example, the `marketing` instance of the `teams` resource type is a group. Groups build on [ReBAC role derivation](/how-to/build-policies/rebac/overview/#role-derivation):
+
+- **Group members.** When you add a user to a group, Permit assigns the user the `member` role on the group instance. When you remove the user, Permit removes that role, and the user stops deriving the group's roles.
+- **Group roles.** When you assign a role on a resource instance to a group, Permit creates three objects: a relation between the group resource type and the resource type, a relationship between the group instance and the resource instance, and a role derivation from the group's `member` role to the assigned role. Every member of the group derives the assigned role on the resource instance, including users you add later.
+- **Group hierarchy.** When you assign one group to another group, Permit links the two groups with a relationship and a derivation between their `member` roles. Group-to-group assignment works only between groups of the same resource type.
+
+### Example: a marketing team that edits a training video
+
+The marketing team must edit the `training_video` instance of the `social_media` resource type.
+
+1. Create a group with the instance key `marketing` and the resource type `teams`.
+2. Assign the `editor` role on `social_media:training_video` to the `marketing` group.
+3. Add the marketing users to the group.
+
+Every user in the `marketing` group, including users you add later, derives the `editor` role on `social_media:training_video`. Give a user group access to a resource instance sets up this example step by step.
+
+## Prerequisites
+
+- An environment API key. See [Get your API key](/api/api-with-cli/#get-your-api-key).
+- The keys or IDs of your project and environment. See [Get the project and environment](/api/examples/get-project-and-env/).
+- A tenant for the group. The resource instances the group gets roles on are in the group's tenant, and users you add to the group join that tenant.
+- Familiarity with [ReBAC in Permit](/how-to/build-policies/rebac/overview/).
+
+## Groups API endpoints
+
+All paths start with `https://api.permit.io/v2/schema/{proj_id}/{env_id}`.
+
+| Task | Method and path | Notes |
+| --- | --- | --- |
+| Create a group | `POST /groups` |  |
+| List groups | `GET /groups/direct` | Use instead of the deprecated `GET /groups` |
+| Get a group | `GET /groups/direct/{group_instance_key}` | Use instead of the deprecated `GET /groups/{group_instance_key}` |
+| Delete a group | `DELETE /groups/{group_instance_key}` |  |
+| Assign a role to a group | `POST /groups/{group_instance_key}/roles` |  |
+| Remove a role from a group | `DELETE /groups/{group_instance_key}/roles` |  |
+| List the roles of a group | `GET /groups/{group_instance_key}/roles` | Early access |
+| Add a user to a group | `PUT /groups/{group_instance_key}/users/{user_id}` |  |
+| Remove a user from a group | `DELETE /groups/{group_instance_key}/users/{user_id}` |  |
+| List the users of a group | `GET /groups/{group_instance_key}/users` | Early access |
+| Assign a group to a group | `PUT /groups/{group_instance_key}/assign_group` |  |
+| Remove a group from a group | `DELETE /groups/{group_instance_key}/assign_group` |  |
+| List child groups | `GET /groups/{group_instance_key}/children` | Early access |
+| List parent groups | `GET /groups/{group_instance_key}/parents` | Early access |
+
+`group_instance_key` in a path names the group in one of three ways: `resource_type:instance`, for example `teams:marketing`; the group's ID, the `id` that the list and get endpoints return; or the instance key alone, for example `marketing`, which the API reads as `group:marketing`, so it finds only groups of the default `group` resource type. The API reference marks the `GET /groups` and `GET /groups/{group_instance_key}` endpoints as deprecated. Use the `/groups/direct` endpoints for new code.
+
+## Give a user group access to a resource instance
+
+This procedure sets up the marketing team example: members of the `marketing` group get the `editor` role on the `training_video` instance of `social_media`.
+
+In every command, replace `{API_SECRET_KEY}` with your environment API key, and `{proj_id}` and `{env_id}` with your project and environment keys or IDs. The samples use the tenant `default`. Use one tenant key of your own in every call.
+
+### 1. Create the group
+
+Send a POST request with the group instance key, the resource type key, and the tenant. If you omit `group_resource_type_key`, the group's resource type is `group`.
+
+```bash
+curl 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups' \
+ -H 'authorization: Bearer {API_SECRET_KEY}' \
+ -H 'Content-Type: application/json' \
+ --data-raw '{"group_instance_key": "marketing", "group_resource_type_key": "teams", "group_tenant": "default"}'
+```
+
+### 2. Create the resource and resource instance
+
+Create the `social_media` resource with the actions the group's members need. A resource with no actions grants nothing, so a later check against it always returns `false`:
+
+```bash
+curl 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/resources' \
+ -H 'authorization: Bearer {API_SECRET_KEY}' \
+ -H 'Content-Type: application/json' \
+ --data-raw '{"key": "social_media", "name": "social media", "actions": {"view": {"name": "view"}, "edit": {"name": "edit"}}}'
+```
+
+Create the `training_video` resource instance. Resource instances are facts objects, so the v2 path is `/v2/facts/{proj_id}/{env_id}/resource_instances`:
+
+```bash
+curl 'https://api.permit.io/v2/facts/{proj_id}/{env_id}/resource_instances' \
+ -H 'authorization: Bearer {API_SECRET_KEY}' \
+ -H 'Content-Type: application/json' \
+ --data-raw '{"key": "training_video", "tenant": "default", "resource":"social_media"}'
+```
+
+### 3. Create the editor role
+
+The role you assign to a group must be a role of the target resource type. `permissions` takes the action keys the role grants on that resource type, so the `editor` role below grants `view` and `edit` on any `social_media` instance. A role created without `permissions` grants nothing. For the resource role endpoint, see [ReBAC API calls](/api/rebac/rebac-api-calls/#creating-resource-roles).
+
+```bash
+curl 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/resources/social_media/roles' \
+ -H 'authorization: Bearer {API_SECRET_KEY}' \
+ -H 'Content-Type: application/json' \
+ --data-raw '{"key": "editor", "name": "editor", "permissions": ["view", "edit"]}'
+```
+
+### 4. Assign the editor role to the group
+
+Send a POST request to `/groups/{group_instance_key}/roles` with the resource type, the resource instance, the role, and the tenant. All four fields are required, but Permit doesn't use the `tenant` field. The resource instance must be in the group's own tenant. The group instance key in the path uses the `type:instance` format, here `teams:marketing`.
+
+```bash
+curl 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/teams:marketing/roles' \
+ -H 'authorization: Bearer {API_SECRET_KEY}' \
+ -H 'Content-Type: application/json' \
+ --data-raw '{"resource": "social_media", "resource_instance": "training_video", "role": "editor", "tenant": "default"}'
+```
+
+### 5. Add users to the group
+
+Send a PUT request for each user. In the path, the group instance key is `teams:marketing` and `{user_id}` is the user key or ID.
+
+The body needs a `tenant` field, but Permit doesn't use it. Permit always adds the user to the group in the group's own tenant. If the user isn't in that tenant, Permit adds the user to the tenant.
+
+> **Danger: Check the group's tenant and the user's tenant in your app**
+>
+> Permit doesn't check which tenants the user already belongs to. An environment API key can add any user in the environment to any group in the environment. If your app lets a tenant's admins add users to groups, an admin can add a user from another tenant, or add a user to another tenant's group. Permit then adds the user to the group's tenant. The user derives every role that the group has on resource instances in that tenant. Before you call this endpoint, check in your app that the group and the user both belong to the admin's tenant.
+
+```bash
+curl -X PUT \
+'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/teams:marketing/users/{user_id}' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
+  -H 'Content-Type: application/json' \
+  --data-raw '{"tenant": "default"}'
+```
+
+### What Permit creates when you assign a role to a group
+
+After step 4, Permit creates these objects:
+
+- A role derivation from the `member` role on `teams` to the `editor` role on `social_media`.
+- A relation between the `teams` resource type and the `social_media` resource type.
+- A relationship between the `teams:marketing` instance and the `social_media:training_video` instance.
+
+Every user with the `member` role on `teams:marketing` derives the `editor` role on `social_media:training_video`, including users you add to the group later.
+
+### 6. Verify the group setup
+
+List the roles of the group. The response includes the `editor` role on `social_media:training_video`.
+
+```bash
+curl -X GET \
+'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/teams:marketing/roles' \
+  -H 'authorization: Bearer {API_SECRET_KEY}'
+```
+
+List the users of the group. The response includes the users you added in step 5.
+
+```bash
+curl -X GET \
+'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/teams:marketing/users' \
+  -H 'authorization: Bearer {API_SECRET_KEY}'
+```
+
+Then run `permit.check()` for a user you added in step 5, the `edit` action, and the `social_media:training_video` instance, in the `default` tenant. The check returns `true`, because the user's `member` role on `teams:marketing` derives the `editor` role on that instance, and `editor` grants `edit`. A check for an action the `editor` role doesn't grant returns `false`. See [Check permissions](/how-to/enforce-permissions/check/).
+
+## Assign a group to another group
+
+Assign one group to another group to build a group hierarchy, for example a support team inside an organization. In this example, the `support` group and the `org1` group both use the default `group` resource type, and the members of `support` become members of `org1`.
+
+### Limitation: groups must share a resource type
+
+You can assign a group only to a group of the same resource type. For example, you can assign `group:org1` to `group:support`, but not to `teams:marketing`.
+
+### 1. Create the two groups
+
+Create the `support` group:
+
+```bash
+curl 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
+  -H 'Content-Type: application/json' \
+  --data-raw '{"group_instance_key": "support", "group_tenant": "default"}'
+```
+
+Create the `org1` group:
+
+```bash
+curl 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
+  -H 'Content-Type: application/json' \
+  --data-raw '{"group_instance_key": "org1", "group_tenant": "default"}'
+```
+
+### 2. Assign one group to the other
+
+Send a PUT request to `/groups/{group_instance_key}/assign_group`. The path names the group whose members join the other group, here `group:support`. The body names the group they join, by its instance key alone or by its ID, here `org1`. The body doesn't take the `type:instance` format: the API looks the body's key up among the groups of the path group's resource type, so `group:org1` matches no group and the API returns `404`.
+
+```bash
+curl -X PUT \
+  'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/group:support/assign_group' \
+  -H 'authorization: Bearer {API_SECRET_KEY}' \
+  -H 'Content-Type: application/json' \
+  --data-raw '{"group_instance_key": "org1"}'
+```
+
+The SDKs have a call for this request. The Node.js SDK has it in `permitio` 3.1.0 or later. The samples use a client that your code created before, as in Manage groups with the Node.js SDK:
+
+**Node.js**
+
+```javascript
+await permit.api.groups.assignGroup("group:support", { group_instance_key: "org1" });
+```
+
+**Go**
+
+```go
+group, err := client.Groups.AssignGroup(ctx, "group:support",
+	models.GroupAssignment{GroupInstanceKey: "org1"})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(group.GroupInstanceKey) // support
+```
+
+**.NET**
+
+```csharp
+using PermitSDK.Api;
+
+var group = await permit.Groups.JoinGroupAsync(
+    "group:support",
+    new GroupAssignment { GroupInstanceKey = "org1" }
+);
+Console.WriteLine(group.GroupInstanceKey); // support
+```
+
+**Java**
+
+```java
+import io.permit.client.model.GroupAssignment;
+
+permit.groups().joinGroup("group:support", GroupAssignment.builder("org1").build());
+```
+
+**Python**
+
+```python
+await permit.api.groups.assign_group("group:support", {"group_instance_key": "org1"})
+```
+
+**Ruby**
+
+```ruby
+permit.groups.join_group('group:support', group_instance_key: 'org1')
+```
+
+**PHP**
+
+```php
+use Permit\Model\GroupAssignment;
+
+$permit->groups()->joinGroup('group:support', new GroupAssignment('org1'));
+```
+
+**Erlang**
+
+```erlang
+{ok, _} = permitio_groups:join_group(Permit, ~"group:support", #{group_instance_key => ~"org1"}).
+```
+
+**C++**
+
+```cpp
+client.groups().join_group("group:support", permit::GroupAssignment("org1"));
+```
+
+After this request, every member of `support` derives the `member` role on `org1`, and through it the roles assigned to `org1`. The assignment works in that direction only: the members of `org1` derive nothing from `support`.
+
+To undo it, send the same request with `DELETE`, or call one of these with the same arguments:
+
+| SDK | Call |
+| --- | --- |
+| Node.js | `permit.api.groups.removeGroup()` |
+| Go | `client.Groups.RemoveGroup()` |
+| .NET | `permit.Groups.LeaveGroupAsync()` |
+| Java | `permit.groups().leaveGroup()` |
+| Python | `permit.api.groups.remove_group()` |
+| Ruby | `permit.groups.leave_group` |
+| PHP | `$permit->groups()->leaveGroup()` |
+| Erlang | `permitio_groups:leave_group/3` |
+| C++ | `client.groups().leave_group()` |
+
+When the members of `support` become members of `org1`, Permit creates:
+
+- A role derivation from the `member` role on `group` to the `member` role on `group`.
+- A relation from the `group` resource type to itself.
+- A relationship between the `group:support` instance and the `group:org1` instance.
+
+### 3. Verify the group hierarchy
+
+List the child groups of a group:
+
+```bash
+curl -X GET \
+'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/group:support/children' \
+  -H 'authorization: Bearer {API_SECRET_KEY}'
+```
+
+List the parent groups of a group:
+
+```bash
+curl -X GET \
+'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/group:org1/parents' \
+  -H 'authorization: Bearer {API_SECRET_KEY}'
+```
+
+The child list of one group includes the other group, and the parent list of the other group includes the first group.
+
+## List and get groups
+
+### List all groups
+
+List the groups in an environment as a flat, paginated list, without their hierarchy:
+
+```bash
+curl -X GET \
+'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/direct' \
+  -H 'authorization: Bearer {API_SECRET_KEY}'
+```
+
+To filter the list, add the `tenant`, `resource`, or `search` query parameter. Use `page` and `per_page` (up to 100) to page through results.
+
+### Get a specific group
+
+Get one group by its group instance key, for example `teams:marketing`:
+
+```bash
+curl -X GET \
+'https://api.permit.io/v2/schema/{proj_id}/{env_id}/groups/direct/teams:marketing' \
+  -H 'authorization: Bearer {API_SECRET_KEY}'
+```
+
+The response holds the group resource type key, the group instance key, the tenant, and the group ID.
+
+## Manage groups with the Node.js SDK
+
+In the Node.js SDK, `permit.api.groups` sends the Groups API requests on this page, except the early-access ones. It needs `permitio` 3.0 or later, and an environment API key, or a project or organization API key with the SDK's API context set to the environment. `assignGroup()` and `removeGroup()` need `permitio` 3.1.0 or later.
+
+This example sets up the marketing team example from Node.js. Create the `social_media` resource, its `training_video` instance, and the `editor` role first, as in steps 2 and 3. Replace `<YOUR_API_KEY>` with your environment API key, and `<USER_KEY>` with the key of an existing user. The code uses top-level `await`, so run it as an ES module, for example from an `.mjs` file.
+
+Create the group, assign the `editor` role on `social_media:training_video` to the group, and add the user to the group. In `create()`, `group_instance_key` is the instance key alone, `marketing`, not `teams:marketing`:
+
+```javascript
+import { Permit } from "permitio";
+
+const permit = new Permit({
+  token: "<YOUR_API_KEY>",
+  pdp: "http://localhost:7766",
+});
+
+await permit.api.groups.create({
+  group_instance_key: "marketing",
+  group_resource_type_key: "teams",
+  group_tenant: "default",
+});
+
+await permit.api.groups.assignRole("teams:marketing", {
+  role: "editor",
+  resource: "social_media",
+  resource_instance: "training_video",
+  tenant: "default",
+});
+
+await permit.api.groups.assignUser("teams:marketing", "<USER_KEY>", { tenant: "default" });
+```
+
+Once the PDP has the change, a check for that user, the `edit` action, and the `training_video` instance returns `true`:
+
+```javascript
+const allowed = await permit.check("<USER_KEY>", "edit", {
+  type: "social_media",
+  key: "training_video",
+  tenant: "default",
+});
+```
+
+The check must name the resource instance, because the group has the `editor` role on `social_media:training_video` only. A check that names only the resource type, such as `permit.check("<USER_KEY>", "edit", "social_media")`, doesn't use the group's role.
+
+### Node.js groups methods
+
+| Method | Endpoint |
+| --- | --- |
+| `list({ tenant, resource, search, page, perPage })` | `GET /groups/direct` |
+| `get(groupKeyOrId)` | `GET /groups/direct/{group_instance_key}` |
+| `create(group)` | `POST /groups` |
+| `delete(groupKeyOrId)` | `DELETE /groups/{group_instance_key}` |
+| `assignRole(groupKeyOrId, assignment)` | `POST /groups/{group_instance_key}/roles` |
+| `removeRole(groupKeyOrId, assignment)` | `DELETE /groups/{group_instance_key}/roles` |
+| `assignUser(groupKeyOrId, userKeyOrId, { tenant })` | `PUT /groups/{group_instance_key}/users/{user_id}` |
+| `removeUser(groupKeyOrId, userKeyOrId, { tenant })` | `DELETE /groups/{group_instance_key}/users/{user_id}` |
+| `assignGroup(groupKeyOrId, { group_instance_key })` | `PUT /groups/{group_instance_key}/assign_group` |
+| `removeGroup(groupKeyOrId, { group_instance_key })` | `DELETE /groups/{group_instance_key}/assign_group` |
+
+- **Group identifiers.** `groupKeyOrId` takes the group's ID, `"<type>:<key>"` such as `"teams:marketing"`, or the instance key alone, such as `"marketing"`, which finds only groups of the default `group` resource type.
+- **Keys.** Pass keys as they are, not percent-encoded. An empty key, or a key with a character that a URL path can't hold as it is, throws before a request is sent.
+- **Tenant.** `assignUser()` and `removeUser()` take the group's tenant, because the API requires a `tenant` field. The membership always applies in the group's own tenant, as 5. Add users to the group describes.
+- **Roles.** `assignRole()` and `removeRole()` take the same four required fields: `role`, `resource`, `resource_instance`, and `tenant`. `resource_instance` is the instance's key alone, such as `"training_video"`, and the instance must be in the group's tenant.
+- **Group-to-group assignment.** `assignGroup("group:support", { group_instance_key: "org1" })` makes the members of `support` members of `org1`, so they derive the roles assigned to `org1`. The members of `org1` derive nothing from `support`. `removeGroup()` with the same arguments undoes it. Both groups must be of the same resource type, and the second argument names its group by instance key alone or by ID, never `"<type>:<key>"`.
+- **Listing.** Every field of the `list()` argument is optional. `page` starts at 1, and `perPage` defaults to 100. `list()` returns one page of groups in `data`, with the number of groups across all pages in `total_count`.
+- **Results.** `get()` and `list()` return each group with its `id`. `create()`, `assignRole()`, `assignUser()`, and `assignGroup()` return the group without an `id`. `assignGroup()` returns the group that its first argument names. `delete()`, `removeRole()`, `removeUser()`, and `removeGroup()` return nothing.
+- **Errors.** When the API rejects a request, such as `get()` for a group that doesn't exist, the method throws `PermitApiError`. When the SDK's API context isn't an environment, the method throws `PermitContextError`. See [Errors](/sdk/nodejs/configuration/#errors).
+
+## Manage groups with the Go SDK
+
+In the Go SDK, version 2.0.0 or later, `client.Groups` sends every Groups API request on this page, the early-access ones included. It needs an environment API key, or a project or organization API key with the environment set by `permit.WithScope()`.
+
+This example sets up the marketing team example from Go. Create the `social_media` resource, its `training_video` instance, and the `editor` role first, as in steps 2 and 3. Replace `<YOUR_API_KEY>` with your environment API key, and `<USER_KEY>` with the key of an existing user.
+
+Create the group, assign the `editor` role on `social_media:training_video` to the group, and add the user to the group. In `models.GroupCreate`, `GroupInstanceKey` is the instance key alone, `marketing`, not `teams:marketing`:
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("http://localhost:7766"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+	ctx := context.Background()
+
+	if _, err := client.Groups.Create(ctx, models.GroupCreate{
+		GroupInstanceKey:     "marketing",
+		GroupResourceTypeKey: "teams",
+		GroupTenant:          "default",
+	}); err != nil {
+		log.Fatal(err)
+	}
+
+	if _, err := client.Groups.AssignRole(ctx, "teams:marketing", models.GroupAddRole{
+		Role:             "editor",
+		Resource:         "social_media",
+		ResourceInstance: "training_video",
+		Tenant:           "default",
+	}); err != nil {
+		log.Fatal(err)
+	}
+
+	if _, err := client.Groups.AssignUser(ctx, "teams:marketing", "<USER_KEY>",
+		models.GroupAssignUser{Tenant: "default"}); err != nil {
+		log.Fatal(err)
+	}
+}
+```
+
+Once the PDP has the change, a check for that user, the `edit` action, and the `training_video` instance returns `true`:
+
+```go
+allowed, err := client.Check(ctx,
+	permit.User{Key: "<USER_KEY>"},
+	"edit",
+	permit.Resource{Type: "social_media", Key: "training_video", Tenant: "default"},
+)
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(allowed) // true
+```
+
+The check must name the resource instance, because the group has the `editor` role on `social_media:training_video` only. A check of a `permit.Resource` without a `Key` doesn't use the group's role.
+
+### Go groups methods
+
+Every method takes a `context.Context` as its first argument, which the table leaves out.
+
+| Method | Endpoint |
+| --- | --- |
+| `List(opts)`, `All(opts)` | `GET /groups/direct` |
+| `Get(groupKey)` | `GET /groups/direct/{group_instance_key}` |
+| `Create(models.GroupCreate{})` | `POST /groups` |
+| `Delete(groupKey)` | `DELETE /groups/{group_instance_key}` |
+| `AssignRole(groupKey, models.GroupAddRole{})` | `POST /groups/{group_instance_key}/roles` |
+| `RemoveRole(groupKey, models.GroupAddRole{})` | `DELETE /groups/{group_instance_key}/roles` |
+| `AssignUser(groupKey, userKey, models.GroupAssignUser{})` | `PUT /groups/{group_instance_key}/users/{user_id}` |
+| `RemoveUser(groupKey, userKey, models.GroupAssignUser{})` | `DELETE /groups/{group_instance_key}/users/{user_id}` |
+| `AssignGroup(groupKey, models.GroupAssignment{})` | `PUT /groups/{group_instance_key}/assign_group` |
+| `RemoveGroup(groupKey, models.GroupAssignment{})` | `DELETE /groups/{group_instance_key}/assign_group` |
+| `ListRoles(groupKey, opts)`, `AllRoles(groupKey, opts)` | `GET /groups/{group_instance_key}/roles` (early access) |
+| `ListUsers(groupKey, opts)`, `AllUsers(groupKey, opts)` | `GET /groups/{group_instance_key}/users` (early access) |
+| `ListChildren(groupKey, opts)`, `AllChildren(groupKey, opts)` | `GET /groups/{group_instance_key}/children` (early access) |
+| `ListParents(groupKey, opts)`, `AllParents(groupKey, opts)` | `GET /groups/{group_instance_key}/parents` (early access) |
+
+- **Group identifiers.** `groupKey` takes the group's ID, `"<type>:<key>"` such as `"teams:marketing"`, or the instance key alone, such as `"marketing"`, which finds only groups of the default `group` resource type.
+- **Keys.** Pass keys as they are: the SDK escapes each key it puts in a URL path. A key that is empty, is `.` or `..`, or has a `/`, `?`, `#`, `%`, `\`, or control character returns an error that matches `permit.ErrInvalidConfig`, and the SDK sends no request for the group.
+- **Tenant.** `AssignUser()` and `RemoveUser()` take the group's tenant, because the API requires a `tenant` field. The membership always applies in the group's own tenant, as 5. Add users to the group describes.
+- **Group-to-group assignment.** `client.Groups.AssignGroup(ctx, "group:support", models.GroupAssignment{GroupInstanceKey: "org1"})` sends the request in 2. Assign one group to the other. `GroupInstanceKey` names its group by instance key alone or by ID, never `"<type>:<key>"`.
+- **Listing.** Each `List` method returns one page, 30 items by default and at most 100. Each `All` method returns an iterator over the items of every page. `permit.GroupsListOptions` takes the `Tenant`, `Resource`, and `Search` filters.
+
+For more samples, see [Groups in the Go SDK](/sdk/golang/groups/).
+
+## Manage groups with the .NET SDK
+
+In the .NET SDK, version 2.0.0 or later, `permit.Groups` sends every Groups API request on this page, the early-access ones included. It needs an environment API key, or a project or organization API key with the environment set by [`permit.WithScope()`](/sdk/dotnet/configuration/#with-scope).
+
+This example sets up the marketing team example from .NET. Create the `social_media` resource, its `training_video` instance, and the `editor` role first, as in steps 2 and 3. Replace `<YOUR_API_KEY>` with your environment API key, and `<USER_KEY>` with the key of an existing user.
+
+Create the group, assign the `editor` role on `social_media:training_video` to the group, and add the user to the group. In `GroupCreate`, `GroupInstanceKey` is the instance key alone, `marketing`, not `teams:marketing`:
+
+```csharp
+using PermitSDK;
+using PermitSDK.Api;
+
+using var permit = new Permit(new PermitClientOptions { ApiKey = "<YOUR_API_KEY>" });
+
+var marketing = new GroupCreate
+{
+    GroupInstanceKey = "marketing",
+    GroupResourceTypeKey = "teams",
+    GroupTenant = "default",
+};
+await permit.Groups.CreateAsync(marketing);
+
+var editor = new GroupAddRole
+{
+    Role = "editor",
+    Resource = "social_media",
+    ResourceInstance = "training_video",
+    Tenant = "default",
+};
+await permit.Groups.AssignRoleToGroupAsync("teams:marketing", editor);
+
+var member = new GroupAssignUser { Tenant = "default" };
+await permit.Groups.AssignUserToGroupAsync("<USER_KEY>", "teams:marketing", member);
+```
+
+Once the PDP has the change, a check for that user, the `edit` action, and the `training_video` instance returns `true`:
+
+```csharp
+var video = new Resource("social_media") { Key = "training_video", Tenant = "default" };
+bool allowed = await permit.CheckAsync("<USER_KEY>", "edit", video);
+Console.WriteLine(allowed); // True
+```
+
+The check must name the resource instance, because the group has the `editor` role on `social_media:training_video` only. A check of a `Resource` without a `Key` doesn't use the group's role.
+
+### .NET groups methods
+
+Every method takes an optional `CancellationToken` as its last argument, which the table leaves out.
+
+| Method | Endpoint |
+| --- | --- |
+| `ListAsync(options)`, `ListAllAsync(options)` | `GET /groups/direct` |
+| `GetAsync(group)` | `GET /groups/direct/{group_instance_key}` |
+| `CreateAsync(GroupCreate)` | `POST /groups` |
+| `DeleteAsync(group)` | `DELETE /groups/{group_instance_key}` |
+| `AssignRoleToGroupAsync(group, GroupAddRole)` | `POST /groups/{group_instance_key}/roles` |
+| `RemoveRoleFromGroupAsync(group, GroupAddRole)` | `DELETE /groups/{group_instance_key}/roles` |
+| `AssignUserToGroupAsync(user, group, GroupAssignUser)` | `PUT /groups/{group_instance_key}/users/{user_id}` |
+| `RemoveUserFromGroupAsync(user, group, GroupAssignUser)` | `DELETE /groups/{group_instance_key}/users/{user_id}` |
+| `JoinGroupAsync(member, GroupAssignment)` | `PUT /groups/{group_instance_key}/assign_group` |
+| `LeaveGroupAsync(member, GroupAssignment)` | `DELETE /groups/{group_instance_key}/assign_group` |
+| `ListRolesAsync(group, options)`, `ListAllRolesAsync(group, options)` | `GET /groups/{group_instance_key}/roles` (early access) |
+| `ListUsersAsync(group, options)`, `ListAllUsersAsync(group, options)` | `GET /groups/{group_instance_key}/users` (early access) |
+| `ListChildrenAsync(group, options)`, `ListAllChildrenAsync(group, options)` | `GET /groups/{group_instance_key}/children` (early access) |
+| `ListParentsAsync(group, options)`, `ListAllParentsAsync(group, options)` | `GET /groups/{group_instance_key}/parents` (early access) |
+
+- **Group identifiers.** `group` and `member` take the group's ID, `"<type>:<key>"` such as `"teams:marketing"`, or the instance key alone, such as `"marketing"`, which finds only groups of the default `group` resource type. The early-access lists take the key and not the ID.
+- **Order of arguments.** `AssignUserToGroupAsync()` and `RemoveUserFromGroupAsync()` take the user first, then the group.
+- **Keys.** Pass keys as they are: the SDK encodes each key it puts in a URL path. A key that is blank, is `.` or `..`, or has a `/` or a control character throws an `ArgumentException`, and the SDK sends no request.
+- **Tenant.** `GroupAssignUser` takes the group's tenant, because the API requires a `tenant` field. The membership always applies in the group's own tenant, as 5. Add users to the group describes.
+- **Group-to-group assignment.** `JoinGroupAsync()` sends the request in 2. Assign one group to the other. `GroupAssignment` names its group by instance key alone or by ID, never `"<type>:<key>"`. If the group has joined the other group already, the method throws a `PermitConflictException`.
+- **Listing.** `ListAsync()`, `ListRolesAsync()`, `ListUsersAsync()`, `ListChildrenAsync()`, and `ListParentsAsync()` return one page, 30 items by default and at most 100. Each `ListAll` method requests every page as you read the result. `GroupListOptions` takes the `Tenant`, `Resource`, and `Search` filters.
+
+For more samples, see [Manage user groups with the .NET SDK](/sdk/dotnet/groups/).
+
+## Manage groups with the Java SDK
+
+In the Java SDK, version 3.0.0 or later, `permit.groups()` sends every Groups API request on this page, the early-access ones included. It needs an environment API key, or a project or organization API key with the environment set by [`scope()`](/sdk/java/configuration/#scope).
+
+This example sets up the marketing team example from Java. Create the `social_media` resource, its `training_video` instance, and the `editor` role first, as in steps 2 and 3. Replace `<YOUR_API_KEY>` with your environment API key, and `<USER_KEY>` with the key of an existing user.
+
+Create the group, assign the `editor` role on `social_media:training_video` to the group, and add the user to the group. `GroupCreate.builder()` takes the instance key alone, `marketing`, not `teams:marketing`, and the tenant. `GroupAddRole.builder()` takes the role, the resource instance, the resource, and the tenant:
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.model.GroupAddRole;
+import io.permit.client.model.GroupAssignUser;
+import io.permit.client.model.GroupCreate;
+
+public class MarketingTeam {
+    public static void main(String[] args) {
+        try (Permit permit = Permit.builder()
+                .apiKey("<YOUR_API_KEY>")
+                .pdpUrl("http://localhost:7766")
+                .build()) {
+            permit.groups().create(
+                GroupCreate.builder("marketing", "default")
+                    .groupResourceTypeKey("teams")
+                    .build());
+
+            permit.groups().assignRoleToGroup(
+                "teams:marketing",
+                GroupAddRole.builder("editor", "training_video", "social_media", "default")
+                    .build());
+
+            permit.groups().assignUserToGroup(
+                "<USER_KEY>",
+                "teams:marketing",
+                GroupAssignUser.builder("default").build());
+        }
+    }
+}
+```
+
+Once the PDP has the change, a check for that user, the `edit` action, and the `training_video` instance returns `true`:
+
+```java
+import io.permit.client.Resource;
+import io.permit.client.User;
+
+boolean allowed = permit.check(
+    User.of("<USER_KEY>"),
+    "edit",
+    Resource.of("social_media", "training_video").inTenant("default"));
+System.out.println(allowed); // true
+```
+
+The check must name the resource instance, because the group has the `editor` role on `social_media:training_video` only. A check of a `Resource` without a key doesn't use the group's role.
+
+### Java groups methods
+
+| Method | Endpoint |
+| --- | --- |
+| `list(options)`, `all(options)` | `GET /groups/direct` |
+| `get(groupKey)` | `GET /groups/direct/{group_instance_key}` |
+| `create(GroupCreate)` | `POST /groups` |
+| `delete(groupKey)` | `DELETE /groups/{group_instance_key}` |
+| `assignRoleToGroup(groupKey, GroupAddRole)` | `POST /groups/{group_instance_key}/roles` |
+| `removeRoleFromGroup(groupKey, GroupAddRole)` | `DELETE /groups/{group_instance_key}/roles` |
+| `assignUserToGroup(userKey, groupKey, GroupAssignUser)` | `PUT /groups/{group_instance_key}/users/{user_id}` |
+| `removeUserFromGroup(userKey, groupKey, GroupAssignUser)` | `DELETE /groups/{group_instance_key}/users/{user_id}` |
+| `joinGroup(groupKey, GroupAssignment)` | `PUT /groups/{group_instance_key}/assign_group` |
+| `leaveGroup(groupKey, GroupAssignment)` | `DELETE /groups/{group_instance_key}/assign_group` |
+| `listRoles(groupKey, options)`, `allRoles(groupKey, options)` | `GET /groups/{group_instance_key}/roles` (early access) |
+| `listUsers(groupKey, options)`, `allUsers(groupKey, options)` | `GET /groups/{group_instance_key}/users` (early access) |
+| `listChildren(groupKey, options)`, `allChildren(groupKey, options)` | `GET /groups/{group_instance_key}/children` (early access) |
+| `listParents(groupKey, options)`, `allParents(groupKey, options)` | `GET /groups/{group_instance_key}/parents` (early access) |
+
+- **Group identifiers.** `groupKey` takes the group's ID, `"<type>:<key>"` such as `"teams:marketing"`, or the instance key alone, such as `"marketing"`, which finds only groups of the default `group` resource type. The four early-access lists take the key and not the ID.
+- **Order of arguments.** `assignUserToGroup()` and `removeUserFromGroup()` take the user first, then the group.
+- **Tenant.** `GroupAssignUser` takes the group's tenant, because the API requires a `tenant` field. The membership always applies in the group's own tenant, as 5. Add users to the group describes.
+- **Group-to-group assignment.** `permit.groups().joinGroup("group:support", GroupAssignment.builder("org1").build())` sends the request in 2. Assign one group to the other. `GroupAssignment` names its group by instance key alone or by ID, never `"<type>:<key>"`. If the group has joined the other group already, `joinGroup()` throws a `ConflictException`.
+- **Listing.** Each `list` method returns one page. Each `all` method requests every page as you read the result. The options are optional. `GroupListOptions` takes the `tenant()`, `resource()`, and `search()` filters.
+- **Reviewing access.** To review or remove the access of a group, read its relationship tuples: `permit.relationshipTuples().all(RelationshipTupleListOptions.builder().subject("teams:marketing").build())`. Each tuple names a resource instance, or a group that this group joined.
+
+## Manage groups with the Python SDK
+
+In the Python SDK, `permit.api.groups` sends the Groups API requests on this page, except the early-access ones. It needs `permit` 3.1 or later, and an environment API key, or a project or organization API key with the SDK's API context set to the environment.
+
+This example sets up the marketing team example from Python. Create the `social_media` resource and the `editor` role first, as in steps 2 and 3. Replace `<YOUR_API_KEY>` with your environment API key.
+
+Create the client and the group. In `create()`, `group_instance_key` is the instance key alone, `marketing`, not `teams:marketing`:
+
+```python
+import asyncio
+
+from permit import Permit
+
+permit = Permit(token="<YOUR_API_KEY>", pdp="http://localhost:7766")
+
+
+async def create_marketing_group():
+    await permit.api.groups.create(
+        {
+            "group_instance_key": "marketing",
+            "group_resource_type_key": "teams",
+            "group_tenant": "default",
+        }
+    )
+
+
+asyncio.run(create_marketing_group())
+```
+
+Assign the `editor` role on `social_media:training_video` to the group, and add a user to the group. Replace `<USER_KEY>` with the key of an existing user. Like every call of the asyncio client, these calls run inside an `async` function:
+
+```python
+await permit.api.groups.assign_role(
+    "teams:marketing",
+    {
+        "role": "editor",
+        "resource": "social_media",
+        "resource_instance": "training_video",
+        "tenant": "default",
+    },
+)
+await permit.api.groups.assign_user("teams:marketing", "<USER_KEY>", tenant="default")
+```
+
+Once the PDP has the change, a check for that user, the `edit` action, and the `training_video` instance returns `True`:
+
+```python
+allowed = await permit.check(
+    "<USER_KEY>", "edit", {"type": "social_media", "key": "training_video", "tenant": "default"}
+)
+```
+
+The role is a resource role on the `training_video` instance, which the group's members derive through ReBAC role derivation over the group instance. It isn't a tenant-wide role: a check must name the resource instance, and a check that names only the resource type, such as `permit.check("<USER_KEY>", "edit", "social_media")`, doesn't use it.
+
+### Python groups methods
+
+| Method | Endpoint |
+| --- | --- |
+| `list(page=1, per_page=100)` | `GET /groups/direct` |
+| `get(group_instance_key)` | `GET /groups/direct/{group_instance_key}` |
+| `create(group_data)` | `POST /groups` |
+| `delete(group_instance_key)` | `DELETE /groups/{group_instance_key}` |
+| `assign_role(group_instance_key, role_data)` | `POST /groups/{group_instance_key}/roles` |
+| `remove_role(group_instance_key, role_data)` | `DELETE /groups/{group_instance_key}/roles` |
+| `assign_user(group_instance_key, user_key, tenant)` | `PUT /groups/{group_instance_key}/users/{user_id}` |
+| `remove_user(group_instance_key, user_key, tenant)` | `DELETE /groups/{group_instance_key}/users/{user_id}` |
+| `assign_group(group_instance_key, {"group_instance_key": ...})` | `PUT /groups/{group_instance_key}/assign_group` |
+| `remove_group(group_instance_key, {"group_instance_key": ...})` | `DELETE /groups/{group_instance_key}/assign_group` |
+
+- **Group identifiers.** The `group_instance_key` argument of every method but `list()` and `create()` takes the group's ID, `"<type>:<key>"` such as `"teams:marketing"`, or the instance key alone, such as `"marketing"`, which finds only groups of the default `group` resource type.
+- **Keys.** Pass keys as they are: the SDK percent-encodes each key it puts in a URL path. A key that is empty, is `.` or `..`, or has a `/`, `?`, `#`, `%`, `\`, or control character raises `ValueError` before the SDK sends anything.
+- **Tenant.** `assign_user()` and `remove_user()` take the group's tenant, because the API requires a `tenant` field. The membership always applies in the group's own tenant, as 5. Add users to the group describes. In `assign_role()`, `resource_instance` is the instance's key, never its ID, and the instance must be in the group's tenant.
+- **Group-to-group assignment.** `assign_group("group:support", {"group_instance_key": "org1"})` makes the members of `support` members of `org1`, so they derive the roles assigned to `org1`. The members of `org1` derive nothing from `support`. `remove_group()` with the same arguments undoes it. Both groups must be of the same resource type, and the second argument names its group by instance key alone or by ID, never `"<type>:<key>"`.
+- **Listing.** `list()` returns one page of groups with the total count, and doesn't take the `tenant`, `resource`, or `search` filters. It lists the instances of every resource type that has a `member` role.
+- **Early-access endpoints.** The SDK has no methods for the early-access endpoints that list a group's roles, users, child groups, or parent groups.
+
+The blocking client, `permit.sync.Permit`, has the same methods. Call them without `await`.
+
+## API reference
+
+For request and response schemas of every Groups endpoint, see the [Groups section of the Permit API reference](https://api.permit.io/v2/redoc#tag/Groups).
+
+## Related pages
+
+- [Groups UI](/api/rebac/groups-ui/): manage groups in the Permit dashboard
+- [What is ReBAC?](/how-to/build-policies/rebac/overview/)
+- [ReBAC API calls](/api/rebac/rebac-api-calls/)

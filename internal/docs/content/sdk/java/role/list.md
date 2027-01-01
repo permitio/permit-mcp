@@ -1,0 +1,129 @@
+path: /sdk/java/role/list/
+title: List roles with the Java SDK
+
+# List roles with the Java SDK
+
+`permit.roles().list()` fetches one page of the tenant roles in your Permit.io environment, and `permit.roles().all()` reads every page. This reference is for Java developers who show roles in an application, for example in a form that assigns them. It describes version 3 of the SDK, `io.permit:permit-java`.
+
+To list the roles of a resource, use `permit.resourceRoles().all("document")`.
+
+## Signature
+
+| Overload | Behavior |
+| --- | --- |
+| `Page<RoleRead> list()` | Fetches page 1 with 30 results. |
+| `Page<RoleRead> list(RoleListOptions options)` | Fetches the page that the options name, with their filters. |
+| `Paged<RoleRead> all()` | Reads all pages, one after the other, while you iterate. |
+| `Paged<RoleRead> all(RoleListOptions options)` | Reads all pages that match the filters. |
+
+## Parameters
+
+Create the options with `RoleListOptions.builder()`. Every option is optional, and a role has to match all the filters that you set.
+
+| Builder method | Type | Default | Description |
+| --- | --- | --- | --- |
+| `page()` | `ListOptions` | Page 1 | The page number, starting at 1, and the number of results per page, such as `ListOptions.builder().page(2).perPage(50).build()`. `list()` fetches 30 results without `perPage()`, and at most 100. `all()` starts at the page, and asks for 100 results with each request unless you set a smaller number. |
+| `search()` | `String` | No filter | Lists only the roles whose key or name contains the text. A blank text throws an `IllegalArgumentException`. |
+| `attributeEquals()` | `String`, `Object` | No filter | Lists only the roles whose attribute has the value, such as `attributeEquals("assignable", true)`. The value is a string, a number, or a boolean. Call the method once for each attribute. |
+| `includeTotalCount()` | `boolean` | `false` | Whether `list()` fills `totalCount()` of the page. The Permit API marks this option as deprecated. |
+
+`RoleListOptions` and `ListOptions` are in the package `io.permit.client`.
+
+The Permit API compares attribute values as text, in the same case. So `true` also finds the text `"true"`, and `10` doesn't find a value that was saved as `10.0`.
+
+## Example
+
+The program prints every tenant role with its permissions. Set the environment variable `PERMIT_API_KEY` to your [environment API key](/overview/get-api-key/):
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.model.RoleRead;
+import java.util.TreeSet;
+
+public class ListRoles {
+    public static void main(String[] args) {
+        try (Permit permit = Permit.fromEnv()) {
+            for (RoleRead role : permit.roles().all()) {
+                TreeSet<String> permissions = new TreeSet<>();
+                if (role.permissions() != null) {
+                    permissions.addAll(role.permissions());
+                }
+                System.out.println(role.name() + ": " + permissions);
+            }
+        }
+    }
+}
+```
+
+For an environment with two roles, the program prints:
+
+```text
+Viewer: [document:read]
+Editor: [document:edit, document:read]
+```
+
+`all()` itself sends no request. The loop requests a page when it reaches the page, so each step of the loop can throw a `PermitException`.
+
+## List the roles that a user may choose
+
+Give the roles that people may assign an attribute, such as `assignable`, and filter by it. With `permit` as in the first example:
+
+```java
+import io.permit.client.RoleListOptions;
+import io.permit.client.model.RoleRead;
+import java.util.List;
+
+RoleListOptions assignable = RoleListOptions.builder().attributeEquals("assignable", true).build();
+List<String> choices = permit.roles().all(assignable).stream().map(RoleRead::key).toList();
+
+System.out.println("Choices: " + choices);
+for (String submitted : List.of("viewer", "editor")) {
+    System.out.println(submitted + ": " + (choices.contains(submitted) ? "accepted" : "refused"));
+}
+```
+
+```text
+Choices: [viewer]
+viewer: accepted
+editor: refused
+```
+
+Check the submitted role against this list on the server. A form can send any key, also that of a role that you didn't offer.
+
+## Return value
+
+`list()` returns a `Page` object (`io.permit.client.Page`):
+
+| Method | Type | Description |
+| --- | --- | --- |
+| `items()` | `List<RoleRead>` | The roles on the page. The list is empty after the last page. [RoleRead fields](/sdk/java/role/get/#roleread-fields) lists the methods of `RoleRead`. |
+| `page()` | `int` | The number of the page. |
+| `totalCount()` | `Long` | The number of roles on all pages together, or null without `includeTotalCount(true)`. |
+
+`all()` returns a `Paged` object (`io.permit.client.Paged`). Read it with a `for` loop or with `stream()`. It has no count.
+
+## Exceptions
+
+All exceptions are unchecked. Those of the SDK are in the package `io.permit.client`.
+
+| Exception | HTTP status | Thrown when |
+| --- | --- | --- |
+| `ValidationException` | 422 | `perPage()` of `list()` is above 100. |
+| `IllegalArgumentException` | No request | `page()` or `perPage()` of `ListOptions` is below 1, the search text or the name of an attribute is blank, an attribute has two values, or a value has another type. |
+| `NullPointerException` | No request | A builder method got null. |
+| `IllegalStateException` | No request | The client doesn't know the environment, for example because the API key belongs to a whole organization or project. Name the environment with [`scope()`](/sdk/java/configuration/#scope). |
+| `PermitException` | Any | The call failed in another way, for example because the API key isn't valid or the Permit API can't be reached. |
+
+The client sends the request again after status 429, 500, 502, 503, or 504 and after a lost connection. [Handle errors and retries in the Java SDK](/sdk/java/errors-and-retries/) lists the exceptions that every call can throw. [Lists and pagination](/sdk/java/lists-and-pagination/) describes pages for every list of the SDK.
+
+## What often goes wrong
+
+- **The roles of a resource are missing.** `permit.roles()` has only tenant roles. Read the others with `permit.resourceRoles().all("document")`.
+- **A role is missing or comes twice.** The Permit API sorts roles by the time of creation. All roles of one [`permit.roles().bulkReplace()`](/sdk/java/bulk-operations/#bulk-roles) have the same time, so with more than 100 of them a role can move between pages. Before your code acts on a missing role, ask for it with [`permit.roles().get()`](/sdk/java/role/get/).
+- **Only 30 roles come back.** `list()` returns one page. Use `all()` for every role.
+
+## Related methods
+
+- [Fetch a role with the Java SDK](/sdk/java/role/get/)
+- [Create a role with the Java SDK](/sdk/java/role/create/)
+- [Assign a role to a user with the Java SDK](/sdk/java/role/assign-role/)

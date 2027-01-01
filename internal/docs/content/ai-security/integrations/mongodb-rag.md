@@ -1,0 +1,300 @@
+path: /ai-security/integrations/mongodb-rag/
+title: Build a secure RAG API with MongoDB Atlas and Permit.io
+
+# Build a secure RAG API with MongoDB Atlas and Permit.io
+
+Run an example retrieval-augmented generation (RAG) API that answers questions only from documents the requesting user is allowed to read. This tutorial is for AI agent builders who use MongoDB Atlas as a vector store. The example applies the RAG data protection perimeter of the [Four-Perimeter Framework](/ai-security/framework/) with a relationship-based access control (ReBAC) policy in Permit.io, and the source is the [ai-mongodb-secure-rag example](https://github.com/permitio/examples/tree/main/ai-mongodb-secure-rag) in the permitio/examples repository.
+
+## How the secure RAG API works
+
+1. Each Markdown file in the `docs/` folder has frontmatter with `department`, `author`, and `confidential`. A file without a `department` takes its folder's name.
+2. The `setup` service stores each file in MongoDB with its embedding in the `vector_embedding` field, and creates it in Permit as a `document` resource instance whose `parent` is its department.
+3. A user is a `member` of a department. Permit derives the `reader` role on every document whose parent is that department, and `reader` grants `read`.
+4. When a query arrives, the API asks the policy decision point (PDP) which `document` IDs the user can `read`, and filters the vector search to those IDs. The filter is part of the `$vectorSearch` stage, so a document the user can't read is never a candidate.
+5. An OpenAI model writes the answer from the allowed documents only.
+6. The `watcher` service syncs every later change in `docs/` to MongoDB and Permit.
+
+The policy decides access by department. The `confidential` attribute is synced to Permit, but no rule in the example uses it.
+
+OpenAI is optional. Without `OPENAI_API_KEY`, a local keyword model embeds the documents and the API returns the matching passages with no written answer. The permission filter works the same either way, so you can try the example with a Permit API key only.
+
+(Image: Architecture diagram: the file watcher syncs docs to MongoDB Atlas, the LangChain app gets permitted document IDs from the Permit PDP, runs a filtered vector search in Atlas, and sends the results to OpenAI)
+
+### Project structure
+
+| Folder or file | Purpose |
+| --- | --- |
+| `docs/` | Markdown documents grouped by department |
+| `app/` | The API (FastAPI): the Permit query, the vector search, and the answer |
+| `scripts/` | Creates the ReBAC model, departments, users, and documents in Permit and MongoDB |
+| `watcher/` | Syncs every change in `docs/` to MongoDB and Permit |
+| `Dockerfile` | One image for the API, `setup`, and `watcher` |
+| `docker-compose.yml` | The PDP, MongoDB, `setup`, `watcher`, and the API |
+
+## Prerequisites
+
+| Tool or service | Purpose |
+| --- | --- |
+| [Permit.io account](https://app.permit.io/) and an environment API key ([Get your API key](/overview/get-api-key/)) | Stores the ReBAC policy. Use an environment made for this example. |
+| Docker with Compose | Runs the PDP, MongoDB, and the example services |
+| [OpenAI API key](https://platform.openai.com/api-keys) (optional) | Embeddings and written answers |
+| [MongoDB Atlas](https://www.mongodb.com/cloud/atlas) cluster (optional, the free tier works) | Without one, Compose runs MongoDB with Atlas Vector Search on your machine (`mongodb/mongodb-atlas-local`) |
+| [uv](https://docs.astral.sh/uv/), which installs Python 3.13 | Dev mode only |
+
+## 1. Use MongoDB Atlas (optional)
+
+By default, Compose runs a local `mongodb` container with Atlas Vector Search, and you can skip this section. To use an Atlas cluster instead, create a project and a cluster in MongoDB Atlas, then click **Connect** on the cluster, choose **Connect your application**, and copy the connection string. Replace the username and password placeholders with your Atlas database user's credentials, and set the string as `MONGODB_URI` in `.env`:
+
+```text
+mongodb+srv://<username>:<password>@<cluster>.mongodb.net/?retryWrites=true&w=majority
+```
+
+You don't create the database, the collection, or the indexes yourself. `setup` creates the `secure_rag.documents` collection, a unique index on `document_id`, and the vector search index `vector_index`:
+
+```json
+{
+  "fields": [
+    {
+      "type": "vector",
+      "path": "vector_embedding",
+      "numDimensions": 1536,
+      "similarity": "cosine"
+    },
+    { "type": "filter", "path": "document_id" },
+    { "type": "filter", "path": "department" }
+  ]
+}
+```
+
+| Field | Purpose |
+| --- | --- |
+| `vector_embedding` | Stores the document embedding. `numDimensions` is `1536` with OpenAI's `text-embedding-3-small` and `512` with the local keyword model. When the embedding size changes, `setup` redefines the index. |
+| `document_id` | Lets vector search filter to the document IDs Permit allows |
+| `department` | Lets vector search pre-filter by department |
+
+## 2. Clone the project
+
+Clone the examples repository and open the example's folder:
+
+```bash
+git clone https://github.com/permitio/examples.git
+cd examples/ai-mongodb-secure-rag
+```
+
+### Environment variables in the .env file
+
+Copy the settings with `cp .env.example .env`, and set `PERMIT_API_KEY`. The other values are optional:
+
+```env
+PERMIT_API_KEY=<your-permit-api-key>
+OPENAI_API_KEY=<your-openai-api-key>
+MONGODB_URI=
+```
+
+| Variable | Value |
+| --- | --- |
+| `PERMIT_API_KEY` | Your Permit environment API key |
+| `PERMIT_API_URL` | Permit's API, `https://api.permit.io` by default |
+| `OPENAI_API_KEY` | Optional. Turns on OpenAI embeddings and written answers. |
+| `OPENAI_CHAT_MODEL` | The OpenAI model that writes the answers |
+| `MONGODB_URI` | Optional. An Atlas connection string. Empty uses the `mongodb` container. |
+| `APP_PORT` | The API's port on your machine, `8000` by default |
+| `PDP_PORT` | The PDP's port on your machine, `7766` by default |
+| `MONGODB_PORT` | The `mongodb` container's port on your machine, `27017` by default |
+
+Compose publishes the API, the PDP, and MongoDB on `127.0.0.1` only. Anyone with your environment API key can change that environment's policy through the Permit API. Keep `.env` out of version control.
+
+## 3. Start the services
+
+Start all services with Docker Compose:
+
+```bash
+docker compose up --build
+```
+
+Docker Compose starts these services:
+
+| Service | What it does |
+| --- | --- |
+| `pdp` | Runs the Permit PDP. Port 7000 in the container is published on `127.0.0.1:7766`. |
+| `mongodb` | MongoDB with Atlas Vector Search |
+| `setup` | Runs `scripts/setup_all.py` once and exits. See What setup creates in Permit. |
+| `watcher` | Syncs every later change in `docs/` to MongoDB and Permit |
+| `app` | The RAG API on `http://localhost:8000`, with its Swagger UI on `/docs`. It starts after `setup` finishes successfully. |
+
+Verify that the API and its dependencies are up:
+
+```bash
+curl -s http://localhost:8000/health
+```
+
+The response reports MongoDB and Permit separately:
+
+```json
+{ "status": "ok", "mongodb": true, "permit": true }
+```
+
+`"mongodb": false` points at `MONGODB_URI`. `"permit": false` points at `PERMIT_API_KEY` or the `pdp` container.
+
+The API's Swagger UI is on `http://localhost:8000/docs`:
+
+(Image: Swagger UI of the secure RAG API, listing GET /health, POST /query and POST /user-permissions)
+
+`setup` is idempotent, so you can run it again with `docker compose run --rm setup`. Every Permit write is a create or an update, and files whose text hasn't changed aren't embedded again.
+
+## 4. Query the RAG API
+
+Send a query about the finance budget as the marketing user `user_marketing_1`:
+
+```bash
+curl -s -X POST http://localhost:8000/query \
+ -H "Content-Type: application/json" \
+ -d '{"query": "Tell me about the 2024 budget forecast", "user_id": "user_marketing_1"}'
+```
+
+The response is a JSON object with `answer`, `sources`, and `allowed_document_ids`. The budget document is `docs/finance/budget_2024.md` and `user_marketing_1` is a member of the marketing department, so the PDP never returns that document's ID. `allowed_document_ids` holds the two marketing documents only, and `sources` never lists the budget. When the model finds nothing about the question in the allowed documents, the answer names them:
+
+```json
+{
+  "answer": "No documents match your query due to permission restrictions. You only have access to documents: ['marketing_plan_f5230544', 'product_roadmap_98e953e2'].",
+  "sources": [],
+  "allowed_document_ids": ["marketing_plan_f5230544", "product_roadmap_98e953e2"]
+}
+```
+
+Without an OpenAI key, `answer` is a fixed note that no model wrote it, and `sources` lists the marketing passages that match the question best.
+
+(Image: POST /query as user_marketing_1 asking about the 2024 budget: the sources and allowed_document_ids hold only the two marketing documents, never the budget)
+
+Run the same query as `user_finance_1`, a member of the finance department:
+
+```bash
+curl -s -X POST http://localhost:8000/query \
+ -H "Content-Type: application/json" \
+ -d '{"query": "Tell me about the 2024 budget forecast", "user_id": "user_finance_1"}'
+```
+
+The finance user gets an answer built from the finance documents, and `sources` lists the budget:
+
+```json
+{
+  "answer": "The 2024 budget forecasts total revenue of $11,750K against total expenses of $9,450K ...",
+  "sources": [
+    {
+      "document_id": "budget_2024_986f89f7",
+      "filename": "budget_2024.md",
+      "department": "finance",
+      "author": "emma",
+      "confidential": true,
+      "snippet": "# Budget Forecast 2024\n\n## Executive Summary\n\n..."
+    }
+  ],
+  "allowed_document_ids": ["budget_2024_986f89f7", "revenue_forecast_dc52b11f"]
+}
+```
+
+The model writes `answer`, so its wording differs between runs. The document IDs don't: `app/documents.py` derives each `document_id` from the file's path under `docs/`, so the IDs above are the IDs in your environment.
+
+(Image: POST /query as user_finance_1 with the same question: the sources include budget_2024.md and allowed_document_ids lists the two finance documents)
+
+`setup` creates these users:
+
+| User key | Name | Department membership |
+| --- | --- | --- |
+| `user_engineering_1` | Alice | `department:engineering` |
+| `user_engineering_2` | Bob | `department:engineering` |
+| `user_marketing_1` | Carol | `department:marketing` |
+| `user_finance_1` | Dave | `department:finance` |
+
+A `user_id` that can read no documents, such as one that doesn't exist in Permit, gets the answer "You are not allowed to read any documents." and no search runs.
+
+> **Warning: The example API has no login**
+>
+> The API trusts the `user_id` in the request body, so anyone who can reach it can ask as any user. In your application, take the user from the session or a verified token instead.
+
+## What setup creates in Permit
+
+`scripts/setup_all.py` runs these steps in order. Open the Permit dashboard after `setup` finishes to see the results.
+
+| Script or step | Creates |
+| --- | --- |
+| `setup_rebac.py` | Resources `document` (action `read`) and `department` (action `view`). The relation `parent` from `department` to `document`. The resource roles `department#member` (grants `view`) and `document#reader` (grants `read`). The role derivation: a `member` of a department is a `reader` of each document that department is `parent` of. |
+| `setup_departments.py` | Resource instances `department:engineering`, `department:marketing`, and `department:finance` in the `default` tenant, each with a `name` attribute |
+| `setup_users.py` | The four users in Query the RAG API, each assigned `member` on their department |
+| MongoDB indexes | A unique index on `document_id`, and the vector search index `vector_index` |
+| `sync_documents.py` | For each Markdown file: the document and its embedding in MongoDB, a `document` resource instance with `author`, `confidential`, `department`, and `title` attributes, and a `parent` relationship tuple from the file's department |
+
+For a walkthrough of the same model in the dashboard, see the [ReBAC overview](/how-to/build-policies/rebac/overview/).
+
+To see what the PDP derives for a user, call `POST /user-permissions`: `user_finance_1` is a `reader` of each finance document.
+
+(Image: POST /user-permissions for user_finance_1, limited to the document type: the PDP returns the reader role and document on the two finance documents)
+
+### Build the ReBAC model in the dashboard
+
+To create the same model by hand in a Permit environment that `setup` doesn't use:
+
+1. In the **Policy** screen, create a `department` resource with the `view` action and a `document` resource with the `read` action.
+2. On `document`, add a relation named `parent` with `department` as the subject resource.
+3. Create the resource role `member` on `department` and grant it the `view` action. Create the resource role `reader` on `document` and grant it the `read` action.
+4. On `document#reader`, add a role derivation from `member` on the `department` linked by `parent`.
+5. Create the department instances `department:engineering`, `department:marketing`, and `department:finance` in the `default` tenant, each with a `name` attribute such as `Engineering Department`.
+6. Create the four users from Query the RAG API and assign each one the `member` role on their department instance:
+
+   | User key | Email | Role assignment |
+   | --- | --- | --- |
+   | `user_engineering_1` | `alice@example.com` | `member` on `department:engineering` |
+   | `user_engineering_2` | `bob@example.com` | `member` on `department:engineering` |
+   | `user_marketing_1` | `carol@example.com` | `member` on `department:marketing` |
+   | `user_finance_1` | `dave@example.com` | `member` on `department:finance` |
+7. Create a `document` instance for each file and a `parent` relationship tuple from its department. `scripts/sync_documents.py` shows the exact keys and attribute values.
+
+Verify the model in **Directory > Instances**: each `document` instance lists its department under **Relations**, and the role assignment of `user_engineering_1` reads `member` on `department:engineering`.
+
+## Run the setup scripts outside Docker
+
+Run the scripts yourself when you change the model, or when you run the API without Docker Compose. The scripts are in the `scripts/` folder and read `.env`.
+
+1. Install the dependencies:
+
+   ```bash
+   uv sync
+   ```
+2. Start the PDP and MongoDB:
+
+   ```bash
+   docker compose up -d pdp mongodb
+   ```
+3. Outside the Docker Compose network, the PDP answers on the published port. Set `PERMIT_PDP_URL=http://localhost:7766` in `.env`, which is the default in `.env.example`.
+4. Run every step, or each step on its own:
+
+   ```bash
+   uv run python -m scripts.setup_all
+   ```
+
+   ```bash
+   uv run python -m scripts.setup_rebac
+   uv run python -m scripts.setup_departments
+   uv run python -m scripts.setup_users
+   uv run python -m scripts.sync_documents
+   ```
+
+   `sync_documents` stores and embeds each Markdown file under `docs/` and syncs it to Permit.
+5. Start the API with `uv run uvicorn app.main:app --reload`, and optionally the watcher with `uv run python -m watcher.main`.
+6. Query the API as `user_engineering_1`, a member of engineering:
+
+   ```bash
+   curl -s -X POST http://localhost:8000/query \
+     -H "Content-Type: application/json" \
+     -d '{"query": "What is API design?", "user_id": "user_engineering_1"}'
+   ```
+
+   `sources` holds the engineering API design document, `api_design_546b025f`. Run the same query as `user_marketing_1` to confirm the filter: a member of marketing gets no content from `docs/engineering/api_design.md`.
+
+## Next steps
+
+- Read how the four perimeters fit together in the [Four-Perimeter Framework](/ai-security/framework/).
+- Learn how relations and role derivations work in the [ReBAC overview](/how-to/build-policies/rebac/overview/).
+- Filter other data sources by permission with [data filtering](/how-to/enforce-permissions/data-filtering/).
+- Read the [MongoDB Atlas Vector Search documentation](https://www.mongodb.com/docs/atlas/atlas-search/vector-search/).
+- Ask questions in the [Permit Slack community](https://io.permit.io/slack).

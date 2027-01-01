@@ -1,0 +1,141 @@
+path: /sdk/nodejs/role/unassign-role/
+title: Unassign a role from a user with the Node.js SDK
+
+# Unassign a role from a user with the Node.js SDK
+
+`permit.api.users.unassignRole()` removes a role that a user has in a tenant, or on one resource instance, of the Permit.io environment that your Node.js SDK client is connected to. Roles in other tenants stay. This reference is for backend developers who revoke roles from code.
+
+If the call removes the last role of the user in the tenant, also counting roles on its resource instances, the user is no longer a member of the tenant.
+
+## Prerequisites
+
+- The `permitio` package, version 3 or later, and the `PERMIT_API_KEY` environment variable with your [environment API key](/overview/get-api-key/). See [Create a Permit client](/sdk/nodejs/quickstart-nodejs/#3-create-a-permit-client).
+- An ES module for the examples, because they use `await` outside a function: a `.ts` file with `"type": "module"` in `package.json`, or an `.mjs` file.
+- A role assignment to remove. See [Assign a role to a user with the Node.js SDK](/sdk/nodejs/role/assign-role/).
+
+## Method signature
+
+| Method | Signature |
+| --- | --- |
+| `permit.api.users.unassignRole` | `unassignRole(unassignment: RoleAssignmentRemove): Promise<void>` |
+
+`permit.api.roleAssignments.unassign()` takes the same object and sends the same request.
+
+`permit.api.unassignRole()` is deprecated in version 2.x, and version 3.0 removes it. Call `permit.api.users.unassignRole()` instead. See [Upgrading from 2.x](/sdk/nodejs/quickstart-nodejs/#upgrading-from-2x).
+
+## Parameters
+
+The method takes one argument: a `RoleAssignmentRemove` object. Pass the object itself, not a JSON string.
+
+| Field | Type | Required | Description |
+| --- | --- | --- | --- |
+| `user` | `string` | Yes | Key or ID of the user who loses the role. |
+| `role` | `string` | Yes | Key or ID of the role to remove. |
+| `tenant` | `string` | Yes | Key or ID of the tenant in which the user has the role. |
+| `resource_instance` | `string` | For a resource role | Resource instance of an instance-level role, as an ID or in the format `resource_type:resource_instance_key`. Leave it out for a role in a tenant. |
+
+`tenant` is required for a resource role too, unlike in `permit.api.users.assignRole()`.
+
+## Example
+
+The example removes the `editor` role from `john@permit.io` in the `acme-corp` tenant:
+
+```ts
+import { Permit } from "permitio";
+
+const permit = new Permit();
+
+await permit.api.users.unassignRole({
+  user: "john@permit.io",
+  role: "editor",
+  tenant: "acme-corp",
+});
+
+const left = await permit.api.users.getAssignedRoles({ user: "john@permit.io" });
+console.log("Roles left:", left.length);
+```
+
+```text
+Roles left: 0
+```
+
+## Check that the access is gone
+
+A policy decision point (PDP) can still allow the user for a moment after `unassignRole()` resolves, until the change reaches it. With a container PDP, send the call through the PDP and wait for the change:
+
+```ts
+import { Permit } from "permitio";
+
+const permit = new Permit({ proxyFactsViaPdp: true });
+const user = "john@permit.io";
+const document = { type: "document", tenant: "acme-corp" };
+
+console.log("before:", await permit.check(user, "update", document));
+
+const users = permit.api.users.waitForSync(5, "fail");
+await users.unassignRole({ user, role: "editor", tenant: "acme-corp" });
+
+console.log("after:", await permit.check(user, "update", document));
+```
+
+```text
+before: true
+after: false
+```
+
+If the change doesn't reach the PDP within the 5 seconds, `unassignRole()` throws a `PermitApiError` with `status` `424`. The role is removed in Permit all the same. The Cloud PDP doesn't serve facts calls. See [Local facts uploader](/how-to/manage-data/local-facts-uploader/).
+
+A user can have the same permission from another role, a group, or a relationship. Ask `permit.check()` to find out whether the access is gone.
+
+## Handle a role that the user doesn't have
+
+`permit.api.users.unassignRole()` throws when there is nothing to remove, because a mistyped role or tenant looks the same as a role that the user doesn't have. If your code only needs the role to be gone, catch the error. This example uses the `permit` client of the first one:
+
+```ts
+import { ApiErrorCode, PermitApiError } from "permitio";
+
+try {
+  await permit.api.users.unassignRole({
+    user: "sam@permit.io",
+    role: "admin",
+    tenant: "acme-corp",
+  });
+} catch (error) {
+  if (error instanceof PermitApiError && error.errorCode === ApiErrorCode.NotFound) {
+    console.log("The user doesn't have the role");
+  } else {
+    throw error;
+  }
+}
+```
+
+```text
+The user doesn't have the role
+```
+
+`permit.api.roleAssignments.bulkUnassign()` skips the roles that a user doesn't have, and resolves to an object with the number of removed roles in `assignments_removed`. See [Bulk methods in the Node.js SDK](/sdk/nodejs/bulk-requests-examples/#bulk-methods-in-the-nodejs-sdk).
+
+## Return value
+
+`permit.api.users.unassignRole()` resolves to `undefined` when the role assignment is removed.
+
+## Errors
+
+| Error | Cause |
+| --- | --- |
+| `PermitApiError` with `status` `404` | The user doesn't have this role in this tenant or on this resource instance. |
+| `PermitApiError` with `status` `422` | A field failed the validation of the Permit API, for example because `tenant` is missing. |
+| `PermitApiError` without a `status` | No answer arrived, and the change can be made all the same. `code` holds the reason, such as `ECONNRESET`. |
+| `PermitApiError` with `status` `401` or `403` | The API key has no access to the environment. |
+| `PermitContextError` | The SDK can't read what the API key gives access to, and doesn't send the call. The key is wrong, the Permit API can't be reached, or the key is for a project or an organization and no [environment is selected](/sdk/nodejs/environment-administration/#select-an-environment). |
+
+The SDK sends the request once, unless you turn on [retries](/sdk/nodejs/configuration/#retries). With retries, a first request can remove the role and lose its answer. The next one then finds no role, and the call throws a `PermitApiError` with `status` `404`.
+
+The SDK also writes one log line at the `error` level for each request that fails. The outputs on this page leave it out. See [Logging](/sdk/nodejs/configuration/#logging) and [Handle errors and retries in the Node.js SDK](/sdk/nodejs/errors-and-retries/).
+
+## Related pages
+
+- [Assign a role to a user with the Node.js SDK](/sdk/nodejs/role/assign-role/)
+- [Get the roles assigned to a user with the Node.js SDK](/sdk/nodejs/role/get-assigned-roles/)
+- [Remove a user from a tenant with the Node.js SDK](/sdk/nodejs/tenant/remove-tenant-user/)
+- [Unassign role API endpoint](https://api.permit.io/v2/redoc#tag/Role-Assignments/operation/unassign_role)

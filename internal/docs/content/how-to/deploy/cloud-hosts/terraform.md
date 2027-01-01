@@ -1,0 +1,83 @@
+path: /how-to/deploy/cloud-hosts/terraform/
+title: Deploy the PDP on Kubernetes with Terraform
+
+# Deploy the PDP on Kubernetes with Terraform
+
+Install the Permit.io policy decision point (PDP) on Kubernetes with Terraform. This page is for operators who manage cluster workloads with Terraform.
+
+The [Terraform example in the permitio/examples repository](https://github.com/permitio/examples/tree/main/pdp-deployments/terraform) uses the Terraform Helm provider (`hashicorp/helm` `3.3.0`, pinned in its `.terraform.lock.hcl`) to install the PDP Helm chart (`pdp` `0.0.6` from `https://permitio.github.io/PDP`). The chart creates a Deployment, a Service, and a Secret, all named with the `permitio-pdp` prefix. For what the chart installs, see [Deploy the PDP on Kubernetes with Helm](/how-to/deploy/cloud-hosts/helm/).
+
+## Prerequisites
+
+- A Kubernetes cluster in your kubeconfig. The example reads `~/.kube/config` unless you set the `kubeconfig_path` variable.
+- [Terraform](https://developer.hashicorp.com/terraform/install) 1.10 or later.
+- Git installed.
+- Your environment API key. See [Get your API key](/overview/get-api-key/).
+
+## Install the PDP with Terraform
+
+1. Clone the examples repository:
+
+```bash
+git clone https://github.com/permitio/examples
+```
+
+2. Change to the `pdp-deployments/terraform` directory of the cloned repository:
+
+```bash
+cd examples/pdp-deployments/terraform
+```
+
+3. Initialize Terraform. The command downloads the Helm provider version in the lock file:
+
+```bash
+terraform init
+```
+
+4. Pass your environment API key in the `permit_api_key` variable, which is marked `sensitive`:
+
+```bash
+export TF_VAR_permit_api_key='<YOUR_API_KEY>'
+```
+
+5. Preview the changes. The plan shows one resource to add, `helm_release.pdp`:
+
+```bash
+terraform plan
+```
+
+6. Apply the changes and confirm with `yes`:
+
+```bash
+terraform apply
+```
+
+The release installs the PDP in the `pdp` namespace, which it creates. Optional variables change the defaults. Pass each one to both `plan` and `apply`:
+
+| Variable | Effect |
+| --- | --- |
+| `-var kube_context=<context>` | Deploys to another kubeconfig context than the current one |
+| `-var control_plane_url=<url>` | Fetches the policy from another Permit API, such as a self-hosted one, instead of `https://api.permit.io` |
+| `-var kubeconfig_path=<path>` | Reads another kubeconfig file |
+| `-var namespace=<ns>` | Installs into another namespace instead of `pdp` |
+
+> **Warning: The API key is in the Terraform state**
+>
+> The key never goes into a `.tf` file, and the chart gets it through `set_sensitive`, but Terraform keeps it in its state, as it does every value it manages. For shared or production setups, store the state in an encrypted backend.
+
+To remove the PDP, run `terraform destroy`. The command removes the Helm release but leaves the `pdp` namespace, so delete it with `kubectl delete namespace pdp`.
+
+## Verify the PDP is running
+
+1. Run `kubectl get pods -n pdp`. The `permitio-pdp` pod shows `Running` in the `STATUS` column.
+2. Run `kubectl port-forward svc/permitio-pdp 7766:7766 -n pdp`, then send a `GET` request to `http://localhost:7766/health`. A healthy PDP returns HTTP `200` with `"status": "ok"`.
+
+## Connect to the PDP
+
+Inside the cluster, the PDP is at `http://permitio-pdp.pdp.svc.cluster.local:7766`. `terraform output pdp_url` prints this address. To reach the PDP from outside the cluster, expose the `permitio-pdp` Service. See [Connect to the PDP](/how-to/deploy/cloud-hosts/helm/#interacting-with-the-pdp).
+
+## Next steps
+
+- [Size the PDP for production](/how-to/deploy/deploy-to-production/#system-requirements-and-performance-optimization)
+- [Configure the Helm chart values](/how-to/deploy/cloud-hosts/helm/#common-chart-values)
+- [Monitor your PDPs](/how-to/monitoring-pdps/)

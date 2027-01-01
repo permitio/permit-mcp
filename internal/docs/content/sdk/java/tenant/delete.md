@@ -1,0 +1,102 @@
+path: /sdk/java/tenant/delete/
+title: Delete a tenant with the Java SDK
+
+# Delete a tenant with the Java SDK
+
+`permit.tenants().delete()` deletes a tenant from your Permit.io environment, with all data that belongs to the tenant, such as the role assignments in the tenant and its resource instances. This reference is for Java developers who remove a customer from backend code. It describes version 3 of the SDK, `io.permit:permit-java`.
+
+> **Warning**
+>
+> The SDK has no call that restores a deleted tenant. Every user loses the roles in the tenant, and the access that comes from these roles. A mistyped key that names another tenant deletes the data of that customer.
+
+## Signature
+
+`void delete(String tenant)`
+
+## Parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `tenant` | `String` | Yes | The key or the ID (UUID) of the tenant. The Permit API accepts either value. |
+
+## Example
+
+The program deletes the tenant `acme-corp`. A `NotFoundException` means that there is nothing to delete. Set the environment variable `PERMIT_API_KEY` to your [environment API key](/overview/get-api-key/):
+
+```java
+import io.permit.client.NotFoundException;
+import io.permit.client.Permit;
+
+public class DeleteTenant {
+    public static void main(String[] args) {
+        try (Permit permit = Permit.fromEnv()) {
+            try {
+                permit.tenants().delete("acme-corp");
+                System.out.println("Deleted acme-corp");
+            } catch (NotFoundException e) {
+                System.out.println("There is no tenant acme-corp");
+            }
+        }
+    }
+}
+```
+
+The first run prints:
+
+```text
+Deleted acme-corp
+```
+
+A second run prints `There is no tenant acme-corp`.
+
+## Look at the tenant before you delete it
+
+This code refuses to delete a tenant that still has users. It reads the tenant first, because a list of the users of a missing tenant is empty. With `permit` as in the first example:
+
+```java
+import io.permit.client.model.TenantRead;
+
+TenantRead tenant = permit.tenants().get("globex");
+boolean hasUsers = !permit.tenants().listTenantUsers(tenant.key()).items().isEmpty();
+
+if (hasUsers) {
+    System.out.println(tenant.name() + " still has users");
+} else {
+    permit.tenants().delete(tenant.key());
+    System.out.println("Deleted " + tenant.name());
+}
+```
+
+```text
+Globex still has users
+```
+
+## Return value
+
+`delete()` returns nothing (`void`). If the call returns, the tenant is deleted.
+
+## Exceptions
+
+All exceptions are unchecked. Those of the SDK are in the package `io.permit.client`.
+
+| Exception | HTTP status | Thrown when |
+| --- | --- | --- |
+| `NotFoundException` | 404 | No tenant has this key or ID. The SDK doesn't throw it when an earlier attempt of the same call, before a retry, can have deleted the tenant. |
+| `IllegalArgumentException` | No request | The key is blank, or can't be part of a URL path, for example because it holds a slash. |
+| `IllegalStateException` | No request | The client doesn't know the environment, for example because the API key belongs to a whole organization or project. Name the environment with [`scope()`](/sdk/java/configuration/#scope). |
+| `PermitException` | Any | The call failed in another way, for example because the API key isn't valid or the Permit API can't be reached. |
+
+The client sends the request again after status 429, 500, 502, 503, or 504 and after a lost connection. [Handle errors and retries in the Java SDK](/sdk/java/errors-and-retries/) lists the exceptions that every call can throw.
+
+## What often goes wrong
+
+- **The users are still in the environment.** Users belong to the environment. To delete them too, list the [users of the tenant](/sdk/java/tenant/list-users/) first, and [delete](/sdk/java/user/delete/) those who have no other tenant.
+- **Access ends with a delay.** Permit sends the change to the policy decision point (PDP) after the call returns. If access must stop at once, end the sessions of the tenant in your application.
+- **Several deletes fail together.** `permit.tenants().bulkDelete()` deletes none of the tenants if one of them doesn't exist. See [Bulk operations](/sdk/java/bulk-operations/#bulk-tenants).
+
+## Related methods
+
+- [Remove a user from a tenant with the Java SDK](/sdk/java/tenant/remove-user/)
+- [List the users of a tenant with the Java SDK](/sdk/java/tenant/list-users/)
+- [Create a tenant with the Java SDK](/sdk/java/tenant/create/)
+- [Fetch a tenant with the Java SDK](/sdk/java/tenant/get/)

@@ -1,0 +1,100 @@
+path: /sdk/dotnet/role/AssignRole/
+title: Assign a role to a user with the .NET SDK
+
+# Assign a role to a user with the .NET SDK
+
+`permit.Users.AssignRoleAsync()` assigns a role to a user of a Permit.io environment, within one tenant or on one resource instance. A role in a tenant applies only in that tenant. This reference is for .NET developers who grant permissions from backend code.
+
+## `Users.AssignRoleAsync` signature
+
+`Task<RoleAssignmentRead> AssignRoleAsync(string user, UserRoleCreate role, CancellationToken cancellationToken = default)`
+
+## `Users.AssignRoleAsync` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `user` | `string` | Yes | The key of the user who gets the role. The user ID also works. |
+| `role` | `UserRoleCreate` | Yes | The role, and where the user gets it. |
+| `cancellationToken` | `CancellationToken` | No | Ends the call. |
+
+## `UserRoleCreate` properties
+
+`UserRoleCreate` is in the namespace `PermitSDK.Api`. Set `Tenant`, `ResourceInstance`, or both:
+
+| Property | Type | Required | Description |
+| --- | --- | --- | --- |
+| `Role` | `string` | Yes | The key or the ID of the role to assign. For a role on a resource instance, a role of its resource. |
+| `Tenant` | `string?` | For a role in a tenant | The key or the ID of the tenant in which the role applies. Use `default` for the default tenant. |
+| `ResourceInstance` | `string?` | For a role on a resource instance | The resource instance, in the format `resource_type:resource_instance_key`, such as `document:report-7`, or its ID. |
+
+`permit.RoleAssignments.AssignAsync()` assigns the same role. It takes one `RoleAssignmentCreate`, which has the user as the property `User` beside these properties.
+
+## Example: assign a role in a tenant
+
+The example gives the user `john@permit.io` the role `editor` in the `default` tenant. The user, the role, and the tenant must exist in the environment. The examples use a client named `permit`. See [Check permissions with the .NET SDK](/sdk/dotnet/quickstart-dotnet/).
+
+```csharp
+using PermitSDK.Api;
+
+var assignment = await permit.Users.AssignRoleAsync(
+    "john@permit.io",
+    new UserRoleCreate { Role = "editor", Tenant = "default" }
+);
+Console.WriteLine($"{assignment.User} is {assignment.Role} in {assignment.Tenant}");
+```
+
+The example prints `john@permit.io is editor in default`. Assigning a role that the user already has also succeeds.
+
+## Example: assign a role on a resource instance
+
+The example gives the user the role `editor` on one document. The resource `document` must have a [role](/sdk/dotnet/resource/#resource-roles) with that key. With both `Tenant` and `ResourceInstance`, Permit creates the resource instance in the tenant when it doesn't exist:
+
+```csharp
+using PermitSDK.Api;
+
+await permit.Users.AssignRoleAsync(
+    "john@permit.io",
+    new UserRoleCreate
+    {
+        Role = "editor",
+        Tenant = "acme",
+        ResourceInstance = "document:report-7",
+    }
+);
+```
+
+To check such a role, list it, or take it away, see [Assign a resource role to a user](/sdk/dotnet/role/AssignResourceRole/).
+
+## `Users.AssignRoleAsync` return value and errors
+
+On success, `Users.AssignRoleAsync` returns a `RoleAssignmentRead`:
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `User`, `Role`, `Tenant` | `string` | The keys of the user, the role, and the tenant. |
+| `ResourceInstance` | `string?` | The resource instance on which the role applies. `null` for a role in a tenant. |
+| `Id` | `string` | The ID of the role assignment, a UUID. |
+| `UserId`, `RoleId`, `TenantId`, `ResourceInstanceId` | `string` | The IDs of the objects that the role assignment connects. `ResourceInstanceId` is `null` for a role in a tenant. |
+| `CreatedAt` | `DateTimeOffset` | The time of the assignment. |
+
+A call that fails throws one of these exceptions:
+
+| Exception | Cause |
+| --- | --- |
+| `PermitNotFoundException` | HTTP 404: the environment doesn't have the user, the role, the tenant, or the resource instance. |
+| `PermitConflictException` | HTTP 409: the resource instance is in another tenant, or another call for the same assignment runs at the same moment. |
+| `PermitValidationException` | HTTP 422: a property isn't valid. `Errors` lists the properties. |
+| `ArgumentException` | `user` is blank or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+
+The SDK sends the request again after a server error or a lost reply, because assigning a role twice has the same result. [Errors and retries](/sdk/dotnet/errors-and-retries/) describes the other exceptions and the retry rules.
+
+A PDP gets the new role from Permit after the call returns. To make the call wait until a container PDP has the role, see [Facts through the PDP](/sdk/dotnet/configuration/#facts-via-pdp).
+
+## Related role assignment methods
+
+- [Assign a resource role to a user with the .NET SDK](/sdk/dotnet/role/AssignResourceRole/)
+- [Unassign a role from a user with the .NET SDK](/sdk/dotnet/role/UnassignRole/)
+- [List the roles assigned to a user with the .NET SDK](/sdk/dotnet/role/ListAssignedRoles/)
+- [Sync a user with the .NET SDK](/sdk/dotnet/user/SyncUser/)
+- [Give a role to a group of users with the .NET SDK](/sdk/dotnet/groups/)
+- [Assign or remove many roles in one request](/sdk/dotnet/bulk-operations/#bulk-role-assignments)

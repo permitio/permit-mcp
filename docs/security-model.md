@@ -61,8 +61,9 @@ Each of these can only take something away from what the member or the API key c
   key with less access prevents them.
 - **Switches.** Over HTTP, whoever runs the server can [turn changes off and say which organizations
   may use it](operating.md#switches) while it runs. That is a switch for operators and replaces neither
-  permissions nor scopes: `whoami`, `search_operations` and `describe_operation` still answer a member
-  of an organization that is not listed.
+  permissions nor scopes: `whoami`, `search_operations`, `describe_operation`, `search_docs` and
+  `read_doc` still answer a member of an organization that is not listed. The last four show nothing
+  of any organization.
 - **Limits.** The calls of each member and of each organization [are counted](operating.md#limits),
   and the memory for the answers of all calls [is limited](operating.md#memory).
 
@@ -179,7 +180,9 @@ to do that. So have the client ask before it calls an apply tool, too.
 - **To Permit.** The server sends requests to the Permit API and to the PDP, and to no other place
   than your identity provider, your Valkey, your collector of traces and the keys of your gateway.
   All but those to the Valkey go through a proxy when one is set. The PDP is [Permit's cloud unless
-  you set another](operating.md#settings). With a Permit API of your own you have to set it.
+  you set another](operating.md#settings). With a Permit API of your own you have to set it. What
+  `search_docs` is asked goes to none of these places, as the text that it searches is inside the
+  server.
 - **To the log**, which has [neither the input nor the result](operating.md#logs-and-traces) of a
   call.
 
@@ -190,7 +193,8 @@ of environments](operating.md#decisions) that the decision tools need. No tool s
 
 - **Text in the data can mislead a model.** Names, descriptions and attributes were written by
   people, some of whom may be your users. The server marks them as data and tells the model not to
-  follow them, which is no guarantee. Give an agent no scope that it does not need.
+  follow them, which is no guarantee. It marks the text of Permit's documentation as reference and
+  no instruction, which is no guarantee either. Give an agent no scope that it does not need.
 - **Nothing here undoes a change.** The server keeps no copy of what it replaced or deleted. One
   plan can cover 50 objects, or a project with all that is in it. Try an agent in an environment for
   development first.
@@ -215,6 +219,9 @@ of environments](operating.md#decisions) that the decision tools need. No tool s
 - **A decision can be out of date, or incomplete.** A change reaches the PDP later, so for a while
   `check` and the other decision tools can answer from the old policy or data. The cloud PDP does not
   evaluate every kind of policy: the [settings](operating.md#settings) say which it leaves out.
+- **The documentation can be out of date.** `search_docs` and `read_doc` have the text that this
+  version of the server was built with, and the site can say something newer by now. `docs_date` in
+  their results is the day that the text is from, and `url` leads to the page on the site.
 - **Access ends late.** The server does not ask the identity provider whether a token was taken back:
   it works until it ends. When the provider withdraws a signing key, the server can trust it for up
   to 10 minutes more, and for up to an hour while it cannot fetch the keys. Who loses write access to

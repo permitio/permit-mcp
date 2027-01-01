@@ -1,0 +1,456 @@
+path: /overview/use-the-permit-api-and-sdk/
+title: Use the Permit API and SDK
+
+# Use the Permit API and SDK
+
+Connect your application to Permit.io: install and initialize the Permit SDK, find your project and environment IDs, and create a role with your first API call. This tutorial is for developers new to Permit. Select your language in the first step that has code.
+
+## Prerequisites
+
+- A Permit.io account. Sign in at [app.permit.io](https://app.permit.io/).
+- A project in a language that has a Permit SDK, and the package manager of the language. To see what each SDK can do, see the [SDKs overview](/sdk/sdks-overview/).
+
+## Permit API and SDK reference
+
+The [Permit API reference](https://api.permit.io/scalar) documents every endpoint, with request and response schemas. The SDK calls the same API.
+
+## 1. Get your environment API key
+
+The SDK authenticates with Permit using an environment API key. Each API key belongs to one environment. Copy the key from the Permit dashboard with the steps in [Get your API key](/overview/get-api-key/).
+
+## 2. Install the Permit SDK
+
+Add the package of the SDK to your project:
+
+**Node.js**
+
+The SDK needs Node.js 22.13.0 or later.
+
+```bash
+npm install permitio
+```
+
+With Yarn, run `yarn add permitio`.
+
+**Go**
+
+The SDK needs Go 1.26.0 or later. Run this command in the directory of your Go module:
+
+```bash
+go get github.com/permitio/permit-golang/v2
+```
+
+**.NET**
+
+The SDK needs .NET 10 or later. Run this command in the directory of your project:
+
+```bash
+dotnet add package Permit
+```
+
+**Java**
+
+The SDK needs Java 17 or later. Add the repository and the dependency to your `build.gradle`:
+
+```groovy
+repositories {
+  mavenCentral()
+  maven {
+    url = uri('https://maven.permit.io')
+    content { includeGroup('io.permit') }
+  }
+}
+
+dependencies {
+  implementation 'io.permit:permit-java:3.1.0'
+}
+```
+
+For Maven, see the [Java SDK quickstart](/sdk/java/quickstart-java/).
+
+**Python**
+
+The SDK needs Python 3.11 or later.
+
+```bash
+pip install permit
+```
+
+**Ruby**
+
+The SDK needs Ruby 3.3 or later. Add the gem to your `Gemfile`, and run `bundle install`:
+
+```ruby
+gem 'permit-sdk', '~> 1.0'
+```
+
+**PHP**
+
+The SDK needs PHP 8.3 or later in a 64-bit build, with the extensions `curl` and `json`.
+
+```bash
+composer require permitio/permit-php
+```
+
+**Erlang**
+
+The SDK needs Erlang/OTP 27.3.4 or later. Add the package to the `rebar.config` file of your application:
+
+```erlang
+{deps, [{permitio, "~> 1.0"}]}.
+```
+
+Add `permitio` to `applications` in the `.app.src` file too, so that the SDK starts before your application.
+
+**C++**
+
+The SDK needs C++17, CMake 3.22 or later, and libcurl 7.87.0 or later. Add these lines to your `CMakeLists.txt`, and replace `my-app` with the name of your target:
+
+```cmake
+include(FetchContent)
+FetchContent_Declare(
+  Permit
+  URL https://github.com/permitio/permit-cpp/releases/download/v1.0.0/permit-cpp-1.0.0.tar.gz
+  URL_HASH SHA256=05c84abba1cbea1b75d6620eb6b681904a3ce3700c8e6051019f57c72b2e76e1
+)
+FetchContent_MakeAvailable(Permit)
+
+target_link_libraries(my-app PRIVATE Permit::Permit)
+```
+
+## 3. Import the Permit SDK
+
+Import the client. The client wraps the Permit API and the permission check calls.
+
+**Node.js**
+
+```js
+import { Permit } from "permitio";
+```
+
+**Go**
+
+```go
+import "github.com/permitio/permit-golang/v2"
+```
+
+The name of the package is `permit`. The last sample of this page also imports `github.com/permitio/permit-golang/v2/models`. The samples use `context`, `fmt`, and `log` of the standard library too, and `ctx` is a `context.Context`, such as `context.Background()`.
+
+**.NET**
+
+```csharp
+using PermitSDK;
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+```
+
+**Python**
+
+```python
+from permit import Permit
+```
+
+This class is for code with `asyncio`. In other code, import it from `permit.sync`, and call its methods without `await`.
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+```
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+require __DIR__ . '/vendor/autoload.php';
+```
+
+**Erlang**
+
+There is nothing to import. The module `permitio` has the calls for the client and the checks.
+
+**C++**
+
+```cpp
+#include <iostream>
+#include <string>
+
+#include <permit/permit.h>
+```
+
+## 4. Initialize the Permit object
+
+Create a client, your interface to the Permit API and the policy decision point (PDP). Replace `<YOUR_API_KEY>` with the API key you copied. The PDP URL in the samples is that of the managed Cloud PDP. To use a PDP container instead, see [Run the PDP](/overview/run-pdp/).
+
+**Node.js**
+
+```js
+const permit = new Permit({
+  token: "<YOUR_API_KEY>",
+  pdp: "https://cloudpdp.api.permit.io",
+});
+```
+
+**Go**
+
+```go
+client, err := permit.New(
+	permit.WithAPIKey("<YOUR_API_KEY>"),
+	permit.WithPDPURL("https://cloudpdp.api.permit.io"),
+)
+if err != nil {
+	log.Fatal(err)
+}
+defer client.Close()
+```
+
+**.NET**
+
+```csharp
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "<YOUR_API_KEY>",
+        PdpUrl = new Uri("https://cloudpdp.api.permit.io"),
+    }
+);
+```
+
+**Java**
+
+```java
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("https://cloudpdp.api.permit.io")
+    .build();
+```
+
+**Python**
+
+```python
+permit = Permit(
+    token="<YOUR_API_KEY>",
+    pdp="https://cloudpdp.api.permit.io",
+)
+```
+
+**Ruby**
+
+```ruby
+permit = Permit::Client.new(
+  api_key: '<YOUR_API_KEY>',
+  pdp_url: 'https://cloudpdp.api.permit.io'
+)
+```
+
+**PHP**
+
+```php
+$permit = new Permit(
+    apiKey: '<YOUR_API_KEY>',
+    pdpUrl: 'https://cloudpdp.api.permit.io',
+);
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"https://cloudpdp.api.permit.io"
+}).
+```
+
+**C++**
+
+```cpp
+permit::ClientOptions options;
+options.api_key = "<YOUR_API_KEY>";
+options.pdp_url = "https://cloudpdp.api.permit.io";
+const permit::Client client(options);
+```
+
+For logs, timeouts, and the other settings, see the page of your SDK: [Node.js](/sdk/nodejs/configuration/), [Go](/sdk/golang/configuration/), [.NET](/sdk/dotnet/configuration/), [Java](/sdk/java/configuration/), [Python](/sdk/python/configuration/), [Ruby](/sdk/ruby/configuration/), [PHP](/sdk/php/configuration/), [Erlang](/sdk/erlang/configuration/), or [C++](/sdk/cpp/configuration/).
+
+> **Tip: Optional settings of the Node.js SDK**
+>
+> To make the SDK emit debug logs, add this `log` option to the object you pass to `new Permit()`:
+>
+> ```js
+> log: {
+>   level: "debug",
+> },
+> ```
+>
+> By default, `permit.check()` throws an error when the request to the PDP fails: on a timeout, a network error, or an error status. To make it return `false` instead, add this option:
+>
+> ```js
+> throwOnError: false,
+> ```
+
+## 5. Get the project and environment IDs
+
+Permit API endpoints include your project ID and environment ID in the URL. To get both IDs, request the scope of your API key. Replace `[YOUR_ENV_API_KEY]` with your API key:
+
+No files found in the specified folder path.
+
+The response contains the organization, project, and environment IDs:
+
+No files found in the specified folder path.
+
+The SDK reads the scope of the API key for you, so SDK calls don't need these IDs.
+
+## 6. Create a role with your first API call
+
+Create a `Manager` role that can `read` and `delete` the `account` resource. Each entry in `permissions` is a `resource_key:action_key` pair, so the environment needs an `account` resource with `read` and `delete` actions before you run the call. To create a resource, see [Configure your first RBAC policy](/overview/configure-your-first-rbac-policy/).
+
+In the cURL request, replace `{proj_id}` and `{env_id}` with the project and environment IDs from the previous step, and `{YOUR_API_KEY}` with your environment API key. The SDK call needs neither, because the SDK reads them from the API key.
+
+**cURL**
+
+```bash
+curl 'https://api.permit.io/v2/schema/{proj_id}/{env_id}/roles' \
+  --request POST \
+  --header 'Authorization: Bearer {YOUR_API_KEY}' \
+  --header 'Content-Type: application/json' \
+  --data '{
+  "key": "manager",
+  "name": "Manager",
+  "permissions": ["account:read", "account:delete"]
+}'
+```
+
+**Node.js**
+
+```js
+const role = await permit.api.roles.create({
+  key: "manager",
+  name: "Manager",
+  permissions: ["account:read", "account:delete"],
+});
+console.log(role.key, role.permissions);
+```
+
+**Go**
+
+```go
+role, err := client.Roles.Create(ctx, models.RoleCreate{
+	Key:         "manager",
+	Name:        "Manager",
+	Permissions: []string{"account:read", "account:delete"},
+})
+if err != nil {
+	log.Fatal(err)
+}
+fmt.Println(role.Key, role.Permissions)
+```
+
+**.NET**
+
+```csharp
+using PermitSDK.Api;
+
+var role = await permit.Roles.CreateAsync(
+    new RoleCreate
+    {
+        Key = "manager",
+        Name = "Manager",
+        Permissions = ["account:read", "account:delete"],
+    }
+);
+Console.WriteLine($"{role.Key} {string.Join(", ", role.Permissions ?? [])}");
+```
+
+**Java**
+
+```java
+import io.permit.client.model.RoleCreate;
+import io.permit.client.model.RoleRead;
+import java.util.List;
+
+RoleRead role = permit.roles().create(
+    RoleCreate.builder("manager", "Manager")
+        .permissions(List.of("account:read", "account:delete"))
+        .build());
+System.out.println(role.key() + " " + role.permissions());
+```
+
+**Python**
+
+```python
+role = await permit.api.roles.create(
+    {
+        "key": "manager",
+        "name": "Manager",
+        "permissions": ["account:read", "account:delete"],
+    }
+)
+print(role.key, role.permissions)
+```
+
+**Ruby**
+
+```ruby
+role = permit.roles.create(
+  key: 'manager',
+  name: 'Manager',
+  permissions: ['account:read', 'account:delete']
+)
+puts "#{role.key} #{role.permissions.join(', ')}"
+```
+
+**PHP**
+
+```php
+use Permit\Model\RoleCreate;
+
+$role = $permit->roles()->create(new RoleCreate(
+    'manager',
+    'Manager',
+    permissions: ['account:read', 'account:delete'],
+));
+echo $role->key, ' ', implode(', ', $role->permissions), "\n";
+```
+
+**Erlang**
+
+```erlang
+{ok, #{key := Key, permissions := Permissions}} = permitio_roles:create(Permit, #{
+    key => ~"manager",
+    name => ~"Manager",
+    permissions => [~"account:read", ~"account:delete"]
+}).
+io:format("~ts ~ts~n", [Key, lists:join(", ", Permissions)]).
+```
+
+**C++**
+
+```cpp
+permit::RoleCreate manager("manager", "Manager");
+manager.permissions = {"account:read", "account:delete"};
+const permit::RoleRead role = client.roles().create(manager);
+
+std::cout << role.key;
+for (const std::string& permission : role.permissions.value()) std::cout << ' ' << permission;
+std::cout << '\n';
+```
+
+### Verify the Manager role
+
+The API returns HTTP `200` with the created role as JSON, including its `id`, `key`, and `permissions`. The Node.js sample prints `manager [ 'account:read', 'account:delete' ]`.
+
+In the Permit dashboard, open **Policy** > **Policy Editor**. The `Manager` role appears, with `delete` and `read` selected for `Account`.
+
+(Image: Policy Editor with the Manager role allowed to delete and read Account)
+
+## Next steps
+
+- [Sync your first user with the SDK](/overview/sync-your-first-user-with-sdk/)
+- [Run your first policy check with the Cloud PDP](/overview/perform-policy-check-with-cloud-pdp/)
+- [Learn about multi-tenant authorization](/concepts/multi-tenant-authorization/)
+- [Find the quickstart and the reference of your SDK](/sdk/sdks-overview/)

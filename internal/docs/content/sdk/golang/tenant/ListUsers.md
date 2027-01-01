@@ -1,0 +1,91 @@
+path: /sdk/golang/tenant/ListUsers/
+title: List the users of a tenant with the Go SDK
+
+# List the users of a tenant with the Go SDK
+
+`client.Tenants.ListUsers()` returns one page of the users in a tenant, and `client.Tenants.AllUsers()` iterates over every user in it. This reference is for Go developers who show or audit the members of a tenant from backend code.
+
+## `Tenants.ListUsers` and `Tenants.AllUsers` signatures
+
+`func (s *TenantsService) ListUsers(ctx context.Context, tenantKey string, opts *permit.TenantUsersListOptions) (*permit.Page[models.UserRead], error)`
+
+`func (s *TenantsService) AllUsers(ctx context.Context, tenantKey string, opts *permit.TenantUsersListOptions) iter.Seq2[models.UserRead, error]`
+
+## `Tenants.ListUsers` and `Tenants.AllUsers` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the requests. |
+| `tenantKey` | `string` | Yes | The key of the tenant. The tenant ID also works. |
+| `opts` | `*permit.TenantUsersListOptions` | No | The page and the filters. Pass `nil` for the first page of all the users in the tenant. |
+
+`permit.TenantUsersListOptions` has these fields:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `Page` | `int` | The page number, starting at 1. `0` is the first page. Set it in the embedded `permit.ListOptions`. |
+| `PerPage` | `int` | The number of users on a page, up to 100. With `0`, `ListUsers` returns 30 users, and `AllUsers` asks for 100 on each page. Set it in the embedded `permit.ListOptions`. |
+| `Search` | `string` | Matches part of an email address, user key, first name, or last name, regardless of case. |
+| `Role` | `string` | Matches a role by key or ID in this tenant. Roles on resource instances do not count. |
+
+## Example: list the editors of a tenant with `Tenants.AllUsers`
+
+This program prints every user of the tenant `acme` who has the role `editor`, with all the roles that the user has in the tenant. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	opts := &permit.TenantUsersListOptions{Role: "editor"}
+	for user, err := range client.Tenants.AllUsers(ctx, "acme", opts) {
+		if err != nil {
+			log.Fatal(err)
+		}
+		for _, membership := range user.AssociatedTenants {
+			if membership.Tenant == "acme" {
+				fmt.Println(user.Key, membership.Roles)
+			}
+		}
+	}
+}
+```
+
+The program prints one line for each user, such as `john@permit.io [editor]`.
+
+## `Tenants.ListUsers` and `Tenants.AllUsers` return values and errors
+
+`Tenants.ListUsers` returns a `*permit.Page[models.UserRead]` with the users in `Data`. `Tenants.AllUsers` returns an iterator, which yields an error once and stops when a page fails.
+
+Each user's `AssociatedTenants` contains only the requested tenant. These methods and [`Users.Get`](/sdk/golang/user/Get/) leave `ResourceInstanceRoles` empty. To read those roles, [list role assignments](/sdk/golang/user/GetAssignedRoles/) with the `Users` and `Tenants` filters.
+
+Check the cause of an error with `errors.Is`:
+
+| Error | HTTP status | Cause |
+| --- | --- | --- |
+| `permit.ErrValidation` | 422 | `PerPage` is above 100. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | 401, 403 | The API key is invalid or has no access to the environment. |
+| `permit.ErrInvalidConfig` | No request | `tenantKey` is empty or holds a character that can't be part of a key, or `Page` or `PerPage` is negative. |
+
+For how pages, counts, and iterators work in every list method, see [Lists and pagination in the Go SDK](/sdk/golang/lists-and-pagination/).
+
+## Related tenant methods
+
+- [Add a user to a tenant with the Go SDK](/sdk/golang/tenant/AddUser/)
+- [Remove a user from a tenant with the Go SDK](/sdk/golang/tenant/RemoveUser/)
+- [List tenants with the Go SDK](/sdk/golang/tenant/List/)
+- [Get the roles of a user with the Go SDK](/sdk/golang/user/GetAssignedRoles/)

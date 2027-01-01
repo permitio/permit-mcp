@@ -405,6 +405,51 @@ func callRead(t *testing.T, session *mcp.ClientSession) {
 	}
 }
 
+// callDocs asks the docs what an error means and reads the page of that error, which needs no
+// answer of the Permit API. The SDK refuses its last input, and repeats it to the client.
+func callDocs(t *testing.T, session *mcp.ClientSession) {
+	t.Helper()
+	const address = "https://docs.permit.io/how-to/use-audit-logs/errors/user_not_synced/"
+	for _, tt := range []struct {
+		tool      string
+		arguments map[string]any
+		failed    bool
+		want      string
+	}{
+		{
+			"search_docs",
+			map[string]any{"query": "what does user_not_synced mean?"},
+			false,
+			`"url":"` + address + `"`,
+		},
+		{
+			"read_doc",
+			map[string]any{"path": address},
+			false,
+			`"text":"# User not synced (user_not_synced)\n`,
+		},
+		{
+			"search_docs",
+			map[string]any{"query": []string{"user_not_synced"}},
+			true,
+			"user_not_synced",
+		},
+	} {
+		result, err := session.CallTool(t.Context(),
+			&mcp.CallToolParams{Name: tt.tool, Arguments: tt.arguments})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.IsError != tt.failed || !strings.Contains(string(text), tt.want) {
+			t.Errorf("%s answers %s", tt.tool, text)
+		}
+	}
+}
+
 // settings are the variables of an HTTP server that accepts the tokens of the issuer.
 func (i *issuer) settings() map[string]string {
 	return map[string]string{
@@ -546,7 +591,8 @@ func testHTTP(t *testing.T, collector *httptest.Server, spans *strings.Builder) 
 		t.Setenv(name, value) // The exporter reads its variables itself.
 		settings[name] = value
 	}
-	settings[config.APIURL] = serve(t, on, newPermitAPI())
+	api, next := intercept(newPermitAPI())
+	settings[config.APIURL] = serve(t, on, api)
 	settings[config.PDPURL] = serve(t, on, newPDP())
 	settings[config.SwitchesFile] = newSwitches(t, `{"changes": true, "organizations": ["*"]}`)
 	address, stop := startHTTP(t, on, settings)
@@ -601,6 +647,8 @@ func testHTTP(t *testing.T, collector *httptest.Server, spans *strings.Builder) 
 	if names := toolNames(t, session); slices.Contains(names, "plan_change") {
 		t.Errorf("without plan keys the server has the tools %q", names)
 	}
+	next(func() { t.Error("a docs tool asks the Permit API") })
+	callDocs(t, session)
 	if err := session.Close(); err != nil {
 		t.Error(err)
 	}
@@ -623,6 +671,9 @@ func testHTTP(t *testing.T, collector *httptest.Server, spans *strings.Builder) 
 	if !strings.Contains(spans.String(), "tools/call whoami") {
 		t.Errorf("the server ended without sending the last spans: %q", spans.String())
 	}
+	if strings.Contains(spans.String(), "sync") {
+		t.Errorf("a span holds what the docs were asked for: %s", spans.String())
+	}
 	if failed != nil {
 		t.Errorf("after the signal the command ends with %v; the log is %s", failed, logs)
 	}
@@ -633,7 +684,7 @@ func testHTTP(t *testing.T, collector *httptest.Server, spans *strings.Builder) 
 		t.Errorf("the log does not say why a host was refused: %s", logs)
 	}
 	for _, secret := range []string{
-		token, other, testAPIKey, "eyJ", "planted", "dana@", "asked-user",
+		token, other, testAPIKey, "eyJ", "planted", "dana@", "asked-user", "sync",
 	} {
 		if strings.Contains(logs, secret) {
 			t.Errorf("the log holds %q: %s", secret, logs)
@@ -664,6 +715,9 @@ func testHTTP(t *testing.T, collector *httptest.Server, spans *strings.Builder) 
 		{"whoami", "ok", orgB},
 		{"read", "ok", orgA},
 		{"check", "ok", orgA},
+		{"search_docs", "ok", ""},
+		{"read_doc", "ok", ""},
+		{"search_docs", "invalid_input", ""},
 		{"", "invalid_input", ""},
 	}) {
 		t.Errorf("the records are of %q: %s", calls, logs)
@@ -1121,6 +1175,7 @@ func testStdio(t *testing.T) {
 	if got := writes(); !slices.Equal(got, []string{createsDana}) {
 		t.Errorf("the Permit API got the writes %q", got)
 	}
+	callDocs(t, session)
 	// The client ends the server by closing its stdin.
 	if err := session.Close(); err != nil {
 		t.Error(err)
@@ -1132,7 +1187,7 @@ func testStdio(t *testing.T) {
 
 	_, trace, _ := strings.Cut(stderr.String(), "trace_id=")
 	trace, _, _ = strings.Cut(trace, "\n")
-	if strings.Count(stderr.String(), "tool call") != 6 || len(trace) != 32 {
+	if strings.Count(stderr.String(), "tool call") != 9 || len(trace) != 32 {
 		t.Errorf("stderr does not have one audit record for each call: %q", stderr.String())
 	}
 	// JSON has the ids in upper case.
@@ -1145,7 +1200,7 @@ func testStdio(t *testing.T) {
 		}
 	}
 	for _, secret := range []string{
-		testAPIKey, "planted", "First", "/projects", "asked-user", "Danielle",
+		testAPIKey, "planted", "First", "/projects", "asked-user", "Danielle", "sync",
 	} {
 		if strings.Contains(stderr.String()+spans.String(), secret) {
 			t.Errorf("stderr or a span holds %q: %s\n%s", secret, stderr.String(), spans.String())
@@ -1204,6 +1259,36 @@ func TestStdioHidesItsKey(t *testing.T) {
 			!strings.Contains(stderr.String(), "unasked: [redacted]") ||
 			strings.Contains(stderr.String()+stdout.String(), address) {
 			t.Errorf("exit code %d, stdout %s, stderr %s", code, stdout.String(), stderr.String())
+		}
+	})
+}
+
+// TestStdioReadsTheDocsWithoutPermit has a Permit API that cannot be reached. It is gone before the
+// bubble begins, so the clock runs, and a tool that asks it gives up rather than wait for ever.
+func TestStdioReadsTheDocsWithoutPermit(t *testing.T) {
+	gone := httptest.NewServer(nil)
+	gone.Close()
+	vars := map[string]string{
+		config.APIKey: testAPIKey, config.APIURL: gone.URL, config.PDPURL: gone.URL,
+	}
+	synctest.Test(t, func(t *testing.T) {
+		stdin, toServer := io.Pipe()
+		fromServer, stdout := io.Pipe()
+		var stderr strings.Builder
+		code := make(chan int, 1)
+		go func() {
+			code <- run(t.Context(), []string{"stdio"}, getenv(vars), stdin, stdout, &stderr)
+		}()
+		session, err := connect(t, &mcp.IOTransport{Reader: fromServer, Writer: toServer})
+		if err != nil {
+			t.Fatal(err)
+		}
+		callDocs(t, session)
+		if err := session.Close(); err != nil {
+			t.Error(err)
+		}
+		if got := <-code; got != exitOK || strings.Contains(stderr.String(), "sync") {
+			t.Errorf("exit code %d, stderr %s", got, stderr.String())
 		}
 	})
 }

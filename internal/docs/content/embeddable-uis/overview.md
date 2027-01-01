@@ -1,0 +1,70 @@
+path: /embeddable-uis/overview/
+title: Permit Elements
+
+# Permit Elements
+
+Product overview: [Permit Elements](https://www.permit.io/elements)
+
+Learn what Permit Elements are, which elements exist, and where to start embedding one. This page is for developers and product teams who want to let their own end users manage access inside their application.
+
+## What Permit Elements are
+
+Permit Elements are embeddable UI components for access control: user management, access requests, operation approvals, and audit logs. You add an element to your application as an iframe. The element reads and changes data in your Permit environment, and your policy decides what each end user can see and do in it. The [permission levels](/embeddable-uis/permission-levels/) you assign to your roles set those limits.
+
+Every element supports:
+
+- Sign-in from your own application, through a backend login route or through a user JWT that Permit verifies against the environment's JSON Web Key Set (JWKS). See [Log users in to Permit Elements](/embeddable-uis/element-login/).
+- Layouts for desktop and mobile screens.
+- Custom colors, titles, and displayed fields, so the element matches your application.
+- Embedding with the `@permitio/permit-js` package, which logs the user in and shows the element in an iframe.
+
+(Image: Permit Elements workflow: configure permission levels, theming, and user data in the dashboard, copy the iframe code, and embed the User Management element in an application)
+
+## Available elements
+
+| Element | What end users do with it | Who uses it |
+| --- | --- | --- |
+| [User Management](/embeddable-uis/element/user-management/) | Invite users, assign roles, and review pending invitations and access requests. | The admins of each tenant in your application. |
+| [Audit Logs](/embeddable-uis/element/audit-logs/) | See which user performed which action on which resource, and when. | Admins and auditors of a tenant. |
+| [Access Request](/embeddable-uis/element/access-request/) | Request a role they don't have. A reviewer approves or denies the request in the User Management element. | Any user who needs access they don't have. |
+| [Operation Approval](/embeddable-uis/element/operation-approval/) | Request approval for a single sensitive action, such as a large funds transfer. | Any user who performs an action that needs a reviewer's approval. |
+| [Approval Management](/embeddable-uis/element/approval-management/) | Approve or deny operation approval requests. | Reviewers who hold the `_Reviewer_` role on the request's resource instance. |
+
+[(Image: User Management element preview) User Management RECOMMENDED Invite users, assign roles, and review pending invitations and access requests](/embeddable-uis/element/user-management/) [(Image: Audit Logs element preview) Audit Logs See which user performed which action on which resource, and when](/embeddable-uis/element/audit-logs/) [(Image: Access Request element preview) Access Request Request a role you don't have, for a reviewer to approve or deny](/embeddable-uis/element/access-request/)
+
+> **Info: Request an element**
+>
+> If no element covers your use case, ask in the [Permit Slack community](https://io.permit.io/slack).
+
+## Embed your first element
+
+1. Create the element in the Permit dashboard. See [Embed Permit Elements](/embeddable-uis/embedding-elements/).
+2. Assign your roles to the element's permission levels. See [Permission levels](/embeddable-uis/permission-levels/).
+3. Log each user in from your application, and show the element. See [Log users in to Permit Elements](/embeddable-uis/element-login/).
+
+If you don't know which element to start with, start with the User Management element: [Embed the User Management element](/embeddable-uis/element/user-management/) covers all three steps for that one element.
+
+## Configure and customize
+
+Match your brand Change the background and primary color of any element to match your brand. Get Started →
+
+(Image: placeholder-image)
+
+Set the element title Give the element a title your end users recognize, or hide the title. Get Started →
+
+(Image: placeholder-image)
+
+Control user information Show the user's email, full name, or both. Get Started →
+
+(Image: placeholder-image)
+
+Configure a webhook Get notified when your end users act in an element. How to configure a webhook →
+
+(Image: placeholder-image)
+
+## Next steps
+
+- [Embed Permit Elements](/embeddable-uis/embedding-elements/): create an element and add it to your application.
+- [Log users in to Permit Elements](/embeddable-uis/element-login/): choose a login method.
+- [Configure webhooks](/embeddable-uis/webhooks/): get notified of user and approval events.
+- [Troubleshoot Permit Elements](/embeddable-uis/troubleshooting/): fix login and loading errors.

@@ -1,0 +1,167 @@
+path: /authentication/cognito/cognito-demo-app/
+title: Permit and Cognito Demo
+
+# Permit and Cognito Demo
+
+Run a demo app that signs users in with Amazon Cognito and uses Permit.io to decide which of two actions each user can take. This page is for developers who want a working example before they add Permit to their own Cognito app. To add the integration to your own application, follow [Cognito and Permit integration](/authentication/cognito/permit-integration/).
+
+The demo is based on the [cognito-auth-example repository](https://github.com/sashee/cognito-auth-example) and the article [How to add Cognito login to a website](https://advancedweb.hu/how-to-add-cognito-login-to-a-website/). The full code is in the [cognito-integration example](https://github.com/permitio/examples/tree/main/cognito-integration) in the permitio/examples repository. The server is written in TypeScript.
+
+## What the demo app contains
+
+| Folder | What it runs |
+| --- | --- |
+| `src/` | An Express server on port 3000, which also serves the page. It verifies Cognito tokens, syncs users to Permit, and protects the `POST /api/hello/say` and `POST /api/hello/wave` routes with `permit.check()`. |
+| `public/` | The vanilla JavaScript page. It signs the user in with the Cognito login page and calls the server. |
+
+Docker Compose runs the app next to a local policy decision point (PDP) container (`permitio/pdp-v2`), which makes the decisions, and a one-shot `setup` service that writes the policy to your Permit environment.
+
+## Prerequisites
+
+- An AWS account with an Amazon Cognito user pool and a **Single-page application (SPA)** app client, which has no client secret (the browser exchanges the code without one). On the app client's **Login pages** tab:
+  - Set the allowed callback URL and the allowed sign-out URL to `http://localhost:3000`.
+  - Use the **Authorization code grant**.
+  - Include the **OpenID** and **Email** scopes.
+- A [Permit.io account](https://app.permit.io/) and your environment API key. See [Get your API key](/overview/get-api-key/). Use an environment made for this example.
+- Docker with Compose. Node.js 24 and pnpm only for dev mode.
+
+## 1. Create the policy in Permit
+
+The Compose `setup` service creates this policy for you, and is safe to run again. To create it yourself instead, use the [Permit dashboard](https://app.permit.io/policy-editor), the [Permit API](https://api.permit.io/v2/redoc#tag/Roles/operation/create_role), or an SDK ([Python](/sdk/python/usage-example/#create-a-role), [Node.js](/sdk/nodejs/quickstart-nodejs/#creating-a-new-role-with-permissions), or [another SDK](/sdk/sdks-overview/)):
+
+1. Create a resource with the key `hello` and the actions `say` and `wave`.
+2. Create the roles `admin` and `viewer`.
+3. Allow `say` and `wave` for `admin`. Allow only `wave` for `viewer`. You can also use the [assign permissions API](https://api.permit.io/v2/redoc#tag/Roles/operation/assign_permissions_to_role).
+
+## 2. Run the demo application
+
+1. Clone the examples repository and open the demo's folder:
+
+```bash
+git clone https://github.com/permitio/examples
+cd examples/cognito-integration
+```
+
+2. Copy `.env.example` to `.env`, and set your Cognito and Permit values:
+
+| Variable | Value |
+| --- | --- |
+| `PERMIT_API_KEY` | Your Permit environment API key |
+| `COGNITO_USER_POOL_ID` | The ID of your Cognito user pool, such as `us-east-1_AbCdEf123` |
+| `COGNITO_CLIENT_ID` | The ID of your Cognito app client |
+| `COGNITO_DOMAIN` | The user pool's domain, with `https://`, such as `https://my-app.auth.us-east-1.amazoncognito.com` |
+
+```bash
+PERMIT_API_KEY=<permit_api_key>
+COGNITO_USER_POOL_ID=<your_user_pool_id>
+COGNITO_CLIENT_ID=<your_app_client_id>
+COGNITO_DOMAIN=https://<your-domain>.auth.<region>.amazoncognito.com
+```
+
+To copy your Permit API key, open the [Projects page](https://app.permit.io/projects), click the three dots on your environment, and select **Copy API Key**.
+
+(Image: Permit Projects page with the Copy API Key option in the environment menu)
+
+3. Start the PDP, the policy setup, and the app:
+
+```bash
+docker compose up --build
+```
+
+4. Open `http://localhost:3000`.
+
+The folder's README also covers dev mode (`pnpm install`, `docker compose up -d pdp setup`, then `pnpm dev`).
+
+## 3. Verify the demo
+
+1. Open `http://localhost:3000` and click **Sign in with Cognito**. Sign up or sign in on the user pool's login page. Cognito returns the browser to the app, which exchanges the code for tokens and calls `POST /api/sync`.
+
+   (Image: The Cognito and Permit.io demo app before sign-in, with the Sign in with Cognito button)
+2. The sync gives a new user the `viewer` role automatically. The page shows your Permit user key (your Cognito `sub`) and your roles. In the Permit dashboard, **Directory** lists the same user.
+3. Click **Say hello**. The page log shows `403 Not permitted to say hello`, because `viewer` can't `say`. Click **Wave hello**. The log shows `200 Permitted to wave hello`.
+
+   (Image: The demo app signed in as a viewer: Permit allows wave and denies say, so POST /api/hello/wave answers 200 and POST /api/hello/say answers 403)
+4. In Permit's **Directory**, assign the `admin` role to the user in the `default` tenant. Wait a few seconds for the PDP to get the change, then click **Refresh permissions**. Both actions are allowed, and **Say hello** answers `200`.
+
+   (Image: The demo app signed in as an admin: Permit allows say and wave, and both actions answer 200)
+
+A successful sync logs one line in the browser console:
+
+```text
+User synced
+```
+
+If no user appears in step 2, open the browser console. A `401` response from `/api/sync` means the Cognito token didn't verify, so check `COGNITO_USER_POOL_ID` and `COGNITO_CLIENT_ID` in `.env`.
+
+## 4. How the demo app works
+
+### Cognito sign-in with the authorization code flow
+
+The **Sign in with Cognito** button sends the user to the Cognito login page with the authorization code flow and PKCE (Proof Key for Code Exchange), which lets a browser app exchange the code without a client secret. `public/pkce.js` builds the URL:
+
+```js
+// public/pkce.js
+export function authorizeUrl(client, { state, challenge }) {
+  const url = new URL("/oauth2/authorize", client.domain);
+  url.search = new URLSearchParams({
+    response_type: "code",
+    client_id: client.clientId,
+    redirect_uri: client.redirectUri,
+    scope: "openid email",
+    state,
+    code_challenge_method: "S256",
+    code_challenge: challenge,
+  }).toString();
+  return url.toString();
+}
+```
+
+On the server, `src/auth.ts` verifies the ID token and the access token with `CognitoJwtVerifier` from the `aws-jwt-verify` package. A missing, expired, or forged token, or one from another user pool or app client, gets HTTP 401:
+
+```ts
+// src/auth.ts
+export function createVerifiers({ userPoolId, clientId }: CognitoConfig): TokenVerifiers {
+  return {
+    access: CognitoJwtVerifier.create({ userPoolId, clientId, tokenUse: "access" }),
+    id: CognitoJwtVerifier.create({ userPoolId, clientId, tokenUse: "id" }),
+  };
+}
+```
+
+`GET /api/permissions` takes the access token and returns which of `say` and `wave` Permit allows the user, in one `permit.bulkCheck()` call. The page shows the result under **What Permit allows you**.
+
+### When the demo syncs users to Permit
+
+Permit can only match a user to roles after the user exists in Permit. After Cognito redirects back with a `code` query parameter, `finishSignIn` in `public/app.js` exchanges the code for tokens and calls the sync route with the ID token, the token that carries the user's email:
+
+```js
+// public/app.js
+const sync = await api("/api/sync", session.idToken, "POST");
+if (!sync.ok) throw new Error(`Could not sync the user to Permit: ${await errorOf(sync)}`);
+console.info("User synced");
+```
+
+The server verifies the ID token. Then `syncUser` in `src/permit.ts` creates or updates the user with the Cognito `sub` claim as the user key, reads the user's roles in the `default` tenant, and assigns `viewer` to a user who has none. Roles you assign in Permit are kept:
+
+```ts
+// src/permit.ts
+const { created } = await users.sync({ key: user.key, email: user.email });
+const assigned = await users.getAssignedRoles({ user: user.key, tenant: "default" });
+let roles = assigned.map((a) => a.role);
+if (roles.length === 0) {
+  await users.assignRole({ user: user.key, role: "viewer", tenant: "default" });
+  roles = ["viewer"];
+}
+```
+
+For the general pattern and where to run it in your own app, see [Sync Cognito users with Permit after login](/authentication/cognito/permit-integration/#22-sync-cognito-with-permit-after-successful-login).
+
+### How the demo checks permissions
+
+Authorization runs only on the server. The `POST /api/hello/say` and `POST /api/hello/wave` routes verify the access token, then `mayDo` in `src/permit.ts` calls `permit.check(sub, action, "hello")` with the user's `sub` as the user key and the action (`say` or `wave`). A route answers HTTP 200 when Permit allows the action and HTTP 403 when it denies it. Both buttons always call the API, whatever the page shows, so you can see the server deny an action on its own. For the same pattern written for your own routes, see [Check permissions on the backend](/authentication/cognito/permit-integration/#22-enforce-permissions-with-permit).
+
+## Next steps
+
+- [Cognito and Permit integration](/authentication/cognito/permit-integration/): add the integration to your own application.
+- [Check permissions](/how-to/enforce-permissions/check/): learn the full `permit.check()` signature.
+- [How authentication connects to Permit.io](/authentication/permit-and-authentication/): the handoff point and the user key.

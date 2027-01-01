@@ -495,7 +495,7 @@ func TestReleaseJobs(t *testing.T) {
 	want := map[string][]string{
 		"packages":     {"ci.yml image-publish", "ci.yml release-image"},
 		"id-token":     {"ci.yml image-publish", "ci.yml release-image", "ci.yml release-publish"},
-		"contents":     {"ci.yml release-publish"},
+		"contents":     {"ci.yml release-publish", "docs-refresh.yml propose"},
 		"attestations": {"ci.yml release-publish"},
 	}
 	got := map[string][]string{}

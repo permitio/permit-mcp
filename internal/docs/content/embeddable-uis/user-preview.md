@@ -1,0 +1,26 @@
+path: /embeddable-uis/user-preview/
+title: Preview an Element
+
+# Preview an Element
+
+Check how an element looks and behaves for each permission level and tenant before you embed it. This page is for admins who configure elements in the Permit dashboard.
+
+## Preview an element for a permission level and tenant
+
+1. Open the element in the [Elements](https://app.permit.io/elements) screen. The **End User Preview** appears on the right of the configuration form.
+2. In the level dropdown, select a permission level, such as **Level 1** or **Assignable Roles**. Levels with no roles show as **(Empty)**.
+3. In the **Tenant** dropdown, select a tenant.
+4. Use the desktop and mobile icons to switch the preview's screen size.
+
+The preview shows the element as a user with a role in the selected level sees it in the selected tenant. If all your roles are in **Hidden Roles**, the preview shows **Nothing to Preview**, because no end user can see the element. To fix that, assign roles to levels. See [Permission levels](/embeddable-uis/permission-levels/).
+
+> **Info: Tenant dropdown**
+>
+> The **Tenant** dropdown shows a tenant only after the current user has logged in to that tenant.
+
+(Image: Two End User Preview panels: on the left, Level 1 with Nothing to Preview because all roles are hidden; on the right, the level dropdown open over a User Management element that lists users and a Send Invite button)
+
+## Related pages
+
+- [Permission levels](/embeddable-uis/permission-levels/)
+- [Embed Permit Elements](/embeddable-uis/embedding-elements/)

@@ -202,6 +202,10 @@ for them.
 - **Look around.** `whoami` shows what is within reach. `search_operations` finds operations of the
   Permit API by a few words, `describe_operation` shows what one takes, and `read` runs one that
   reads.
+- **Ask Permit's own documentation.** `search_docs` finds pages of
+  [docs.permit.io](https://docs.permit.io) by a few keywords, for how Permit works, how to use an SDK
+  or what an error means, and `read_doc` shows one. They use a copy that is inside the server, and
+  give the address of each page and the day of the copy.
 - **Ask for decisions.** `check` and `check_bulk` say whether a user may do an action, `who_can` lists
   who may, and `what_can` what a user may do. They need write access to the environment, which the
   [API key of the environment](docs/operating.md#decisions) has.
@@ -313,6 +317,7 @@ detector and the coverage gate:
 | `internal/server` | Builds the MCP server and serves it over stateless HTTP and over stdio. `testdata/surface.json` records what clients see |
 | `internal/tools` | The tools. `add` registers each one, checks the scope and the limits of its calls, and maps its errors. A caller sees only the tools whose scope they granted |
 | `internal/catalog` | The operations of the Permit API: what each takes and answers, generated from the pinned specification, and what the tools may do with it |
+| `internal/docs` | The public documentation of Permit as Markdown, and the index that finds its pages by keywords |
 | `internal/change` | Works out what a write changes: the state after it, and the difference |
 | `internal/plan` | Signs the ids of planned changes, and checks them |
 | `internal/audit` | The audit record and the trace of each call of a tool |
@@ -327,7 +332,7 @@ detector and the coverage gate:
 | `internal/tracing` | Starts the OpenTelemetry traces and sends them to a collector when there is one |
 | `internal/standin` | Local servers that take the place of the Permit API and the PDP, for the tests and the evaluation |
 | `internal/eval` | Measures how well a model works with the tools. [CONTRIBUTING.md](CONTRIBUTING.md) says how to run it |
-| `docs` | The pages above, and the tests that check every Markdown page. `tools.md` is generated |
+| `docs` | The pages above, and the tests that check every Markdown page outside of `internal/docs/content`. `tools.md` is generated |
 | `deploy/keycloak` | A Keycloak realm for Permit on-prem or local, and [how to set it up](deploy/keycloak/README.md) |
 | `tools` | A Go module of its own for the checks: the commands in `cmd`, the tests of the CI scripts in `ci`, and the pinned versions of tools |
 | `tools/conformance` | The pinned MCP conformance suite and the checks of it that may fail |
@@ -339,4 +344,6 @@ detector and the coverage gate:
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), but for `internal/docs/content/`: that is the text of the
+[Permit docs](https://docs.permit.io), converted to Markdown, under the
+[Apache License 2.0](internal/docs/content/LICENSE).

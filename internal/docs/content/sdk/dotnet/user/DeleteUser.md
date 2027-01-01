@@ -1,0 +1,57 @@
+path: /sdk/dotnet/user/DeleteUser/
+title: Delete a user with the .NET SDK
+
+# Delete a user with the .NET SDK
+
+`permit.Users.DeleteAsync()` deletes a user and all its related data from a Permit.io environment, such as its role assignments. This reference is for .NET developers who remove users from backend code.
+
+> **Warning**
+>
+> `Users.DeleteAsync` removes the user and all its related data in one call. The .NET SDK has no method to restore a deleted user.
+
+## `Users.DeleteAsync` signature
+
+`Task DeleteAsync(string user, CancellationToken cancellationToken = default)`
+
+## `Users.DeleteAsync` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `user` | `string` | Yes | The key of the user to delete. The user ID also works. |
+| `cancellationToken` | `CancellationToken` | No | Ends the call. |
+
+## Example: delete a user
+
+The example deletes a user. When the user doesn't exist, the call throws a `PermitNotFoundException`, and the example goes on. It uses a client named `permit`. See [Check permissions with the .NET SDK](/sdk/dotnet/quickstart-dotnet/).
+
+```csharp
+using PermitSDK;
+
+try
+{
+    await permit.Users.DeleteAsync("john@permit.io");
+    Console.WriteLine("Deleted the user");
+}
+catch (PermitNotFoundException)
+{
+    Console.WriteLine("The user doesn't exist");
+}
+```
+
+## `Users.DeleteAsync` errors
+
+The returned `Task` has no result. A call that fails throws one of these exceptions:
+
+| Exception | Cause |
+| --- | --- |
+| `PermitNotFoundException` | HTTP 404: the environment has no user with that key or ID. |
+| `ArgumentException` | `user` is blank or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+
+The SDK sends the request again after a server error or a lost reply. A 404 after such an attempt counts as success, because the first attempt might have deleted the user. [Errors and retries](/sdk/dotnet/errors-and-retries/) describes the other exceptions and the retry rules.
+
+## Related user methods
+
+- [Get a user with the .NET SDK](/sdk/dotnet/user/GetUser/)
+- [Unassign a role from a user with the .NET SDK](/sdk/dotnet/role/UnassignRole/)
+- [Create a user with the .NET SDK](/sdk/dotnet/user/CreateUser/)
+- [Delete many users in one request](/sdk/dotnet/bulk-operations/)

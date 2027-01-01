@@ -1,0 +1,629 @@
+path: /how-to/build-policies/rebac/building-rebac-policies/
+title: Building ReBAC Policies
+
+# Building ReBAC Policies
+
+Build a relationship-based access control (ReBAC) policy in the Permit.io dashboard and enforce it with `permit.check()`. This guide is for developers who know their application's resource hierarchy and want to model it in Permit. For the concepts (resource roles, role derivations, and relationship tuples), read the [ReBAC overview](/how-to/build-policies/rebac/overview/) first.
+
+## Prerequisites
+
+- A Permit.io account with a project and an environment. See the [Quickstart](/quickstart/).
+- A map of your resources and the relationships between them. Draw each resource type as a node and each relationship as an edge, for example: a `folder` is the parent of a `file`. Mark which relationships are hierarchies (parent and child) and which are groupings (members of a team).
+- A list of the permissions each relationship grants, for example: the owner of a folder can edit every file in it.
+
+> **Tip: Tuple notation**
+>
+> Permit's implementation of relationship-based access control (ReBAC) follows the tuple convention of Google's Zanzibar system. Tuples describe resources, instances, and roles with the keys of the objects:
+>
+> | Form | Means |
+> | --- | --- |
+> | `resource:instance` | One instance of a resource type, such as `room:general` |
+> | `resource#role` | A role on a resource type, such as `room#moderator` |
+> | `resource:instance#role` | A role on one instance, such as `room:general#moderator` |
+>
+> The Zanzibar system is described in the paper "Zanzibar: Google's Consistent, Global Authorization System". Read the [paper on USENIX's site](https://www.usenix.org/conference/atc19/presentation/pang).
+
+## Build the policy in the Policy Editor
+
+Create the schema on the **Policy** screen in this order: resources, relations, resource roles, and role derivations. Then add instance data on the **Directory** screen.
+
+### 1. Create resources
+
+A resource is a type of object users act on, such as a folder, a module, or a project.
+
+1. Open the **Policy** screen and select the **Resources** tab.
+2. Create a resource for each type in your map, with the actions users can perform on its instances, such as `folder` with `read` and `edit`, and `file` with `read` and `edit`. Enter the names in lowercase: Permit fills **Key** from the name and keeps uppercase letters, and the checks on this page use the keys `folder` and `file`. The pictures show the names with uppercase letters. For the fields of the **New Resource** panel, see [Create a resource](/how-to/build-policies/policy-basics/#creating-a-resource).
+
+(Image: Resources tab with resources created for a ReBAC policy)
+
+### 2. Create resource relations
+
+A relation defines how two resource types connect, such as `folder` is parent of `file`. Later, you create relationships (also called relationship tuples) between specific instances based on these relations.
+
+1. On the **Resources** tab, open the three-dot menu of the parent resource, such as `folder`, and select **Edit**.
+2. Under **ReBAC Options**, find **Relations** and click **Add Relation**.
+3. Set the row to `folder` **is parent of** `file`.
+4. Click **Save**. **Relations** then lists the relation, and the diagram above it shows `folder` `IS PARENT OF` `file`.
+
+(Image: Relations form with Folder is Parent of File and Project is Parent of Folder, and a diagram of the Folder to File relation)
+
+> **Info: `parent` relation**
+>
+> A resource can't be the parent of itself. To relate a resource to itself, use another relation type, such as `owner` or `container`.
+
+### 3. Add roles to resources
+
+A resource role, such as `folder#admin`, grants permissions on the instances of one resource.
+
+1. On the **Resources** tab, open the three-dot menu of the resource and select **Edit**.
+2. Under **ReBAC Options**, find **Roles on this resource**.
+3. Type the name of each role users can hold on the resource's instances, such as `admin` and `editor`, and press Enter after each name. A role that you type without pressing Enter is not added.
+4. Click **Save**. The roles appear as `folder#admin` and `folder#editor`.
+5. Select the **Policy Editor** tab, select the actions each resource role can perform on its resource, and click **Save Changes**.
+
+(Image: ReBAC Options of the Folder resource with the Folder#Admin and Folder#Editor roles under Roles on this resource)
+
+### 4. Define role derivations
+
+A role derivation grants a user a role on an instance because of a role they hold on a related instance. For example, a user with `folder#admin` gets `file#editor` on every file whose parent is that folder.
+
+1. Open the **Policy** screen and select the **Roles** tab. The tab lists every resource role, such as `folder#admin` and `file#editor`.
+2. Open the resource role the user should receive, such as `file#editor`.
+3. In **Role Derivation**, set `folder#admin` **Derives** `file#editor`.
+4. Under **When**, select the relation that connects the two resources: `folder` is **Parent** of `file`.
+5. Save the derivation. The rule then reads `folder#admin` derives `file#editor` if `folder` is parent of `file`.
+
+(Image: Role derivation diagram where Folder#Admin derives File#Editor when a Folder is the parent of a File)
+
+### 5. Create resource instances and relationships
+
+A resource instance is a specific object of a resource type. For example, `document` is a resource, and `Document A` is one of its instances.
+
+1. Open the **Directory** screen and select the **Instances** tab.
+2. Create an instance for each object your application checks permissions on. Give each instance the resource type and the key your application uses for the object, such as the `docs` instance of `folder`.
+
+#### Connect resource instances with a relationship
+
+A relationship (relationship tuple) connects two specific instances, based on a relation in the policy schema. For example, you place a specific `document` in a specific `folder`, or a specific `account` under a specific `company`.
+
+1. Open the **Directory** screen and select the **Instances** tab.
+2. Create or edit a resource instance.
+3. Add a relationship between the instance and another instance. The other instance can be of a different resource type.
+
+(Image: Resource instance form with a relationship to another resource instance)
+
+You can also create resource instances and relationship tuples with the Permit API and SDKs. See [Sync application data into Permit](/overview/sync-applications-data/).
+
+### 6. Assign resource instance roles to a user
+
+Assign a user a role on a specific resource instance. Role derivations then grant the user roles on related instances.
+
+1. Open the **Directory** screen and select the **Users** tab.
+2. In the row of the user, click **Add Instance Roles** in the **INSTANCE ACCESS** column. The **Assigned Instances** form opens.
+3. Click **Add Instance**, then select the **Resource Type**, the **Instance**, and the **Resource Role**.
+4. Save the assignment. The **INSTANCE ACCESS** column of the user lists the instance roles you assigned.
+
+(Image: Diagram where Jane Doe is assigned Docs#Admin, which derives readme.md#Editor because docs is the parent of readme.md, above the Assigned Instances form for Jane Doe)
+
+## Enforce the policy in your code
+
+In your application, call `permit.check()` with a resource instance. The policy decision point (PDP) evaluates the user's direct and derived roles on that instance.
+
+(Image: Diagram of Permit sending a policy update with the Folder to File role derivation to the authorization microservice, which answers a permit.check() call from your application)
+
+The following check asks whether a user can perform the `edit` action on one file. The code builds the resource instance from a file key at runtime, with the SDK client created in Verify the policy:
+
+**Node.js**
+
+```js
+const userKey = "jane@permit.io";
+const fileKey = "readme";
+const permitted = await permit.check(userKey, "edit", `file:${fileKey}`);
+```
+
+**Go**
+
+```go
+userKey := "jane@permit.io"
+fileKey := "readme"
+permitted, err := client.Check(ctx,
+	permit.User{Key: userKey},
+	"edit",
+	permit.Resource{Type: "file", Key: fileKey},
+)
+if err != nil {
+	log.Fatal(err)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+string userKey = "jane@permit.io";
+string fileKey = "readme";
+var file = new Resource("file") { Key = fileKey };
+bool permitted = await permit.CheckAsync(userKey, "edit", file);
+```
+
+**Java**
+
+```java
+import io.permit.client.Resource;
+import io.permit.client.User;
+
+String userKey = "jane@permit.io";
+String fileKey = "readme";
+boolean permitted = permit.check(User.of(userKey), "edit", Resource.of("file", fileKey));
+```
+
+**Python**
+
+```python
+user_key = "jane@permit.io"
+file_key = "readme"
+file = {"type": "file", "key": file_key}
+permitted = await permit.check(user_key, "edit", file)
+```
+
+**Ruby**
+
+```ruby
+user_key = 'jane@permit.io'
+file_key = 'readme'
+file = { type: 'file', key: file_key }
+permitted = permit.check(user_key, 'edit', file)
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+
+$userKey = 'jane@permit.io';
+$fileKey = 'readme';
+$file = new CheckResource('file', $fileKey);
+$permitted = $permit->check($userKey, 'edit', $file);
+```
+
+**Erlang**
+
+```erlang
+UserKey = ~"jane@permit.io".
+FileKey = ~"readme".
+File = #{type => ~"file", key => FileKey}.
+{ok, Permitted} = permitio:check(Permit, UserKey, ~"edit", File).
+```
+
+**C++**
+
+```cpp
+const std::string user_key = "jane@permit.io";
+const std::string file_key = "readme";
+permit::Resource file("file", file_key);
+
+const bool permitted = client.check(user_key, "edit", file);
+```
+
+### permit.check() parameters
+
+`permit.check()` returns `true` when the user can perform the action on the resource instance, and `false` otherwise.
+
+| Parameter | Value in the Node.js example | Description |
+| --- | --- | --- |
+| User | `userKey` | The key of the user whose permissions you check. |
+| Action | `"edit"` | The action the user wants to perform on the file. |
+| Resource | `` `file:${fileKey}` `` | The resource instance, in `resource_type:instance_key` format. The template string inserts the key of the file instance. The examples in the other languages pass the type and the key as two values. |
+
+### Other ways to pass the resource instance
+
+Pass a fixed instance key as one text. Go and Java take the type and the key as two values:
+
+**Node.js**
+
+```js
+const userKey = "jane@permit.io";
+const permitted = await permit.check(userKey, "edit", "file:readme");
+```
+
+**Go**
+
+```go
+userKey := "jane@permit.io"
+permitted, err := client.Check(ctx,
+	permit.User{Key: userKey},
+	"edit",
+	permit.Resource{Type: "file", Key: "readme"},
+)
+if err != nil {
+	log.Fatal(err)
+}
+```
+
+**.NET**
+
+```csharp
+string userKey = "jane@permit.io";
+bool permitted = await permit.CheckAsync(userKey, "edit", "file:readme");
+```
+
+**Java**
+
+```java
+import io.permit.client.Resource;
+import io.permit.client.User;
+
+String userKey = "jane@permit.io";
+boolean permitted = permit.check(User.of(userKey), "edit", Resource.of("file", "readme"));
+```
+
+**Python**
+
+```python
+user_key = "jane@permit.io"
+permitted = await permit.check(user_key, "edit", "file:readme")
+```
+
+**Ruby**
+
+```ruby
+user_key = 'jane@permit.io'
+permitted = permit.check(user_key, 'edit', 'file:readme')
+```
+
+**PHP**
+
+```php
+$userKey = 'jane@permit.io';
+$permitted = $permit->check($userKey, 'edit', 'file:readme');
+```
+
+**Erlang**
+
+```erlang
+UserKey = ~"jane@permit.io".
+{ok, Permitted} = permitio:check(Permit, UserKey, ~"edit", ~"file:readme").
+```
+
+**C++**
+
+```cpp
+const std::string user_key = "jane@permit.io";
+const bool permitted = client.check(user_key, "edit", "file:readme");
+```
+
+Pass an object with the resource type, the instance key, and more data such as the tenant, as in role-based access control (RBAC) checks:
+
+**Node.js**
+
+```js
+const userKey = "jane@permit.io";
+const permitted = await permit.check(userKey, "edit", {
+  type: "file",
+  key: "readme",
+  tenant: "default",
+});
+```
+
+**Go**
+
+```go
+userKey := "jane@permit.io"
+permitted, err := client.Check(ctx,
+	permit.User{Key: userKey},
+	"edit",
+	permit.Resource{Type: "file", Key: "readme", Tenant: "default"},
+)
+if err != nil {
+	log.Fatal(err)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+string userKey = "jane@permit.io";
+var file = new Resource("file") { Key = "readme", Tenant = "default" };
+bool permitted = await permit.CheckAsync(userKey, "edit", file);
+```
+
+**Java**
+
+```java
+import io.permit.client.Resource;
+import io.permit.client.User;
+
+String userKey = "jane@permit.io";
+boolean permitted = permit.check(
+    User.of(userKey), "edit", Resource.of("file", "readme").inTenant("default"));
+```
+
+**Python**
+
+```python
+user_key = "jane@permit.io"
+file = {"type": "file", "key": "readme", "tenant": "default"}
+permitted = await permit.check(user_key, "edit", file)
+```
+
+**Ruby**
+
+```ruby
+user_key = 'jane@permit.io'
+file = { type: 'file', key: 'readme', tenant: 'default' }
+permitted = permit.check(user_key, 'edit', file)
+```
+
+**PHP**
+
+```php
+use Permit\CheckResource;
+
+$userKey = 'jane@permit.io';
+$file = new CheckResource('file', 'readme', tenant: 'default');
+$permitted = $permit->check($userKey, 'edit', $file);
+```
+
+**Erlang**
+
+```erlang
+UserKey = ~"jane@permit.io".
+File = #{type => ~"file", key => ~"readme", tenant => ~"default"}.
+{ok, Permitted} = permitio:check(Permit, UserKey, ~"edit", File).
+```
+
+**C++**
+
+```cpp
+const std::string user_key = "jane@permit.io";
+permit::Resource file("file", "readme");
+file.tenant = "default";
+
+const bool permitted = client.check(user_key, "edit", file);
+```
+
+### Verify the policy
+
+Run a check for a user who holds the derived role, and one for a user who doesn't. The following example uses the `folder` and `file` resources of this guide: the derivation from `folder#admin` to `file#editor`, a folder instance with the key `docs`, a file instance with the key `readme`, a relationship that makes `docs` the parent of `readme`, and an assignment of the folder `admin` role on `docs` to `jane@permit.io`. A check takes the keys of the resource and the instance, not the display names. Replace `<YOUR_API_KEY>` with your environment API key:
+
+**Node.js**
+
+```javascript
+import { Permit } from "permitio";
+
+const permit = new Permit({
+  token: "<YOUR_API_KEY>",
+  pdp: "https://cloudpdp.api.permit.io",
+});
+
+// Jane holds folder:docs#admin, and docs is the parent of readme.
+console.log(await permit.check("jane@permit.io", "edit", "file:readme"));
+
+// Bob holds no role on either instance.
+console.log(await permit.check("bob@permit.io", "edit", "file:readme"));
+```
+
+**Go**
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(
+		permit.WithAPIKey("<YOUR_API_KEY>"),
+		permit.WithPDPURL("https://cloudpdp.api.permit.io"),
+	)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	readme := permit.Resource{Type: "file", Key: "readme"}
+
+	// Jane holds folder:docs#admin, and docs is the parent of readme.
+	jane, err := client.Check(ctx, permit.User{Key: "jane@permit.io"}, "edit", readme)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(jane)
+
+	// Bob holds no role on either instance.
+	bob, err := client.Check(ctx, permit.User{Key: "bob@permit.io"}, "edit", readme)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(bob)
+}
+```
+
+**.NET**
+
+```csharp
+using PermitSDK;
+
+using var permit = new Permit(
+    new PermitClientOptions
+    {
+        ApiKey = "<YOUR_API_KEY>",
+        PdpUrl = new Uri("https://cloudpdp.api.permit.io"),
+    }
+);
+
+// Jane holds folder:docs#admin, and docs is the parent of readme.
+Console.WriteLine(await permit.CheckAsync("jane@permit.io", "edit", "file:readme"));
+
+// Bob holds no role on either instance.
+Console.WriteLine(await permit.CheckAsync("bob@permit.io", "edit", "file:readme"));
+```
+
+**Java**
+
+```java
+import io.permit.client.Permit;
+import io.permit.client.Resource;
+import io.permit.client.User;
+
+Permit permit = Permit.builder()
+    .apiKey("<YOUR_API_KEY>")
+    .pdpUrl("https://cloudpdp.api.permit.io")
+    .build();
+
+Resource readme = Resource.of("file", "readme");
+
+// Jane holds folder:docs#admin, and docs is the parent of readme.
+System.out.println(permit.check(User.of("jane@permit.io"), "edit", readme));
+
+// Bob holds no role on either instance.
+System.out.println(permit.check(User.of("bob@permit.io"), "edit", readme));
+```
+
+**Python**
+
+```python
+import asyncio
+
+from permit import Permit
+
+
+async def main():
+    async with Permit(token="<YOUR_API_KEY>", pdp="https://cloudpdp.api.permit.io") as permit:
+        # Jane holds folder:docs#admin, and docs is the parent of readme.
+        print(await permit.check("jane@permit.io", "edit", "file:readme"))
+
+        # Bob holds no role on either instance.
+        print(await permit.check("bob@permit.io", "edit", "file:readme"))
+
+
+asyncio.run(main())
+```
+
+**Ruby**
+
+```ruby
+require 'permit-sdk'
+
+permit = Permit::Client.new(
+  api_key: '<YOUR_API_KEY>',
+  pdp_url: 'https://cloudpdp.api.permit.io'
+)
+
+# Jane holds folder:docs#admin, and docs is the parent of readme.
+puts permit.check('jane@permit.io', 'edit', 'file:readme')
+
+# Bob holds no role on either instance.
+puts permit.check('bob@permit.io', 'edit', 'file:readme')
+```
+
+**PHP**
+
+```php
+use Permit\Permit;
+
+$permit = new Permit(
+    apiKey: '<YOUR_API_KEY>',
+    pdpUrl: 'https://cloudpdp.api.permit.io',
+);
+
+// Jane holds folder:docs#admin, and docs is the parent of readme.
+echo json_encode($permit->check('jane@permit.io', 'edit', 'file:readme')), "\n";
+
+// Bob holds no role on either instance.
+echo json_encode($permit->check('bob@permit.io', 'edit', 'file:readme')), "\n";
+```
+
+**Erlang**
+
+```erlang
+{ok, Permit} = permitio:start_link(#{
+    api_key => ~"<YOUR_API_KEY>",
+    pdp_url => ~"https://cloudpdp.api.permit.io"
+}).
+
+%% Jane holds folder:docs#admin, and docs is the parent of readme.
+{ok, Jane} = permitio:check(Permit, ~"jane@permit.io", ~"edit", ~"file:readme").
+io:format("~p~n", [Jane]).
+
+%% Bob holds no role on either instance.
+{ok, Bob} = permitio:check(Permit, ~"bob@permit.io", ~"edit", ~"file:readme").
+io:format("~p~n", [Bob]).
+```
+
+**C++**
+
+```cpp
+#include <exception>
+#include <iostream>
+
+#include <permit/permit.h>
+
+int main() {
+  try {
+    permit::ClientOptions options;
+    options.api_key = "<YOUR_API_KEY>";
+    options.pdp_url = "https://cloudpdp.api.permit.io";
+    const permit::Client client(options);
+
+    // Jane holds folder:docs#admin, and docs is the parent of readme.
+    std::cout << std::boolalpha << client.check("jane@permit.io", "edit", "file:readme") << '\n';
+
+    // Bob holds no role on either instance.
+    std::cout << client.check("bob@permit.io", "edit", "file:readme") << '\n';
+  } catch (const std::exception& error) {
+    std::cerr << error.what() << '\n';
+    return 1;
+  }
+}
+```
+
+The program prints `true` and then `false` (`True` and `False` in .NET and Python):
+
+```text
+true
+false
+```
+
+The example sends the checks to the Cloud PDP, which evaluates ReBAC policies. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/). These checks confirm the policy:
+
+| Change you make | Result of the check for `jane@permit.io` |
+| --- | --- |
+| None | `true` |
+| Delete the relationship between `folder:docs` and `file:readme` | `false` |
+| Delete Jane's `folder:docs#admin` assignment | `false` |
+| Remove `edit` from `file#editor` in the Policy Editor | `false` |
+
+To see why a check was allowed or denied, open the **Audit Log** in the Permit dashboard. For more check options, see [Check permissions with permit.check()](/how-to/enforce-permissions/check/).
+
+## Visualize your ReBAC policy with the resource relationship graph
+
+The resource relationship graph shows your resources as nodes and the relations between them as edges. The graph is read-only.
+
+To open the graph, select the graph view button next to **Add Resource** on the **Resources** tab.
+
+(Image: Resources tab toolbar with the Add Resource button, the table view button, and the graph view button)
+
+An example resource relationship graph: (Image: Resource relationship graph with resources as nodes connected by their relations)
+
+## Example ReBAC applications
+
+- [Google Drive](/modeling/google-drive/): a file sharing application with a file and folder hierarchy.
+- [Galactic Health Corporation](/modeling/rebac-GHC/): a healthcare application with delegated access to user profiles.
+- [Pink Mobile](/modeling/pink-mobile/): a telecom representative application with account-level access.
+
+## Next steps
+
+- [Sync application data into Permit](/overview/sync-applications-data/): create resource instances and relationship tuples from your code.
+- [Assign roles to groups with the Groups API](/api/rebac/groups/): derive permissions from group membership.
+- [Model ownership](/how-to/ownership/): compare ABAC and ReBAC approaches to resource ownership.
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/): every check option, including resource instances.

@@ -29,9 +29,10 @@ type arguments struct {
 	Items      *arguments           `json:"items"`
 }
 
+// loadTasks returns the group "tools": its tasks have a right operation or have to be refused.
 func loadTasks(t *testing.T) []Task {
 	t.Helper()
-	tasks, err := Tasks()
+	tasks, err := chosen([]string{"tools"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,9 +516,41 @@ func kindOf(task Task) string {
 	return kind
 }
 
+// TestTheTasksOfAGroup are chosen by the name of the group, which no task can have as its id.
+func TestTheTasksOfAGroup(t *testing.T) {
+	all, err := Tasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, groups := map[string]bool{}, map[string]int{}
+	for _, task := range all {
+		if ids[task.ID] {
+			t.Errorf("there are two tasks %s", task.ID)
+		}
+		ids[task.ID] = true
+		groups[task.Group]++
+	}
+	for group, count := range groups {
+		if len(surfacesOf[group]) == 0 || ids[group] {
+			t.Errorf("the group %q runs on %v", group, surfacesOf[group])
+		}
+		tasks, wrong := chosen([]string{group})
+		if wrong != nil || len(tasks) != count {
+			t.Errorf("the group %s has %d tasks of %d: %v", group, len(tasks), count, wrong)
+		}
+	}
+	if groups["tools"] == 0 {
+		t.Errorf("the groups are %v", groups)
+	}
+	tasks, err := chosen([]string{"tools", all[0].ID})
+	if err != nil || len(tasks) != groups["tools"] {
+		t.Errorf("a group and one of its tasks are %d tasks: %v", len(tasks), err)
+	}
+}
+
 func TestParseTasks(t *testing.T) {
-	tasks, err := parseTasks([]byte(`[{"id": "one", "area": "facts", "ask": "who?"}]`))
-	if err != nil || len(tasks) != 1 || tasks[0].ID != "one" {
+	tasks, err := parseTasks("some", []byte(`[{"id": "one", "area": "facts", "ask": "who?"}]`))
+	if err != nil || len(tasks) != 1 || tasks[0].ID != "one" || tasks[0].Group != "some" {
 		t.Fatalf("parseTasks gave %+v and %v", tasks, err)
 	}
 	for _, text := range []string{
@@ -526,7 +559,7 @@ func TestParseTasks(t *testing.T) {
 		`[] []`,
 		`[`,
 	} {
-		if _, err := parseTasks([]byte(text)); err == nil {
+		if _, err := parseTasks("some", []byte(text)); err == nil {
 			t.Errorf("parseTasks read %s", text)
 		}
 	}
@@ -536,7 +569,7 @@ func TestParseTasks(t *testing.T) {
 func TestToolNames(t *testing.T) {
 	want := []string{
 		toolWhoami, toolCheck, toolCheckBulk, toolWhoCan, toolWhatCan, toolSearch, toolDescribe,
-		toolRead,
+		toolRead, toolSearchDocs, toolReadDoc,
 	}
 	slices.Sort(want)
 	got := slices.Sorted(maps.Keys(serverTools(t, defaultCatalog(t))))

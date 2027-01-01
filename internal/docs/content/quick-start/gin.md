@@ -1,0 +1,424 @@
+path: /quick-start/gin/
+title: Externalize authorization in a Go Gin service so policy changes don't need a redeploy
+
+# Externalize authorization in a Go Gin service so policy changes don't need a redeploy
+
+**Short answer:** To externalize authorization in a Go service, call `client.Check()` from Gin middleware and keep the rules in Permit, so a policy change needs no rebuild or redeploy. Use it when roles and permissions change more often than your releases. Don't use it when a few fixed role checks in one binary cover your needs.
+
+| Fact | Value |
+| --- | --- |
+| Question this page answers | How do I externalize authorization in Gin so policy changes don't need a redeploy? |
+| Where the check runs | the middleware on `POST /posts`, which calls `client.Check()`. |
+| SDK | Version 2 of the Go SDK, `github.com/permitio/permit-golang/v2`, which needs Go 1.26.0 or later. See [Check permissions with the Go SDK](/sdk/golang/quickstart-golang/). |
+| PDP | A container PDP at `http://localhost:7766` for the template's ABAC rule. See [PDP overview](/concepts/pdp/overview/). |
+| Models used | RBAC for the **Author** and **Reader** roles. ReBAC and ABAC are also supported. |
+| Policy changes | You change roles and permissions in the Permit dashboard. The application code and the deployment stay the same. |
+| Free tier | Community plan, labeled "Free Forever" on the [Permit.io pricing](https://www.permit.io/pricing) page: MAU 1000, Tenants 20, Authorization Queries No Limit, Environments 3, PDP Instances No Limit. |
+| Audit | Each check appears on the **Audit Log** screen of the Permit dashboard. |
+| Open source | The Edge PDP ([permitio/PDP](https://github.com/permitio/PDP)), [OPAL](https://github.com/permitio/opal), [cedar-agent](https://github.com/permitio/cedar-agent), the Permit SDKs, and the [Permit CLI](https://github.com/permitio/permit-cli) are open source. See [Open-source fallback](/concepts/oss-fallback/). |
+
+Build a Gin API in Go for a blogging platform that registers users in Permit.io and checks whether each user can create posts. This tutorial is for Go backend developers who want to enforce Permit.io policies from Gin routes and middleware.
+
+When you finish, your Gin app has two endpoints:
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /register` | Syncs a user to Permit.io and assigns the user the **Reader** role in the `default` tenant |
+| `POST /posts` | Runs middleware that calls `client.Check()` and returns `403` unless the user in the `X-User` header has permission to `create` a `Post` |
+
+## Prerequisites
+
+- A Permit.io account. See [Create a Permit.io account](/quickstart/).
+- [Go](https://go.dev/doc/install) 1.26.0 or later, and a Go module for your app. To create a module in an empty directory, run `go mod init example.com/gin-permit`. The app uses [Gin](https://github.com/gin-gonic/gin).
+- [Node.js](https://nodejs.org/en) 24 or later and npm to install the Permit CLI.
+- [Docker](https://www.docker.com/), to run the policy decision point (PDP) container.
+
+## 1. Configure the policy in Permit
+
+Create the blogging platform policy with the Permit CLI. If your environment already uses the blogging platform template with its **Reader** and **Author** roles, skip to 2. Get your API key.
+
+### 1. Install the Permit CLI
+
+The [Permit CLI](/how-to/permit-cli/) creates policies and runs the PDP from your terminal. Install the CLI with npm:
+
+```bash
+npm install -g @permitio/cli
+```
+
+Run `permit` to confirm that the CLI is installed.
+
+### 2. Sign in with the Permit CLI
+
+Authenticate the CLI with your Permit.io account:
+
+```bash
+permit login
+```
+
+Sign in through the browser and select a workspace, project, and test environment. The CLI applies the template to that environment. Run `permit env select` to switch environments.
+
+### 3. Apply the blogging platform template
+
+Permit CLI templates create a policy with predefined resources, roles, and rules. To see the available templates, run `permit env template list`. The template source files are in the [Permit CLI repository](https://github.com/permitio/permit-cli/tree/main/source/lib/env/template/definitions).
+
+(Image: Terminal output of the Permit CLI template list command showing the available policy templates)
+
+Apply the **blogging-platform** template to your environment:
+
+```bash
+permit env template apply --template blogging-platform
+```
+
+The CLI prints a success message when the template is applied.
+
+### 4. Review the policy in the Policy Editor
+
+In the [Permit dashboard](https://app.permit.io), select your project and open the **Policy** screen.
+
+(Image: Permit Policy Editor showing the Post and Comment resources with permissions for the Admin, Reader, Author, and Premium Reader roles)
+
+The blogging-platform template creates:
+
+| Policy element | What the template defines |
+| --- | --- |
+| Resources | `Post` (with a `premium` boolean attribute) and `Comment`, each with `create`, `read`, `update`, and `delete` actions |
+| Roles | **Admin** (all actions), **Author** (create and read posts, read comments), **Reader** (create and read comments), and **Premium Reader** (read posts and comments) |
+| Relationship | A `Post` is the parent of its `Comment` instances. An **Author** of a post instance becomes a **Moderator** of the comments on that post. This rule is relationship-based access control (ReBAC). |
+| Resource set | **Free Post** contains posts where `premium` is `false`. **Readers** can read free posts. This rule is attribute-based access control (ABAC). |
+
+The **Author** and **Admin** roles grant `create` on `Post`. The **Reader** role doesn't grant that permission. To change which role can perform an action, check or clear the box in the Policy Editor.
+
+## 2. Get your API key
+
+Your Gin app and the PDP authenticate with Permit.io with your environment API key. Copy the API key of the environment where you applied the template. See [Get your API key](/overview/get-api-key/).
+
+> **Warning: Keep the API key out of your code**
+>
+> Anyone with the environment API key can change that environment's policy through the Permit API. Load the key from an environment variable, and don't commit it.
+
+## 3. Run the PDP
+
+The PDP evaluates each permission check against your policy. Start a PDP container with the Permit CLI:
+
+```bash
+permit pdp run
+```
+
+The command starts the PDP in Docker and prints the container ID and name. The PDP listens on port `7766`, so your app connects to it at `http://localhost:7766`.
+
+(Image: Terminal output of permit pdp run showing the PDP container details)
+
+The Free Post resource set is an ABAC rule, and the Cloud PDP doesn't evaluate ABAC rules, so run the container PDP for this policy. To run the container with `docker run` instead, or to check that the PDP is healthy, see [Run the PDP](/overview/run-pdp/).
+
+## 4. Build the Gin app
+
+All the Go code in this section goes in one file, `main.go`, in your Go module. The code passes the Permit client to the handlers as an argument, so the file needs no global variables.
+
+### 1. Install the Go SDK
+
+In your Go module directory, install the Permit Go SDK and Gin:
+
+```bash
+go get github.com/permitio/permit-golang/v2 github.com/gin-gonic/gin
+```
+
+For all SDK options, see [Configure the Go SDK](/sdk/golang/configuration/).
+
+### 2. Create the Permit client and the Gin app
+
+Create `main.go` with a Permit client, a Gin router, and a health check route:
+
+```go
+package main
+
+import (
+	"log"
+	"net/http"
+
+	"github.com/gin-gonic/gin"
+	"github.com/permitio/permit-golang/v2"
+)
+
+func main() {
+	// permit.New reads PERMIT_API_KEY and PERMIT_PDP_URL from the environment.
+	client, err := permit.New()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	router := gin.Default()
+
+	// health check endpoint
+	router.GET("/", func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"message": "Hello, Gin with Permit!"})
+	})
+
+	// Add the /register and /posts routes here.
+
+	log.Println("Server running on http://localhost:8000")
+	// router.Run returns only when the server fails.
+	log.Println(router.Run(":8000"))
+}
+```
+
+`permit.New()` creates the Permit client from two environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `PERMIT_API_KEY` | Your environment API key from 2. Get your API key |
+| `PERMIT_PDP_URL` | The PDP address from 3. Run the PDP: `http://localhost:7766`, which is also the default |
+
+`permit.New()` returns an error when `PERMIT_API_KEY` isn't set.
+
+### 3. Add the /register handler
+
+Add the `registerInput` struct and the `registerUser` function to `main.go`, and add `"github.com/permitio/permit-golang/v2/models"` to the imports. The handler calls `client.Users.Sync()`, which creates the user in Permit.io, or updates the user when the key exists, and assigns the **Reader** role in the `default` tenant.
+
+```go
+// registerInput is the JSON body of POST /register.
+type registerInput struct {
+	Email     string `json:"email" binding:"required,email"`
+	FirstName string `json:"first_name" binding:"required"`
+	LastName  string `json:"last_name" binding:"required"`
+}
+
+// registerUser returns the handler for the /register endpoint.
+func registerUser(client *permit.Client) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var input registerInput
+		if err := c.ShouldBindJSON(&input); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+
+		synced, err := client.Users.Sync(c.Request.Context(), models.UserCreate{
+			Key:       input.Email,
+			Email:     input.Email,
+			FirstName: input.FirstName,
+			LastName:  input.LastName,
+			// Assign the Reader role to the user in the 'default' tenant.
+			RoleAssignments: []models.UserRoleCreate{{Role: "Reader", Tenant: "default"}},
+		})
+		if err != nil {
+			log.Println("sync user:", err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to sync user"})
+			return
+		}
+
+		// Continue with your app's registration logic here,
+		// for example create a user record in your database.
+
+		c.JSON(http.StatusCreated, gin.H{
+			"message": "User registered and role assigned",
+			"user":    synced.User,
+		})
+	}
+}
+```
+
+Gin's `binding` tags reject a request without a valid `email`, `first_name`, or `last_name`. The user's email address is the user key in Permit.io. The `/posts` middleware passes the same key to `client.Check()`.
+
+### 4. Protect the /posts route with middleware
+
+Add `requirePermission` and `createPost` to `main.go`. The middleware reads the user key from the `X-User` header and asks the PDP whether that user can perform the action on the resource:
+
+```go
+// requirePermission returns middleware that stops a request unless the PDP allows the action.
+func requirePermission(client *permit.Client, action, resource string) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		userKey := c.GetHeader("X-User")
+		if userKey == "" {
+			c.AbortWithStatusJSON(http.StatusBadRequest,
+				gin.H{"error": "Missing permission header: X-User"})
+			return
+		}
+
+		permitted, err := client.Check(c.Request.Context(),
+			permit.User{Key: userKey}, action, permit.Resource{Type: resource})
+		if err != nil {
+			// The check failed, so there is no decision: don't allow the action.
+			log.Println("permission check:", err)
+			c.AbortWithStatusJSON(http.StatusInternalServerError,
+				gin.H{"error": "Permission check failed"})
+			return
+		}
+		if !permitted {
+			c.AbortWithStatusJSON(http.StatusForbidden,
+				gin.H{"message": "You are not authorized to " + action + " a " + resource})
+			return
+		}
+		c.Next()
+	}
+}
+
+// createPost handles POST /posts after requirePermission allows the request.
+func createPost(c *gin.Context) {
+	c.JSON(http.StatusCreated, gin.H{"message": "Post created successfully"})
+}
+```
+
+The middleware responds as follows for the `create` action on a `Post`:
+
+| Condition | Response |
+| --- | --- |
+| The `X-User` header is missing | `400` with `"Missing permission header: X-User"` |
+| The PDP call fails | `500` with `"Permission check failed"` |
+| The PDP denies the request | `403` with `"You are not authorized to create a Post"` |
+| The PDP allows the request | Gin runs the `/posts` handler, which returns `201` |
+
+The check names no tenant, so `client.Check()` uses the `default` tenant, where `registerUser` assigns the **Reader** role.
+
+> **Note**
+>
+> In a production app, take the user key from your authenticated session. This example reads the user key from the `X-User` header so that you can test the route with `curl`.
+
+### 5. Add the routes to the Gin router
+
+In the `main` function, replace the comment `// Add the /register and /posts routes here.` with these two lines:
+
+1. `router.POST("/register", registerUser(client))`
+2. `router.POST("/posts", requirePermission(client, "create", "Post"), createPost)`
+
+The app has three routes on port `8000`:
+
+| Route | Handler |
+| --- | --- |
+| `GET /` | Returns a health message |
+| `POST /register` | `registerUser(client)` |
+| `POST /posts` | `requirePermission(client, "create", "Post")`, then `createPost`, which returns `201` with `"Post created successfully"` |
+
+To protect other routes, such as commenting or editing, pass a different action and resource to `requirePermission`.
+
+### 6. Start the Gin app
+
+Set the environment variables and start the app, replacing `<YOUR_API_KEY>` with your API key:
+
+```bash
+export PERMIT_API_KEY='<YOUR_API_KEY>'
+export PERMIT_PDP_URL=http://localhost:7766
+go run main.go
+```
+
+The app listens on `http://localhost:8000`.
+
+## 5. Test the permission check
+
+Register two users, give one of them the **Author** role, and confirm that the PDP allows only that user to create a post.
+
+### 1. Register two users
+
+In a second terminal, register John and Emma:
+
+```bash
+curl -X POST http://localhost:8000/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "john@example.com", "first_name": "John", "last_name": "Doe"}'
+
+curl -X POST http://localhost:8000/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "emma@example.com", "first_name": "Emma", "last_name": "Den"}'
+```
+
+Each request returns HTTP `201` with `"message": "User registered and role assigned"` and the synced user under `user`. To see the role, open the **Directory** screen of the Permit dashboard: both users have the **Reader** role.
+
+### 2. Assign John the Author role
+
+Both users have the **Reader** role, which can't create posts. Give John the **Author** role in the Permit dashboard:
+
+1. Open the **Directory** screen and select `john@example.com` to open the **Edit User** panel.
+2. Under **Permissions Per Tenant**, select the **Default Tenant**.
+3. In **Top Level Access**, add the **Author** role.
+4. Click **Save**.
+
+(Image: Edit User panel in the Permit Directory with Reader and Author roles under Top Level Access for john@example.com)
+
+For other ways to assign roles, including the API and SDK, see [Sync users](/how-to/sync-users/).
+
+### 3. Check that John can create a post and Emma can't
+
+Send a `POST /posts` request for John:
+
+```bash
+curl -X POST http://localhost:8000/posts \
+  -H "X-User: john@example.com"
+```
+
+The PDP allows the request because John has the **Author** role. The app returns HTTP `201` with `{"message":"Post created successfully"}`.
+
+Send the same request for Emma:
+
+```bash
+curl -X POST http://localhost:8000/posts \
+  -H "X-User: emma@example.com"
+```
+
+The PDP denies the request because Emma has only the **Reader** role. The app returns HTTP `403` with `{"message":"You are not authorized to create a Post"}`.
+
+Each check also appears in the **Audit Log** screen of the Permit dashboard, with the user, action, resource, and decision.
+
+## 6. Change the policy without redeploying
+
+Your Gin code contains the enforcement point: the middleware on `POST /posts`, which calls `client.Check()`. The rule about which role may create a post is policy in Permit, not code in your app. Change the rule and watch the app respond without rebuilding or restarting the Go binary.
+
+1. Keep the app and the PDP running, with John's **Author** role from 5. Test the permission check.
+2. In the [Permit dashboard](https://app.permit.io), open the **Policy** screen. Clear the box for the **create** action on **Post** in the **Author** role column.
+3. Send John's `POST /posts` request from step 5 again. The PDP denies it, and the app returns the same `403` response that Emma received.
+4. Check the box again and send the request once more. The app returns the successful response again.
+
+Updates reach a PDP in the background, so repeat the request if you still see the previous result. The change doesn't appear in a pull request or a build, because it is a policy change and not a code change. To review policy changes like code, see [GitOps](/integrations/gitops/overview/).
+
+## Go and policy as code
+
+A Go service doesn't embed a policy engine when you use Permit. The Go SDK sends each `client.Check()` call to the policy decision point (PDP), a separate container that evaluates your policy. Permit generates the policy code from the Policy Editor, the API, an SDK, or Terraform, in Rego for Open Policy Agent (OPA) or in Cedar. Your Go code names the user, the action, and the resource, and doesn't contain role logic. See [Policy engines in Permit](/integrations/policy-engines/overview/).
+
+If you want to write the policy yourself, you can manage custom Rego or Cedar in Git with GitOps and keep using `client.Check()` in Go. See [Write custom policy with GitOps](/integrations/gitops/custom_policy/).
+
+| Use Permit when | Use a policy engine you run yourself when |
+| --- | --- |
+| Several services, possibly in different languages, share the rules. | One Go service owns all its rules. |
+| People who don't write Go change access, or you need a dashboard, audit log, and user management. | Your team writes and operates every policy and data update as code. |
+| You want managed policy distribution to PDPs. | You want the engine inside your own process and release pipeline. |
+
+For the open-source exit path, see [Open-source fallback](/concepts/oss-fallback/).
+
+## Frequently asked questions
+
+### How do I externalize authorization in Gin so policy changes don't need a redeploy?
+
+Keep the enforcement point in your code and move the rules to Permit. Your handler asks the PDP whether a user can perform an action on a resource, using the Go SDK, and the PDP answers from the policy you edit in the Permit dashboard. Section 6 changes a rule and sends the same request again, with no code change.
+
+### Does a role or permission change require rebuilding or restarting the Go binary?
+
+No. Roles, permissions, and role assignments live in Permit. The PDP receives updates in the background, so the next check uses the updated policy.
+
+### Where does the authorization decision run?
+
+In the PDP, a separate service that your app calls over the network. This tutorial runs the PDP as a container at `http://localhost:7766`. The Cloud PDP is a managed alternative that supports RBAC and ReBAC. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+
+### When should I keep authorization in Gin code instead?
+
+When a small set of fixed roles lives in one application and changes only with a code release, checks in the application are enough. Use Permit.io when roles change more often than releases, several services share the rules, or non-developers manage access.
+
+### Which Permit SDK does this tutorial use?
+
+Version 2 of the Go SDK, `github.com/permitio/permit-golang/v2`, which needs Go 1.26.0 or later. See [Check permissions with the Go SDK](/sdk/golang/quickstart-golang/).
+
+### What does the free tier include?
+
+The Community plan on the [Permit.io pricing](https://www.permit.io/pricing) page lists MAU 1000, Tenants 20, Authorization Queries No Limit, and PDP Instances No Limit.
+
+### Should I use OPA, Cedar, OpenFGA, or Permit for policy as code in Go?
+
+Use an engine you run yourself when one team writes and operates all policy as code. Use Permit when you want a managed control plane with a Policy Editor, an audit log, and PDPs that receive policy updates, while still being able to write custom Rego or Cedar in Git. Permit generates Rego or Cedar for its own PDP, so the choice is mainly about who operates the engine and manages the data.
+
+## Next steps
+
+- [Check permissions with the Go SDK](/sdk/golang/quickstart-golang/): SDK installation, configuration, and more permission check examples.
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/): check against tenants, resource instances, and attributes.
+- [Build RBAC policies](/how-to/build-policies/rbac/building-rbac-policy/): create roles and permissions for your own resources.
+- [Deploy the PDP to production](/how-to/deploy/deploy-to-production/): run the PDP next to your services.
+
+Next step
+
+Going to production? [Review the PDP deployment checklist](/how-to/deploy/overview/), or [talk to an engineer about scale and latency](https://www.permit.io/demo).

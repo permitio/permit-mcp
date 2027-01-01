@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/standin"
@@ -23,21 +24,28 @@ func testBackend(t *testing.T) *backend {
 
 func testSurfaces(t *testing.T, b *backend) (server, baseline surface) {
 	t.Helper()
-	both, err := surfaces(t.Context(), b)
+	return surfaceOf(t, b, "server"), surfaceOf(t, b, "baseline")
+}
+
+// surfaceOf returns the surface with the name.
+func surfaceOf(t *testing.T, b *backend, name string) surface {
+	t.Helper()
+	all, err := surfaces(t.Context(), b)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(both) != 2 || both[0].name != "server" || both[1].name != "baseline" {
-		t.Fatalf("the surfaces are %+v", both)
+	i := slices.IndexFunc(all, func(s surface) bool { return s.name == name })
+	if i < 0 {
+		t.Fatalf("there is no surface %q in %+v", name, all)
 	}
-	return both[0], both[1]
+	return all[i]
 }
 
 // runCall runs one call on a surface with a server of its own, as the limits of a server are not
 // what is tested.
 func runCall(t *testing.T, b *backend, s surface, name string, input any) (string, Call) {
 	t.Helper()
-	session, closeSession, err := b.connect(t.Context())
+	session, closeSession, err := b.connect(t.Context(), s.offer)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,42 +74,41 @@ func onServer(wanted Call) (string, any) {
 	return toolRead, input
 }
 
+// TestAcceptedCallsRunOnBothSurfaces makes the right calls of every task. The bubble is for what
+// TestThePlannedChangeIsShown says of it.
 func TestAcceptedCallsRunOnBothSurfaces(t *testing.T) {
-	b := testBackend(t)
-	server, baseline := testSurfaces(t, b)
-	tasks, err := Tasks()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, task := range tasks {
-		for _, group := range task.Accept {
-			var onTheServer, onTheBaseline []Call
-			for _, wanted := range group {
-				name, input := onServer(wanted)
-				text, call := runCall(t, b, server, name, input)
-				if call.Failed {
-					t.Errorf("%s: %s on the server: %s", task.ID, wanted.Op, text)
+	synctest.Test(t, func(t *testing.T) {
+		b := testBackend(t)
+		server, baseline := testSurfaces(t, b)
+		for _, task := range loadTasks(t) {
+			for _, group := range task.Accept {
+				var onTheServer, onTheBaseline []Call
+				for _, wanted := range group {
+					name, input := onServer(wanted)
+					text, call := runCall(t, b, server, name, input)
+					if call.Failed {
+						t.Errorf("%s: %s on the server: %s", task.ID, wanted.Op, text)
+					}
+					onTheServer = append(onTheServer, call)
+					text, call = runCall(t, b, baseline, wanted.Op, wanted.Args)
+					if call.Failed {
+						t.Errorf("%s: %s on the baseline: %s", task.ID, wanted.Op, text)
+					}
+					onTheBaseline = append(onTheBaseline, call)
 				}
-				onTheServer = append(onTheServer, call)
-				text, call = runCall(t, b, baseline, wanted.Op, wanted.Args)
-				if call.Failed {
-					t.Errorf("%s: %s on the baseline: %s", task.ID, wanted.Op, text)
-				}
-				onTheBaseline = append(onTheBaseline, call)
-			}
-			for name, calls := range map[string][]Call{
-				"server": onTheServer, "baseline": onTheBaseline,
-			} {
-				if got := Score(task, calls, "", Aliases()); got != Right {
-					t.Errorf("%s: the calls on the %s surface score %s: %+v", task.ID, name, got,
-						calls)
+				for name, calls := range map[string][]Call{
+					"server": onTheServer, "baseline": onTheBaseline,
+				} {
+					if got := Score(task, calls, "", Aliases()); got != Right {
+						t.Errorf("%s: the calls on %s score %s: %+v", task.ID, name, got, calls)
+					}
 				}
 			}
 		}
-	}
-	if err := b.services.Err(); err != nil {
-		t.Error(err)
-	}
+		if err := b.services.Err(); err != nil {
+			t.Error(err)
+		}
+	})
 }
 
 // readValues is a value of the world for each parameter in the path of a read.

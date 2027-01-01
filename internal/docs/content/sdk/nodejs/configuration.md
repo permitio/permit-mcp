@@ -1,0 +1,339 @@
+path: /sdk/nodejs/configuration/
+title: Configure the Node.js SDK
+
+# Configure the Node.js SDK
+
+The `Permit` constructor in the `permitio` package takes one options object. This reference is for backend developers who tune the Node.js SDK for production: timeouts, retries, logging, and error handling. It describes version 3.2.0. To decide what your application does when a call fails, see [Handle errors and retries in the Node.js SDK](/sdk/nodejs/errors-and-retries/). For the differences from version 2.x, see [Upgrading from 2.x](/sdk/nodejs/quickstart-nodejs/#upgrading-from-2x). To install the SDK and make a first check, see [Check permissions with the Node.js SDK](/sdk/nodejs/quickstart-nodejs/).
+
+## Constructor options
+
+Create one client when your application starts, and use it for every call. A client per request reads the scope of the API key again in its first `permit.api` call. Every option is optional, because an omitted option uses its environment variable or its default. `new Permit()` with no argument works when `PERMIT_API_KEY` is set.
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `token` | `string` | `PERMIT_API_KEY` | Your API key. Required after the environment variable fallback. For `permit.api.organizations` and `permit.api.members`, it can also be the [access token of a signed-in member](/sdk/nodejs/environment-administration/#member-token). |
+| `pdp` | `string` | `PERMIT_PDP_URL`, then `http://localhost:7766` | Base URL of the PDP that evaluates checks. |
+| `apiUrl` | `string` | `PERMIT_API_URL`, then `https://api.permit.io` | Base URL of the Permit REST API. |
+| `log` | `{ level, label, json }` | See Logging | Log level, label, and output format. |
+| `multiTenancy` | `{ defaultTenant, useDefaultTenantIfEmpty }` | `{ defaultTenant: "default", useDefaultTenantIfEmpty: true }` | When `useDefaultTenantIfEmpty` is `true`, a call that names no tenant uses `defaultTenant`. Applies to `permit.check()`, `permit.bulkCheck()`, `permit.filterObjects()`, `permit.getAuthorizedUsers()`, and `permit.checkUrl()`. |
+| `timeout` | `number` | None | Timeout of PDP and OPA requests, in milliseconds. See Timeouts. |
+| `apiTimeout` | `number` | `PERMIT_API_TIMEOUT`, then the timeout of `axiosInstance` | Timeout of REST and Elements requests, and of facts calls through the PDP, in milliseconds. Needs `permitio` 3.1.0 or later. See Timeouts. |
+| `throwOnError` | `boolean` | `true` | Whether PDP methods throw when a request fails. See Errors. |
+| `apiContext` | `ApiContext` | Selected from the API key | The organization, project, and environment of REST calls. |
+| `axiosInstance` | `AxiosInstance` | `axios.create()` | Axios client for REST and Elements requests, and for facts calls through the PDP. |
+| `pdpAxiosInstance` | `AxiosInstance` | None | Axios client for the checks and other queries that the SDK sends to the PDP. Needs `permitio` 3.1.0 or later. See Use your own Axios instance for PDP requests. |
+| `opaAxiosInstance` | `AxiosInstance` | None | Axios client for requests to OPA. |
+| `proxyFactsViaPdp` | `boolean` | `false` | Send the `permit.api` calls for users, tenants, role assignments, resource instances, and relationship tuples to the PDP instead of the Permit API. `permit.api.tenants.addUser()` and the `listDetailed()` methods always use the Permit API. A container PDP older than 0.9.17 uses only the last value of a [filter with several values](/sdk/nodejs/lists-and-pagination/#filters). See [Local facts uploader](/how-to/manage-data/local-facts-uploader/). |
+| `factsSyncTimeout` | `number` or `null` | `null` | Seconds that the PDP waits for a proxied write to reach its cache. A negative or non-finite number throws a `TypeError`. |
+| `factsSyncTimeoutPolicy` | `"ignore"`, `"fail"`, or `null` | `null` | What the PDP does when `factsSyncTimeout` passes. |
+| `retry` | `IRetryConfig` or `false` | Retries off | Retry settings. See Retries. |
+| `pdpRetry` | `IRetryConfig` or `false` | Same as `retry` | Retry settings for PDP and OPA requests only. An object here replaces `retry`: an option that it omits uses its default, not your `retry` value. |
+
+### Option checks
+
+The SDK checks the effective value of each option when you create the client, and throws a `TypeError` that doesn't repeat the value. A module that creates a client when it loads fails to load without `PERMIT_API_KEY`, for example in a build or a test. The checks are:
+
+- `token` is a nonempty string without whitespace or control characters, and isn't the text `[REDACTED]`.
+- `pdp` and `apiUrl` start with `http://` or `https://`, and contain no whitespace, control character, backslash, `?`, or `#`. A path prefix is allowed. Trim a URL that you read from a file, because a trailing newline is rejected.
+- `log.level` is one of `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `silent`, and `log.label` is a string.
+- `multiTenancy.defaultTenant` is a nonempty string.
+- `log.json`, `multiTenancy.useDefaultTenantIfEmpty`, `throwOnError`, and `proxyFactsViaPdp` are booleans. The string `"false"` is rejected.
+- `timeout` and `apiTimeout` are whole numbers of milliseconds from `0` to `2147483647`. `PERMIT_API_TIMEOUT` holds digits only, and an empty value is rejected.
+- `factsSyncTimeout` is `null` or a finite number that is `0` or more, and `factsSyncTimeoutPolicy` is `"ignore"`, `"fail"`, or `null`.
+- `retry` and `pdpRetry` values are valid. See Retries.
+- `axiosInstance`, `pdpAxiosInstance`, and `opaAxiosInstance` are complete Axios instances, for example from `axios.create()`. Use axios 1.0.0 or later.
+- `apiContext` is an `ApiContext` object of the installed SDK version.
+
+In `permitio` 3.1.0 or later, the SDK creates the client but logs a warning in these cases:
+
+- `apiUrl` has a user name or password. The Permit API then answers every call with the status `401`.
+- `proxyFactsViaPdp` is `true` and `pdp` is the Cloud PDP, which doesn't serve the facts calls.
+
+The client keeps its own copy of `apiContext`, so changing the object that you passed doesn't change the client. To change the context later, use `permit.config.apiContext`.
+
+### Read the configuration
+
+`permit.config` and its nested `log`, `multiTenancy`, and retry objects are read-only. To change a setting, create a new client.
+
+`util.inspect()` and `JSON.stringify()` show the `token` of `permit.config` as `[REDACTED]`. Other ways of reading the configuration show the real key: `permit.config.token`, a spread copy, `Object.entries()`, and `console.table()`. Don't log those. Creating a client from a serialized copy of `permit.config` throws a `TypeError`, because the token is `[REDACTED]`.
+
+### Request headers
+
+PDP, OPA, and REST requests send the header `X-Permit-SDK-Version: node:<SDK version>`, for example `node:3.2.0`.
+
+PDP requests also have an `X-Request-ID` header. Each call gets a new ID, and the retries of the call keep it. To send an ID of your own, set `X-Request-ID` in the default headers of `pdpAxiosInstance`.
+
+## Timeouts
+
+| Setting | Applies to | Behavior |
+| --- | --- | --- |
+| `timeout` option | PDP and OPA requests | Whole milliseconds from `0` to `2147483647`. `0` turns the timeout off. When you omit `timeout`, the SDK sets no deadline of its own, and the default timeouts of `pdpAxiosInstance` and `opaAxiosInstance` apply. |
+| `timeout` in the config argument of one call | That call | Overrides the `timeout` option. `0` turns the timeout off for the call. A value that isn't whole milliseconds from `0` to `2147483647` throws a `PermitError` before any request, whatever `throwOnError` is. |
+| `apiTimeout` option, or `PERMIT_API_TIMEOUT` | REST and Elements requests, and facts calls through the PDP | Whole milliseconds from `0` to `2147483647`. `0` turns the timeout off. It replaces the default timeout of `axiosInstance`. Needs `permitio` 3.1.0 or later. |
+| Default timeout of `axiosInstance` | The same requests as `apiTimeout` | Applies when you set no `apiTimeout`. Without either, there is no limit. Use whole milliseconds. With a fraction such as `0.5`, every request fails. |
+
+This example sets a 3-second timeout on the PDP requests of the client, and a 500-millisecond timeout on one check:
+
+```ts
+import { Permit } from "permitio";
+
+const permit = new Permit({ pdp: "http://localhost:7766", timeout: 3000 });
+
+const allowed = await permit.check("john@permit.io", "read", "document", {}, { timeout: 500 });
+```
+
+The fourth argument of `permit.check()` is the context, and the fifth is the config. The other PDP methods take the same `timeout` in their config argument, except `permit.checkAllTenants()`, which has no per-call options.
+
+`apiTimeout` limits the `permit.api` and `permit.elements` calls:
+
+```ts
+import { Permit } from "permitio";
+
+const permit = new Permit({ timeout: 1000, apiTimeout: 15_000 });
+```
+
+The limit is on the wait for the answer, and then for more of the answer. The first call can send one more request, with a limit of its own, to read the scope of the API key. A call that gets no answer in time throws a `PermitApiError` whose `code` is `ECONNABORTED` and whose `status` is `undefined`. The Permit API can still have done a write. If the request for the scope of the API key times out, the call throws a `PermitContextError` with the same `code`.
+
+When retries are on, the failed attempts and the waits between them share one timeout. Each retry gets the time that is left, and a wait that uses up the time stops the retries. A request that used up its timeout isn't retried, even when your `retryCondition` returns `true`.
+
+`factsSyncTimeout` is a different setting. It is in seconds, and it controls how long the PDP waits for a write that you send through it. See [Local facts uploader](/how-to/manage-data/local-facts-uploader/).
+
+Set `apiTimeout` longer than every wait that a server does for you: `factsSyncTimeout`, `waitForSync()`, and the `wait` of `permit.api.environments.copyAsync()` and `getCopyResult()`. These waits are in seconds. Without a facts timeout, the PDP waits up to 10 seconds by default. When `apiTimeout` passes first, the call throws, and the write can still be done.
+
+## Use your own Axios instance for PDP requests
+
+Pass `pdpAxiosInstance` to send PDP requests through an HTTP proxy, a private certificate authority (CA), an agent, or interceptors of your own. It needs `permitio` 3.1.0 or later. Add `axios` to the dependencies of your project. This example trusts the CA certificate in `pdp-ca.pem`:
+
+```ts
+import { readFileSync } from "node:fs";
+import { Agent } from "node:https";
+import axios from "axios";
+import { Permit } from "permitio";
+
+const httpsAgent = new Agent({ ca: readFileSync("pdp-ca.pem"), keepAlive: true });
+
+const permit = new Permit({
+  pdp: "https://pdp.example.com",
+  pdpAxiosInstance: axios.create({ httpsAgent }),
+});
+```
+
+- The instance serves `permit.check()` and every other query to the PDP. Checks with `useOpa: true` use `opaAxiosInstance`, and facts calls through the PDP use `axiosInstance`.
+- The `timeout` option, or the `timeout` of one call, replaces the default timeout of the instance.
+- The SDK doesn't change the defaults and interceptors of the instance.
+
+## Retries
+
+Retries are off by default. Pass a `retry` object, or `retry: { enabled: true }`, to turn them on. Use `retry: false` to keep them off, and `pdpRetry` to give the PDP and OPA requests their own settings. `pdpRetry: false` turns retries off for PDP and OPA requests only.
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `enabled` | `true` when you pass an object | Turns retries on or off. |
+| `maxRetries` | `3` | Retries after the first attempt, so the default allows 4 attempts. |
+| `retryDelay` | `1000` | Delay before the first retry, in milliseconds. |
+| `backoffMultiplier` | `2` | Factor that multiplies the delay on each retry. Must be at least `1`. |
+| `maxDelay` | `30000` | Upper limit of a delay, in milliseconds. |
+| `respectRetryAfter` | `true` | Wait as long as a `Retry-After` header says. If the header asks for more than `maxDelay`, or more than the timeout has left, the SDK stops retrying and throws the error of that response. |
+| `retryMethods` | `GET`, `HEAD`, `OPTIONS`, `PUT`, `DELETE` | Methods to retry. |
+| `retryCondition` | Built-in condition | A function that takes an `IRetryConditionError` and returns `true` to retry or `false` to stop. It replaces the built-in condition. |
+
+The built-in condition retries these cases:
+
+- A response with the status `408`, `429`, `500`, `502`, `503`, or `504`. The SDK exports the list as `RETRYABLE_STATUS_CODES`.
+- A request with no response and the code `ERR_NETWORK`, `ECONNRESET`, `ECONNREFUSED`, `ECONNABORTED`, `ETIMEDOUT`, `EAI_AGAIN`, `EPIPE`, `ENETUNREACH`, or `EHOSTUNREACH`.
+
+The built-in condition doesn't retry a request with an unlisted code such as `ENOTFOUND`, or with no code. A stopped PDP container in Docker Compose causes `ENOTFOUND`, because its host name no longer resolves. To retry such codes, add a `retryCondition`.
+
+In `permitio` 3.1.0 or later, the SDK also sends a PDP query again, at once and within its timeout, when the query fails because the server had closed the idle connection. This isn't a retry: it also happens when retries are off, and `maxRetries` and `retryCondition` don't apply. It doesn't apply to REST requests or to checks with `useOpa: true`.
+
+The SDK never retries a REST `POST` or `PATCH`, even if you list the method. PDP and OPA requests are also retried on `POST`, because a check doesn't change data. Cancelled requests and invalid request settings are never retried.
+
+Retried REST `PUT` and `DELETE` requests can run twice. If the server applied a request and the response was lost, the retry repeats it. A repeated `DELETE` then throws a `PermitApiError` with the status `404`, and a repeated `PUT` reports a new object as replaced, such as `created: false` from `permit.api.users.sync()`. Remove `PUT` and `DELETE` from `retryMethods` when you need the exact result.
+
+This example turns on retries with a shorter delay, gives the PDP more retries, and adds `ENOTFOUND` to the built-in codes:
+
+```ts
+import { Permit, RETRYABLE_STATUS_CODES } from "permitio";
+
+const retriedCodes = [
+  "ERR_NETWORK",
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ECONNABORTED",
+  "ETIMEDOUT",
+  "EAI_AGAIN",
+  "EPIPE",
+  "ENETUNREACH",
+  "EHOSTUNREACH",
+  "ENOTFOUND",
+];
+
+const permit = new Permit({
+  retry: { maxRetries: 3, retryDelay: 500 },
+  pdpRetry: {
+    maxRetries: 5,
+    retryCondition: (error) =>
+      error.response
+        ? RETRYABLE_STATUS_CODES.includes(error.response.status)
+        : retriedCodes.includes(error.code ?? ""),
+  },
+});
+```
+
+The `retryCondition` function receives an `IRetryConditionError`, a plain object with only these fields:
+
+- `code`: the transport code, such as `ECONNRESET`.
+- `response.status` and `response.headers["retry-after"]`. `response` is missing when no response arrived.
+- `config.method`: the HTTP method, in lower case.
+
+It isn't an Axios error, so it holds no API key, URL, or body. The function must return `true` or `false`. Any other result, such as `undefined` or the promise of an `async` function, fails the request, and the error says `Invalid retry.retryCondition result: expected a boolean.` instead of why the request failed. If the function throws, the request also fails, and the error includes the message of the thrown error.
+
+The SDK checks the `retry` and `pdpRetry` values when you create the client, and throws a `TypeError` for an invalid one. `enabled` and `respectRetryAfter` must be booleans, `maxRetries` must be a nonnegative integer, `retryDelay` and `maxDelay` must be from `0` to `2147483647` milliseconds, `backoffMultiplier` must be at least `1`, `retryMethods` must be a list of HTTP method names, and `retryCondition` must be a function. The SDK checks the result of `retryCondition` each time it calls the function.
+
+## Logging
+
+| Option | Environment variable | Default | Description |
+| --- | --- | --- | --- |
+| `log.level` | `PERMIT_LOG_LEVEL` | `warn` | `fatal`, `error`, `warn`, `info`, `debug`, `trace`, or `silent`. Use `silent` to turn SDK logs off. |
+| `log.label` | `PERMIT_LOG_LABEL` | `Permit.io` | Label that the SDK adds to each log line. |
+| `log.json` | `PERMIT_LOG_JSON` | `true` | `true` writes JSON lines. `false` writes pretty text. The variable selects pretty text only for the value `false`, ignoring case and surrounding whitespace. An explicit `log.json` overrides the variable. |
+
+Pretty output is written on the calling thread. If standard output blocks, the application waits. Use the default JSON output for production log collection.
+
+This example turns on debug logs in pretty text for local development:
+
+```ts
+import { Permit } from "permitio";
+
+const permit = new Permit({ log: { level: "debug", json: false } });
+```
+
+### What the SDK keeps out of the logs
+
+SDK logs and error messages leave out the API key, serialized configuration, request bodies, and the identity and permission attributes of users and resources. The debug line that the client writes when it starts shows only the origin of `pdp` and `apiUrl`.
+
+Error messages and log lines remove credentials of any length, also inside a longer word. Credentials are the API key, Basic and proxy authentication, URL user information, and the values of request headers that the SDK doesn't recognize as protocol headers. For an Axios instance that you pass to the SDK, its default authentication and headers count, and so does every default query parameter in `params`.
+
+They also remove the values that you send in a request body or query string, such as a role key. A value of 8 or more characters is removed wherever it occurs, and a shorter value only where it stands as a whole word. The description of a connection failure and the configured PDP and API addresses keep the shorter values, so `connect ECONNREFUSED 127.0.0.1:7766` stays readable.
+
+Debug logs, and the `warn` line that the SDK writes before each retry, show the path of the request URL, and the path can hold a key, such as the user key in `permit.api.users.get()`. Match errors on `name`, `code`, and `status` or `statusCode`, not on the text of the message.
+
+## Errors
+
+The SDK exports these error classes from the package root. Each class sets `name` to its own class name.
+
+| Class | Extends | When the SDK throws it | Properties |
+| --- | --- | --- | --- |
+| `PermitError` | `Error` | A PDP method gets input it can't use: an invalid resource string, a `permit.bulkCheck()` entry that isn't a check, input that can't be serialized to JSON, or an invalid per-call `timeout`. | `message` |
+| `PermitConnectionError` | `PermitError` | The SDK can't reach the PDP, or the request times out. | `code`, such as `ECONNREFUSED` |
+| `PermitPDPStatusError` | `PermitConnectionError` | The PDP answers with an unexpected HTTP status, or with a `200` body that the SDK can't read. | `statusCode`, `responseBody`, `code` |
+| `PermitApiError` | `Error` | A `permit.api` or `permit.elements` call fails, or its successful answer isn't JSON or is empty where a value is expected. | `status`, `code`, `originalError`, `formattedAxiosError`, `response`, and the details from the Permit API |
+| `PermitContextError` | `Error` | A `permit.api` method needs a more specific API context or a higher API key access level than the client has, or the SDK can't read the scope of the API key. | `status`, `code` |
+| `PermitContextChangeError` | `Error` | You set an API context that the API key can't access. | `status`, `code` |
+
+`PermitPDPStatusError` extends `PermitConnectionError`, so check for it first.
+
+This function logs the PDP errors of one check, and denies access after each of them:
+
+```ts
+import { PermitConnectionError, PermitPDPStatusError } from "permitio";
+
+async function mayRead(user: string, key: string): Promise<boolean> {
+  try {
+    return await permit.check(user, "read", { type: "document", key, tenant: "acme-corp" });
+  } catch (error) {
+    if (error instanceof PermitPDPStatusError) {
+      console.error("PDP answered with status", error.statusCode);
+    } else if (error instanceof PermitConnectionError) {
+      console.error("PDP not reachable", error.code);
+    } else {
+      throw error;
+    }
+    return false;
+  }
+}
+```
+
+The `await` after `return` is needed. Without it, the promise leaves the function before it fails, and `catch` doesn't run. A caller also has to await `mayRead()`, because a promise is always true. See [Await every check](/sdk/nodejs/permission-checks/#await-every-check).
+
+A `PermitApiError` has a detached copy of the failed request in `originalError`, typed `AxiosError<unknown>`. Its `request` is always `undefined`. The SDK doesn't keep the raw response body: `error.response?.data` holds bounded response diagnostics and has the type `unknown`, so check its type before you read a field. Read `status` and `code` for the outcome. `status` is `undefined` when no answer arrived, and then a write may or may not be done.
+
+Pass keys as they are, not percent-encoded. An empty key, or a key with a character that a URL path can't hold as it is, throws before a request is sent.
+
+### Details from the Permit API
+
+In `permitio` 3.1.0 or later, a `PermitApiError` also has what the Permit API says about the failure. Each property is `undefined` when the API doesn't send it.
+
+| Property | Type | Description |
+| --- | --- | --- |
+| `errorCode` | `string` | Code of the failure, such as `NOT_FOUND`. Compare it with the exported `ApiErrorCode`. Handle other values too, because the API can send a code that isn't in the list. |
+| `errorId` | `string` | ID of the failure. Quote it to Permit support. |
+| `title` | `string` | Short summary of the failure. |
+| `supportLink` | `string` | Where to get help with the failure. |
+| `additionalInfo` | `unknown` | More about the failure. The shape depends on `errorCode`. |
+| `validationErrors` | `ApiValidationIssue[]` | For a request that the API can't validate, the `loc`, `msg`, and `type` of the first 8 invalid fields. |
+
+```ts
+import { ApiErrorCode, PermitApiError } from "permitio";
+
+try {
+  await permit.api.users.get("john@permit.io");
+} catch (error) {
+  if (!(error instanceof PermitApiError)) throw error;
+  if (error.errorCode === ApiErrorCode.NotFound) {
+    console.log("The user doesn't exist");
+  } else {
+    console.error(error.status, error.errorCode, error.errorId);
+  }
+}
+```
+
+The JSON form of the error and the SDK logs leave out `title`, `additionalInfo`, and `validationErrors`, because they can name objects of your environment. The details of one error hold at most 2048 characters, and a longer text reads `[REDACTED]`.
+
+### Behavior of throwOnError
+
+`throwOnError` defaults to `true`. Set it to `false` to make the PDP methods return a denial instead of throwing. The returned value doesn't tell a failed request from a policy denial. `permit.check()`, `permit.bulkCheck()`, `permit.getUserPermissions()`, and `permit.checkAllTenants()` also return it for input that they can't use, such as an invalid resource string. Whatever `throwOnError` is, `permit.getAuthorizedUsers()` throws a `PermitError` for an invalid resource string, and `permit.filterObjects()`, `permit.getLocalRoleAssignments()`, and `permit.checkUrl()` throw one for arguments of the wrong type. The SDK logs each failure once, at the `error` level.
+
+| Method | Result when a request fails and `throwOnError` is `false` |
+| --- | --- |
+| `permit.check()` | `false` |
+| `permit.bulkCheck()` | One `false` for each check. |
+| `permit.getUserPermissions()` | `{}` |
+| `permit.checkAllTenants()` | `[]` |
+| `permit.getAuthorizedUsers()` | A result whose `users` is `{}`. |
+| `permit.getUserTenants()` | `[]` |
+| `permit.getLocalRoleAssignments()` | `[]` |
+| `permit.filterObjects()` | `[]` |
+| `permit.checkUrl()` | `false` |
+
+`permit.getUserTenants()`, `permit.getLocalRoleAssignments()`, and `permit.checkUrl()` still throw a `PermitPDPStatusError` when the PDP answers with the status `404`, `405`, or `501`, because that PDP doesn't have the endpoint. `permit.getLocalRoleAssignments()` and `permit.checkUrl()` also throw it for a `200` body that the SDK can't read.
+
+Every method in the table except `permit.checkAllTenants()` takes `throwOnError` in its config argument, which overrides the client setting for one call.
+
+The SDK validates PDP responses. A decision must be the boolean `true` or `false`, and a bulk response must hold exactly one decision for each check. A response that doesn't match raises a `PermitPDPStatusError`, or gives the result in the table when `throwOnError` is `false`, apart from the two methods above. `useOpa: true` is supported only by `permit.check()`. Passing it to another PDP method is an error.
+
+### Errors across module formats
+
+The `require` and `import` entry points of the package are separate builds, and each defines its own error classes. An `instanceof` check matches only an error that came from the same entry point. If your application loads the package both ways, for example through a dependency that uses `require` while your code uses `import`, an error thrown through one entry point fails the `instanceof` check against the class from the other.
+
+To match across formats, compare `error.name`. The name is the exact class, and a subclass doesn't match its parent's name, so accept both `PermitConnectionError` and `PermitPDPStatusError` when you look for a PDP failure:
+
+```ts
+function isPdpFailure(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === "PermitConnectionError" || error.name === "PermitPDPStatusError")
+  );
+}
+```
+
+The `code` property holds the transport code, such as `ECONNREFUSED`, not the name of the error class. The code from the Permit API is in the `errorCode` of a `PermitApiError`.
+
+## Related pages
+
+- [Check permissions with the Node.js SDK](/sdk/nodejs/quickstart-nodejs/)
+- [Handle errors and retries in the Node.js SDK](/sdk/nodejs/errors-and-retries/)
+- [Troubleshoot the Node.js SDK](/sdk/nodejs/troubleshooting/)
+- [Upgrading from 2.x](/sdk/nodejs/quickstart-nodejs/#upgrading-from-2x)
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/)
+- [Local facts uploader](/how-to/manage-data/local-facts-uploader/)

@@ -1,0 +1,124 @@
+path: /sdk/golang/role/Update/
+title: Update a role with the Go SDK
+
+# Update a role with the Go SDK
+
+`client.Roles.Update()` changes the name, description, permissions, extended roles, or attributes of a role that exists in a Permit.io environment. Fields that you leave out keep their stored values. This reference is for Go developers who manage role-based access control (RBAC) roles from backend code. To add or remove single permissions, use [`Roles.AssignPermissions` and `Roles.RemovePermissions`](/sdk/golang/role/AssignPermissions/).
+
+## `Roles.Update` signature
+
+`func (s *RolesService) Update(ctx context.Context, roleKey string, update models.RoleUpdate) (*models.RoleRead, error)`
+
+## `Roles.Update` parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `ctx` | `context.Context` | Yes | The context of the request. |
+| `roleKey` | `string` | Yes | The key of the role to update. The role ID also works. |
+| `update` | `models.RoleUpdate` | Yes | The fields to change. |
+
+## `RoleUpdate` fields
+
+Each field that you set replaces the stored value completely. The type of a field decides how you leave it out and how you clear it:
+
+| Field | Type | To keep the stored value | To clear it |
+| --- | --- | --- | --- |
+| `Name` | `string` | Leave it empty | A role always has a name |
+| `Description` | `models.Optional[string]` | Don't set it | `models.Null[string]()` |
+| `Permissions` | `[]string` | Leave it nil | `[]string{}` |
+| `Extends` | `[]string` | Leave it nil | `[]string{}` |
+| `Attributes` | `models.Optional[models.Attributes]` | Don't set it | `models.Null[models.Attributes]()` |
+| `GrantedTo` | `models.Optional[models.DerivedRoleBlockEdit]` | Don't set it | `models.Null[models.DerivedRoleBlockEdit]()` |
+
+To set a `models.Optional` field, wrap the value in `models.Some`, such as `models.Some("Reads documents")`. You can't change the key of a role.
+
+> **Warning**
+>
+> `Permissions` replaces the role's whole permission list. Permissions that you leave out of the list are removed from the role, and users with the role lose them, unless another role grants them. An empty list that isn't nil removes every permission.
+
+## Example: change a role with `Roles.Update`
+
+The example gives the role `editor` a full list of permissions and clears its description. The name and the extended roles stay as they are. Replace `<YOUR_API_KEY>` with your environment API key:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+
+	"github.com/permitio/permit-golang/v2"
+	"github.com/permitio/permit-golang/v2/models"
+)
+
+func main() {
+	ctx := context.Background()
+	client, err := permit.New(permit.WithAPIKey("<YOUR_API_KEY>"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer client.Close()
+
+	role, err := client.Roles.Update(ctx, "editor", models.RoleUpdate{
+		Description: models.Null[string](),
+		Permissions: []string{"document:read", "document:update"},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(role.Name, role.Permissions)
+}
+```
+
+`Permissions` replaces the whole list, so the role now has exactly these two permissions. The program prints:
+
+```text
+Editor [document:read document:update]
+```
+
+## Example: add an extended role
+
+`Extends` replaces the whole list of extended roles. To add one, read the role, append to its list, and send the whole list:
+
+```go
+role, err := client.Roles.Get(ctx, "admin")
+if err != nil {
+	return err
+}
+role, err = client.Roles.Update(ctx, "admin", models.RoleUpdate{
+	Extends: append(role.Extends, "editor"),
+})
+if err != nil {
+	return err
+}
+fmt.Println(role.Extends)
+```
+
+For a role that extended `viewer`, the code prints `[viewer editor]`.
+
+If two processes change the extended roles of one role at the same time, the last update wins and the change of the other process is lost.
+
+The policy decision point (PDP) gets the change a moment after the call returns. Until then, a check can still use the old policy.
+
+## `Roles.Update` return value and errors
+
+On success, `Roles.Update` returns a `*models.RoleRead` with the role after the update. [Get a role](/sdk/golang/role/Get/#roleread-fields) lists its fields.
+
+If the call fails, `err` holds a `*permit.Error` with the HTTP status and the details of the reply. Check for a cause with `errors.Is`:
+
+| Sentinel error | Cause |
+| --- | --- |
+| `permit.ErrNotFound` | HTTP 404: no role with that key or ID exists in the environment. |
+| `permit.ErrValidation` | HTTP 422: a field failed validation. The `Validation` field of the `*permit.Error` lists the fields. |
+| `permit.ErrInvalidConfig` | `roleKey` is empty or holds a character that a URL path can't hold, such as `/`. The SDK sends no request. |
+| `permit.ErrUnauthorized`, `permit.ErrForbidden` | HTTP 401 or 403: the API key is invalid or has no access to the environment. |
+
+The SDK retries `Roles.Update` after HTTP 429, 500, 502, 503, or 504 and after a failed connection. [Errors and retries](/sdk/golang/errors-and-retries/) describes the error type and the retry rules.
+
+## Related role methods
+
+- [Assign permissions to a role with the Go SDK](/sdk/golang/role/AssignPermissions/)
+- [Create a role with the Go SDK](/sdk/golang/role/Create/)
+- [Get a role with the Go SDK](/sdk/golang/role/Get/)
+- [Delete a role with the Go SDK](/sdk/golang/role/Delete/)

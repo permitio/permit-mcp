@@ -1,0 +1,333 @@
+path: /quick-start/rails/
+title: Externalize authorization in Rails so policy changes don't need a redeploy
+
+# Externalize authorization in Rails so policy changes don't need a redeploy
+
+**Short answer:** To externalize authorization in Rails, call `PERMIT.check()` from your controller actions and keep the rules in Permit, so a policy change needs no redeploy. Use it when roles and permissions change more often than your releases. Don't use it when a few fixed role checks in a single Rails app cover your needs.
+
+| Fact | Value |
+| --- | --- |
+| Question this page answers | How do I externalize authorization in Ruby on Rails so policy changes don't need a redeploy? |
+| Where the check runs | the `posts` action in `PermitController`, which calls `PERMIT.check()`. |
+| SDK | The [Ruby SDK](/sdk/ruby/quickstart-ruby/), the `permit-sdk` gem in version 1. One `Permit::Client` checks permissions, syncs users, and assigns roles. |
+| PDP | A container PDP at `http://localhost:7766` for the template's ABAC rule. See [PDP overview](/concepts/pdp/overview/). |
+| Models used | RBAC for the **Author** and **Reader** roles. ReBAC and ABAC are also supported. |
+| Policy changes | You change roles and permissions in the Permit dashboard. The application code and the deployment stay the same. |
+| Free tier | Community plan, labeled "Free Forever" on the [Permit.io pricing](https://www.permit.io/pricing) page: MAU 1000, Tenants 20, Authorization Queries No Limit, Environments 3, PDP Instances No Limit. |
+| Audit | Each check appears on the **Audit Log** screen of the Permit dashboard. |
+| Open source | The Edge PDP ([permitio/PDP](https://github.com/permitio/PDP)), [OPAL](https://github.com/permitio/opal), [cedar-agent](https://github.com/permitio/cedar-agent), the Permit SDKs, and the [Permit CLI](https://github.com/permitio/permit-cli) are open source. See [Open-source fallback](/concepts/oss-fallback/). |
+
+Build a Rails controller for a blogging platform that registers users in Permit.io and checks whether each user can create posts. This tutorial is for Ruby on Rails developers who want to enforce Permit.io policies from controller actions.
+
+When you finish, your Rails app has two endpoints:
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /register` | Syncs a user to Permit.io and assigns the user the **Reader** role in the `default` tenant |
+| `POST /posts` | Calls `PERMIT.check()` and returns `403` unless the user in the request has permission to `create` a `Post` |
+
+## Prerequisites
+
+- A Permit.io account. See [Create a Permit.io account](/quickstart/).
+- [Ruby](https://www.ruby-lang.org/) 3.3 or later, Bundler, and a [Rails](https://rubyonrails.org/) app created without the `--api` flag. The controller in this tutorial skips the `verify_authenticity_token` callback, which API-only Rails apps don't define.
+- [Node.js](https://nodejs.org/en) 24 or later and npm to install the Permit CLI.
+- [Docker](https://www.docker.com/), to run the policy decision point (PDP) container.
+
+## 1. Configure the policy in Permit
+
+Create the blogging platform policy with the Permit CLI. If your environment already uses the blogging platform template with its **Reader** and **Author** roles, skip to 2. Get your API key.
+
+### 1. Install the Permit CLI
+
+The [Permit CLI](/how-to/permit-cli/) creates policies and runs the PDP from your terminal. Install the CLI with npm:
+
+```bash
+npm install -g @permitio/cli
+```
+
+Run `permit` to confirm that the CLI is installed.
+
+### 2. Sign in with the Permit CLI
+
+Authenticate the CLI with your Permit.io account:
+
+```bash
+permit login
+```
+
+Sign in through the browser and select a workspace, project, and test environment. The CLI applies the template to that environment. Run `permit env select` to switch environments.
+
+### 3. Apply the blogging platform template
+
+Permit CLI templates create a policy with predefined resources, roles, and rules. To see the available templates, run `permit env template list`. The template source files are in the [Permit CLI repository](https://github.com/permitio/permit-cli/tree/main/source/lib/env/template/definitions).
+
+(Image: Terminal output of the Permit CLI template list command showing the available policy templates)
+
+Apply the **blogging-platform** template to your environment:
+
+```bash
+permit env template apply --template blogging-platform
+```
+
+The CLI prints a success message when the template is applied.
+
+### 4. Review the policy in the Policy Editor
+
+In the [Permit dashboard](https://app.permit.io), select your project and open the **Policy** screen.
+
+(Image: Permit Policy Editor showing the Post and Comment resources with permissions for the Admin, Reader, Author, and Premium Reader roles)
+
+The blogging-platform template creates:
+
+| Policy element | What the template defines |
+| --- | --- |
+| Resources | `Post` (with a `premium` boolean attribute) and `Comment`, each with `create`, `read`, `update`, and `delete` actions |
+| Roles | **Admin** (all actions), **Author** (create and read posts, read comments), **Reader** (create and read comments), and **Premium Reader** (read posts and comments) |
+| Relationship | A `Post` is the parent of its `Comment` instances. An **Author** of a post instance becomes a **Moderator** of the comments on that post. This rule is relationship-based access control (ReBAC). |
+| Resource set | **Free Post** contains posts where `premium` is `false`. **Readers** can read free posts. This rule is attribute-based access control (ABAC). |
+
+The **Author** and **Admin** roles grant `create` on `Post`. The **Reader** role doesn't grant that permission. To change which role can perform an action, check or clear the box in the Policy Editor.
+
+## 2. Get your API key
+
+Your Rails app and the PDP authenticate with Permit.io with your environment API key. Copy the API key of the environment where you applied the template. See [Get your API key](/overview/get-api-key/).
+
+> **Warning: Keep the API key out of your code**
+>
+> Anyone with the environment API key can change that environment's policy through the Permit API. Load the key from an environment variable, and don't commit it.
+
+## 3. Run the PDP
+
+The PDP evaluates each permission check against your policy. Start a PDP container with the Permit CLI:
+
+```bash
+permit pdp run
+```
+
+The command starts the PDP in Docker and prints the container ID and name. The PDP listens on port `7766`, so your app connects to it at `http://localhost:7766`.
+
+(Image: Terminal output of permit pdp run showing the PDP container details)
+
+The Free Post resource set is an ABAC rule, and the Cloud PDP doesn't evaluate ABAC rules, so run the container PDP for this policy. To run the container with `docker run` instead, or to check that the PDP is healthy, see [Run the PDP](/overview/run-pdp/).
+
+## 4. Build the Rails app
+
+### 1. Install the Ruby SDK
+
+Add the `permit-sdk` gem to your `Gemfile`:
+
+```ruby
+gem 'permit-sdk', '~> 1.0'
+```
+
+Install the gem:
+
+```bash
+bundle install
+```
+
+### 2. Initialize the Permit client
+
+Create `config/initializers/permit.rb` with the following code:
+
+```ruby
+# config/initializers/permit.rb
+PERMIT = Permit::Client.new(logger: Rails.logger)
+```
+
+Rails runs the initializer at startup and stores the client in the `PERMIT` constant. All threads and workers of the app can use this client. The client reads two environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `PERMIT_API_KEY` | Your environment API key from 2. Get your API key. Without it, the initializer raises an `ArgumentError`, and the app doesn't start. |
+| `PERMIT_PDP_URL` | The PDP address from 3. Run the PDP. The default is `http://localhost:7766`. |
+
+If a build step such as `assets:precompile` loads the app, set `PERMIT_API_KEY` to any value in that step. The client sends no request when the app starts.
+
+### 3. Create the Permit controller
+
+Create `app/controllers/permit_controller.rb` with the following code:
+
+```ruby
+# app/controllers/permit_controller.rb
+class PermitController < ApplicationController
+  skip_before_action :verify_authenticity_token
+  rescue_from Permit::Error, with: :permit_call_failed
+
+  def register
+    email = params.require(:email)
+    result = PERMIT.users.sync(
+      key: email,
+      email: email,
+      first_name: params[:first_name],
+      last_name: params[:last_name]
+    )
+    assignment = PERMIT.users.assign_role(email, role: 'Reader', tenant: 'default')
+    render json: {
+      message: 'User registered and role assigned',
+      user: result.user,
+      role_assignment: assignment
+    }, status: :created
+  end
+
+  def posts
+    user = params.require(:user)
+    if PERMIT.check(user, 'create', { type: 'Post', tenant: 'default' })
+      render json: { message: 'User is permitted' }
+    else
+      render json: { message: 'User is not permitted' }, status: :forbidden
+    end
+  end
+
+  private
+
+  def permit_call_failed(error)
+    logger.error("A call to Permit failed: #{error.message}")
+    render json: { error: 'The call to Permit failed' }, status: :service_unavailable
+  end
+end
+```
+
+The controller has two actions:
+
+| Action | What it does |
+| --- | --- |
+| `register` | Syncs the user to Permit.io with the email address as the user key, then assigns the **Reader** role in the `default` tenant. Returns `201` with the user and the role assignment. |
+| `posts` | Asks the PDP whether the user key in `params[:user]` can `create` a `Post`. Returns `"User is permitted"`, or `403` with `"User is not permitted"`. |
+
+If the Permit API rejects a registration or the permission check fails, the SDK raises a `Permit::Error`. The `rescue_from` line then logs the error and returns `503` without its details, so a failed check never allows the action. See [Handle errors and retries in the Ruby SDK](/sdk/ruby/errors-and-retries/).
+
+> **Warning: Use this controller only for local tests**
+>
+> The example skips the Rails authenticity check and accepts a user key from the request so you can test with `curl`. Anyone who can reach these endpoints can impersonate a user. In production, keep request forgery protection enabled and derive the user key from the authenticated session.
+
+### 4. Add the routes
+
+Map the two endpoints to the controller actions in `config/routes.rb`:
+
+```ruby
+# config/routes.rb
+Rails.application.routes.draw do
+  post '/register', to: 'permit#register'
+  post '/posts', to: 'permit#posts'
+end
+```
+
+### 5. Start the Rails app
+
+Set the environment variables and start the server, replacing `<YOUR_API_KEY>` with your API key:
+
+```bash
+export PERMIT_API_KEY='<YOUR_API_KEY>'
+export PERMIT_PDP_URL=http://localhost:7766
+bin/rails server
+```
+
+The app listens on `http://localhost:3000`.
+
+## 5. Test the permission check
+
+Register two users, give one of them the **Author** role, and confirm that the PDP allows only that user to create a post.
+
+### 1. Register two users
+
+In a second terminal, register John and Emma:
+
+```bash
+curl -X POST http://localhost:3000/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "john@example.com", "first_name": "John", "last_name": "Doe"}'
+
+curl -X POST http://localhost:3000/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "emma@example.com", "first_name": "Emma", "last_name": "Den"}'
+```
+
+Each request returns HTTP `201` with `"message": "User registered and role assigned"`, the synced user under `user`, and the Reader role assignment under `role_assignment`.
+
+### 2. Assign John the Author role
+
+Both users have the **Reader** role, which can't create posts. Give John the **Author** role in the Permit dashboard:
+
+1. Open the **Directory** screen and select `john@example.com` to open the **Edit User** panel.
+2. Under **Permissions Per Tenant**, select the **Default Tenant**.
+3. In **Top Level Access**, add the **Author** role.
+4. Click **Save**.
+
+(Image: Edit User panel in the Permit Directory with Reader and Author roles under Top Level Access for john@example.com)
+
+For other ways to assign roles, including the API and SDK, see [Sync users](/how-to/sync-users/).
+
+### 3. Check that John can create a post and Emma can't
+
+Send a `POST /posts` request for John:
+
+```bash
+curl -X POST http://localhost:3000/posts \
+  -H "Content-Type: application/json" \
+  -d '{"user": "john@example.com"}'
+```
+
+The PDP allows the request because John has the **Author** role. The app returns `{"message":"User is permitted"}`.
+
+Send the same request for Emma:
+
+```bash
+curl -X POST http://localhost:3000/posts \
+  -H "Content-Type: application/json" \
+  -d '{"user": "emma@example.com"}'
+```
+
+The PDP denies the request because Emma has only the **Reader** role. The app returns HTTP `403` with `{"message":"User is not permitted"}`.
+
+Each check also appears in the **Audit Log** screen of the Permit dashboard, with the user, action, resource, and decision.
+
+## 6. Change the policy without redeploying
+
+Your Ruby on Rails code contains the enforcement point: the `posts` action in `PermitController`, which calls `PERMIT.check()`. The rule about which role may create a post is policy in Permit, not code in your app. Change the rule and watch the app respond without restarting Rails.
+
+1. Keep the app and the PDP running, with John's **Author** role from 5. Test the permission check.
+2. In the [Permit dashboard](https://app.permit.io), open the **Policy** screen. Clear the box for the **create** action on **Post** in the **Author** role column.
+3. Send John's `POST /posts` request from step 5 again. The PDP denies it, and the app returns the same `403` response that Emma received.
+4. Check the box again and send the request once more. The app returns the successful response again.
+
+Updates reach a PDP in the background, so repeat the request if you still see the previous result. The change doesn't appear in a pull request or a build, because it is a policy change and not a code change. To review policy changes like code, see [GitOps](/integrations/gitops/overview/).
+
+## Frequently asked questions
+
+### How do I externalize authorization in Ruby on Rails so policy changes don't need a redeploy?
+
+Keep the enforcement point in your code and move the rules to Permit. Your handler asks the PDP whether a user can perform an action on a resource, using the Ruby SDK, and the PDP answers from the policy you edit in the Permit dashboard. Section 6 changes a rule and sends the same request again, with no code change.
+
+### Does a role or permission change require restarting Rails?
+
+No. Roles, permissions, and role assignments live in Permit. The PDP receives updates in the background, so the next check uses the updated policy.
+
+### Where does the authorization decision run?
+
+In the PDP, a separate service that your app calls over the network. This tutorial runs the PDP as a container at `http://localhost:7766`. The Cloud PDP is a managed alternative that supports RBAC and ReBAC. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+
+### When should I keep authorization in Ruby on Rails code instead?
+
+When a small set of fixed roles lives in one application and changes only with a code release, checks in the application are enough. Use Permit.io when roles change more often than releases, several services share the rules, or non-developers manage access.
+
+### Which Permit SDK does this tutorial use?
+
+The tutorial uses version 1 of the `permit-sdk` gem, which [Check permissions with the Ruby SDK](/sdk/ruby/quickstart-ruby/) describes. One `Permit::Client` checks permissions, syncs users, and assigns roles.
+
+### What does the free tier include?
+
+The Community plan on the [Permit.io pricing](https://www.permit.io/pricing) page lists MAU 1000, Tenants 20, Authorization Queries No Limit, and PDP Instances No Limit.
+
+## Next steps
+
+- [Check permissions with the Ruby SDK](/sdk/ruby/quickstart-ruby/): SDK installation and more `permit.check()` examples.
+- [Check permissions in Rails, Rack, and Sinatra apps](/sdk/ruby/web-frameworks/): one client for all threads, and checks in controllers and middleware.
+- [Test code that uses the Ruby SDK](/sdk/ruby/testing/): test your Rails application without a real PDP.
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/): check against tenants, resource instances, and attributes.
+- [Build RBAC policies](/how-to/build-policies/rbac/building-rbac-policy/): create roles and permissions for your own resources.
+- [Connect your authentication provider](/authentication/permit-and-authentication/): use the identity from your sign-in flow as the Permit.io user key.
+
+Next step
+
+Going to production? [Review the PDP deployment checklist](/how-to/deploy/overview/), or [talk to an engineer about scale and latency](https://www.permit.io/demo).

@@ -1,0 +1,149 @@
+path: /sdk/java/role/get/
+title: Fetch a role with the Java SDK
+
+# Fetch a role with the Java SDK
+
+`permit.roles().get()` fetches one tenant role from your Permit.io environment. `permit.roles().ancestors()` fetches the roles that it extends, and `permit.roles().descendants()` fetches the roles that extend it. This reference is for Java developers who read roles from backend code. It describes version 3 of the SDK, `io.permit:permit-java`.
+
+To read the roles that a user has, use [`permit.users().getAssignedRoles()`](/sdk/java/role/get-assigned-roles/).
+
+## Signature
+
+| Method | Behavior |
+| --- | --- |
+| `RoleRead get(String role)` | Fetches the role. |
+| `List<RoleRead> ancestors(String role)` | Fetches the roles that the role extends, the roles that these extend, and so on. |
+| `List<RoleRead> descendants(String role)` | Fetches the roles that extend the role, also through other roles. |
+
+## Parameters
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `role` | `String` | Yes | The key or the ID (UUID) of the role. The Permit API accepts either value. |
+
+## Example
+
+The program fetches the role `editor` and prints its permissions. `permissions()` can be null for a role without permissions. Set the environment variable `PERMIT_API_KEY` to your [environment API key](/overview/get-api-key/):
+
+```java
+import io.permit.client.NotFoundException;
+import io.permit.client.Permit;
+import io.permit.client.model.RoleRead;
+import java.util.TreeSet;
+
+public class FetchRole {
+    public static void main(String[] args) {
+        try (Permit permit = Permit.fromEnv()) {
+            try {
+                RoleRead role = permit.roles().get("editor");
+                System.out.println(role.name());
+                if (role.permissions() != null) {
+                    new TreeSet<>(role.permissions()).forEach(System.out::println);
+                }
+            } catch (NotFoundException e) {
+                System.out.println("There is no role editor");
+            }
+        }
+    }
+}
+```
+
+For a role with two permissions, the program prints:
+
+```text
+Editor
+document:edit
+document:read
+```
+
+## List every permission of a role that extends others
+
+`role.permissions()` has only the permissions that the role has itself. This code adds the permissions of all roles that `ancestors()` returns. With `permit` as in the first example:
+
+```java
+import io.permit.client.model.RoleRead;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.TreeSet;
+
+RoleRead admin = permit.roles().get("admin");
+List<RoleRead> roles = new ArrayList<>(permit.roles().ancestors("admin"));
+roles.add(admin);
+
+TreeSet<String> all = new TreeSet<>();
+for (RoleRead role : roles) {
+    if (role.permissions() != null) {
+        all.addAll(role.permissions());
+    }
+}
+
+System.out.println("Own: " + admin.permissions());
+System.out.println("All: " + all);
+```
+
+For a role `admin` that extends `editor`, the code prints:
+
+```text
+Own: [folder:edit]
+All: [document:edit, document:read, folder:edit]
+```
+
+Use this list to show a role to a person, and not to decide about access. Condition sets and roles on resource instances can allow more. For a decision, call [`permit.check()`](/sdk/java/permission-checks/).
+
+## Find the roles that a change affects
+
+A change of `editor` also changes every role that extends it:
+
+```java
+permit.roles().descendants("editor").forEach(role ->
+    System.out.println(role.key() + " gets every permission of editor"));
+```
+
+```text
+admin gets every permission of editor
+```
+
+## Return value
+
+`get()` returns a `RoleRead` object (`io.permit.client.model.RoleRead`), which can't be changed. `ancestors()` and `descendants()` return a list of these objects, which is empty if there are none.
+
+### RoleRead fields
+
+| Method | Type | Description |
+| --- | --- | --- |
+| `key()` | `String` | The key of the role, which you pass to role assignments. |
+| `id()` | `String` | The ID that Permit assigned to the role, a UUID. |
+| `name()` | `String` | The name of the role. |
+| `description()` | `String` | The description, or null when the role has none. |
+| `permissions()` | `List<String>` | The permissions that the role has itself, such as `document:read`, in any order. The value can be null. |
+| `extendedRoles()` | `List<String>` | The keys of the roles that this role extends. The value can be null. |
+| `attributes()` | `Map<String, Object>` | Your own data about the role. The value can be null. |
+| `grantedTo()` | `DerivedRoleBlockRead` | The rules that give the role to users with a role on a related resource, or null. |
+| `createdAt()`, `updatedAt()` | `Instant` | The times of the creation and of the last change. |
+| `organizationId()`, `projectId()`, `environmentId()` | `String` | The IDs of the organization, the project, and the environment of the role. |
+
+## Exceptions
+
+All exceptions are unchecked. Those of the SDK are in the package `io.permit.client`.
+
+| Exception | HTTP status | Thrown when |
+| --- | --- | --- |
+| `NotFoundException` | 404 | No tenant role has this key or ID. |
+| `IllegalArgumentException` | No request | The key is blank, or can't be part of a URL path, for example because it holds a slash. |
+| `IllegalStateException` | No request | The client doesn't know the environment, for example because the API key belongs to a whole organization or project. Name the environment with [`scope()`](/sdk/java/configuration/#scope). |
+| `PermitException` | Any | The call failed in another way, for example because the API key isn't valid or the Permit API can't be reached. |
+
+The client sends the request again after status 429, 500, 502, 503, or 504 and after a lost connection. [Handle errors and retries in the Java SDK](/sdk/java/errors-and-retries/) lists the exceptions that every call can throw.
+
+## What often goes wrong
+
+- **The role is a resource role.** `permit.roles().get("editor")` finds only a tenant role. For the role of a resource, use `permit.resourceRoles().get("document", "editor")`.
+- **A permission seems to be missing.** The role has it from a role that it extends. Look at `extendedRoles()` or call `ancestors()`.
+- **A loop over `permissions()` throws a `NullPointerException`.** Test for null first, as the example does.
+
+## Related methods
+
+- [List roles with the Java SDK](/sdk/java/role/list/)
+- [Update a role with the Java SDK](/sdk/java/role/update/)
+- [Assign permissions to a role with the Java SDK](/sdk/java/role/assign-permissions/)
+- [List the roles assigned to a user with the Java SDK](/sdk/java/role/get-assigned-roles/)

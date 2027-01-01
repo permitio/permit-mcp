@@ -1,0 +1,351 @@
+path: /quick-start/nest/
+title: Externalize authorization in NestJS so policy changes don't need a redeploy
+
+# Externalize authorization in NestJS so policy changes don't need a redeploy
+
+**Short answer:** To externalize authorization in NestJS, protect routes with a guard that calls `permit.check()` and keep the rules in Permit, so a policy change needs no redeploy. Use it when roles and permissions change more often than your releases. Don't use it when a few fixed role checks in one application cover your needs.
+
+| Fact | Value |
+| --- | --- |
+| Question this page answers | How do I externalize authorization in NestJS so policy changes don't need a redeploy? |
+| Where the check runs | `PermitGuard`, which calls `permit.check()` before the route handler runs. |
+| SDK | Node.js SDK, `permitio` on npm. The code in this tutorial was checked against version 3.0.0, which needs Node.js 22.13.0 or later. See [Check permissions with the Node.js SDK](/sdk/nodejs/quickstart-nodejs/). |
+| PDP | A container PDP at `http://localhost:7766` for the template's ABAC rule. See [PDP overview](/concepts/pdp/overview/). |
+| Models used | RBAC for the **Author** and **Reader** roles. ReBAC and ABAC are also supported. |
+| Policy changes | You change roles and permissions in the Permit dashboard. The application code and the deployment stay the same. |
+| Free tier | Community plan, labeled "Free Forever" on the [Permit.io pricing](https://www.permit.io/pricing) page: MAU 1000, Tenants 20, Authorization Queries No Limit, Environments 3, PDP Instances No Limit. |
+| Audit | Each check appears on the **Audit Log** screen of the Permit dashboard. |
+| Open source | The Edge PDP ([permitio/PDP](https://github.com/permitio/PDP)), [OPAL](https://github.com/permitio/opal), [cedar-agent](https://github.com/permitio/cedar-agent), the Permit SDKs, and the [Permit CLI](https://github.com/permitio/permit-cli) are open source. See [Open-source fallback](/concepts/oss-fallback/). |
+
+Build a NestJS app for a blogging platform that registers users in Permit.io and uses a NestJS guard to check who can create posts. This tutorial is for Node.js backend developers who want to enforce Permit.io policies in NestJS controllers.
+
+When you finish, your NestJS app has two endpoints:
+
+| Endpoint | What it does |
+| --- | --- |
+| `POST /register` | Syncs a user to Permit.io and assigns the user the **Reader** role in the `default` tenant |
+| `GET /posts` | Runs `PermitGuard`, which calls `permit.check()` and returns `403` unless the user has permission to `create` a `Post` |
+
+## Prerequisites
+
+- A Permit.io account. See [Create a Permit.io account](/quickstart/).
+- [Node.js](https://nodejs.org/en) 24 or later and npm to run the NestJS app and install the Permit CLI.
+- [Docker](https://www.docker.com/), to run the policy decision point (PDP) container.
+- A NestJS project created with the Nest CLI (`nest new`). See [NestJS first steps](https://docs.nestjs.com/first-steps).
+
+## 1. Configure the policy in Permit
+
+Create the blogging platform policy with the Permit CLI. If your environment already uses the blogging platform template with its **Reader** and **Author** roles, skip to 2. Get your API key.
+
+### 1. Install the Permit CLI
+
+The [Permit CLI](/how-to/permit-cli/) creates policies and runs the PDP from your terminal. Install the CLI with npm:
+
+```bash
+npm install -g @permitio/cli
+```
+
+Run `permit` to confirm that the CLI is installed.
+
+### 2. Sign in with the Permit CLI
+
+Authenticate the CLI with your Permit.io account:
+
+```bash
+permit login
+```
+
+Sign in through the browser and select a workspace, project, and test environment. The CLI applies the template to that environment. Run `permit env select` to switch environments.
+
+### 3. Apply the blogging platform template
+
+Permit CLI templates create a policy with predefined resources, roles, and rules. To see the available templates, run `permit env template list`. The template source files are in the [Permit CLI repository](https://github.com/permitio/permit-cli/tree/main/source/lib/env/template/definitions).
+
+(Image: Terminal output of the Permit CLI template list command showing the available policy templates)
+
+Apply the **blogging-platform** template to your environment:
+
+```bash
+permit env template apply --template blogging-platform
+```
+
+The CLI prints a success message when the template is applied.
+
+### 4. Review the policy in the Policy Editor
+
+In the [Permit dashboard](https://app.permit.io), select your project and open the **Policy** screen.
+
+(Image: Permit Policy Editor showing the Post and Comment resources with permissions for the Admin, Reader, Author, and Premium Reader roles)
+
+The blogging-platform template creates:
+
+| Policy element | What the template defines |
+| --- | --- |
+| Resources | `Post` (with a `premium` boolean attribute) and `Comment`, each with `create`, `read`, `update`, and `delete` actions |
+| Roles | **Admin** (all actions), **Author** (create and read posts, read comments), **Reader** (create and read comments), and **Premium Reader** (read posts and comments) |
+| Relationship | A `Post` is the parent of its `Comment` instances. An **Author** of a post instance becomes a **Moderator** of the comments on that post. This rule is relationship-based access control (ReBAC). |
+| Resource set | **Free Post** contains posts where `premium` is `false`. **Readers** can read free posts. This rule is attribute-based access control (ABAC). |
+
+The **Author** and **Admin** roles grant `create` on `Post`. The **Reader** role doesn't grant that permission. To change which role can perform an action, check or clear the box in the Policy Editor.
+
+## 2. Get your API key
+
+Your NestJS app and the PDP authenticate with Permit.io with your environment API key. Copy the API key of the environment where you applied the template. See [Get your API key](/overview/get-api-key/).
+
+> **Warning: Keep the API key out of your code**
+>
+> Anyone with the environment API key can change that environment's policy through the Permit API. Load the key from an environment variable, and don't commit it.
+
+## 3. Run the PDP
+
+The PDP evaluates each `permit.check()` call against your policy. Start a PDP container with the Permit CLI:
+
+```bash
+permit pdp run
+```
+
+The command starts the PDP in Docker and prints the container ID and name. The PDP listens on port `7766`, so your app connects to it at `http://localhost:7766`.
+
+(Image: Terminal output of permit pdp run showing the PDP container details)
+
+The Free Post resource set is an ABAC rule, and the Cloud PDP doesn't evaluate ABAC rules, so run the container PDP for this policy. To run the container with `docker run` instead, or to check that the PDP is healthy, see [Run the PDP](/overview/run-pdp/).
+
+## 4. Build the NestJS app
+
+### 1. Install the Node.js SDK
+
+In your NestJS project directory, install the Permit Node.js SDK:
+
+```bash
+npm install permitio
+```
+
+For all SDK options, see the [Node.js SDK quickstart](/sdk/nodejs/quickstart-nodejs/).
+
+### 2. Create the Permit client provider
+
+Create the file `src/permit/permit.provider.ts` with the following code. Your project structure can differ; adjust the import paths in the next steps if it does. The imports end in `.js`, which works in both the ES module and the CommonJS projects that `nest new` creates.
+
+```typescript
+// src/permit/permit.provider.ts
+import { Permit } from 'permitio';
+
+export const permit = new Permit({
+  token: process.env.PERMIT_API_KEY!,
+  pdp: process.env.PDP_URL!,
+});
+```
+
+The file creates one `Permit` client that the controller and the guard import. The client reads two environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `PERMIT_API_KEY` | Your environment API key from 2. Get your API key |
+| `PDP_URL` | The PDP address from 3. Run the PDP: `http://localhost:7766` |
+
+### 3. Create a guard that calls permit.check()
+
+A NestJS guard runs before a route handler and decides whether the request reaches the handler. Create the file `src/permit/permit.guard.ts` with the following code:
+
+```typescript
+// src/permit/permit.guard.ts
+import { CanActivate, ExecutionContext, Injectable, HttpException, HttpStatus } from '@nestjs/common';
+import { permit } from './permit.provider.js';
+
+// This guard checks if the user has access to the resource
+@Injectable()
+export class PermitGuard implements CanActivate {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
+    const request = context.switchToHttp().getRequest();
+    const user = request.headers['x-user'];
+    const action = 'create';
+    const resource = 'Post';
+    if (!user) {
+      throw new HttpException('Missing permission info', HttpStatus.BAD_REQUEST);
+    }
+
+    try {
+      const permitted = await permit.check(user, action, resource);
+      return permitted;
+    } catch (err) {
+      throw new HttpException('Permission check failed', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+}
+```
+
+`PermitGuard` reads the user key from the `x-user` request header and calls `permit.check()` with the action `create` and the resource `Post`. `permit.check()` resolves to `true` or `false`, and throws when the PDP can't be reached or answers with an error. When the guard returns `false`, NestJS rejects the request with HTTP `403`. When the header is missing, the guard returns HTTP `400`. When `permit.check()` throws, the guard returns HTTP `500`.
+
+To protect other routes, such as commenting or editing, change the action and resource values, or read them from the route.
+
+> **Note**
+>
+> In a production app, take the user key from your authenticated session. This example reads the user key from a header so that you can test the route with `curl`.
+
+### 4. Add the register and posts routes to AppController
+
+Replace the contents of `src/app.controller.ts` with the following code. The Nest CLI registers `AppController` in `src/app.module.ts`, so you don't need to change the module.
+
+```typescript
+// src/app.controller.ts
+import { Controller, Post, Body, HttpException, HttpStatus, UseGuards, Get } from '@nestjs/common';
+import { permit } from './permit/permit.provider.js';
+import { PermitGuard } from './permit/permit.guard.js';
+
+@Controller()
+export class AppController {
+  @Post('register')
+  async register(@Body() body: { email: string, first_name: string, last_name: string }) {
+    const { email, first_name, last_name } = body;
+    if (!email || !first_name || !last_name) {
+      throw new HttpException('Missing required fields', HttpStatus.BAD_REQUEST);
+    }
+    try {
+      const user = await permit.api.users.sync({
+        key: email,
+        email,
+        first_name,
+        last_name,
+      });
+      const assignedRole = {
+        user: email,
+        role: 'Reader',
+        tenant: 'default'
+      };
+      const response = await permit.api.users.assignRole(assignedRole);
+
+      // Continue with the rest of the code
+      return {
+        message: 'User registered and role assigned',
+        user,
+        response
+      };
+    } catch (err) {
+      throw new HttpException('Failed to sync user', HttpStatus.INTERNAL_SERVER_ERROR);
+    }
+  }
+
+  // middleware to check if the user has access to the resource
+  @UseGuards(PermitGuard)
+  @Get('posts')
+  getPosts() {
+    return { message: "You have passed the auth check" };
+  }
+}
+```
+
+- The `register` handler syncs the user to Permit.io with `permit.api.users.sync()`, then assigns the user the **Reader** role in the `default` tenant. The user's email address is the user key in Permit.io.
+- The `getPosts` handler returns a message only when `PermitGuard` allows the request. `@UseGuards(PermitGuard)` applies the guard to this route.
+
+### 5. Start the NestJS app
+
+Set the environment variables and start the app, replacing `<YOUR_API_KEY>` with your API key:
+
+```bash
+export PERMIT_API_KEY='<YOUR_API_KEY>'
+export PDP_URL=http://localhost:7766
+npm run start
+```
+
+A project created with `nest new` listens on `http://localhost:3000`.
+
+## 5. Test the permission check
+
+Register two users, give one of them the **Author** role, and confirm that the guard allows only that user through `GET /posts`.
+
+### 1. Register two users
+
+In a second terminal, register John and Emma:
+
+```bash
+curl -X POST http://localhost:3000/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "john@example.com", "first_name": "John", "last_name": "Doe"}'
+
+curl -X POST http://localhost:3000/register \
+  -H "Content-Type: application/json" \
+  -d '{"email": "emma@example.com", "first_name": "Emma", "last_name": "Den"}'
+```
+
+Each request returns `"message": "User registered and role assigned"`, the result of `permit.api.users.sync()` under `user` (the synced user and a `created` flag), and the role assignment under `response`, with `"role": "Reader"` and `"tenant": "default"`. Both users appear in the **Directory** screen of the Permit dashboard.
+
+### 2. Assign John the Author role
+
+Both users have the **Reader** role, which can't create posts. Give John the **Author** role in the Permit dashboard:
+
+1. Open the **Directory** screen and select `john@example.com` to open the **Edit User** panel.
+2. Under **Permissions Per Tenant**, select the **Default Tenant**.
+3. In **Top Level Access**, add the **Author** role.
+4. Click **Save**.
+
+(Image: Edit User panel in the Permit Directory with Reader and Author roles under Top Level Access for john@example.com)
+
+For other ways to assign roles, including the API and SDK, see [Sync users](/how-to/sync-users/).
+
+### 3. Check that the guard allows John and blocks Emma
+
+Send a `GET /posts` request as John:
+
+```bash
+curl http://localhost:3000/posts -H "x-user: john@example.com"
+```
+
+The PDP allows the request because John has the **Author** role. The app returns `{"message":"You have passed the auth check"}`.
+
+Send the same request as Emma:
+
+```bash
+curl http://localhost:3000/posts -H "x-user: emma@example.com"
+```
+
+The PDP denies the request because Emma has only the **Reader** role. NestJS returns HTTP `403` with `{"message":"Forbidden resource","error":"Forbidden","statusCode":403}`.
+
+Each check also appears in the **Audit Log** screen of the Permit dashboard, with the user, action, resource, and decision.
+
+## 6. Change the policy without redeploying
+
+Your NestJS code contains the enforcement point: `PermitGuard`, which calls `permit.check()` before the route handler runs. The rule about which role may create a post is policy in Permit, not code in your app. Change the rule and watch the app respond without restarting the NestJS app.
+
+1. Keep the app and the PDP running, with John's **Author** role from 5. Test the permission check.
+2. In the [Permit dashboard](https://app.permit.io), open the **Policy** screen. Clear the box for the **create** action on **Post** in the **Author** role column.
+3. Send John's `GET /posts` request from step 5 again. The PDP denies it, and the app returns the same `403` response that Emma received.
+4. Check the box again and send the request once more. The app returns the successful response again.
+
+Updates reach a PDP in the background, so repeat the request if you still see the previous result. The change doesn't appear in a pull request or a build, because it is a policy change and not a code change. To review policy changes like code, see [GitOps](/integrations/gitops/overview/).
+
+## Frequently asked questions
+
+### How do I externalize authorization in NestJS so policy changes don't need a redeploy?
+
+Keep the enforcement point in your code and move the rules to Permit. Your handler asks the PDP whether a user can perform an action on a resource, using the Node.js SDK, and the PDP answers from the policy you edit in the Permit dashboard. Section 6 changes a rule and sends the same request again, with no code change.
+
+### Does a role or permission change require restarting the NestJS app?
+
+No. Roles, permissions, and role assignments live in Permit. The PDP receives updates in the background, so the next check uses the updated policy.
+
+### Where does the authorization decision run?
+
+In the PDP, a separate service that your app calls over the network. This tutorial runs the PDP as a container at `http://localhost:7766`. The Cloud PDP is a managed alternative that supports RBAC and ReBAC. See [Cloud PDP capabilities](/concepts/pdp/cloud-pdp-capabilities/).
+
+### When should I keep authorization in NestJS code instead?
+
+When a small set of fixed roles lives in one application and changes only with a code release, checks in the application are enough. Use Permit.io when roles change more often than releases, several services share the rules, or non-developers manage access.
+
+### Which Permit SDK does this tutorial use?
+
+Node.js SDK, `permitio` on npm. The code in this tutorial was checked against version 3.0.0, which needs Node.js 22.13.0 or later. See [Check permissions with the Node.js SDK](/sdk/nodejs/quickstart-nodejs/).
+
+### What does the free tier include?
+
+The Community plan on the [Permit.io pricing](https://www.permit.io/pricing) page lists MAU 1000, Tenants 20, Authorization Queries No Limit, and PDP Instances No Limit.
+
+## Next steps
+
+- [Check permissions with the Node.js SDK](/sdk/nodejs/quickstart-nodejs/): SDK installation, configuration, and more `permit.check()` examples.
+- [Check permissions with permit.check()](/how-to/enforce-permissions/check/): check against tenants, resource instances, and attributes.
+- [Build RBAC policies](/how-to/build-policies/rbac/overview/): create roles and permissions for your own resources.
+- [Permit Elements overview](/embeddable-uis/overview/): embed user management and other UI components in your app.
+
+Next step
+
+Going to production? [Review the PDP deployment checklist](/how-to/deploy/overview/), or [talk to an engineer about scale and latency](https://www.permit.io/demo).

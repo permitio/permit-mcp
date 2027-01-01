@@ -1,0 +1,117 @@
+path: /sdk/nodejs/role/delete-role/
+title: Delete a role with the Node.js SDK
+
+# Delete a role with the Node.js SDK
+
+`permit.api.roles.delete()` deletes a role, identified by key or ID, from the Permit.io environment that your Node.js SDK client is connected to. This reference is for backend developers who manage roles from code.
+
+Permit deletes with the role:
+
+- Its permissions.
+- Its assignments, so every user who has the role loses it in all tenants.
+- Its condition set rules.
+
+The roles that extend the deleted role stay, without the permissions that they had from it.
+
+## Prerequisites
+
+- The `permitio` package, version 3 or later, and the `PERMIT_API_KEY` environment variable with your [environment API key](/overview/get-api-key/). See [Create a Permit client](/sdk/nodejs/quickstart-nodejs/#3-create-a-permit-client).
+- An ES module for the examples, because they use `await` outside a function: a `.ts` file with `"type": "module"` in `package.json`, or an `.mjs` file.
+
+## Method signature
+
+| Method | Signature |
+| --- | --- |
+| `permit.api.roles.delete` | `delete(roleKey: string): Promise<void>` |
+
+`permit.api.deleteRole()` is deprecated in version 2.x, and version 3.0 removes it. Call `permit.api.roles.delete()` instead. See [Upgrading from 2.x](/sdk/nodejs/quickstart-nodejs/#upgrading-from-2x).
+
+## Parameters
+
+| Name | Type | Required | Description |
+| --- | --- | --- | --- |
+| `roleKey` | `string` | Yes | Key or ID of the role to delete. |
+
+> **Warning: You can't restore a deleted role**
+>
+> A role that you create later with the same key has no users. To stop the use of a role and keep its assignments, remove its permissions with `permit.api.roles.update("editor", { permissions: [] })`.
+
+## Example
+
+The example looks for users with the role first, and deletes the role only if there are none:
+
+```ts
+import { Permit } from "permitio";
+
+const permit = new Permit();
+
+for (const key of ["admin", "editor"]) {
+  const role = await permit.api.roles.get(key);
+  const assignments = await permit.api.roleAssignments.list({ role: role.id, perPage: 1 });
+
+  if (assignments.length === 0) {
+    await permit.api.roles.delete(key);
+    console.log(`Deleted ${key}`);
+  } else {
+    console.log(`Kept ${key}, because users have it`);
+  }
+}
+```
+
+```text
+Deleted admin
+Kept editor, because users have it
+```
+
+The example filters by the ID of the role, because the role of a resource can have the same key.
+
+The next example uses the same `permit` client.
+
+## Delete a role that may not exist
+
+`permit.api.roles.delete()` throws when there is no such role. If your code only needs the role to be gone, catch the error:
+
+```ts
+import { ApiErrorCode, PermitApiError } from "permitio";
+
+try {
+  await permit.api.roles.delete("no-such-role");
+} catch (error) {
+  if (error instanceof PermitApiError && error.errorCode === ApiErrorCode.NotFound) {
+    console.log("There was no such role");
+  } else {
+    throw error;
+  }
+}
+```
+
+```text
+There was no such role
+```
+
+## Return value
+
+`permit.api.roles.delete()` resolves to `undefined` when the role is deleted.
+
+## Errors
+
+| Error | Cause |
+| --- | --- |
+| `PermitApiError` with `status` `404` | No role with that key or ID exists in the environment. |
+| An error with the `name` `RequiredError` | The key is empty, `.`, or `..`, or it holds a character that a URL path can't hold, such as `/` or `?`. The SDK sends nothing. |
+| `PermitApiError` without a `status` | No answer arrived, and the change can be made all the same. `code` holds the reason, such as `ECONNRESET`. |
+| `PermitApiError` with `status` `401` or `403` | The API key has no access to the environment. |
+| `PermitContextError` | The SDK can't read what the API key gives access to, and doesn't send the call. The key is wrong, the Permit API can't be reached, or the key is for a project or an organization and no [environment is selected](/sdk/nodejs/environment-administration/#select-an-environment). |
+
+The SDK sends the request once, unless you turn on [retries](/sdk/nodejs/configuration/#retries). With retries, a first request can delete the role and lose its answer. The next one then finds no role, and the call throws a `PermitApiError` with `status` `404`.
+
+The SDK also writes one log line at the `error` level for each request that fails. The outputs on this page leave it out. See [Logging](/sdk/nodejs/configuration/#logging) and [Handle errors and retries in the Node.js SDK](/sdk/nodejs/errors-and-retries/).
+
+A policy decision point (PDP) can still allow users through the role for a moment after `delete()` resolves, until the change reaches it.
+
+## Related pages
+
+- [Update a role with the Node.js SDK](/sdk/nodejs/role/update-role/)
+- [Get a role with the Node.js SDK](/sdk/nodejs/role/get-role/)
+- [Unassign a role from a user with the Node.js SDK](/sdk/nodejs/role/unassign-role/)
+- [Delete role API endpoint](https://api.permit.io/v2/redoc#tag/Roles/operation/delete_role)
