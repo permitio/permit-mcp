@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -338,55 +339,59 @@ func TestWithoutABoundNothingIsSpent(t *testing.T) {
 	}
 }
 
+// TestTheBoundStopsTheRun has requests that can cost more than what is left. The bubble is for what
+// TestThePlannedChangeIsShown says of it.
 func TestTheBoundStopsTheRun(t *testing.T) {
-	read, _ := someTasks(t)
-	// The first request can cost this, more or less: what goes in at the price of writing it to
-	// the cache, and as much as can come out.
-	const worst = 3500*opusWrite + 8000*opusOutput
-	model := startModel(t, counting(perfect(t)))
+	synctest.Test(t, func(t *testing.T) {
+		read, _ := someTasks(t)
+		// The first request can cost this, more or less: what goes in at the price of writing it to
+		// the cache, and as much as can come out.
+		const worst = 3500*opusWrite + 8000*opusOutput
+		model := startModel(t, counting(perfect(t)))
 
-	// No request fits.
-	e := prepare(t, Settings{MaxUSD: worst - 0.01, Tasks: []string{read}})
-	report := e.Run(t.Context(), model.api(nil), &strings.Builder{})
-	if len(model.messages()) != 0 || len(report.Trials) != 0 ||
-		!strings.Contains(report.Stopped, "bound") {
-		t.Errorf("the report is %+v", report)
-	}
-
-	// One request fits, and the next one of the trial does not.
-	for name, tt := range map[string]struct {
-		maxUSD float64
-		call   string
-	}{
-		// It would, if what the first one took and put out did not count.
-		"after an answer": {0.19, `"name": "whoami", "input": {}`},
-		// It would, if the result of the call did not count, which is a long page.
-		"after a result": {
-			0.2, `"name": "read_doc", "input": {"path": "/sdk/golang/quickstart-golang/"}`,
-		},
-	} {
-		e = prepare(t, Settings{MaxUSD: tt.maxUSD, Tasks: []string{read}})
-		model = startModel(t, counting(func(g got) reply {
-			if g.turn() == 0 {
-				// It writes this much, so that the next request can cost more than the first.
-				return reply{body: `{"content": [{"type": "tool_use", "id": "a", ` + tt.call +
-					`}], "stop_reason": "tool_use",
-					"usage": {"input_tokens": 3000, "output_tokens": 50}}`}
-			}
-			return said("done")
-		}))
-		report = e.Run(t.Context(), model.api(nil), &strings.Builder{})
-		if len(model.messages()) != 1 || len(report.Trials) != 1 ||
+		// No request fits.
+		e := prepare(t, Settings{MaxUSD: worst - 0.01, Tasks: []string{read}})
+		report := e.Run(t.Context(), model.api(nil), &strings.Builder{})
+		if len(model.messages()) != 0 || len(report.Trials) != 0 ||
 			!strings.Contains(report.Stopped, "bound") {
-			t.Fatalf("%s: the report is %+v", name, report)
+			t.Errorf("the report is %+v", report)
 		}
-		trial := report.Trials[0]
-		if trial.Outcome != Failed || trial.Error != report.Stopped || trial.Requests != 1 ||
-			math.Abs(trial.CostUSD-(3000*opusInput+50*opusOutput)) > 1e-12 ||
-			len(trial.Calls) != 1 || trial.Calls[0].Failed {
-			t.Errorf("%s: the trial is %+v", name, trial)
+
+		// One request fits, and the next one of the trial does not.
+		for name, tt := range map[string]struct {
+			maxUSD float64
+			call   string
+		}{
+			// It would, if what the first one took and put out did not count.
+			"after an answer": {0.19, `"name": "whoami", "input": {}`},
+			// It would, if the result of the call did not count, which is a long page.
+			"after a result": {
+				0.2, `"name": "read_doc", "input": {"path": "/sdk/golang/quickstart-golang/"}`,
+			},
+		} {
+			e = prepare(t, Settings{MaxUSD: tt.maxUSD, Tasks: []string{read}})
+			model = startModel(t, counting(func(g got) reply {
+				if g.turn() == 0 {
+					// It writes this much, so that the next request can cost more than the first.
+					return reply{body: `{"content": [{"type": "tool_use", "id": "a", ` + tt.call +
+						`}], "stop_reason": "tool_use",
+						"usage": {"input_tokens": 3000, "output_tokens": 50}}`}
+				}
+				return said("done")
+			}))
+			report = e.Run(t.Context(), model.api(nil), &strings.Builder{})
+			if len(model.messages()) != 1 || len(report.Trials) != 1 ||
+				!strings.Contains(report.Stopped, "bound") {
+				t.Fatalf("%s: the report is %+v", name, report)
+			}
+			trial := report.Trials[0]
+			if trial.Outcome != Failed || trial.Error != report.Stopped || trial.Requests != 1 ||
+				math.Abs(trial.CostUSD-(3000*opusInput+50*opusOutput)) > 1e-12 ||
+				len(trial.Calls) != 1 || trial.Calls[0].Failed {
+				t.Errorf("%s: the trial is %+v", name, trial)
+			}
 		}
-	}
+	})
 }
 
 // TestTheBoundCountsTheToolsOfEachSurface has a request that fits with the tools of the server, and
