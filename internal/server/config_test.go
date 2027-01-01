@@ -30,7 +30,7 @@ func TestDefaults(t *testing.T) {
 		ReadHeaderTimeout:    10 * time.Second,
 		ReadTimeout:          30 * time.Second,
 		WriteTimeout:         2 * time.Minute,
-		IdleTimeout:          2 * time.Minute,
+		IdleTimeout:          620 * time.Second,
 		ShutdownDelay:        5 * time.Second,
 		DrainTimeout:         2 * time.Minute,
 	}

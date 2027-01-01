@@ -405,8 +405,7 @@ func TestTheWaitsDiffer(t *testing.T) {
 }
 
 // TestARealConnectionFails checks that what net/http says of a server that is down or closes the
-// connection is what Read tries again after. It uses Get, as the network does not run with the
-// clock of synctest.
+// connection is what Read tries again after. It uses Get, which asks once.
 func TestARealConnectionFails(t *testing.T) {
 	for name, tt := range map[string]struct {
 		down, http2 bool
@@ -419,29 +418,32 @@ func TestARealConnectionFails(t *testing.T) {
 		"in the answer over HTTP/2":     {http2: true, text: "{"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			server := httptest.NewUnstartedServer(http.HandlerFunc(
-				func(w http.ResponseWriter, r *http.Request) {
-					if (r.ProtoMajor == 2) != tt.http2 {
-						t.Errorf("the request came over %s", r.Proto)
-					}
-					if tt.text != "" {
-						_, _ = io.WriteString(w, tt.text)
-						_ = http.NewResponseController(w).Flush()
-					}
-					panic(http.ErrAbortHandler)
-				}))
-			server.EnableHTTP2 = tt.http2
-			server.StartTLS()
-			t.Cleanup(server.Close)
-			if tt.down {
-				server.Close()
-			}
-			session := sessionOver(t, nil, bySubject{})
-			session.client = newClientWith(t, server.URL, bySubject{}, server.Client())
-			err := session.Get(t.Context(), &struct{}{}, nil, "v2", "users")
-			if !errors.Is(err, errConnection) || !errors.Is(err, ErrUnavailable) {
-				t.Errorf("the error is %v", err)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				server := httptest.NewUnstartedServer(http.HandlerFunc(
+					func(w http.ResponseWriter, r *http.Request) {
+						if (r.ProtoMajor == 2) != tt.http2 {
+							t.Errorf("the request came over %s", r.Proto)
+						}
+						if tt.text != "" {
+							_, _ = io.WriteString(w, tt.text)
+							_ = http.NewResponseController(w).Flush()
+						}
+						panic(http.ErrAbortHandler)
+					}))
+				server.EnableHTTP2 = tt.http2
+				server.StartTLS()
+				t.Cleanup(server.Close)
+				if tt.down {
+					server.Close()
+				}
+				session := sessionOver(t, nil, bySubject{})
+				session.client = newClientWith(t, server.URL, bySubject{}, server.Client())
+				err := session.Get(t.Context(), &struct{}{}, nil, "v2", "users")
+				if !errors.Is(err, errConnection) || !errors.Is(err, ErrUnavailable) ||
+					!strings.Contains(err.Error(), "the connection to the Permit API failed: ") {
+					t.Errorf("the error is %v", err)
+				}
+			})
 		})
 	}
 }

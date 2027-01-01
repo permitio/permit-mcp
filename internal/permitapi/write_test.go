@@ -114,8 +114,9 @@ func recordingInMemory(t *testing.T, answer http.HandlerFunc) (*recorder, *Sessi
 }
 
 func write(ctx context.Context, session *Session) error {
-	return session.Write(ctx, http.MethodPost, json.RawMessage(`{"key":"editor"}`), nil,
+	_, err := session.Write(ctx, http.MethodPost, json.RawMessage(`{"key":"editor"}`), nil,
 		"v2", "schema", "roles")
+	return err
 }
 
 // The ways in which a write ends.
@@ -187,31 +188,38 @@ func TestWriteSendsWhatItIsGiven(t *testing.T) {
 		"POST without one": {http.MethodPost, nil, nil, []string{"v2", "sync"}, "/v2/sync"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			api, session := recording(t, replying(200, `{}`))
-			err := session.Write(t.Context(), tt.method, tt.body, tt.query, tt.segments...)
-			checkEnd(t, err, done)
-			arrived := api.arrived()
-			if len(arrived) != 1 {
-				t.Fatalf("%d requests arrived, want 1", len(arrived))
-			}
-			got := arrived[0]
-			if got.method != tt.method || got.target != tt.target || got.body != string(tt.body) {
-				t.Errorf("got %s %s with %q", got.method, got.target, got.body)
-			}
-			want := map[string]string{
-				"Accept":                 "application/json",
-				"Authorization":          "Bearer " + tokenOf("dana"),
-				"X-Permit-Active-Org-Id": orgA.String(),
-				"Content-Type":           "application/json",
-			}
-			if tt.body == nil {
-				want["Content-Type"] = ""
-			}
-			for header, value := range want {
-				if got.header.Get(header) != value {
-					t.Errorf("%s is %q, want %q", header, got.header.Get(header), value)
+			synctest.Test(t, func(t *testing.T) {
+				api, session := recordingInMemory(t, replying(200, `{"id": 9007199254740993}`))
+				answer, err := session.Write(
+					t.Context(), tt.method, tt.body, tt.query, tt.segments...)
+				checkEnd(t, err, done)
+				if string(answer) != `{"id": 9007199254740993}` {
+					t.Errorf("the answer is %s", answer)
 				}
-			}
+				arrived := api.arrived()
+				if len(arrived) != 1 {
+					t.Fatalf("%d requests arrived, want 1", len(arrived))
+				}
+				got := arrived[0]
+				if got.method != tt.method || got.target != tt.target ||
+					got.body != string(tt.body) {
+					t.Errorf("got %s %s with %q", got.method, got.target, got.body)
+				}
+				want := map[string]string{
+					"Accept":                 "application/json",
+					"Authorization":          "Bearer " + tokenOf("dana"),
+					"X-Permit-Active-Org-Id": orgA.String(),
+					"Content-Type":           "application/json",
+				}
+				if tt.body == nil {
+					want["Content-Type"] = ""
+				}
+				for header, value := range want {
+					if got.header.Get(header) != value {
+						t.Errorf("%s is %q, want %q", header, got.header.Get(header), value)
+					}
+				}
+			})
 		})
 	}
 }
@@ -321,11 +329,13 @@ func TestWriteWithARefusedToken(t *testing.T) {
 // TestDeleteThatFindsNothing has a DELETE that gets a 404. A proxy may send one twice, and then the
 // first one deleted what the second did not find.
 func TestDeleteThatFindsNothing(t *testing.T) {
-	for status, want := range map[int]string{404: unknown, 403: refused} {
-		_, session := recording(t, replying(status, `{}`))
-		err := session.Write(t.Context(), http.MethodDelete, nil, nil, "v2", "users", "dana")
-		checkEnd(t, err, want)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		for status, want := range map[int]string{404: unknown, 403: refused} {
+			_, session := recordingInMemory(t, replying(status, `{}`))
+			_, err := session.Write(t.Context(), http.MethodDelete, nil, nil, "v2", "users", "dana")
+			checkEnd(t, err, want)
+		}
+	})
 }
 
 // TestWriteLosesTheConnection has a server that got the request and ends the connection.
@@ -490,7 +500,7 @@ func TestWriteThatIsNotSent(t *testing.T) {
 	})
 	t.Run("a segment that is refused", func(t *testing.T) {
 		api, session := recording(t, replying(200, `{}`))
-		err := session.Write(t.Context(), http.MethodDelete, nil, nil, "v2", "users", "a/b")
+		_, err := session.Write(t.Context(), http.MethodDelete, nil, nil, "v2", "users", "a/b")
 		checkEnd(t, err, notSent)
 		if !errors.Is(err, ErrSegment) {
 			t.Errorf("the error is %v", err)
@@ -563,30 +573,33 @@ func TestWriteTakesNoUsedConnection(t *testing.T) {
 func TestWriteDoesNotUseHTTP2(t *testing.T) {
 	for name, before := range map[string]int{"a new client": 0, "a client in use": 1} {
 		t.Run(name, func(t *testing.T) {
-			api := &recorder{answer: replying(200, `{}`)}
-			server := httptest.NewUnstartedServer(api)
-			server.EnableHTTP2 = true
-			server.StartTLS()
-			t.Cleanup(server.Close)
-			for range before {
-				_ = get(t.Context(), sessionAt(t, server.URL, server.Client()))
-			}
-			session := sessionAt(t, server.URL, server.Client())
-			if err := get(t.Context(), session); err != nil {
-				t.Fatal(err)
-			}
-			checkEnd(t, session.Write(t.Context(), http.MethodDelete, nil, nil, "v2", "u"), done)
-			if err := get(t.Context(), session); err != nil {
-				t.Fatal(err)
-			}
-			var protocols []string
-			for _, r := range api.arrived()[before:] {
-				protocols = append(protocols, r.method+" "+r.proto)
-			}
-			want := []string{"GET HTTP/2.0", "DELETE HTTP/1.1", "GET HTTP/2.0"}
-			if !slices.Equal(protocols, want) {
-				t.Errorf("got %q, want %q", protocols, want)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				api := &recorder{answer: replying(200, `{}`)}
+				server := httptest.NewUnstartedServer(api)
+				server.EnableHTTP2 = true
+				server.StartTLS()
+				t.Cleanup(server.Close)
+				for range before {
+					_ = get(t.Context(), sessionAt(t, server.URL, server.Client()))
+				}
+				session := sessionAt(t, server.URL, server.Client())
+				if err := get(t.Context(), session); err != nil {
+					t.Fatal(err)
+				}
+				_, err := session.Write(t.Context(), http.MethodDelete, nil, nil, "v2", "u")
+				checkEnd(t, err, done)
+				if err := get(t.Context(), session); err != nil {
+					t.Fatal(err)
+				}
+				var protocols []string
+				for _, r := range api.arrived()[before:] {
+					protocols = append(protocols, r.method+" "+r.proto)
+				}
+				want := []string{"GET HTTP/2.0", "DELETE HTTP/1.1", "GET HTTP/2.0"}
+				if !slices.Equal(protocols, want) {
+					t.Errorf("got %q, want %q", protocols, want)
+				}
+			})
 		})
 	}
 }

@@ -396,26 +396,28 @@ func opened(t *testing.T, api *backend) *Session {
 // TestASuperuserChangesNothing sends the requests of a member too, to show that it is not for
 // another reason that those of a superuser are refused.
 func TestASuperuserChangesNothing(t *testing.T) {
-	for _, method := range []string{
-		http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, "get", "",
-	} {
-		send := func(api *backend) (sent int, err error) {
-			session := opened(t, api)
-			before := len(api.received())
-			err = session.Write(t.Context(), method, nil, nil, "v2", "projects")
-			return len(api.received()) - before, err
+	synctest.Test(t, func(t *testing.T) {
+		for _, method := range []string{
+			http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, "get", "",
+		} {
+			send := func(api *backend) (sent int, err error) {
+				session := opened(t, api)
+				before := len(api.received())
+				_, err = session.Write(t.Context(), method, nil, nil, "v2", "projects")
+				return len(api.received()) - before, err
+			}
+			if sent, err := send(superuser(grant(orgA, "admin"))); sent != 0 ||
+				!errors.Is(err, ErrSuperuser) || !errors.Is(err, ErrNotSent) {
+				t.Errorf("%q of a superuser: %d requests, %v", method, sent, err)
+			}
+			if sent, err := send(
+				member(me("dana", notSuperuser, grant(orgA, "admin")), orgA),
+			); sent != 1 ||
+				err != nil {
+				t.Errorf("%q of a member: %d requests, %v", method, sent, err)
+			}
 		}
-		if sent, err := send(superuser(grant(orgA, "admin"))); sent != 0 ||
-			!errors.Is(err, ErrSuperuser) || !errors.Is(err, ErrNotSent) {
-			t.Errorf("%q of a superuser: %d requests, %v", method, sent, err)
-		}
-		if sent, err := send(
-			member(me("dana", notSuperuser, grant(orgA, "admin")), orgA),
-		); sent != 1 ||
-			err != nil {
-			t.Errorf("%q of a member: %d requests, %v", method, sent, err)
-		}
-	}
+	})
 }
 
 func TestSuperuser(t *testing.T) {

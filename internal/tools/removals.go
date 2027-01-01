@@ -500,7 +500,9 @@ func (r *removals) scanFor(ctx context.Context, along catalog.Along) ([]alongLis
 	if !complete {
 		rules.more, rules.total = true, nil
 	}
-	return append(lists, rules, listOf(setsLeft, only.left(all, gone))), err
+	left := listOf(setsLeft, only.left(all, gone))
+	left.explains = true
+	return append(lists, rules, left), err
 }
 
 // rulesOf returns the rules of condition sets, as a list of what.

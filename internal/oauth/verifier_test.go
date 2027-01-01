@@ -51,13 +51,16 @@ func TestAccepts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			env := newEnvironment(t, testConfig())
-			token := env.goodToken()
-			tt.change(env, token)
-			answer, reached := env.call(t, "Bearer "+token.sign(t))
-			if answer.Code != http.StatusAccepted || reached == nil {
-				t.Errorf("the answer is %d %s; the log is %s", answer.Code, answer.Body, env.log)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				env := newEnvironment(t, testConfig())
+				token := env.goodToken()
+				tt.change(env, token)
+				answer, reached := env.call(t, "Bearer "+token.sign(t))
+				if answer.Code != http.StatusAccepted || reached == nil {
+					t.Errorf("the answer is %d %s; the log is %s",
+						answer.Code, answer.Body, env.log)
+				}
+			})
 		})
 	}
 }
@@ -233,29 +236,34 @@ func (e *environment) checkRefused(t *testing.T, token string, reason error) {
 
 // TestRefusesOtherText sends what no provider signed.
 func TestRefusesOtherText(t *testing.T) {
-	env := newEnvironment(t, testConfig())
-	good := env.goodToken().sign(t)
-	parts := strings.Split(good, ".")
-	admin := env.goodToken()
-	admin.claims["scope"] = ScopeAdmin
-	tests := []struct {
-		name, token string
-		reason      error
+	part := func(token string, number int) string { return strings.Split(token, ".")[number] }
+	for _, tt := range []struct {
+		name string
+		// text makes the text out of a good token and one for administrators.
+		text   func(good, admin string) string
+		reason error
 	}{
-		{"an API key", "permit_key_FAKE" + strings.Repeat("a", 40), errMalformedToken},
-		{"another text", "undefined", errMalformedToken},
-		{"claims of another token", parts[0] + "." + strings.Split(admin.sign(t), ".")[1] +
-			"." + parts[2], jwt.ErrTokenSignatureInvalid},
-		{"no signature", parts[0] + "." + parts[1] + ".", jwt.ErrTokenSignatureInvalid},
-		{
-			"a longer token than is read", good + strings.Repeat("A", maxTokenBytes),
-			errMalformedToken,
-		},
-	}
-	for _, tt := range tests {
+		{"an API key", func(string, string) string {
+			return "permit_key_FAKE" + strings.Repeat("a", 40)
+		}, errMalformedToken},
+		{"another text", func(string, string) string { return "undefined" }, errMalformedToken},
+		{"claims of another token", func(good, admin string) string {
+			return part(good, 0) + "." + part(admin, 1) + "." + part(good, 2)
+		}, jwt.ErrTokenSignatureInvalid},
+		{"no signature", func(good, _ string) string {
+			return part(good, 0) + "." + part(good, 1) + "."
+		}, jwt.ErrTokenSignatureInvalid},
+		{"a longer token than is read", func(good, _ string) string {
+			return good + strings.Repeat("A", maxTokenBytes)
+		}, errMalformedToken},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
-			env.log.Reset()
-			env.checkRefused(t, tt.token, tt.reason)
+			synctest.Test(t, func(t *testing.T) {
+				env := newEnvironment(t, testConfig())
+				admin := env.goodToken()
+				admin.claims["scope"] = ScopeAdmin
+				env.checkRefused(t, tt.text(env.goodToken().sign(t), admin.sign(t)), tt.reason)
+			})
 		})
 	}
 }
@@ -263,22 +271,24 @@ func TestRefusesOtherText(t *testing.T) {
 // TestTokenNamesNoURL checks that the server asks only the configured address for keys, whatever
 // addresses a token brings along.
 func TestTokenNamesNoURL(t *testing.T) {
-	env := newEnvironment(t, testConfig())
-	token := env.goodToken()
-	token.header["kid"] = leak
-	token.header["jku"] = "https://" + leak + ".test/keys"
-	token.header["x5u"] = "https://" + leak + ".test/certificate"
-	token.header["jwk"] = rsaJWK(leak)
-	env.checkRefused(t, token.sign(t), errUnknownKey)
+	synctest.Test(t, func(t *testing.T) {
+		env := newEnvironment(t, testConfig())
+		token := env.goodToken()
+		token.header["kid"] = leak
+		token.header["jku"] = "https://" + leak + ".test/keys"
+		token.header["x5u"] = "https://" + leak + ".test/certificate"
+		token.header["jwk"] = rsaJWK(leak)
+		env.checkRefused(t, token.sign(t), errUnknownKey)
 
-	token = env.goodToken()
-	token.claims["iss"] = "https://" + leak + ".test"
-	env.checkRefused(t, token.sign(t), errIssuer)
+		token = env.goodToken()
+		token.claims["iss"] = "https://" + leak + ".test"
+		env.checkRefused(t, token.sign(t), errIssuer)
 
-	want := []string{"keycloak.internal.test/realms/main/certs"}
-	if !slices.Equal(env.requests, want) {
-		t.Errorf("the server asked for %q, want %q", env.requests, want)
-	}
+		want := []string{"keycloak.internal.test/realms/main/certs"}
+		if !slices.Equal(env.requests, want) {
+			t.Errorf("the server asked for %q, want %q", env.requests, want)
+		}
+	})
 }
 
 // TestAlgorithmList changes the list of an issuer. The same token passes only while its algorithm
@@ -296,18 +306,20 @@ func TestAlgorithmList(t *testing.T) {
 		{jwt.SigningMethodPS256, []string{"RS256"}, false},
 	} {
 		t.Run(tt.method.Alg()+" and "+strings.Join(tt.list, " "), func(t *testing.T) {
-			config := testConfig()
-			config.Issuers[0].Algorithms = tt.list
-			env := newEnvironment(t, config)
-			token := env.goodToken()
-			token.method = tt.method
-			if tt.accepts {
-				if answer, reached := env.call(t, "Bearer "+token.sign(t)); reached == nil {
-					t.Errorf("the answer is %d; the log is %s", answer.Code, env.log)
+			synctest.Test(t, func(t *testing.T) {
+				config := testConfig()
+				config.Issuers[0].Algorithms = tt.list
+				env := newEnvironment(t, config)
+				token := env.goodToken()
+				token.method = tt.method
+				if tt.accepts {
+					if answer, reached := env.call(t, "Bearer "+token.sign(t)); reached == nil {
+						t.Errorf("the answer is %d; the log is %s", answer.Code, env.log)
+					}
+					return
 				}
-				return
-			}
-			env.checkRefused(t, token.sign(t), errAlgorithm)
+				env.checkRefused(t, token.sign(t), errAlgorithm)
+			})
 		})
 	}
 }

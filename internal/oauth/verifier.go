@@ -13,7 +13,7 @@ import (
 )
 
 // clockSkew is how far the clock of an issuer may be ahead of the one of the server, for a token
-// that starts now. A token gets no time after its end.
+// that starts now. The token of a caller gets no time after its end, but that of a gateway does.
 const clockSkew = 30 * time.Second
 
 // The reasons to refuse a token. They go to the log, so their texts are fixed and hold nothing of
@@ -124,19 +124,15 @@ func (s *ResourceServer) callerOf(
 	if client == "" {
 		return nil, errClient
 	}
-	expiry, err := claims.GetExpirationTime()
-	if err != nil || expiry == nil {
-		return nil, errNoExpiry
+	expiry, err := expiryOf(claims)
+	if err != nil {
+		return nil, err
 	}
 	// The parser allows for the skew here too. No issuer exchanges a token that has ended, so a
 	// tool could only tell the user to sign in again. Refused here, the client gets a new token
 	// itself.
 	if !expiry.After(time.Now()) {
 		return nil, jwt.ErrTokenExpired
-	}
-	// The library takes a start that is too large for a time.Time for one that is long past.
-	if start, ok := claims["nbf"].(float64); ok && start > float64(expiry.Unix()) {
-		return nil, jwt.ErrTokenNotValidYet
 	}
 	scope, _ := claims["scope"].(string)
 	// Only a space separates scopes (RFC 6749), so strings.Fields would find too many.
@@ -146,8 +142,22 @@ func (s *ResourceServer) callerOf(
 		Subject:   subject,
 		ClientID:  client,
 		Scopes:    scopes,
-		ExpiresAt: expiry.Time,
+		ExpiresAt: expiry,
 	}, nil
+}
+
+// expiryOf returns when a token expires whose exp and nbf the library verified. It refuses what
+// the library lets through: a token that never expires, and one that starts only after its end.
+func expiryOf(claims jwt.MapClaims) (time.Time, error) {
+	expiry, err := claims.GetExpirationTime()
+	if err != nil || expiry == nil {
+		return time.Time{}, errNoExpiry
+	}
+	// The library takes a start that is too large for a time.Time for one that is long past.
+	if start, ok := claims["nbf"].(float64); ok && start > float64(expiry.Unix()) {
+		return time.Time{}, jwt.ErrTokenNotValidYet
+	}
+	return expiry.Time, nil
 }
 
 // isAccessToken tells an access token from the other tokens that an issuer signs with the same

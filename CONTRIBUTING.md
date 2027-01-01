@@ -59,10 +59,15 @@ About the commands:
   signs the image, in a registry and a builder that it removes when it ends. It starts and checks
   the image of Docker's own platform, or of the one that you name, such as `linux/amd64`, which can
   need emulation. Its key is made for the run, and no transparency log records it.
+- `image.sh save <file>` is for a private pipeline that runs a server for internal use. It builds and
+  checks the image of the checkout in the same way, and writes the registry that holds it to a tar
+  file. It pushes and signs nothing, refuses a changed checkout, and prints a line with the commit
+  and the digest of the image.
 
-A push to `main`, or of a tag such as `v2.0.1` on a commit of `main`, also signs the image with the
-identity of the workflow, once `CI` passed. The public transparency log of Sigstore keeps that
-signature, with the repository, the ref and the commit. The image is published nowhere yet.
+A push to `main` publishes no image and signs none while `IMAGE_REPOSITORY` in `ci.yml` is empty. Once
+it [names an image](#set-up-once), such a push does both, after `CI` passed. The public transparency
+log of Sigstore then keeps each signature, with the repository, the ref and the commit, and nobody can
+take it out. A tag of 2.x runs the same checks and then a [release](#releases).
 
 ### What clients see
 
@@ -78,6 +83,22 @@ go test ./internal/server -run '^TestSurfaceSnapshot$' -update
 On a pull request, CI compares it with the one of the base branch and writes each change to the log
 and the job summary, as BREAKING or non-breaking. A label fails nothing. `surface-changes.sh` prints
 the same for any base, compared with the last commit that the branch shares with it.
+
+### The documentation
+
+`docs/tools.md` is written from the tools and the catalog. A test fails when it is out of date.
+Update it, read the diff and commit it with the change:
+
+```sh
+go test ./internal/server -run '^TestToolReference$' -update
+```
+
+The tests in `docs` check every Markdown page: that each relative link and anchor leads somewhere,
+that each JSON example parses, and starts the server with `stdio`, only variables that it reads and
+no key that could be real, and that the server accepts each block of settings. The table of settings
+has to name every `PERMIT_` variable that the server reads. The tests do not know what an MCP client
+takes, and open no link to another site, so look at both yourself. Write links as `[text](target)`:
+the tests see no others.
 
 ### MCP conformance
 
@@ -121,6 +142,9 @@ of the last step, so put no branch name or other text from outside in it.
 ## Changing CI
 
 - A new job in `ci.yml` goes into the `needs` of the `ci` job, and `EXPECTED_JOBS` changes to match.
+- A job of a release runs only when the one before it succeeded, and names that job in its `if`:
+  `!cancelled()` alone would let it run after a failure. Only `release-image` names the environment
+  `release`, as each job that names it waits for an approval of its own.
 - Logic goes into a script in `.github/scripts` with a test in `tools/ci`. Print the output of other
   programs through `guard.sh`, so that it cannot run workflow commands.
 - Pin an action to a commit, with its version in a comment.
@@ -163,8 +187,12 @@ the operation can do, not by the HTTP method: `read` changes nothing, `data_writ
 tenants, role assignments and other data, `policy_write` changes what the policy allows, `delete`
 removes something, also as a side effect, and `admin` is for the organization, its projects,
 environments, members and keys. `Fields` lists what a caller needs of the answer, and never a
-secret. No tool shows the answer to a write yet, only what a read has afterwards. A second person
-reviews each entry. The operation needs a wire case too, as below.
+secret. Of the answer to a write, the tools show only the `task_id`, and else what a read has
+afterwards. A second person reviews each entry. The operation needs a wire case too, as below.
+
+A test fails for a new argument of an `admin` operation as well. One that carries a secret, that has
+Permit call an address, or that says who may sign users in or in whose name something happens goes
+into `Refused` of the entry, and any other into the list in the test.
 
 `spec-drift.yml` compares the published specifications with the pins every Tuesday, or when started
 by hand. It compares what the generator makes of them, so what that leaves out does not count, such
@@ -180,11 +208,11 @@ Every operation of the two catalogs has a case in `internal/tools/testdata/wire/
 for one that has none. `reads_*.json` and `decisions.json` hold, per case, the arguments, the
 requests that the server has to send, the answer of the stand-in and the result of the tool.
 `plans_*.json` has the same for each write that can be planned, with an answer for each request, and
-without the plan id, its expiry, the effects and the note on the confirmation in the result, which
-the test checks itself. Every request of a plan is a read. `applies_*.json` has, for the same
-writes, what the apply of that plan sends after it read the state again: the write and what is read
-back, each with its answer, and the result. Its arguments and first answers are those of the plan
-with the same operation and name. `refused.json` lists the operations that no tool runs.
+without the plan id, its expiry, the effects, the note on the confirmation and what the plan is about
+in the result, which the test checks itself. Every request of a plan is a read. `applies_*.json` has,
+for the same writes, what the apply of that plan sends after it read the state again: the write and
+what is read back, each with its answer, and the result. Its arguments and first answers are those of
+the plan with the same operation and name. `refused.json` lists the operations that no tool runs.
 
 A case leaves out what the tests expect of each one: the three requests that open the session and,
 in the result of a read, a plan or an apply, `operation` and `organization_id`. A list that `read`
@@ -276,4 +304,121 @@ own, with a spend limit.
 - Write the subject in the imperative, in at most 72 characters.
 - This repository is public. [AGENTS.md](AGENTS.md) says what text in it must not contain.
 
-There is no release process yet, as 2.0 has nothing to release.
+## Releases
+
+There is no release of 2.x yet. A tag `v2.<minor>.<patch>` on a commit of `main` makes one, and a tag
+with a hyphen, such as `v2.1.0-rc.1`, a pre-release. After the checks of every push, `ci.yml` runs
+these jobs, each only when the one before it succeeded:
+
+| Job | What it does |
+| --- | --- |
+| Check the tag | Fails when the tag is not such a version or its commit is not on `main`, when `IMAGE_REPOSITORY` in `ci.yml` does not name an image in GitHub's registry, and when the environment `release` is missing, asks no reviewer, or lets admins or whoever pushed the tag go past them |
+| Build the binaries | Builds the archives for Linux, macOS and Windows on amd64 and arm64, an SBOM and the checksums. The run keeps them as the artifact `release`. Fails when a program does not carry the version of the tag, and runs none of them |
+| Publish the image of the release | **Waits for a reviewer** of the environment `release`. Then builds, checks, publishes and signs the image, with the tag as its tag. Fails while only those who sign in can pull it |
+| Publish the release | Fails when the artifact is not what the build made. Signs the checksums, attests where the files were built, puts everything into a draft release, reads it back and publishes it last, as the latest one when no higher version is public |
+| Check the published release | Downloads the files and pulls the image as a user would, with a token that can only read, and checks all of it, and that nobody can change the release any more |
+
+The first two publish nothing, but whoever is signed in to GitHub can download the artifact, which is
+not signed, before anyone approves. A pushed tag is public by itself too: `go install` takes the
+version from it. So push a tag only once `CI` passed on `main` for its commit.
+
+### Set up once
+
+An admin of the repository does this before the first tag:
+
+1. Make the environment `release` (Settings, Environments) with at least two required reviewers, as
+   nobody can approve the release of a tag that they pushed. Turn on **Prevent self-review**, turn
+   off **Allow administrators to bypass configured protection rules**, and let only tags `v2.*`
+   deploy to it. GitHub makes a missing environment by itself, without any reviewer; the first job of
+   a release fails before that can happen.
+2. Turn on **Enable release immutability** (Settings, General, Releases), so that nobody can change
+   the files or the tag of a published release.
+3. Keep the ruleset `Release tags`, and let only the reviewers of `release` bypass it. GitHub runs the
+   workflows of the commit that is tagged, so whoever can push a tag of 2.x can tag a commit whose
+   `ci.yml` waits for nobody.
+4. Publish an image of `main` and see that it is public. A release stops while the package of the
+   image is private, and only a push makes the package. So do this last, in this order, and push no
+   tag of 2.x before all of it is done:
+   1. Wait until PER-21788, which limits what a hosted server does, is on `main`. After the next
+      steps, each push to `main` publishes an image that anyone can run, and no reviewer is asked.
+   2. An owner of the organization checks that its members may create public packages (Settings of
+      the organization, Packages, Package Creation).
+   3. Merge a pull request that sets `IMAGE_REPOSITORY` in `ci.yml` to `ghcr.io/permitio/permit-mcp`,
+      and takes out what is wrong from then on: "not published anywhere yet" in
+      [docs/operating.md](docs/operating.md#container-image) and "does not exist yet" in the
+      [README](README.md#verifying-a-release). `image-publish` then publishes the image of that
+      commit of `main`, first as `sha-<commit>-<run>-<attempt>` and, once it is signed, as
+      `sha-<commit>`, with the whole hash of the commit.
+   4. Pull it without a login:
+
+      ```sh
+      docker logout ghcr.io
+      docker pull ghcr.io/permitio/permit-mcp:sha-<commit>
+      ```
+
+      GitHub's pages disagree on whether a new package is private. If the registry denies the image,
+      open the package (Packages, on the page of the organization). Check that it holds only images
+      of `main`, as making it public cannot be undone. Then do so (Package settings, Change
+      visibility).
+
+No password for the registry is stored: `image-publish` and `release-image` sign in with the token
+of their job. The environment `release` does not protect the images, though. Tags can move in
+GitHub's registry, and a workflow on any branch of this repository can ask for the same permission,
+`packages: write`. So whoever can push a branch can move the tag of a version, delete its image, or
+take the tag of the next one, which stops its release. They cannot sign an image for a version: that
+takes a run of `ci.yml` at its tag. Step 3 limits who can push that tag, and the review of a change to
+`main` what `ci.yml` does there. A release accepts no image without that signature, and nor should a
+user: [verify it](README.md#verifying-a-release), and run the image by its digest.
+
+Nor does the environment protect the page of the releases. While the run of a tag waits for its
+reviewer, whoever can push to this repository can publish a release for that tag by hand, with other
+files, and with immutable releases nobody can change it afterwards. The run stops at such a release,
+but only after it published the image of the version.
+
+### Make a release
+
+1. Wait for `CI` to pass on `main`, and tag its newest commit:
+
+   ```sh
+   git fetch origin main
+   git tag v2.0.0-rc.1 origin/main
+   git push origin v2.0.0-rc.1
+   ```
+
+   Release a pre-release first, and the version itself from a later commit: the programs carry the
+   highest version of their commit, so a pre-release cannot be built again once its commit has another.
+   For 2.0.0, that later commit changes what this file, the README, [SECURITY.md](SECURITY.md) and
+   [docs/operating.md](docs/operating.md#container-image) say of 2.0: each archive holds the README
+   of its commit, and a published release cannot change.
+2. When the binaries are built, a reviewer first looks at the
+   [releases](https://github.com/permitio/permit-mcp/releases): if there is one for the tag already,
+   someone made it by hand, and the run is rejected. Otherwise the reviewer looks at the run and
+   approves it, or rejects it. GitHub fails a run that nobody approved within 30 days.
+3. When the last job passed, edit the notes of the release: GitHub allows that at any time.
+
+If a job fails, choose **Re-run failed jobs**. That goes on with the draft that is there. Nothing that
+is public is replaced. An image of the version that is there passes when this workflow signed it for
+the same tag and commit, and a release when its archives are those of the run; the last job checks
+the rest of it. Anything else fails.
+
+A tag stays with its commit, and the image of a version is never replaced. So a fix on another commit
+needs the next version, also when a reviewer rejected the run. A tag that the first job refuses can be
+deleted, and the next version takes another number.
+
+If the last job finds something wrong (exit code 1), the version is public and stays as it is. Say so
+in its notes, set the version before it as the latest release, and release the next patch version. With
+exit code 2 the check did not run, so run it again.
+
+### 1.x and 2.x
+
+GitHub reads the workflows of a tag, and those of a release, at the commit of the tag. So:
+
+- A tag `v2.*` on `main` starts `ci.yml` of `main`. No workflow there starts when a release is
+  published, and what a workflow publishes with its own token starts no other one. The workflow with
+  which 1.x publishes to PyPI is on `release/v1` only.
+- A tag `v1.*` on `release/v1` starts nothing, as no workflow there names a tag. Publishing a GitHub
+  release for it starts `release.yml` of that branch, which refuses a tag that is not on
+  `release/v1` or is not the version in its `pyproject.toml`.
+
+A test keeps the first half; the second was read from the workflows of `release/v1` when this was
+written. Once 2.0.0 is out, clear **Set as the latest release** when you publish one of 1.x.

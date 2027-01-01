@@ -104,10 +104,9 @@ var exchangeForm = url.Values{
 	"audience":             {"permit-api"},
 }
 
-// refusedOperations are the operations of the Permit API that read refuses, by why it does.
+// refusedOperations are the operations of the Permit API that no tool offers.
 type refusedOperations struct {
 	NotExposed []string `json:"not_exposed"`
-	CannotRun  []string `json:"cannot_run"`
 }
 
 // loadWireFile reads a file of testdata/wire into what into points to.
@@ -201,16 +200,12 @@ func loadRefusedCases() ([]wireCase, error) {
 		return nil, err
 	}
 	var cases []wireCase
-	refuse := func(ids []string, refusal string) {
-		for _, id := range ids {
-			cases = append(cases, wireCase{
-				Operation: id, Arguments: json.RawMessage(`{}`), refusal: refusal,
-			})
-		}
+	for _, id := range refused.NotExposed {
+		cases = append(cases, wireCase{
+			Operation: id, Arguments: json.RawMessage(`{}`),
+			refusal: "There is no operation with this id. Call search_operations to find one.",
+		})
 	}
-	refuse(refused.NotExposed,
-		"There is no operation with this id. Call search_operations to find one.")
-	refuse(refused.CannotRun, "This server cannot run this operation yet.")
 	return cases, nil
 }
 
@@ -227,7 +222,8 @@ func (w wireCase) title() string {
 func runCase(ctx context.Context, c *catalog.Catalog, w wireCase) error {
 	operation, _ := c.Operation(w.Operation)
 	if operation.Change != nil {
-		w.atOnce = operation.Change.Items != "" || len(operation.Change.Along) > 0
+		w.atOnce = operation.Change.Items != "" || operation.Change.Objects != nil ||
+			len(operation.Change.Along) > 0
 		w.asks = approvalOf(operation, true) == approvalAsked
 	}
 	services := standin.Start()
@@ -251,7 +247,9 @@ func runCase(ctx context.Context, c *catalog.Catalog, w wireCase) error {
 		input = sent
 	}
 	if w.changes() {
-		deps.Changes = &Changes{Plans: planSigner(), Claims: valkey.NewMemory()}
+		deps.Changes = &Changes{
+			Plans: planSigner(), Claims: valkey.NewMemory(),
+		}
 	}
 	Register(server, deps)
 	if w.planned != nil {
@@ -294,14 +292,15 @@ func (w wireCase) scopes() []string {
 	if w.changes() {
 		return []string{
 			oauth.ScopeRead, oauth.ScopeDataWrite, oauth.ScopePolicyWrite, oauth.ScopeDelete,
+			oauth.ScopeAdmin,
 		}
 	}
 	return []string{oauth.ScopeRead}
 }
 
 // checkPlan checks what no case can say of the result of a plan: the plan id is for this caller
-// and call, and expires when the result says so, the effects are those of the operation, and it
-// says whether a person is asked. It returns the result without them.
+// and call, and expires when the result says so, the effects are those of the operation, it says
+// whether a person is asked, and about has what the path names. It returns the result without them.
 func (w wireCase) checkPlan(
 	c *catalog.Catalog, caller *oauth.Caller, text string,
 ) (string, error) {
@@ -333,6 +332,18 @@ func (w wireCase) checkPlan(
 		note != approvalOf(operation, true).note() {
 		return "", fmt.Errorf("the confirmation is %q", note)
 	}
+	var arguments map[string]any
+	if err = json.Unmarshal(w.Arguments, &arguments); err != nil {
+		return "", err
+	}
+	named, _ := result["about"].(map[string]any)
+	for _, parameter := range operation.Parameters {
+		if sent := arguments[parameter.Name]; planned && parameter.In == "path" &&
+			named[parameter.Name] != sent {
+			return "", fmt.Errorf("it is about %v, and the arguments have %v", named, sent)
+		}
+	}
+	delete(result, "about")
 	for _, name := range []string{"plan_id", "expires_at", "effects", "confirmation"} {
 		if _, given := result[name]; given && !planned {
 			return "", fmt.Errorf("there is no plan, but the result has %s", name)
@@ -385,20 +396,35 @@ func (w wireCase) serve(services *standin.Services) error {
 	return nil
 }
 
-// again returns what an apply reads before it writes, step by step: the environment, and what its
-// plan read. It does that once more after the answer of a person.
+// again returns what an apply reads before it writes, step by step: what has the ids for its path,
+// and what its plan read. It does that once more after the answer of a person.
 func (w wireCase) again() [][]wireRequest {
-	steps := [][]wireRequest{{{
-		Method: http.MethodGet, Path: environmentAt, Answer: json.RawMessage(anEnvironment),
-	}}, pinned(w.planned)}
+	steps := [][]wireRequest{w.pin(), pinned(w.planned)}
 	if w.asks {
 		steps = slices.Repeat(steps, 2)
 	}
 	return steps
 }
 
-// pinned returns the requests as an apply sends them: with the ids of the project and the
-// environment, which the cases name by their keys.
+// pin returns the request for what the path of the write begins with, which can have a key. There
+// is none for a write that is about a member or the whole organization.
+func (w wireCase) pin() []wireRequest {
+	var at, answer string
+	switch write := w.Requests[0].Path; {
+	case strings.Contains(write, "/shop/prod/"), strings.HasPrefix(write, environmentAt):
+		at, answer = environmentAt, anEnvironment
+	case strings.HasPrefix(write, projectAt):
+		at, answer = projectAt, `{"id": "`+shopID+`"}`
+	case strings.HasPrefix(write, guardAt):
+		at, answer = guardAt, `{"id": "`+guardID+`"}`
+	default:
+		return nil
+	}
+	return []wireRequest{{Method: http.MethodGet, Path: at, Answer: json.RawMessage(answer)}}
+}
+
+// pinned returns the requests as an apply sends them: with the ids of the project, the environment
+// and the scope of a policy guard, which the cases name by their keys.
 func pinned(requests []wireRequest) []wireRequest {
 	requests = slices.Clone(requests)
 	for i := range requests {

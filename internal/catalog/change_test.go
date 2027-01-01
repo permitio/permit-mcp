@@ -52,7 +52,7 @@ func changeFile() (File, map[string]Entry) {
 			},
 		},
 		Schemas: map[string]json.RawMessage{
-			"Object": json.RawMessage(`{"type":"object","properties":{
+			"Object": json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{
 					"id":{"type":"string"},"key":{"type":"string"},
 					"tags":{"type":"array","items":{"type":"string"}},
 					"rule":{"type":"object","properties":{"when":{"type":"string"}}},
@@ -61,7 +61,7 @@ func changeFile() (File, map[string]Entry) {
 					"links":{"type":"object","additionalProperties":{"anyOf":[
 						{"type":"string"},{"type":"null"}]}},
 					"parts":{"type":"array","items":{"$ref":"#/$defs/Part"}}}}`),
-			"Part": json.RawMessage(`{"type":"object","properties":{
+			"Part": json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{
 					"key":{"type":"string"},"size":{"type":"integer"},
 					"tags":{"type":"array","items":{"type":"string"}}}}`),
 		},
@@ -89,6 +89,17 @@ func bulkChange() *Change {
 	}
 }
 
+// objectsChange is a change that adds objects to the list "parts".
+func objectsChange() *Change {
+	return &Change{
+		Kind: KindAdd, List: "parts", Before: Lookup{Read: "get_thing"},
+		Objects: &Objects{
+			In: "body.parts", Type: "key", Value: "size",
+			IDs: map[string]string{"one": "key", "other": "tags"},
+		},
+	}
+}
+
 // matchChange is a delete of what has the key and the time of the body.
 func matchChange() *Change {
 	return &Change{Kind: KindDelete, Before: Lookup{
@@ -107,6 +118,24 @@ func TestNewAcceptsAChange(t *testing.T) {
 		"an update": func(*Entry) {},
 		"an addition to a list": func(e *Entry) {
 			e.Change = &Change{Kind: KindAdd, List: "tags", Before: Lookup{Read: "get_thing"}}
+		},
+		"an addition of objects": func(e *Entry) { e.Change = objectsChange() },
+		"an addition of an object that is the body": func(e *Entry) {
+			e.Change = objectsChange()
+			*e.Change.Objects = Objects{In: "body", IDs: map[string]string{"": "key"}}
+		},
+		"a removal of objects": func(e *Entry) {
+			e.Change = objectsChange()
+			e.Change.Kind = KindRemove
+		},
+		"a create with objects": func(e *Entry) {
+			e.Change = objectsChange()
+			e.Change.Kind = KindCreate
+		},
+		"an addition to what may not be there": func(e *Entry) {
+			e.Change = objectsChange()
+			e.Change.Before.With = map[string]any{"thing_id": From("body.key")}
+			e.Change.New = "body.rule.when"
 		},
 		"an object that is matched in a list": func(e *Entry) { e.Change = matchChange() },
 		"an object that the path names": func(e *Entry) {
@@ -185,6 +214,18 @@ func TestNewAcceptsAChange(t *testing.T) {
 		"a replacement":         func(e *Entry) { e.Change.Kind = KindReplace },
 		"no change at all":      func(e *Entry) { e.Change = nil },
 		"a replacement of many": func(e *Entry) { e.Change = bulkChange() },
+		"an admin operation":    func(e *Entry) { e.Tier, e.Change.Access = TierAdmin, false },
+		"warnings": func(e *Entry) {
+			e.Change.Warnings = []Warning{
+				{Text: "Always."},
+				{When: "thing_id", Text: "With a parameter."},
+				{When: "body.rule.when", Text: "With a field of the body."},
+				{When: "body.parts.size", Text: "With a field of an item."},
+			}
+		},
+		"fields that nobody may send": func(e *Entry) {
+			e.Refused = []string{"force", "body.parts.size"}
+		},
 		"a delete of many that a text names": func(e *Entry) {
 			e.Change = &Change{Kind: KindDelete, Items: "body.tags", Idempotent: true}
 			e.Change.Before = Lookup{
@@ -219,9 +260,29 @@ func TestNewRefusesAChange(t *testing.T) {
 			func(e *Entry) { *e = Entry{Tier: e.Tier, Reason: "a test", Change: e.Change} },
 			"the operation is not exposed",
 		},
-		"an admin operation": {
-			func(e *Entry) { e.Tier, e.Change.Access = TierAdmin, false },
-			"no tool applies a change of the tier admin",
+		"access of an admin operation": {
+			func(e *Entry) { e.Tier = TierAdmin }, "Access, which only a data write needs",
+		},
+		"a warning without a text": {
+			func(e *Entry) { e.Change.Warnings = []Warning{{When: "body.key"}} },
+			"has a warning without a text",
+		},
+		"a warning about no parameter": {
+			func(e *Entry) { e.Change.Warnings = []Warning{{"key", "It."}} },
+			`Warnings: the operation takes no "key"`,
+		},
+		"a warning about nothing in the body": {
+			func(e *Entry) { e.Change.Warnings = []Warning{{"body.rule.then", "It."}} },
+			`Warnings: the operation takes no "body.rule.then"`,
+		},
+		"a warning about what nobody may send": {
+			func(e *Entry) {
+				e.Refused = []string{"body.parts.size"}
+				e.Change.Warnings = []Warning{{"body.parts.size", "It."}}
+			}, `Warnings: the operation takes no "body.parts.size"`,
+		},
+		"a task that is none": {
+			func(e *Entry) { e.Change.Task = true }, "has Task, and the answer has no task",
 		},
 		"access of a policy write": {
 			func(e *Entry) { e.Tier = TierPolicyWrite }, "Access, which only a data write needs",
@@ -327,6 +388,64 @@ func TestNewRefusesAChange(t *testing.T) {
 		"an addition to no list": {
 			func(e *Entry) { *e.Change = Change{Kind: KindAdd, Before: e.Change.Before} },
 			`do not both have the list ""`,
+		},
+		"objects of an update": {
+			func(e *Entry) { e.Change = objectsChange(); e.Change.Kind = KindUpdate },
+			"has Objects, which are for a create, an add or a remove",
+		},
+		"objects of many items": {
+			func(e *Entry) {
+				objects := objectsChange()
+				e.Change = bulkChange()
+				*e.Change = Change{
+					Kind: KindAdd, Items: "body.parts", Before: e.Change.Before,
+					List: "tags", Objects: objects.Objects,
+				}
+			}, "has Objects, which are for a create, an add or a remove",
+		},
+		"objects without an id": {
+			func(e *Entry) { e.Change = objectsChange(); e.Change.Objects.IDs = nil },
+			"Objects: IDs needs a field for each Type",
+		},
+		"objects with a type and one id for all": {
+			func(e *Entry) {
+				e.Change = objectsChange()
+				e.Change.Objects.IDs = map[string]string{"": "key"}
+			}, "Objects: IDs needs a field for each Type",
+		},
+		"objects with ids by a type that is not said": {
+			func(e *Entry) { e.Change = objectsChange(); e.Change.Objects.Type = "" },
+			"Objects: IDs needs a field for each Type",
+		},
+		"objects that are not in the body": {
+			func(e *Entry) { e.Change = objectsChange(); e.Change.Objects.In = "body.things" },
+			`Objects: the body and the list "parts" do not both have`,
+		},
+		"objects from elsewhere": {
+			func(e *Entry) { e.Change = objectsChange(); e.Change.Objects.In = "before.parts" },
+			`Objects: the body and the list "parts" do not both have`,
+		},
+		"objects that are not in the object": {
+			func(e *Entry) { e.Change = objectsChange(); e.Change.List = "actions" },
+			`Objects: the body and the list "actions" do not both have`,
+		},
+		"objects without their value": {
+			func(e *Entry) { e.Change = objectsChange(); e.Change.Objects.Value = "level" },
+			`Objects: the body and the list "parts" do not both have "level"`,
+		},
+		"a new name of an update": {
+			func(e *Entry) { e.Change.New = "body.key" }, "has New, which is for an add",
+		},
+		"a new name beside no other": {
+			func(e *Entry) { e.Change = objectsChange(); e.Change.New = "body.key" },
+			"has New, which is for an add",
+		},
+		"a new name that is not in the body": {
+			func(e *Entry) {
+				e.Change = objectsChange()
+				e.Change.Before.With = map[string]any{"thing_id": From("body.key")}
+				e.Change.New = "body.name"
+			}, `New: the body has no text at "body.name"`,
 		},
 		"a match in what is no list": {
 			func(e *Entry) { e.Change = matchChange(); e.Change.Before.Read = "get_nested" },
@@ -597,6 +716,34 @@ func TestNewRefusesAChangeOfAnotherShape(t *testing.T) {
 	entry.Change.Before.Match["key"] = "path.thing_id"
 	entries["op"], entries["list_links"] = entry, entries["get_thing"]
 	refusesChange(t, file, entries, "list_links does not show the id that the path can have")
+
+	file, entries = changeFile()
+	file.Operations[0].Method, file.Operations[0].Response = "GET", file.Operations[1].Response
+	entry = entries["op"]
+	entry.Tier, entry.Fields, entry.Change.Access = TierRead, []string{"key"}, false
+	entries["op"] = entry
+	refusesChange(t, file, entries, "no tool applies a change of the tier read")
+}
+
+// TestNewKnowsATask has an answer that comes before the change is done, which has to be said.
+func TestNewKnowsATask(t *testing.T) {
+	t.Parallel()
+	const answer = `{"type":"object","properties":{
+		"task_id":{"type":"string"},"status":{"type":"string"}}}`
+	file, entries := changeFile()
+	file.Operations[0].Response = json.RawMessage(answer)
+	refusesChange(t, file, entries, "needs Task, as Permit goes on after the answer")
+
+	entries["op"].Change.Task = true
+	if _, err := New(file, entries); err != nil {
+		t.Error(err)
+	}
+	bulk := bulkChange()
+	bulk.Task = true
+	entry := entries["op"]
+	entry.Change = bulk
+	entries["op"] = entry
+	refusesChange(t, file, entries, "has Task and Items")
 }
 
 func TestNewTakesABodyThatIsTheItems(t *testing.T) {

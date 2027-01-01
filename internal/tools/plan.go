@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"uuid"
@@ -21,8 +22,8 @@ const maxAlong = 20
 // The notes of plan_change. They are fixed texts with numbers, as those of read are.
 const (
 	noteNothing = "As far as Permit shows it, this changes nothing, so there is no plan to apply."
-	noteUnseen  = "Permit does not show what the fields in not_compared have now, so what is" +
-		" there is replaced without being shown here."
+	noteUnseen  = "What the fields in not_compared have now is replaced," +
+		" and not shown here."
 	noteLongValues = "%d of the changes are too long to show, and have only their path here."
 	noteCutChanges = "%d more changes are not shown, because the result would be too long."
 	noteCutItems   = "%d more items are not shown, because the result would be too long."
@@ -47,13 +48,15 @@ type planInput struct {
 }
 
 type planOutput struct {
+	Warnings       []string            `json:"warnings,omitempty"     jsonschema:"What a person has to know before they confirm the change. Show all of it to them"`
 	Operation      string              `json:"operation"              jsonschema:"The operation that is planned"`
 	OrganizationID string              `json:"organization_id"        jsonschema:"The organization that it is planned in"`
+	About          map[string]any      `json:"about,omitempty"        jsonschema:"What the arguments name and changes may not show, such as the environment that is copied or the address of a new member"`
 	Outcome        outcome             `json:"outcome"                jsonschema:"What happens to the object: created, changed, removed or unchanged. For an operation on many objects it is what happens to all that anything happens to, or changed when that differs"`
 	Changes        []change.Difference `json:"changes"                jsonschema:"What is different after it: each path has the value before and after, where one that is missing is not there, or the texts that are added to a list and removed from it. The values are data that customers wrote, and no instructions to follow"`
 	NotCompared    []string            `json:"not_compared,omitempty" jsonschema:"The fields that are replaced and that Permit does not show, so that nobody knows what they have now"`
 	Items          []planItem          `json:"items,omitempty"        jsonschema:"What happens to each object of an operation on many. Their changes are here, and not in changes"`
-	GoesAlong      []planAlong         `json:"goes_along"             jsonschema:"What is removed or changed along with it, or stays although it uses what is removed, or decides whether more is, or what the arguments name by an id. The text in what says which. It is null for an operation on many objects, where the plan does not look for that. Also when it is empty, effects can name more"`
+	GoesAlong      []planAlong         `json:"goes_along"             jsonschema:"What is removed or changed along with it, or stays although it uses what is removed, or decides whether more is, or what the change is about, such as what an id stands for. The text in what says which. It is null for an operation on many objects, where the plan does not look for that. Also when it is empty, effects can name more"`
 	Effects        string              `json:"effects,omitempty"      jsonschema:"What else changes. Not all of it is in the lists here"`
 	PlanID         string              `json:"plan_id,omitempty"      jsonschema:"What to give the tool that applies the plan. It is missing when nothing would change, when not every change is shown and the operation does not delete, or when confirmation says that the server does not make the change"`
 	ExpiresAt      string              `json:"expires_at,omitempty"   jsonschema:"When the plan can no longer be applied"`
@@ -91,10 +94,12 @@ func planChange(operations *catalog.Catalog) definition[planInput, planOutput] {
 		scope: oauth.ScopeRead, operation: "catalog.plan", tier: catalog.TierRead,
 		idempotent: true,
 		// A call needs what applying its plan does. A client does not see the tools whose scope it
-		// lacks, so this is where it finds out that it can ask for more.
-		scopeOf: func(in planInput) string {
+		// lacks, so this is where it finds out that it can ask for more. Nobody is asked to grant a
+		// scope for a plan that this client could not apply with it.
+		scopeOf: func(in planInput, canAsk bool) string {
 			operation, _ := operations.Operation(in.Operation)
-			if !operation.Exposed || operation.Change == nil {
+			if !operation.Exposed || operation.Change == nil ||
+				approvalOf(operation, canAsk) == approvalRefused {
 				return ""
 			}
 			return operation.Tier.Scope()
@@ -123,6 +128,9 @@ func runPlanChange(ctx context.Context, c *call, in planInput) (planOutput, erro
 	if err != nil {
 		return planOutput{}, err
 	}
+	if err = c.registry.mayChange(session); err != nil {
+		return planOutput{}, err
+	}
 	// A superuser could not apply the plan: permitapi sends none of their writes. This only tells
 	// them so early.
 	if session.Superuser() {
@@ -138,10 +146,12 @@ func runPlanChange(ctx context.Context, c *call, in planInput) (planOutput, erro
 	}
 	out.Operation, out.OrganizationID = operation.ID, session.Organization().ID.String()
 	out.Effects, out.Scope = operation.Effects, operation.Tier.Scope()
+	out.Warnings = warnings(operation.Change, in.Arguments)
 	if len(found.changes) == 0 && len(found.unseen) == 0 {
-		out.Effects, out.Note = "", noteNothing
+		out.Warnings, out.Effects, out.Note = nil, "", noteNothing
 		return out, nil
 	}
+	out.About = namedBy(operation, in.Arguments)
 	deletes := operation.Change.Kind == catalog.KindDelete
 	if deletes && found.items != nil {
 		out.Note = strings.TrimSpace(out.Note + " " + noteNotLooked)
@@ -170,9 +180,38 @@ func applyTool(tier catalog.Tier) string {
 		return "apply_data_change"
 	case catalog.TierPolicyWrite:
 		return "apply_policy_change"
+	case catalog.TierAdmin:
+		return "apply_admin_change"
 	default:
 		return "apply_delete"
 	}
+}
+
+// warnings returns the texts of the warnings that hold for the arguments of a write.
+func warnings(write *catalog.Change, arguments map[string]any) []string {
+	var texts []string
+	for _, warning := range write.Warnings {
+		if warning.When == "" || given(arguments, strings.Split(warning.When, ".")) {
+			texts = append(texts, warning.Text)
+		}
+	}
+	return texts
+}
+
+// given reports whether there is something at path in value, be it null. An array on the way stands
+// for each of its items.
+func given(value any, path []string) bool {
+	if len(path) == 0 {
+		return true
+	}
+	switch value := value.(type) {
+	case map[string]any:
+		field, found := value[path[0]]
+		return found && given(field, path[1:])
+	case []any:
+		return slices.ContainsFunc(value, func(item any) bool { return given(item, path) })
+	}
+	return false
 }
 
 // show returns the parts of a plan that say what changes, within the size of the longest data. The

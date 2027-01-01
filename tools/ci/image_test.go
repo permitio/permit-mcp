@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -368,7 +369,8 @@ func TestCheckImageTakesAFullCommit(t *testing.T) {
 	}
 }
 
-// cosignStub signs nothing: a reference is signed when it is $SIGNED.
+// cosignStub signs nothing: a reference is signed when it is $SIGNED. The first $UNANSWERED times
+// it says that there is no signature, as cosign does when a registry fails to answer it.
 const cosignStub = `#!/usr/bin/env bash
 printf 'cosign %s\n' "$*" >>"$STUB/calls"
 case $1 in
@@ -381,7 +383,9 @@ verify)
     echo "Error: dial tcp: connection refused"
     exit 1
   fi
-  [[ ${!#} == "$SIGNED" && -z ${REJECT_ALL:-} ]] || { echo "Error: no signatures found"; exit 10; }
+  [[ ${!#} == "$SIGNED" && -z ${REJECT_ALL:-} &&
+    $(grep -c '^cosign verify ' "$STUB/calls") -gt ${UNANSWERED:-0} ]] ||
+    { echo "Error: ${REASON:-no signatures found}"; exit 10; }
   ;;
 esac
 `
@@ -391,10 +395,25 @@ var (
 	otherRef  = "127.0.0.1:5000/permit-mcp@sha256:" + strings.Repeat("b", 64)
 )
 
+// sleepStub records how long a script would wait, and does not wait.
+const sleepStub = `#!/bin/sh
+echo "sleep $*" >>"$STUB/calls"
+`
+
+// waited checks that the scripts waited 5 seconds between the tries of a verifier that answered the
+// fifth time. Without a pause, all of them would fall into the same moment.
+func waited(t *testing.T, calls string) {
+	t.Helper()
+	if got := strings.Count(calls, "sleep 5\n"); got != 4 {
+		t.Errorf("waited %d times for 5 seconds, want 4:\n%s", got, calls)
+	}
+}
+
 func signing(t *testing.T) (repository, stubs) {
 	t.Helper()
 	r := newRepository(t)
 	s := newStubs(t)
+	s.write("sleep", sleepStub)
 	r.write("bin/cosign", cosignStub, 0o700)
 	return r, s
 }
@@ -406,6 +425,7 @@ func TestSignWithAThrowawayKey(t *testing.T) {
 		want      string
 	}{
 		{"signed", "", 0, "verified"},
+		{"a registry that gives the signature late", "UNANSWERED=4", 0, "verified"},
 		{"any digest passes", "ACCEPT_ALL=1", 1, "another digest"},
 		{"the signed digest fails", "REJECT_ALL=1", 1, "does not verify"},
 		{"the other digest cannot be checked", "NETWORK_DOWN=1", 2, "could not be checked"},
@@ -416,6 +436,9 @@ func TestSignWithAThrowawayKey(t *testing.T) {
 			env := s.env("SIGNED="+signedRef, tt.env)
 			r.script(env, "image.sh", "sign", "key", signedRef, otherRef).want(t, tt.code, tt.want)
 			calls := s.calls()
+			if tt.env == "UNANSWERED=4" {
+				waited(t, calls)
+			}
 			// The signing config names no transparency log, so nothing is published.
 			if !strings.Contains(calls, "cosign signing-config create --out") ||
 				!strings.Contains(calls, "--signing-config") || strings.Contains(calls, "rekor") {
@@ -518,7 +541,7 @@ func TestPublishRefuses(t *testing.T) {
 func TestPublishTakesARepository(t *testing.T) {
 	for _, repository := range []string{
 		"registry.example.test/permit-mcp:latest", "registry.example.test/permit-mcp@sha256:abc",
-		"permit-mcp", "--help",
+		"permit-mcp", "--help", "",
 	} {
 		r := newRepository(t)
 		s := newStubs(t)
@@ -616,7 +639,7 @@ esac
 const trivyStub = `#!/usr/bin/env bash
 printf 'trivy %s\n' "$*" >>"$STUB/calls"
 while [[ $1 != --output ]]; do shift; done
-cp "$STUB/report" "$2"
+cp "$STUB/${REPORT:-report}" "$2"
 `
 
 func TestScanImage(t *testing.T) {
@@ -682,6 +705,7 @@ case $1 in
 version) [[ -z ${NO_DOCKER:-} ]] && echo linux/amd64 ;;
 port) echo 127.0.0.1:4711 ;;
 save) : >"$3" ;;
+cp) [[ -z ${NO_COPY:-} ]] && echo "the files of $2" ;;
 esac
 `,
 	"go": `#!/usr/bin/env bash
@@ -697,6 +721,12 @@ build)
   ;;
 imagetools)
   [[ $2 == inspect ]] || exit 0
+  if [[ ${!#} != *@* ]]; then
+    [[ -z ${REGISTRY_DOWN:-} ]] || { echo "ERROR: connection refused" >&2; exit 1; }
+    [[ -n ${PUBLISHED:-} ]] || { echo "ERROR: ${!#}: not found" >&2; exit 1; }
+    echo "$PUBLISHED"
+    exit
+  fi
   if [[ ${!#} == *"${SIGNED#*@}" ]]; then cat "$STUB/index"; else cat "$STUB/attestation"; fi
   ;;
 esac
@@ -706,8 +736,8 @@ esac
 // The repository that the tests publish to, the one in the registry of a run, and the digests of
 // the image and of its platforms.
 const (
-	published = "registry.example.test/permit-mcp"
-	ofTheRun  = "127.0.0.1:4711/permit-mcp"
+	publicImage = "registry.example.test/permit-mcp"
+	ofTheRun    = "127.0.0.1:4711/permit-mcp"
 )
 
 var (
@@ -742,10 +772,12 @@ func image(
 			s.write(name, content)
 		}
 	}
+	s.write("sleep", sleepStub)
 	r.write("bin/cosign", cosignStub, 0o700)
 	r.write("bin/trivy", trivyStub, 0o700)
 	r.write(".github/scripts/check-image.sh", `#!/usr/bin/env bash
-printf 'check-image.sh %s\n' "$*" >>"$STUB/calls"
+printf 'check-image.sh %s\nCI=%s\n' "$*" "${CI:-}" >>"$STUB/calls"
+[[ -z ${CHECK_FAILS:-} ]]
 `, 0o700)
 	commit := r.commit()
 	s.write("index", `{"manifests":[`+manifest("amd64", "1", "3")+","+manifest("arm64", "2", "4")+
@@ -755,6 +787,10 @@ printf 'check-image.sh %s\n' "$*" >>"$STUB/calls"
 		`{"annotations":{"in-toto.io/predicate-type":"https://slsa.dev/provenance/v1"}}]}`)
 	s.write("report", `{"Results":[`+result("image (debian 13)", "os-pkgs")+","+
 		result("usr/local/bin/permit-mcp", "lang-pkgs")+`]}`)
+	s.write("vulnerable", `{"Results":[`+result("image (debian 13)", "os-pkgs")+","+
+		`{"Target":"usr/local/bin/permit-mcp","Class":"lang-pkgs","Packages":[{"Name":"p"}],`+
+		`"Vulnerabilities":[{"VulnerabilityID":"CVE-1","PkgName":"p","InstalledVersion":"1",`+
+		`"Severity":"HIGH","FixedVersion":"2"}]}]}`)
 	env = s.env(append([]string{
 		"GITHUB_ACTIONS=true", "GITHUB_EVENT_NAME=push", "GITHUB_REF=" + ref,
 		"GITHUB_SERVER_URL=https://github.example.test", "GITHUB_REPOSITORY=o/r",
@@ -785,12 +821,12 @@ func inOrder(t *testing.T, calls string, wants ...string) {
 // are scanned and the one of Docker is started, and that its provenance leaves out the event of the
 // run, which holds the name and the email address of whoever pushed.
 func TestPublish(t *testing.T) {
-	args := []string{"publish", published}
+	args := []string{"publish", publicImage}
 	for ref, tag := range map[string]string{
 		"refs/heads/main": "sha-", "refs/tags/v2.0.0": "v2.0.0",
 	} {
 		t.Run(ref, func(t *testing.T) {
-			got, calls, commit := image(t, ref, published+index, args)
+			got, calls, commit := image(t, ref, publicImage+index, args)
 			got.want(t, 0, "verified")
 			if tag == "sha-" {
 				tag += commit
@@ -805,41 +841,171 @@ func TestPublish(t *testing.T) {
 				"docker pull --quiet "+amd64,
 				checked, "docker save", amd64, "trivy image",
 				"docker pull --quiet "+arm64, "docker save", arm64, "trivy image",
-				"buildx imagetools create --tag "+published+":sha-"+commit+"-7-2 "+ofTheRun+index,
-				"cosign sign --yes --oidc-provider github-actions "+published+index,
-				"buildx imagetools create --tag "+published+":"+tag+" "+published+index+"\n",
+				"buildx imagetools create --tag "+publicImage+":sha-"+commit+"-7-2 "+ofTheRun+index,
+				"cosign sign --yes --oidc-provider github-actions "+publicImage+index,
+				"buildx imagetools create --tag "+publicImage+":"+tag+" "+publicImage+index+"\n",
 			)
 		})
 	}
 	t.Run("signing fails", func(t *testing.T) {
-		got, calls, commit := image(t, "refs/heads/main", published+index, args, "SIGN_FAILS=1")
+		got, calls, commit := image(t, "refs/heads/main", publicImage+index, args, "SIGN_FAILS=1")
 		got.want(t, 2, "signing")
-		if strings.Contains(calls, published+":sha-"+commit+" ") {
+		if strings.Contains(calls, publicImage+":sha-"+commit+" ") {
 			t.Errorf("an unsigned image got its tag:\n%s", calls)
 		}
 	})
 }
 
-// TestWithoutARepository keeps that the image of a pull request, and the one of a push that has no
-// repository to go to, is checked and signed as one that is published, and stays in its run.
-func TestWithoutARepository(t *testing.T) {
-	for command, sign := range map[string]string{
-		"check": "--key ", "publish": "--oidc-provider github-actions " + ofTheRun + index,
-	} {
-		t.Run(command, func(t *testing.T) {
-			args := []string{command}
-			got, calls, commit := image(t, "refs/heads/main", ofTheRun+index, args)
-			got.want(t, 0, "verified")
-			inOrder(t, calls,
-				"check-image.sh "+amd64+" "+commit+"\n", "docker save", amd64, "trivy image",
-				"docker save", arm64, "trivy image",
-				"cosign sign --yes "+sign,
-			)
-			if strings.Contains(calls, "imagetools create") {
-				t.Errorf("the image is copied:\n%s", calls)
+// TestPublishNeverMovesAVersion: another run would build an image with other provenance, and so
+// with another digest.
+func TestPublishNeverMovesAVersion(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	tests := []struct {
+		name string
+		env  []string
+		code int
+		want string
+	}{
+		{"this workflow published it", []string{"PUBLISHED=" + digest}, 0, "is there already"},
+		{
+			"a registry that gives the signature late",
+			[]string{"PUBLISHED=" + digest, "UNANSWERED=4"},
+			0, "is there already",
+		},
+		{
+			"without a signature",
+			[]string{"PUBLISHED=" + digest, "REJECT_ALL=1"},
+			1, "is not signed by this workflow",
+		},
+		{
+			"signed by another workflow",
+			[]string{
+				"PUBLISHED=" + digest, "REJECT_ALL=1",
+				"REASON=no matching attestations: failed to verify certificate identity",
+			},
+			1, "is not signed by this workflow",
+		},
+		{
+			"signed for another commit",
+			[]string{
+				"PUBLISHED=" + digest,
+				"REJECT_ALL=1",
+				"REASON=no matching signatures: expected GithubWorkflowSHA to be another",
+			},
+			1,
+			"is not signed by this workflow",
+		},
+		{
+			"the signature cannot be read",
+			[]string{"PUBLISHED=" + digest, "SIGNED=" + otherRef, "NETWORK_DOWN=1"},
+			2, "could not be checked",
+		},
+		{"the registry does not answer", []string{"REGISTRY_DOWN=1"}, 2, "could not run"},
+		{"an answer without a digest", []string{"PUBLISHED=nothing"}, 2, "could not run"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, calls, commit := image(t, "refs/tags/v2.0.0", publicImage+index,
+				[]string{"publish", publicImage}, tt.env...)
+			got.want(t, tt.code, tt.want)
+			if strings.Contains(calls, "imagetools create") ||
+				strings.Contains(calls, "cosign sign ") {
+				t.Errorf("the image was published again:\n%s", calls)
 			}
-			got, _, _ = image(t, "refs/heads/main", ofTheRun+index, args, "NO_DOCKER=1")
-			got.want(t, 2, "Docker does not answer")
+			if tt.code != 0 {
+				return
+			}
+			if slices.Contains(tt.env, "UNANSWERED=4") {
+				waited(t, calls)
+			}
+			inOrder(t, calls, "cosign verify --certificate-identity "+
+				"https://github.com/o/r/.github/workflows/ci.yml@refs/tags/v2.0.0 ",
+				"--certificate-github-workflow-sha "+commit+" "+publicImage+"@"+digest)
 		})
 	}
+}
+
+// TestSave keeps that an image for an internal server is checked as one that is published, and that
+// it leaves its run only in the file: nothing is pushed or signed, as Sigstore's log is public.
+func TestSave(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "image.tar")
+	save := func(t *testing.T, args []string, env ...string) (result, string, string) {
+		t.Helper()
+		env = append(env, "GITHUB_EVENT_NAME=workflow_dispatch")
+		return image(t, "refs/heads/main", ofTheRun+index, args, env...)
+	}
+
+	got, calls, commit := save(t, []string{"save", file})
+	got.want(t, 0, file+" has sha-"+commit+index+"\n")
+	inOrder(t, calls,
+		"provenance-add-gha=false",
+		// Whatever runs it, a changed checkout is refused: save names its commit.
+		"check-image.sh "+amd64+" "+commit+"\nCI=true\n", "docker save", amd64, "trivy image",
+		"docker save", arm64, "trivy image",
+		"docker cp ", "-registry:/var/lib/registry -\n",
+	)
+	for _, never := range []string{"cosign", "imagetools create"} {
+		if strings.Contains(calls, never) {
+			t.Errorf("save ran %s:\n%s", never, calls)
+		}
+	}
+	saved, err := os.ReadFile(file)
+	if err != nil || !strings.HasSuffix(string(saved), "-registry:/var/lib/registry\n") {
+		t.Errorf("the file has %q, want the files of the registry: %v", saved, err)
+	}
+
+	for name, args := range map[string][]string{
+		"no file": {"save"}, "two files": {"save", file, file}, "an empty name": {"save", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			refused, calls, _ := save(t, args)
+			refused.want(t, 2, "usage: ")
+			if calls != "" {
+				t.Errorf("something ran:\n%s", calls)
+			}
+		})
+	}
+	got, _, _ = save(t, []string{"save", file}, "NO_COPY=1")
+	got.want(t, 2, "could not be saved")
+	if strings.Contains(got.output, " has sha-") {
+		t.Errorf("save names an image that it did not save:\n%s", got.output)
+	}
+}
+
+// TestNoImageLeavesUnchecked keeps that an image that fails its check or its scan is not published,
+// signed or saved.
+func TestNoImageLeavesUnchecked(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "image.tar")
+	for _, args := range [][]string{{"publish", publicImage}, {"save", file}, {"check"}} {
+		for _, failure := range []string{"CHECK_FAILS=1", "REPORT=vulnerable"} {
+			t.Run(args[0]+" "+failure, func(t *testing.T) {
+				got, calls, _ := image(t, "refs/heads/main", publicImage+index, args, failure)
+				got.want(t, 1, "")
+				inOrder(t, calls, "check-image.sh ")
+				for _, never := range []string{"imagetools create", "cosign sign", "docker cp"} {
+					if strings.Contains(calls, never) {
+						t.Errorf("%s ran after the failure:\n%s", never, calls)
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestCheck keeps that the image of a pull request is checked and signed as one that is published,
+// but with a key of its run, and that it stays there.
+func TestCheck(t *testing.T) {
+	args := []string{"check"}
+	got, calls, commit := image(t, "refs/heads/main", ofTheRun+index, args)
+	got.want(t, 0, "verified")
+	inOrder(t, calls,
+		"check-image.sh "+amd64+" "+commit+"\n", "docker save", amd64, "trivy image",
+		"docker save", arm64, "trivy image",
+		"cosign sign --yes --key ",
+	)
+	if strings.Contains(calls, "imagetools create") {
+		t.Errorf("the image is copied:\n%s", calls)
+	}
+	got, _, _ = image(t, "refs/heads/main", ofTheRun+index, args, "NO_DOCKER=1")
+	got.want(t, 2, "Docker does not answer")
 }

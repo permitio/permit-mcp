@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rsa"
 	"encoding/base64"
@@ -11,9 +12,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"math/big"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -41,12 +44,16 @@ var (
 	errKeysUnavailable = errors.New("oauth: the signing keys of the issuer are unavailable")
 )
 
-// algorithms maps every supported signature algorithm to the kind of key that it takes.
+// algorithms maps every signature algorithm that is supported for access tokens to the kind of key
+// that it takes.
 var algorithms = map[string]string{
 	"RS256": "RSA", "RS384": "RSA", "RS512": "RSA",
 	"PS256": "RSA", "PS384": "RSA", "PS512": "RSA",
 	"ES256": "P-256", "ES384": "P-384", "ES512": "P-521",
 }
+
+// gatewayAlgorithms are the same for the token of a gateway.
+var gatewayAlgorithms = map[string]string{"EdDSA": "Ed25519"}
 
 // curves are the curves of the EC keys that are read.
 var curves = map[string]elliptic.Curve{
@@ -66,6 +73,9 @@ type keySet struct {
 	url    string
 	client *http.Client
 	logger *slog.Logger
+	// algorithms are the only ones that the set has keys for: algorithms or gatewayAlgorithms.
+	algorithms map[string]string
+	timeout    time.Duration // How long a fetch may take.
 
 	// refreshing is a lock that a waiter can leave. It guards triedAt and triedErr.
 	refreshing chan struct{}
@@ -78,18 +88,22 @@ type keySet struct {
 	fetchedAt time.Time // When the last successful fetch ended.
 }
 
+// newKeySet returns the key set of an issuer of access tokens.
 func newKeySet(url string, client *http.Client, logger *slog.Logger) *keySet {
 	own := *client
 	// The URL is configured, and the keys must come from exactly there.
 	own.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
-	return &keySet{url: url, client: &own, logger: logger, refreshing: make(chan struct{}, 1)}
+	return &keySet{
+		url: url, client: &own, logger: logger, algorithms: algorithms, timeout: fetchTimeout,
+		refreshing: make(chan struct{}, 1),
+	}
 }
 
-// find returns the *rsa.PublicKey or *ecdsa.PublicKey that has the key ID kid and fits alg. The
-// error wraps errKeysUnavailable when the keys could not be fetched, and is errUnknownKey when the
-// issuer has no such key.
+// find returns the public key that has the key ID kid and fits alg, of the type that package jwt
+// takes for alg. The error wraps errKeysUnavailable when the keys could not be fetched, and is
+// errUnknownKey when the issuer has no such key.
 func (s *keySet) find(ctx context.Context, kid, alg string) (crypto.PublicKey, error) {
 	// Fresh keys are returned without waiting for a refresh that another request makes.
 	if key := s.cached(kid, alg, keysFreshFor); key != nil {
@@ -119,7 +133,7 @@ func (s *keySet) cached(kid, alg string, maxAge time.Duration) crypto.PublicKey 
 	}
 	for _, key := range s.keys {
 		// An algorithm that is not supported has no kind, so no key fits it.
-		if key.kid == kid && key.kind == algorithms[alg] && (key.alg == "" || key.alg == alg) {
+		if key.kid == kid && key.kind == s.algorithms[alg] && (key.alg == "" || key.alg == alg) {
 			return key.public
 		}
 	}
@@ -140,7 +154,7 @@ func (s *keySet) refresh(ctx context.Context) error {
 	}
 
 	// Other requests wait for this fetch, so it goes on when the client of this one hangs up.
-	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), fetchTimeout)
+	fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.timeout)
 	defer cancel()
 	keys, err := s.fetch(fetchCtx)
 	s.triedAt, s.triedErr = time.Now(), err
@@ -167,7 +181,7 @@ func (s *keySet) fetch(ctx context.Context) ([]signingKey, error) {
 	if answer.Status != http.StatusOK {
 		return nil, fmt.Errorf("request the key set: status %d", answer.Status)
 	}
-	return parseKeys(answer.Body)
+	return parseKeys(answer.Body, s.algorithms)
 }
 
 // jsonWebKey holds the members of a JWK (RFC 7517 and 7518) that are read.
@@ -183,16 +197,17 @@ type jsonWebKey struct {
 	Y   string `json:"y"`
 }
 
-// parseKeys reads a JWK set. A key that cannot be used is skipped, as an issuer may publish keys
-// for other purposes. A set without a usable key is an error, so that it replaces no good keys. An
-// error has nothing of data.
-func parseKeys(data []byte) ([]signingKey, error) {
+// parseKeys reads a JWK set. A key that cannot be used with one of the supported algorithms is
+// skipped, as an issuer may publish keys for other purposes. A set without a usable key is an
+// error, so that it replaces no good keys. An error has nothing of data.
+func parseKeys(data []byte, supported map[string]string) ([]signingKey, error) {
 	var set struct {
 		Keys []json.RawMessage `json:"keys"`
 	}
 	if json.Unmarshal(data, &set) != nil {
 		return nil, errors.New("parse the key set: it is no JSON with a list of keys")
 	}
+	kinds := slices.Collect(maps.Values(supported))
 	var keys []signingKey
 	for _, raw := range set.Keys {
 		// Each key is read by itself, so that a member of a wrong type spoils only its key.
@@ -209,8 +224,11 @@ func parseKeys(data []byte) ([]signingKey, error) {
 		case "EC":
 			key.kind = k.Crv
 			key.public, ok = k.ecKey()
+		case "OKP":
+			key.kind = k.Crv
+			key.public, ok = k.ed25519Key()
 		}
-		if ok {
+		if ok && slices.Contains(kinds, key.kind) {
 			keys = append(keys, key)
 		}
 	}
@@ -250,4 +268,9 @@ func (k *jsonWebKey) ecKey() (*ecdsa.PublicKey, bool) {
 	// 4 marks an uncompressed point. Parsing it checks that it is on the curve.
 	key, err := ecdsa.ParseUncompressedPublicKey(curve, append(append([]byte{4}, x...), y...))
 	return key, err == nil
+}
+
+func (k *jsonWebKey) ed25519Key() (ed25519.PublicKey, bool) {
+	x, err := base64.RawURLEncoding.DecodeString(k.X)
+	return x, k.Crv == "Ed25519" && err == nil && len(x) == ed25519.PublicKeySize
 }

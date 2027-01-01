@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -112,15 +113,23 @@ type part struct {
 	body any
 }
 
-// alongList is a list of what changes along with an object.
+// settingsPaths are the settings of a project or an environment in a body. No read shows them, and
+// they are a free map: a null, the order of a list and a dot in a name count, as in data.
+var settingsPaths = []string{"settings", "target_env.new.settings"}
+
+// alongList is a list of what changes along with an object, or of what explains the change.
 type alongList struct {
 	what string
+	// explains is that of catalog.Along.
+	explains bool
 	// items are those of the first page, with the fields that a plan shows.
 	items []any
 	// total is how many there are in all, when Permit says so, and more says that there are, or may
 	// be, others than items.
 	total *int
 	more  bool
+	// whole says that a person has to see all items, and not only the first ones.
+	whole bool
 }
 
 // prepare finds out what a write would do, and sends nothing but reads, for stateTime at most. The
@@ -186,6 +195,10 @@ func (r reader) part(ctx context.Context) (part, error) {
 	body, _ = r.arguments[bodyInput].(map[string]any)
 	updates := write.Kind == catalog.KindUpdate || write.Kind == catalog.KindReplace
 	creates := write.Kind == catalog.KindCreate || write.Kind == catalog.KindReplace
+	isNew, err := r.namesNew()
+	if err != nil {
+		return part{}, err
+	}
 	before, err := r.object(ctx)
 	switch {
 	case creates && errors.Is(err, permitapi.ErrSegment):
@@ -198,7 +211,9 @@ func (r reader) part(ctx context.Context) (part, error) {
 		return part{}, errTenantType
 	case write.Before.Read == "list_group_roles" && body["role"] == groupMemberRole:
 		return part{}, errGroupMember
-	case !creates && before == nil:
+	case isNew && before != nil:
+		return part{}, errNotNew
+	case !creates && before == nil && !isNew:
 		return part{}, errGone
 	case write.Kind == catalog.KindCreate && before != nil && !write.Idempotent:
 		return part{}, errExists
@@ -206,10 +221,18 @@ func (r reader) part(ctx context.Context) (part, error) {
 	if body, err = r.taken(ctx, before, body); err != nil {
 		return part{}, err
 	}
+	body, places, err := r.inBody(ctx, body)
+	if err != nil {
+		return part{}, err
+	}
+	named = append(named, places...)
 	paths := r.shown(write.Before)
 	shown, data := newFields(paths), dataPaths(paths)
 	picked, _ := shown.pick(before)
 	known, _ := picked.(map[string]any)
+	if known, err = r.inState(known); err != nil {
+		return part{}, err
+	}
 	if write, body, err = placed(write, known, body); err != nil {
 		return part{}, err
 	}
@@ -224,7 +247,8 @@ func (r reader) part(ctx context.Context) (part, error) {
 	}
 	left := after(write, gone.inside(known), nested(write, body))
 	out := part{
-		before: before, changes: change.Diff(known, left, data), body: r.arguments[bodyInput],
+		before: before, body: r.arguments[bodyInput],
+		changes: change.Diff(known, left, slices.Concat(data, settingsPaths)),
 	}
 	// There is nothing to compare with when the write creates the object.
 	if before != nil && updates {
@@ -332,6 +356,17 @@ func (r reader) resolved(ctx context.Context) (reader, []alongList, error) {
 		return r.forItem(body), gives.named(), nil
 	case "approve_user_invite":
 		return r.approval(ctx, body)
+	case "create_policy_guard_rule", "delete_policy_guard_rule", "delete_policy_guard_scope":
+		if r.write.ID == "create_policy_guard_rule" {
+			if err := refusedRule(body); err != nil {
+				return r, nil, err
+			}
+		}
+		covers, err := r.guarded(ctx)
+		if err == nil && r.write.ID == "create_policy_guard_rule" {
+			covers, err = r.withRules(ctx, covers)
+		}
+		return r, covers, err
 	case "assign_set_permissions", "unassign_set_permissions":
 		sets, err := r.sets(ctx, body)
 		if err != nil {
@@ -347,6 +382,53 @@ func (r reader) resolved(ctx context.Context) (reader, []alongList, error) {
 		return r.forItem(asShown(body)), nil, nil
 	}
 	return r, nil, nil
+}
+
+// keyShape is what a key at Permit looks like.
+var keyShape = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// startsWithDate finds the texts that are a date for a rule here. Permit takes one in other digits
+// too, but it orders dates as texts, so that none in the digits 0 to 9 would ever be after it.
+var startsWithDate = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}`)
+
+// comparesTexts reports whether Permit can make a policy from the condition of a set in a rule of a
+// policy guard, whose value is always a text.
+func comparesTexts(set map[string]any) bool {
+	switch text(set["operator"]) {
+	case "equals", "not-equals", "contains", "array_contains":
+		return true
+	case "less-than", "less-than-equals", "greater-than", "greater-than-equals":
+		return startsWithDate.MatchString(text(set["value"]))
+	}
+	return false
+}
+
+// refusedRule returns why this server does not plan a new rule of a policy guard, or nil.
+func refusedRule(rule map[string]any) error {
+	names := []any{rule["resource_key"], rule["action_key"], rule["role_key"]}
+	compares := true
+	for _, field := range []string{"user_set", "resource_set"} {
+		if set, isSet := rule[field].(map[string]any); isSet {
+			names = append(names, set["key"], set["attribute"])
+			compares = compares && comparesTexts(set)
+		}
+	}
+	for _, name := range names {
+		if name != nil && !keyShape.MatchString(text(name)) {
+			return errNoKey
+		}
+	}
+	users := rule["user_set"] != nil
+	if users == (rule["role_key"] != nil) {
+		return errOneOfTwo
+	}
+	if users && rule["resource_set"] != nil && rule["is_allowed"] != false {
+		return errBothSets
+	}
+	if !compares {
+		return errNoText
+	}
+	return nil
 }
 
 // withDefault returns the body with what Permit takes for a field that is left out and that says
@@ -445,6 +527,10 @@ func (r reader) taken(ctx context.Context, before, body map[string]any) (map[str
 			}
 			// Permit answers with an id without dashes, whatever form it got.
 			body[field] = strings.ReplaceAll(id.String(), "-", "")
+		}
+	case "create_organization_members":
+		if len(asList(body["permissions"])) == 0 {
+			return nil, errNoAccess
 		}
 	}
 	return body, nil
@@ -595,6 +681,10 @@ func idIn(text string) (string, bool) {
 // after returns the state that a write leaves behind. before is empty when the object is not there,
 // and has no part that goes.
 func after(write *catalog.Change, before, body map[string]any) map[string]any {
+	if values, hasValues := body[write.List].(map[string]any); hasValues &&
+		write.Objects != nil {
+		return afterValues(write, before, values)
+	}
 	items, _ := body[write.List].([]any)
 	switch write.Kind {
 	case catalog.KindCreate:

@@ -25,38 +25,40 @@ var (
 // Write sends one request that changes something, and sends it once: the Permit API has nothing
 // that would tell a second one from the first. body is sent byte for byte, and may be nil.
 //
-// The error is nil when the Permit API answered with a success. It is ErrNotSent when surely
-// nothing was sent, ErrChangedElsewhere when the answer names another organization, and
-// ErrOutcomeUnknown when nobody can tell. Any other is a StatusError: the Permit API answered, and
-// changed nothing.
+// Call Reserve before it, as this takes no room for the answer.
+//
+// It returns the answer of the Permit API, which is empty when that has no body. The error is nil
+// when the Permit API answered with a success. It is ErrNotSent when surely nothing was sent,
+// ErrChangedElsewhere when the answer names another organization, and ErrOutcomeUnknown when nobody
+// can tell. Any other is a StatusError: the Permit API answered, and changed nothing.
 func (s *Session) Write(
 	ctx context.Context,
 	method string,
 	body json.RawMessage,
 	query url.Values,
 	segments ...string,
-) error {
+) (json.RawMessage, error) {
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("%w: %w", ErrNotSent, err)
+		return nil, fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
 	var answer json.RawMessage
 	sent, err := s.send(ctx, method, s.organization.ID, body, &answer, query, segments...)
 	if err == nil {
-		return nil
+		return answer, nil
 	}
 	if !sent {
-		return fmt.Errorf("%w: %w", ErrNotSent, err)
+		return nil, fmt.Errorf("%w: %w", ErrNotSent, err)
 	}
 	if errors.Is(err, errOtherOrganization) {
-		return ErrChangedElsewhere
+		return nil, ErrChangedElsewhere
 	}
 	status, answered := errors.AsType[*StatusError](err)
 	// A proxy may send a DELETE twice, and then the second one finds nothing.
 	twice := answered && method == http.MethodDelete && status.Code == http.StatusNotFound
 	if answered && status.changedNothing() && !twice {
-		return err
+		return nil, err
 	}
-	return fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
+	return nil, fmt.Errorf("%w: %w", ErrOutcomeUnknown, err)
 }
 
 // changedNothing reports whether the answer to a write says that it was not carried out. A 408 and

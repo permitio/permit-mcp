@@ -11,6 +11,7 @@ import (
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/credentials/httpcall"
+	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 )
@@ -64,6 +65,9 @@ func tryAgain(wait time.Duration) string {
 	return fmt.Sprintf("Try again in %d seconds.", seconds)
 }
 
+// roomAfter is when to try again after there was no room for an answer. Most calls end sooner.
+const roomAfter = 10 * time.Second
+
 // The error codes of the Permit API for what it does not allow.
 const (
 	// policyGuard is for an environment that a policy guard protects.
@@ -89,9 +93,13 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 	input, invalid := errors.AsType[inputError](err)
 	status, answered := errors.AsType[*permitapi.StatusError](err)
 	_, choose := errors.AsType[*permitapi.ChooseOrganizationError](err)
+	_, closed := errors.AsType[*notServedError](err)
 	switch {
 	case limited:
 		return audit.Limited, limit.Error()
+	case errors.Is(err, limits.ErrNoRoom):
+		return audit.Limited, "This server has no room left for more answers of Permit right" +
+			" now. " + tryAgain(roomAfter)
 	case invalid:
 		return audit.InvalidInput, input.Error()
 	case answered && status.Code == http.StatusTooManyRequests:
@@ -100,6 +108,10 @@ func explain(err error, apiKey bool) (audit.Outcome, string) {
 	case choose:
 		return audit.InvalidInput, "You have access to several organizations. Call whoami to see" +
 			" them, and then give the organization_id of the one to use."
+	case closed:
+		return audit.Refused, textNotServed
+	case errors.Is(err, errChangesOff):
+		return audit.Refused, textChangesOff
 	case errors.Is(err, oauth.ErrInsufficientScope):
 		// It names the scope and nothing else.
 		return audit.MissingScope, err.Error()
@@ -174,6 +186,10 @@ func (c *call) log(ctx context.Context, outcome audit.Outcome, err error) {
 	status, answered := errors.AsType[*permitapi.StatusError](err)
 	failed, decided := errors.AsType[*permitapi.PDPError](err)
 	switch {
+	case outcome == audit.Limited && errors.Is(err, limits.ErrNoRoom):
+		// It is this server that has no room, whoever the answer was to come from. A call that was
+		// canceled while it waited for room has another outcome.
+		reason = limits.ErrNoRoom.Error()
 	case answered && (outcome == audit.Failed || outcome == audit.Limited):
 		reason = status.Error() // It has the status and nothing else.
 	case decided && outcome == audit.Limited:

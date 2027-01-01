@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
+	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 )
 
@@ -34,9 +35,10 @@ const errGroupID = inputError("Name the group in group_instance_key as type:key.
 // Up to maxReads come at once, and one of 4 MiB can take 200 MiB of memory once it is decoded.
 const maxWeight = 128 << 20
 
-// weightOfValue and weightOfObject are how many bytes a value in a list or an object takes in
-// memory beside its text, and an object beside its values. Both are rather too high.
-const weightOfValue, weightOfObject = 40, 300
+// madeOfAnswer is how many times the weight of an answer a plan takes beside it, for what it makes
+// of the answer: the fields that it shows, the texts that it compares, and the sorted state that
+// it takes a digest of. TestACallTakesNoMoreThanItHolds measures it.
+const madeOfAnswer = 2
 
 const errLongAnswer = inputError("What Permit answers about this is too long to be read, so it" +
 	" cannot be planned. When it is about many objects, try fewer at a time.")
@@ -82,7 +84,10 @@ func newReader(
 
 // object returns the object that the write is about as Permit has it, or nil when there is none.
 func (r reader) object(ctx context.Context) (map[string]any, error) {
-	lookup := r.write.Change.Before
+	lookup, err := r.lookup()
+	if err != nil {
+		return nil, err
+	}
 	if lookup.Match != nil {
 		return r.match(ctx, lookup)
 	}
@@ -313,7 +318,9 @@ func (r reader) along(
 	total, more := counted(read, items, counts)
 	picked, _ := newFields(r.shown(along.Lookup)).pick(items)
 	items, _ = picked.([]any)
-	return alongList{what: along.What, items: items, total: total, more: more}, nil
+	return alongList{
+		what: along.What, explains: along.Explains, items: items, total: total, more: more,
+	}, nil
 }
 
 // shown returns the paths of what a plan shows of the answer to a read.
@@ -355,6 +362,10 @@ func (r reader) values(lookup catalog.Lookup, things objects) (
 			if value, err = r.at(from, things); err != nil {
 				return read, nil, err
 			}
+			// There is no path to ask without it, and only the caller can give it.
+			if value == nil && parameter.In == "path" {
+				return read, nil, inputError("The arguments need " + string(from) + ".")
+			}
 		case !given:
 			value = r.arguments[parameter.Name]
 		}
@@ -364,6 +375,9 @@ func (r reader) values(lookup catalog.Lookup, things objects) (
 		group, _, _ := strings.Cut(text(value), ":")
 		if parameter.Name == "group_instance_key" && read.List != catalog.ListNone && isID(group) {
 			return read, nil, errGroupID
+		}
+		if value == "me" && parameter.Name == "member_id" {
+			return read, nil, errMe
 		}
 		if value != nil {
 			values[parameter.Name] = value
@@ -418,8 +432,16 @@ func (r reader) ask(ctx context.Context, read catalog.Operation, values map[stri
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if r.weighed.Add(weight(answer)) > maxWeight {
+	weight := permitapi.Weight(answer)
+	if r.weighed.Add(weight) > maxWeight {
 		return nil, nil, nil, errLongAnswer
+	}
+	err = limits.Take(ctx, madeOfAnswer*weight)
+	if errors.Is(err, limits.ErrNeverFits) {
+		return nil, nil, nil, errLongAnswer
+	}
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	if value, err = decode(answer); err != nil {
 		return nil, nil, nil, fmt.Errorf("the answer to %s: %w", read.ID, err)
@@ -436,27 +458,6 @@ func (r reader) ask(ctx context.Context, read catalog.Operation, values map[stri
 		err = badAnswer(read)
 	}
 	return value, items, counts, err
-}
-
-// weight returns about how much memory a JSON text takes once it is decoded: its own size, and more
-// for each value. A list of zeros takes 16 times its size, and one of small objects 46 times.
-func weight(text []byte) int64 {
-	total, quoted := len(text), false
-	for i := 0; i < len(text); i++ {
-		switch b := text[i]; {
-		case b == '\\':
-			// Only a text has one, and what comes after it does not end the text.
-			i++
-		case b == '"':
-			quoted = !quoted
-		case quoted:
-		case b == '{':
-			total += weightOfObject
-		case b == '[', b == ',', b == ':':
-			total += weightOfValue
-		}
-	}
-	return int64(total)
 }
 
 // badAnswer says that Permit answered something that a plan cannot be made from.

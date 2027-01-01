@@ -358,6 +358,43 @@ func (a *Account) send(
 	if !a.allows(method, segments) {
 		return false, ErrSuperuser
 	}
+	var answer []byte
+	ask := func() (_ []byte, err error) {
+		answer, sent, err = a.answer(ctx, method, organization, body, query, segments)
+		return answer, err
+	}
+	if method == http.MethodGet {
+		err = withRoom(ctx, ask)
+	} else {
+		// There must be no refusal after a write. Reserve takes the room for its answer before.
+		_, err = ask()
+	}
+	if err != nil {
+		return sent, err
+	}
+	if method != http.MethodGet && len(answer) == 0 {
+		return sent, nil
+	}
+	if organization != uuid.Nil() && !isOf(organization, answer) {
+		return sent, errOtherOrganization
+	}
+	if json.Unmarshal(answer, out) != nil {
+		// The error of the decoder can quote the answer.
+		return sent, fmt.Errorf("%w: the answer of the Permit API cannot be read", ErrUnavailable)
+	}
+	return sent, nil
+}
+
+// answer sends a request, and returns the body of an answer that is a success. sent is what it is
+// for send.
+func (a *Account) answer(
+	ctx context.Context,
+	method string,
+	organization uuid.UUID,
+	body json.RawMessage,
+	query url.Values,
+	segments []string,
+) (_ []byte, sent bool, err error) {
 	answer, token, sent, err := a.request(ctx, method, organization, body, query, segments)
 	if err == nil && answer.Status == http.StatusUnauthorized && method == http.MethodGet &&
 		a.client.credentials.Refused(a.caller, token) {
@@ -366,24 +403,14 @@ func (a *Account) send(
 		answer, _, sent, err = a.request(ctx, method, organization, body, query, segments)
 	}
 	if err != nil {
-		return sent, err
+		return nil, sent, err
 	}
 	if answer.Status < 200 || answer.Status > 299 {
-		return sent, &StatusError{
+		return nil, sent, &StatusError{
 			Code: answer.Status, ErrorCode: errorCode(answer.Body), RetryAfter: answer.RetryAfter,
 		}
 	}
-	if method != http.MethodGet && len(answer.Body) == 0 {
-		return sent, nil
-	}
-	if organization != uuid.Nil() && !isOf(organization, answer.Body) {
-		return sent, errOtherOrganization
-	}
-	if json.Unmarshal(answer.Body, out) != nil {
-		// The error of the decoder can quote the answer.
-		return sent, fmt.Errorf("%w: the answer of the Permit API cannot be read", ErrUnavailable)
-	}
-	return sent, nil
+	return answer.Body, sent, nil
 }
 
 // request sends one request, and returns the answer to it and the credential that it had. sent is

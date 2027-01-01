@@ -96,11 +96,11 @@ func (a access) named() []alongList {
 	return lists
 }
 
-// oneShown returns a list of one object with some of its fields.
+// oneShown returns a list of one object with some of its fields. what says what happens to it.
 func oneShown(what string, object map[string]any, show ...string) alongList {
 	picked, _ := newFields(show).pick([]any{object})
 	items, _ := picked.([]any)
-	return alongList{what: what, items: items}
+	return alongList{what: what, explains: true, items: items}
 }
 
 // approval returns the reader for the user whom the approval of an invite creates or changes. Its
@@ -136,7 +136,7 @@ func (r reader) approval(ctx context.Context, body map[string]any) (reader, []al
 	// It is added to the roles of the user, as one in the body of replace_user is.
 	r.write.Change.Adds = []string{"role_assignments"}
 	others, err := r.along(ctx, catalog.Along{
-		What: whatAddress, Read: "list_users",
+		What: whatAddress, Explains: true, Read: "list_users",
 		With: map[string]any{"search": catalog.From("body.email")},
 		Show: []string{"id", "key", "email"},
 	}, nil)

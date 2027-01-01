@@ -764,10 +764,7 @@ func TestPlanOfAResourceTypeIsForOneState(t *testing.T) {
 // organization, whose key is "k" here, and the text in the path.
 func TestPlanReplacesAResourceType(t *testing.T) {
 	t.Parallel()
-	const (
-		projectAt = "/v2/projects/shop"
-		project   = `{"id": "p1", "key": "store", "urn_namespace": null}`
-	)
+	const project = `{"id": "p1", "key": "store", "urn_namespace": null}`
 	named := func(urn string) planned {
 		answers := typeAnswers()
 		answers[typeAt] = strings.Replace(aType, "prn:acme:shop:doc", urn, 1)
@@ -820,16 +817,18 @@ func TestPlanReplacesAResourceType(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			// Nobody has told the server the key of the organization when it uses an API key.
-			for _, apiKey := range []bool{false, true} {
-				b, _ := planBench(t, apiKey, tt.answers)
-				got := b.plan("replace_resource",
-					`{"resource_id": "`+tt.path+`", "body": `+tt.body+`}`)
-				sameJSON(t, encoded(t, got.Changes), tt.changes)
-				if got.Outcome != tt.outcome || got.NotCompared != nil {
-					t.Errorf("the plan is %+v", got)
+			synctest.Test(t, func(t *testing.T) {
+				// Nobody has told the server the key of the organization when it uses an API key.
+				for _, apiKey := range []bool{false, true} {
+					b, _ := planBench(t, apiKey, tt.answers)
+					got := b.plan("replace_resource",
+						`{"resource_id": "`+tt.path+`", "body": `+tt.body+`}`)
+					sameJSON(t, encoded(t, got.Changes), tt.changes)
+					if got.Outcome != tt.outcome || got.NotCompared != nil {
+						t.Errorf("the plan is %+v", got)
+					}
 				}
-			}
+			})
 		})
 	}
 }

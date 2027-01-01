@@ -1,0 +1,277 @@
+[
+  {
+    "operation": "create_policy_guard_scope",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/policy_guards/scopes",
+        "body": {
+          "key": "guard",
+          "policy_guard_scope_details": [{"project_id": "10200000-0000-4000-8000-000000000001"}]
+        },
+        "answer": {
+          "key": "guard",
+          "id": "10000000000040008000000000000001",
+          "organization_id": "aaaaaaaa00004000800000000000000a",
+          "policy_guard_scope_details": [{"project_id": "10200000000040008000000000000001"}]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/policy_guards/scopes",
+        "query": {"per_page": ["100"]},
+        "answer": [
+          {
+            "key": "guard",
+            "id": "10000000000040008000000000000001",
+            "organization_id": "aaaaaaaa00004000800000000000000a",
+            "policy_guard_scope_details": [
+              {"project_id": "10200000000040008000000000000001"}
+            ]
+          }
+        ]
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "id", "after": "10000000000040008000000000000001"},
+        {"path": "key", "after": "guard"},
+        {"path": "policy_guard_scope_details", "added": ["10200000-0000-4000-8000-000000000001"]}
+      ]
+    }
+  },
+  {
+    "operation": "delete_policy_guard_scope",
+    "requests": [
+      {"method": "DELETE", "path": "/v2/policy_guards/scopes/guard", "status": 204},
+      {
+        "method": "GET",
+        "path": "/v2/policy_guards/scopes/guard",
+        "status": 404,
+        "answer": {"message": "planted"}
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "id", "before": "10000000000040008000000000000001"},
+        {"path": "key", "before": "guard"},
+        {
+          "path": "policy_guard_scope_details",
+          "before": [{"project_id": "10200000000040008000000000000001"}]
+        }
+      ]
+    }
+  },
+  {
+    "operation": "associate_policy_guard_scope",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/policy_guards/scopes/guard/associate",
+        "body": {"project_id": "10200000-0000-4000-8000-000000000002"},
+        "answer": {"task_id": "planted-task", "status": "processing"}
+      },
+      {
+        "method": "GET",
+        "path": "/v2/policy_guards/scopes/guard",
+        "answer": {
+          "key": "guard",
+          "id": "10000000000040008000000000000001",
+          "organization_id": "aaaaaaaa00004000800000000000000a",
+          "policy_guard_scope_details": [
+            {"project_id": "10200000000040008000000000000001"},
+            {"project_id": "10200000000040008000000000000002"}
+          ]
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "policy_guard_scope_details", "added": ["10200000-0000-4000-8000-000000000002"]}
+      ],
+      "note": "Permit took the change and is still working on it, so it is not done. What is in not_confirmed is not there yet. Look with read later whether it is, as Permit can still fail, and do not repeat this call."
+    }
+  },
+  {
+    "operation": "disassociate_policy_guard_scope",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/policy_guards/scopes/guard/disassociate",
+        "body": {"project_id": "10200000-0000-4000-8000-000000000002"},
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/policy_guards/scopes/guard",
+        "answer": {
+          "key": "guard",
+          "id": "10000000000040008000000000000001",
+          "organization_id": "aaaaaaaa00004000800000000000000a",
+          "policy_guard_scope_details": [{"project_id": "10200000000040008000000000000001"}]
+        }
+      }
+    ],
+    "result": {
+      "changes": [
+        {
+          "path": "policy_guard_scope_details",
+          "removed": ["10200000-0000-4000-8000-000000000002"]
+        }
+      ]
+    }
+  },
+  {
+    "operation": "create_policy_guard_rule",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/policy_guards/scopes/guard/rules",
+        "body": {
+          "is_allowed": false,
+          "resource_key": "document",
+          "role_key": "viewer",
+          "action_key": "delete"
+        },
+        "answer": {
+          "task_id": "planted-task",
+          "status": "success",
+          "result": {
+            "key": "guard",
+            "id": "10000000000040008000000000000001",
+            "organization_id": "aaaaaaaa00004000800000000000000a",
+            "policy_guard_scope_details": [
+              {"project_id": "10200000000040008000000000000001"}
+            ]
+          }
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/policy_guards/scopes/guard/rules",
+        "query": {"page": ["1"], "per_page": ["100"]},
+        "answer": [
+          {
+            "is_allowed": true,
+            "resource_key": "document",
+            "role_key": "viewer",
+            "action_key": "read",
+            "scope_id": "10000000000040008000000000000001",
+            "organization_id": "aaaaaaaa00004000800000000000000a",
+            "id": "99999999000040008000000000000003"
+          },
+          {
+            "is_allowed": false,
+            "resource_key": "document",
+            "role_key": "viewer",
+            "action_key": "delete",
+            "scope_id": "10000000000040008000000000000001",
+            "organization_id": "aaaaaaaa00004000800000000000000a",
+            "id": "10000000000040008000000000000002"
+          }
+        ]
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "action_key", "after": "delete"},
+        {"path": "id", "after": "10000000000040008000000000000002"},
+        {"path": "is_allowed", "after": false},
+        {"path": "resource_key", "after": "document"},
+        {"path": "role_key", "after": "viewer"}
+      ]
+    }
+  },
+  {
+    "operation": "create_policy_guard_rule",
+    "name": "it goes on",
+    "requests": [
+      {
+        "method": "POST",
+        "path": "/v2/policy_guards/scopes/guard/rules",
+        "body": {
+          "is_allowed": false,
+          "resource_key": "document",
+          "role_key": "viewer",
+          "action_key": "delete"
+        },
+        "answer": {"task_id": "planted-task", "status": "processing"}
+      },
+      {
+        "method": "GET",
+        "path": "/v2/policy_guards/scopes/guard/rules",
+        "query": {"page": ["1"], "per_page": ["100"]},
+        "answer": [
+          {
+            "is_allowed": true,
+            "resource_key": "document",
+            "role_key": "viewer",
+            "action_key": "read",
+            "scope_id": "10000000000040008000000000000001",
+            "organization_id": "aaaaaaaa00004000800000000000000a",
+            "id": "99999999000040008000000000000003"
+          },
+          {
+            "is_allowed": false,
+            "resource_key": "document",
+            "role_key": "viewer",
+            "action_key": "delete",
+            "scope_id": "10000000000040008000000000000001",
+            "organization_id": "aaaaaaaa00004000800000000000000a",
+            "id": "10000000000040008000000000000002"
+          }
+        ]
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "action_key", "after": "delete"},
+        {"path": "id", "after": "10000000000040008000000000000002"},
+        {"path": "is_allowed", "after": false},
+        {"path": "resource_key", "after": "document"},
+        {"path": "role_key", "after": "viewer"}
+      ],
+      "note": "Permit took the change and is still working on it, so it is not done. What is in not_confirmed is not there yet. Look with read later whether it is, as Permit can still fail, and do not repeat this call."
+    }
+  },
+  {
+    "operation": "delete_policy_guard_rule",
+    "requests": [
+      {
+        "method": "DELETE",
+        "path": "/v2/policy_guards/scopes/guard/rules",
+        "body": {"resource_key": "document", "role_key": "viewer", "action_key": "read"},
+        "status": 204
+      },
+      {
+        "method": "GET",
+        "path": "/v2/policy_guards/scopes/guard/rules",
+        "query": {"page": ["1"], "per_page": ["100"]},
+        "answer": [
+          {
+            "is_allowed": true,
+            "resource_key": "document",
+            "role_key": "viewer",
+            "action_key": "delete",
+            "scope_id": "10000000000040008000000000000001",
+            "organization_id": "aaaaaaaa00004000800000000000000a",
+            "id": "99999999000040008000000000000003"
+          }
+        ]
+      }
+    ],
+    "result": {
+      "changes": [
+        {"path": "action_key", "before": "read"},
+        {"path": "id", "before": "10000000000040008000000000000002"},
+        {"path": "is_allowed", "before": true},
+        {"path": "resource_key", "before": "document"},
+        {"path": "resource_set.attribute", "before": "location"},
+        {"path": "resource_set.key", "before": "us_staff"},
+        {"path": "resource_set.operator", "before": "equals"},
+        {"path": "resource_set.value", "before": "us"},
+        {"path": "role_key", "before": "viewer"}
+      ]
+    }
+  }
+]

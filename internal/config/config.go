@@ -36,6 +36,8 @@ const (
 	AllowPlainHTTP = "PERMIT_MCP_ALLOW_PLAIN_HTTP"
 	ValkeyURL      = "PERMIT_MCP_VALKEY_URL"
 	PlanKeys       = "PERMIT_MCP_PLAN_KEYS"
+	GatewayJWKSURL = "PERMIT_MCP_GATEWAY_JWKS_URL"
+	SwitchesFile   = "PERMIT_MCP_SWITCHES_FILE"
 )
 
 const (
@@ -71,6 +73,9 @@ type HTTPSettings struct {
 	AllowedHosts []string
 	// OAuth says which access tokens the server accepts.
 	OAuth oauth.Config
+	// GatewayJWKSURL is where the Permit MCP Gateway publishes its signing keys. It is empty when
+	// the tokens of a gateway are not checked.
+	GatewayJWKSURL string
 	// Exchange says how an accepted token is exchanged for one for the Permit API.
 	Exchange credentials.ExchangeConfig
 	// ValkeyURL is the URL of the Valkey that the replicas share. It is empty when there is none.
@@ -78,6 +83,8 @@ type HTTPSettings struct {
 	// PlanKeys are the keys that plans are signed with, the current one first. There are none
 	// when the server only reads.
 	PlanKeys []logging.Secret
+	// SwitchesFile is the path of the file with the switches. It is empty when there are none.
+	SwitchesFile string
 }
 
 // Secrets returns all that must not get into the logs.
@@ -166,8 +173,12 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 				Audience:      audience,
 			}},
 		},
-		ValkeyURL: e.valkeyURL(),
-		PlanKeys:  e.planKeys(),
+		ValkeyURL:    e.valkeyURL(),
+		PlanKeys:     e.planKeys(),
+		SwitchesFile: e.value(SwitchesFile),
+	}
+	if getenv(GatewayJWKSURL) != "" {
+		settings.GatewayJWKSURL = e.url(GatewayJWKSURL, "")
 	}
 	return settings, errors.Join(e.problems...)
 }

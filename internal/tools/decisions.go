@@ -15,6 +15,7 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/audit"
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/credentials/httpcall"
+	"github.com/permitio/permit-mcp/v2/internal/limits"
 	"github.com/permitio/permit-mcp/v2/internal/oauth"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 )
@@ -474,6 +475,9 @@ func explainDecision(err error, apiKey bool) (outcome audit.Outcome, text string
 			" there is no decision: this is not a denial. Try again once. If it goes on, tell" +
 			" whoever runs the server: a PDP that they run themselves accepts only the key that" +
 			" it was started with.", true
+	case decided && errors.Is(err, limits.ErrNoRoom):
+		return audit.Limited, "This server has no room left for the answer of the PDP right now," +
+			" so there is no decision: this is not a denial. " + tryAgain(roomAfter), true
 	case decided && errors.Is(err, httpcall.ErrTooLong):
 		return audit.InvalidInput, "The answer of the PDP is too long to be read, so there is" +
 			" no decision: this is not a denial. Ask a narrower question: check about one user" +

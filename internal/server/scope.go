@@ -46,6 +46,7 @@ func (s *scopes) refuse(w http.ResponseWriter, r *http.Request, call *jsonrpc.Re
 	var params struct {
 		Name      string         `json:"name"`
 		Arguments jsontext.Value `json:"arguments"`
+		Meta      map[string]any `json:"_meta"`
 	}
 	if json.Unmarshal(call.Params, &params,
 		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)) != nil {
@@ -55,7 +56,7 @@ func (s *scopes) refuse(w http.ResponseWriter, r *http.Request, call *jsonrpc.Re
 	if !known {
 		return false
 	}
-	scope, targets := tool.Needs(params.Arguments)
+	scope, targets := tool.Needs(params.Arguments, params.Meta)
 	if caller.HasScope(scope) {
 		return false
 	}
@@ -63,6 +64,8 @@ func (s *scopes) refuse(w http.ResponseWriter, r *http.Request, call *jsonrpc.Re
 		Name: tool.Name, Operation: tool.Operation, Tier: string(tool.Tier),
 	})
 	record.Outcome, record.Targets = audit.MissingScope, targets
+	// The gate has found it to be one that the server serves.
+	record.Protocol = r.Header.Get("Mcp-Protocol-Version")
 	record.End(ctx)
 	s.challenge(w, caller, scope)
 	return true

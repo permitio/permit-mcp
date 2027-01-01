@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
+	"runtime/debug"
 	"time"
 	"uuid"
 
@@ -46,6 +48,17 @@ var (
 	organizationLimit = limits.Limit{PerMinute: 600, Burst: 100}
 )
 
+// budgetSize returns how much memory the answers for all calls may take together, for a process
+// with that limit of its memory: half of it, but at least the room for one plan, which is its
+// answers, what it makes of them, and 4 MiB for each read that is under way. Without a limit it is
+// what a process with 1 GiB has.
+func budgetSize(limit int64) int64 {
+	if limit == math.MaxInt64 {
+		limit = 1 << 30
+	}
+	return max(limit/2, (1+madeOfAnswer)*maxWeight+maxReads*(4<<20))
+}
+
 // Deps is what the tools work with.
 type Deps struct {
 	// API sends the requests of the tools to the Permit API.
@@ -57,6 +70,9 @@ type Deps struct {
 	// Changes is what the tools need that change something. When it is nil the server only reads
 	// and has none of them.
 	Changes *Changes
+	// Switches can turn off changes and close the server to organizations while it runs. When it is
+	// nil nothing is turned off.
+	Switches Switches
 	// APIKey says that the server acts with an API key for one local client, so that nobody signs
 	// in. Without it, a call that has no signed-in caller is refused.
 	APIKey bool
@@ -79,13 +95,16 @@ type Info struct {
 	Operation string
 	Tier      catalog.Tier
 
-	needs func(arguments []byte) (scope string, targets []uuid.UUID)
+	needs func(arguments []byte, canAsk bool) (scope string, targets []uuid.UUID)
 }
 
-// Needs returns the scope that a call with these arguments needs, and the ids of what it is about.
-// The arguments are the JSON that the client sent, or empty when it sent none.
-func (i Info) Needs(arguments []byte) (scope string, targets []uuid.UUID) {
-	return i.needs(arguments)
+// Needs returns the scope that a call over HTTP needs now, and the ids of what it is about. While
+// changes are turned off, a call that would change something needs no more than one that reads: it
+// is refused whatever its caller granted, so nobody is asked to grant more. The arguments are the
+// JSON that the client sent, or empty when it sent none, and meta is the _meta of its request.
+func (i Info) Needs(arguments []byte, meta mcp.Meta) (scope string, targets []uuid.UUID) {
+	request := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Meta: meta}}
+	return i.needs(arguments, asksForItself(request))
 }
 
 // Register registers the tools on s and returns what there is to know of them. Add the middleware
@@ -101,6 +120,7 @@ func Register(s *mcp.Server, deps Deps) []Info {
 		add(r, apply(catalog.TierDataWrite))
 		add(r, apply(catalog.TierPolicyWrite))
 		add(r, apply(catalog.TierDelete))
+		add(r, apply(catalog.TierAdmin))
 	}
 	add(r, checkTool())
 	add(r, checkBulkTool())
@@ -119,10 +139,11 @@ type definition[In, Out any] struct {
 	// second call with the same input changes nothing more.
 	destructive, idempotent bool
 	// scopeOf returns the scope that a call with this input needs, or an empty string for the usual
-	// one, which is scope. It is nil for a tool whose calls all need that one. It is also asked
-	// about an input that the SDK then refuses, so it must take any In. The client is told what it
-	// returns, so that is a scope of the package oauth and never a text of the input.
-	scopeOf func(In) string
+	// one, which is scope. It is nil for a tool whose calls all need that one. canAsk says that the
+	// client can show a person a form of the server. It is also asked about an input that the SDK
+	// then refuses, so it must take any In. The client is told what it returns, so that is a scope
+	// of the package oauth and never a text of the input.
+	scopeOf func(in In, canAsk bool) string
 	// targets returns the ids in the input that say what the call is about, for the audit record.
 	// What is not a UUID is left out of it, as it is any text that a client likes.
 	targets func(In) []string
@@ -131,18 +152,20 @@ type definition[In, Out any] struct {
 }
 
 // scopeFor returns the scope that a call with this input needs.
-func (d definition[In, Out]) scopeFor(in In) string {
+func (d definition[In, Out]) scopeFor(in In, canAsk bool) string {
 	if d.scopeOf == nil {
 		return d.scope
 	}
-	return cmp.Or(d.scopeOf(in), d.scope)
+	return cmp.Or(d.scopeOf(in, canAsk), d.scope)
 }
 
 // needs says what a call needs before the SDK has read its input. It reads the input as the SDK
 // does: a name matches in its own case only, the last of two values counts, and text may be cut
 // off. What cannot be read needs the usual scope. The SDK refuses nearly all of it, and the handler
 // checks the scope of what it takes, such as 1e1 for a whole number.
-func (d definition[In, Out]) needs(arguments []byte) (scope string, targets []uuid.UUID) {
+func (d definition[In, Out]) needs(
+	arguments []byte, canAsk bool,
+) (scope string, targets []uuid.UUID) {
 	defer func() {
 		// The handler runs into the same bug, where the guard of the server covers it.
 		if recover() != nil {
@@ -154,7 +177,7 @@ func (d definition[In, Out]) needs(arguments []byte) (scope string, targets []uu
 		jsontext.AllowDuplicateNames(true), jsontext.AllowInvalidUTF8(true)) != nil {
 		return d.scope, nil
 	}
-	return d.scopeFor(in), ids(d.targets(in))
+	return d.scopeFor(in, canAsk), ids(d.targets(in))
 }
 
 // registry is what the calls of the tools share.
@@ -169,6 +192,8 @@ type registry struct {
 	caller *limits.Shared
 	// organization bounds the calls in one organization, by all its members together.
 	organization *limits.Shared
+	// budget bounds the memory that the answers for all calls take together.
+	budget *limits.Budget
 }
 
 // newRegistry returns a registry, and has s run every call and every list of tools through it.
@@ -185,6 +210,7 @@ func newRegistry(s *mcp.Server, deps Deps) *registry {
 		caller: limits.NewShared("caller", callerLimit, deps.Counter, deps.Logger),
 		organization: limits.NewShared(
 			"organization", organizationLimit, deps.Counter, deps.Logger),
+		budget: limits.NewBudget(budgetSize(debug.SetMemoryLimit(-1))),
 	}
 	s.AddReceivingMiddleware(r.record, r.list)
 	return r
@@ -195,7 +221,13 @@ func newRegistry(s *mcp.Server, deps Deps) *registry {
 func add[In, Out any](r *registry, d definition[In, Out]) {
 	info := Info{
 		Name: d.name, Scope: d.scope, Operation: d.operation, Tier: d.tier,
-		needs: d.needs,
+		needs: func(arguments []byte, canAsk bool) (string, []uuid.UUID) {
+			scope, targets := d.needs(arguments, canAsk)
+			if r.changesAreOff() {
+				scope = oauth.ScopeRead
+			}
+			return scope, targets
+		},
 	}
 	if _, taken := r.byName[d.name]; taken {
 		panic(fmt.Sprintf("tools: there are two tools named %q", d.name))
@@ -231,11 +263,14 @@ func add[In, Out any](r *registry, d definition[In, Out]) {
 		}
 		ctx, cancel := context.WithTimeout(ctx, callTimeout)
 		defer cancel()
+		// This covers every tool, and a panic too.
+		ctx, giveBack := r.budget.Begin(ctx)
+		defer giveBack()
 		// This is what is recorded when run panics.
 		c.record.Outcome = audit.Failed
 		c.record.Targets = ids(d.targets(in))
 		c.reply = replyOf(req)
-		err := c.authorize(req, d.scopeFor(in))
+		err := c.authorize(req, d.scopeFor(in, c.reply.canAsk))
 		var out Out
 		if err == nil {
 			out, err = d.run(ctx, c, in)
@@ -324,6 +359,7 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 		})
 		// A panic passes through here on its way to the guard of the server.
 		defer record.End(ctx)
+		record.Protocol = protocolOf(request)
 
 		c := &call{registry: r, record: record, tier: info.Tier}
 		if wait := r.caller.Take(ctx, caller.Key()); wait > 0 {
@@ -354,6 +390,17 @@ func (r *registry) record(next mcp.MethodHandler) mcp.MethodHandler {
 		}
 		return res, err
 	}
+}
+
+// protocolOf returns the version of the protocol that a call is served with. A call of 2026-07-28
+// names it, and any other is one of 2025-11-25. ProtocolVersion would return what the client wrote
+// in initialize, which can be any text.
+func protocolOf(request *mcp.CallToolRequest) string {
+	const newest = "2026-07-28"
+	if request.Params.Meta[mcp.MetaKeyProtocolVersion] == newest {
+		return newest
+	}
+	return "2025-11-25"
 }
 
 // callerOf returns the signed-in caller of a request.

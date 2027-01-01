@@ -22,13 +22,31 @@ import (
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 	"github.com/permitio/permit-mcp/v2/internal/plan"
 	"github.com/permitio/permit-mcp/v2/internal/server"
+	"github.com/permitio/permit-mcp/v2/internal/switches"
 	"github.com/permitio/permit-mcp/v2/internal/tools"
 	"github.com/permitio/permit-mcp/v2/internal/tracing"
 	"github.com/permitio/permit-mcp/v2/internal/valkey"
 )
 
+// network is how a command listens and connects. The tests that need fake time have one in memory.
+type network struct {
+	listen func(ctx context.Context, network, address string) (net.Listener, error)
+	dial   func(ctx context.Context, network, address string) (net.Conn, error)
+	valkey func(url logging.Secret) (*valkey.Store, error)
+}
+
+func machineNetwork() network {
+	return network{
+		listen: new(net.ListenConfig).Listen,
+		dial:   new(net.Dialer).DialContext,
+		valkey: valkey.Open,
+	}
+}
+
 // serveHTTP serves MCP to callers who sign in, until ctx ends. Every call acts as its caller.
-func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Output) error {
+func serveHTTP(
+	ctx context.Context, getenv func(string) string, out *logging.Output, on network,
+) error {
 	settings, err := config.HTTP(getenv)
 	if err != nil {
 		return err
@@ -44,10 +62,20 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 	defer traces.Stop(ctx)
 	log := audit.New(logger, traces)
 
-	client := newHTTPClient(new(net.Dialer).DialContext)
+	client := newHTTPClient(on.dial)
 	resource, err := oauth.New(settings.OAuth, client, logger)
 	if err != nil {
 		return err
+	}
+	// Without the URL of its keys, nothing is checked or recorded of a gateway.
+	var gateway func(context.Context, []string) oauth.Gateway
+	if settings.GatewayJWKSURL != "" {
+		verifier, refused := oauth.NewGatewayVerifier(
+			settings.GatewayJWKSURL, settings.MCPURL, client, logger)
+		if refused != nil {
+			return fmt.Errorf("%s: %w", config.GatewayJWKSURL, refused)
+		}
+		gateway = verifier.Verify
 	}
 	exchange, err := credentials.NewExchange(settings.Exchange, client)
 	if err != nil {
@@ -67,7 +95,7 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 	}
 	deps := tools.Deps{API: api, PDP: pdp, Catalog: operations, Audit: log}
 	if settings.ValkeyURL.Reveal() != "" {
-		store, failed := valkey.Open(settings.ValkeyURL)
+		store, failed := on.valkey(settings.ValkeyURL)
 		if failed != nil {
 			return fmt.Errorf("%s: %w", config.ValkeyURL, failed)
 		}
@@ -83,6 +111,15 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 			deps.Changes = &tools.Changes{Plans: signer, Claims: store}
 		}
 	}
+	if settings.SwitchesFile != "" {
+		file, refused := switches.Open(settings.SwitchesFile, logger)
+		if refused != nil {
+			return fmt.Errorf("%s: %w", config.SwitchesFile, refused)
+		}
+		// Not when ctx ends: the switches still count for the last calls, which run after that.
+		defer file.Close()
+		deps.Switches = file
+	}
 	httpServer, err := server.NewHTTPServer(
 		server.New(version(debug.ReadBuildInfo()), deps, logger),
 		server.HTTPConfig{
@@ -97,13 +134,14 @@ func serveHTTP(ctx context.Context, getenv func(string) string, out *logging.Out
 			Metadata: map[string]http.Handler{
 				resource.MetadataPath(): resource.MetadataHandler(),
 			},
+			Gateway: gateway,
 		},
 	)
 	if err != nil {
 		return err
 	}
 
-	listener, err := new(net.ListenConfig).Listen(ctx, "tcp", settings.Listen)
+	listener, err := on.listen(ctx, "tcp", settings.Listen)
 	if err != nil {
 		return fmt.Errorf("%s: %w", config.Listen, err)
 	}
@@ -197,8 +235,8 @@ func observe(
 // that one that does not answer leaves time for the next.
 const connectTimeout = 5 * time.Second
 
-// newHTTPClient returns the client for the identity provider, the Permit API and the PDP. It
-// connects with dial. Those who use it set the deadline of each request.
+// newHTTPClient returns the client for the identity provider, the Permit API, the PDP and the keys
+// of a gateway. It connects with dial. Those who use it set the deadline of each request.
 func newHTTPClient(
 	dial func(ctx context.Context, network, address string) (net.Conn, error),
 ) *http.Client {
@@ -219,7 +257,7 @@ func newHTTPClient(
 		},
 		TLSHandshakeTimeout: 10 * time.Second,
 		IdleConnTimeout:     90 * time.Second,
-		// All requests go to three hosts at most, so the default of 2 would close most connections.
+		// All requests go to a few hosts, so the default of 2 would close most connections.
 		MaxIdleConnsPerHost: 32,
 	}}
 }

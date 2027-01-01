@@ -41,6 +41,7 @@ var allowedOpenInputs = map[string][]string{
 	"apply_data_change":   {"/properties/arguments"},
 	"apply_policy_change": {"/properties/arguments"},
 	"apply_delete":        {"/properties/arguments"},
+	"apply_admin_change":  {"/properties/arguments"},
 }
 
 // TestNoToolTakesAUser checks every tool that Register registers: the acting user comes from how

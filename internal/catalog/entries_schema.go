@@ -452,7 +452,8 @@ var schemaEntries = map[string]Entry{
 				{
 					What: "instances of its type, with this one: when it is the only one, the " +
 						"member role of the type is deleted too",
-					Read: "list_resource_instances", With: map[string]any{
+					Explains: true,
+					Read:     "list_resource_instances", With: map[string]any{
 						"resource":            From("before.group_resource_type_key"),
 						"include_total_count": true,
 					},
@@ -587,7 +588,7 @@ var schemaEntries = map[string]Entry{
 				{
 					What: "roles of the user, with this membership as the role member: when no " +
 						"other one is in the same tenant, the membership of the tenant ends too",
-					Read: "list_role_assignments_detailed",
+					Explains: true, Read: "list_role_assignments_detailed",
 					With: map[string]any{"user": From("before.id")}, Show: factsAssignmentKeys,
 				},
 			},

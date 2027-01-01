@@ -163,7 +163,10 @@ func TestSharedCountsInMemoryWhileTheCounterFails(t *testing.T) {
 			t.Errorf("the counter was asked %d times, want once", got)
 		}
 		warnings(1)
-		for _, part := range []string{"level=WARN", "limit=caller", "error=down"} {
+		for _, part := range []string{
+			"level=WARN", `msg="a shared limit cannot be counted, so it is counted in memory"`,
+			"limit=caller", "error=down",
+		} {
 			if !strings.Contains(logs.String(), part) {
 				t.Errorf("the warning %q lacks %q", logs, part)
 			}

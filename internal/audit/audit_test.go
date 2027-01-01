@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 	"uuid"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -67,38 +69,44 @@ func request(t *testing.T, id jsonrpc.ID, method, params string) *jsonrpc.Reques
 }
 
 func TestRecordOfACall(t *testing.T) {
-	log, records, spans := newLog(t)
-	ctx, call := log.Begin(t.Context(), id(t, "1"), caller, tool)
-	call.Organization = org
-	call.Targets = []uuid.UUID{org}
-	call.Outcome, call.Confirmation = audit.OK, audit.Confirmed
-	call.End(ctx)
+	synctest.Test(t, func(t *testing.T) {
+		log, records, spans := newLog(t)
+		ctx, call := log.Begin(t.Context(), id(t, "1"), caller, tool)
+		call.Organization = org
+		call.Targets = []uuid.UUID{org}
+		call.Outcome, call.Confirmation = audit.OK, audit.Confirmed
+		call.Protocol = "2026-07-28"
+		time.Sleep(1500 * time.Millisecond)
+		call.End(ctx)
 
-	got := records()
-	if len(got) != 1 {
-		t.Fatalf("%d records, want 1", len(got))
-	}
-	span := spans()[0]
-	want := map[string]any{
-		"level": "INFO", "msg": "tool call", "time": got[0]["time"],
-		"organization": org.String(), "member": "dana", "client": "client", "tool": "a_tool",
-		"operation": "thing.read", "target_ids": []any{org.String()}, "tier": "read",
-		"outcome": "ok", "confirmation": "person",
-		"trace_id": span.SpanContext.TraceID().String(),
-	}
-	wantText, gotText := asJSON(t, want), asJSON(t, got[0])
-	if gotText != wantText {
-		t.Errorf("the record is\n%s, want\n%s", gotText, wantText)
-	}
-	if span.Name != "tools/call a_tool" || span.Status.Code == codes.Error {
-		t.Errorf("the span is %q with the status %v", span.Name, span.Status)
-	}
-	if want := []attribute.KeyValue{
-		attribute.String("mcp.method.name", "tools/call"),
-		attribute.String("gen_ai.tool.name", "a_tool"),
-	}; !slices.Equal(span.Attributes, want) {
-		t.Errorf("the span has the attributes %v, want %v", span.Attributes, want)
-	}
+		got := records()
+		if len(got) != 1 {
+			t.Fatalf("%d records, want 1", len(got))
+		}
+		span := spans()[0]
+		want := map[string]any{
+			"level": "INFO", "msg": "tool call", "time": got[0]["time"],
+			"organization": org.String(), "member": "dana", "client": "client", "tool": "a_tool",
+			"operation": "thing.read", "target_ids": []any{org.String()}, "tier": "read",
+			"outcome": "ok", "confirmation": "person", "duration": 1_500_000_000,
+			"trace_id": span.SpanContext.TraceID().String(),
+		}
+		wantText, gotText := asJSON(t, want), asJSON(t, got[0])
+		if gotText != wantText {
+			t.Errorf("the record is\n%s, want\n%s", gotText, wantText)
+		}
+		if span.Name != "tools/call a_tool" || span.Status.Code == codes.Error {
+			t.Errorf("the span is %q with the status %v", span.Name, span.Status)
+		}
+		// Nothing says who made the call, or where.
+		if !slices.Equal(span.Attributes, []attribute.KeyValue{
+			attribute.String("mcp.method.name", "tools/call"),
+			attribute.String("gen_ai.tool.name", "a_tool"),
+			attribute.String("mcp.protocol.version", "2026-07-28"),
+		}) {
+			t.Errorf("the span has the attributes %s", asJSON(t, span.Attributes))
+		}
+	})
 }
 
 func asJSON(t *testing.T, value any) string {
@@ -194,6 +202,115 @@ func TestTheTraceIsTheServersOwn(t *testing.T) {
 	if got := spans()[0]; got.Parent.IsValid() ||
 		got.SpanContext.TraceID() == other.SpanContext().TraceID() {
 		t.Error("the call is part of the other trace")
+	}
+}
+
+// recordsOfGateway makes two calls that came through gateway, one that begins and one that never
+// does, and returns the records and the spans.
+func recordsOfGateway(
+	t *testing.T, gateway oauth.Gateway,
+) ([]map[string]any, tracetest.SpanStubs) {
+	t.Helper()
+	log, records, spans := newLog(t)
+	ctx, pending := log.Follow(t.Context(), caller, gateway)
+	served, refused := id(t, "1"), id(t, "2")
+	pending.Read(ctx, request(t, served, "tools/call", `{}`))
+	running, call := log.Begin(ctx, served, caller, tool)
+	call.End(running)
+	pending.Read(ctx, request(t, refused, "tools/call", `{}`))
+	pending.Answered(ctx, &jsonrpc.Response{ID: refused, Error: errors.New("planted")})
+	got := records()
+	if len(got) != 2 {
+		t.Fatalf("%d records, want 2", len(got))
+	}
+	return got, spans()
+}
+
+// gatewayFields returns what a record says of the gateway.
+func gatewayFields(record map[string]any) map[string]any {
+	fields := map[string]any{}
+	for name, value := range record {
+		if strings.HasPrefix(name, "gateway") {
+			fields[name] = value
+		}
+	}
+	return fields
+}
+
+func TestRecordOfAGateway(t *testing.T) {
+	said := func(state oauth.GatewayState) oauth.Gateway {
+		return oauth.Gateway{
+			State: state, Host: "planted-host", Person: "planted-person", TokenID: "planted-id",
+		}
+	}
+	for name, tt := range map[string]struct {
+		gateway oauth.Gateway
+		want    map[string]any
+	}{
+		"no token": {oauth.Gateway{}, map[string]any{}},
+		"valid": {said(oauth.GatewayValid), map[string]any{
+			"gateway": "valid", "gateway_host": "planted-host",
+			"gateway_person": "planted-person", "gateway_token_id": "planted-id",
+		}},
+		// Nothing is taken from a token that was not found to be valid.
+		"invalid":   {said(oauth.GatewayInvalid), map[string]any{"gateway": "invalid"}},
+		"unchecked": {said(oauth.GatewayUnchecked), map[string]any{"gateway": "unchecked"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			records, spans := recordsOfGateway(t, tt.gateway)
+			for _, record := range records {
+				if got := gatewayFields(record); !maps.Equal(got, tt.want) {
+					t.Errorf("the record says %v of the gateway, want %v", got, tt.want)
+				}
+			}
+			if text := asJSON(t, spans); strings.Contains(text, "planted") {
+				t.Errorf("a span says who the gateway is: %s", text)
+			}
+		})
+	}
+}
+
+// TestLongNamesOfAGatewayAreCut has a gateway that says more than a record takes.
+func TestLongNamesOfAGatewayAreCut(t *testing.T) {
+	long := strings.Repeat("é", 10_000)
+	records, _ := recordsOfGateway(t, oauth.Gateway{
+		State: oauth.GatewayValid, Host: long, Person: long, TokenID: long,
+	})
+	for _, record := range records {
+		for _, name := range []string{"gateway_host", "gateway_person", "gateway_token_id"} {
+			if text, ok := record[name].(string); !ok || len(text) == 0 || len(text) > 300 {
+				t.Errorf("%s has %d bytes", name, len(text))
+			}
+		}
+	}
+}
+
+// TestNamesHideNothing has names with letters that a person who reads the log would not see, or
+// that would turn around what comes after them.
+func TestNamesHideNothing(t *testing.T) {
+	const (
+		hiding = "kim\u200b\u202e\u00ad\ufe0f\u3164\n"
+		shown  = "kim\ufffd\ufffd\ufffd\ufffd\ufffd\ufffd"
+	)
+	log, records, _ := newLog(t)
+	named := &oauth.Caller{Subject: hiding, ClientID: "Zo\u00eb's " + hiding}
+	ctx, call := log.Begin(t.Context(), id(t, "1"), named, tool)
+	call.End(ctx)
+	log.RequestRefused(ctx, named, "a reason")
+	for _, record := range records() {
+		if record["member"] != shown || record["client"] != "Zo\u00eb's "+shown {
+			t.Errorf("the record is %q", record)
+		}
+	}
+	ofGateway, _ := recordsOfGateway(t, oauth.Gateway{
+		State: oauth.GatewayValid, Host: hiding, Person: hiding, TokenID: hiding,
+	})
+	for _, record := range ofGateway {
+		for _, name := range []string{"gateway_host", "gateway_person", "gateway_token_id"} {
+			if record[name] != shown {
+				t.Errorf("%s is %q", name, record[name])
+			}
+		}
 	}
 }
 
@@ -394,7 +511,7 @@ func TestPending(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			log, records, _ := newLog(t)
-			ctx, pending := log.Follow(t.Context(), caller)
+			ctx, pending := log.Follow(t.Context(), caller, oauth.Gateway{})
 			for _, do := range tt.steps {
 				do(ctx, log, pending)
 			}
@@ -411,7 +528,7 @@ func TestPending(t *testing.T) {
 				if record["member"] != "dana" || record["trace_id"] == "" {
 					t.Errorf("the record is %v", record)
 				}
-				if keys := slices.Sorted(maps.Keys(record)); len(keys) != 13 {
+				if keys := slices.Sorted(maps.Keys(record)); len(keys) != 14 {
 					t.Errorf("the record has the fields %q", keys)
 				}
 				if strings.Contains(asJSON(t, record), "planted") {
@@ -429,7 +546,7 @@ func TestPending(t *testing.T) {
 // which can take hours. No answer ends such a call.
 func TestACallWithoutAnIDHasItsRecordAtOnce(t *testing.T) {
 	log, records, _ := newLog(t)
-	ctx, pending := log.Follow(t.Context(), nil)
+	ctx, pending := log.Follow(t.Context(), nil, oauth.Gateway{})
 	pending.Read(ctx, request(t, jsonrpc.ID{}, "tools/call", `{}`))
 	if got := records(); len(got) != 1 || got[0]["outcome"] != "invalid_input" {
 		t.Errorf("the records are %v", got)
@@ -440,7 +557,7 @@ func TestACallWithoutAnIDHasItsRecordAtOnce(t *testing.T) {
 func TestPendingOfAClientThatIsGone(t *testing.T) {
 	log, records, _ := newLog(t)
 	ctx, cancel := context.WithCancel(t.Context())
-	_, pending := log.Follow(ctx, nil)
+	_, pending := log.Follow(ctx, nil, oauth.Gateway{})
 	pending.Read(ctx, request(t, id(t, "1"), "tools/call", `{}`))
 	cancel()
 	pending.Close(ctx)

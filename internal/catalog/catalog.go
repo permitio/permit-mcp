@@ -114,13 +114,18 @@ type Entry struct {
 	Tier    Tier
 	// Description says in a sentence or two what the operation does, for the model that chooses it.
 	Description string
-	// Fields are the fields of the answer that a caller gets to see, and no others. No tool shows
-	// the answer to a write yet, only what a read has afterwards. Each is a path from the answer,
-	// or from one item of a list, with dots between the names, such as "key" or "roles.key"; an
-	// array on the way stands for each of its items. A "*" stands for every key of a map, as in
-	// "actions.*.name". A path ends at a value that is no object. One that ends in ".*" takes
-	// everything below it, which is for data of the customer that has no schema.
+	// Fields are the fields of the answer that a caller gets to see, and no others. Of the answer
+	// to a write, the tools show only the task_id, and else what a read has afterwards. Each is a
+	// path from the answer, or from one item of a list, with dots between the names, such as "key"
+	// or "roles.key"; an array on the way stands for each of its items. A "*" stands for every key
+	// of a map, as in "actions.*.name". A path ends at a value that is no object. One that ends in
+	// ".*" takes everything below it, which is for data of the customer that has no schema.
 	Fields []string
+	// Refused are the arguments of the operation that this server never sends: the name of a
+	// parameter, or the path of a field of the body, such as "body.settings.key", where an array on
+	// the way stands for each of its items. An Operation does not have them, so that a call with
+	// one is refused as if Permit did not know it.
+	Refused []string
 	// Whole says that the Permit API ignores page and per_page here, and always sends the whole
 	// list. Should it begin to follow them, the server would take a page for the whole list, and no
 	// test in this repository would notice. The end-to-end tests of PER-21789 would: they read each
@@ -129,11 +134,13 @@ type Entry struct {
 	// Effects says what else changes, such as what is deleted along with it. It is empty when
 	// nothing does.
 	Effects string
-	// Change says how a write is planned. It is nil for a read, and for a write that cannot be yet.
+	// Change says how a write is planned. It is nil for a read, and can be for a write that is not
+	// Exposed.
 	Change *Change
 }
 
-// Operation is an operation with the decisions about it.
+// Operation is an operation with the decisions about it. Its Definition does not have the
+// arguments that are Refused.
 type Operation struct {
 	Definition
 	Entry
@@ -160,8 +167,10 @@ func New(file File, entries map[string]Entry) (*Catalog, error) {
 			continue
 		}
 		delete(left, definition.ID)
-		problems = append(problems, check(definition, entry, file.Schemas)...)
-		c.operations = append(c.operations, Operation{Definition: definition, Entry: entry})
+		taken, refused := withoutRefused(definition, entry, file.Schemas)
+		problems = append(problems, refused...)
+		problems = append(problems, check(taken, entry, file.Schemas)...)
+		c.operations = append(c.operations, Operation{Definition: taken, Entry: entry})
 	}
 	for _, id := range slices.Sorted(maps.Keys(left)) {
 		problems = append(problems, fmt.Errorf("catalog: there is no operation %q", id))

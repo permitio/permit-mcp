@@ -1,0 +1,724 @@
+[
+  {
+    "operation": "create_organization_members",
+    "name": "more access",
+    "arguments": {
+      "body": {
+        "id": "10a00000-0000-4000-8000-000000000001",
+        "permissions": [
+          {
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": null,
+            "environment_id": null,
+            "object_type": "org",
+            "access_level": "admin"
+          },
+          {
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "10200000-0000-4000-8000-000000000001",
+            "environment_id": "10300000-0000-4000-8000-000000000001",
+            "object_type": "env",
+            "access_level": "write"
+          }
+        ]
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/members/10a00000-0000-4000-8000-000000000001",
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "lee@example.com",
+          "email_verified": true,
+          "name": "Lee",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": null,
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "write",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/projects/10200000-0000-4000-8000-000000000001",
+        "answer": {
+          "key": "shop",
+          "id": "10200000000040008000000000000001",
+          "organization_id": "aaaaaaaa00004000800000000000000a",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Shop",
+          "settings": {"note": "planted-setting"}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/projects/10200000-0000-4000-8000-000000000001/envs/10300000-0000-4000-8000-000000000001",
+        "answer": {
+          "key": "prod",
+          "id": "10300000000040008000000000000001",
+          "organization_id": "aaaaaaaa00004000800000000000000a",
+          "project_id": "10200000000040008000000000000001",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Production",
+          "settings": {"note": "planted-setting"},
+          "email_configuration": null
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/members/10a00000000040008000000000000001",
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "lee@example.com",
+          "email_verified": true,
+          "name": "Lee",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": null,
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "write",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      }
+    ],
+    "result": {
+      "warnings": [
+        "This gives a person access to Permit itself, or changes the level of the access that they have."
+      ],
+      "outcome": "changed",
+      "changes": [
+        {"path": "grants.env:10300000-0000-4000-8000-000000000001", "after": "write"},
+        {
+          "path": "grants.org:aaaaaaaa-0000-4000-8000-00000000000a",
+          "before": "read",
+          "after": "admin"
+        }
+      ],
+      "goes_along": [
+        {
+          "what": "the projects and environments that the body names by id",
+          "items": [
+            {"id": "10200000-0000-4000-8000-000000000001", "key": "shop", "name": "Shop"},
+            {"id": "10300000-0000-4000-8000-000000000001", "key": "prod", "name": "Production", "project": "shop"}
+          ],
+          "more": false
+        },
+        {
+          "what": "the member",
+          "items": [
+            {"id": "10a00000000040008000000000000001", "name": "Lee", "email": "lee@example.com"}
+          ],
+          "more": false
+        }
+      ],
+      "apply_with": "apply_admin_change",
+      "scope": "permit:admin"
+    }
+  },
+  {
+    "operation": "create_organization_members",
+    "name": "less access",
+    "arguments": {
+      "body": {
+        "id": "10a00000-0000-4000-8000-000000000001",
+        "permissions": [
+          {
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "10200000-0000-4000-8000-000000000002",
+            "environment_id": null,
+            "object_type": "project",
+            "access_level": "read"
+          }
+        ]
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/members/10a00000-0000-4000-8000-000000000001",
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "lee@example.com",
+          "email_verified": true,
+          "name": "Lee",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": null,
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "write",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/projects/10200000-0000-4000-8000-000000000002",
+        "answer": {
+          "key": "docs",
+          "id": "10200000000040008000000000000002",
+          "organization_id": "aaaaaaaa00004000800000000000000a",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Docs",
+          "settings": {"note": "planted-setting"}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/members/10a00000000040008000000000000001",
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "lee@example.com",
+          "email_verified": true,
+          "name": "Lee",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": null,
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "write",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      }
+    ],
+    "result": {
+      "warnings": [
+        "This gives a person access to Permit itself, or changes the level of the access that they have."
+      ],
+      "outcome": "changed",
+      "changes": [
+        {
+          "path": "grants.project:10200000-0000-4000-8000-000000000002",
+          "before": "write",
+          "after": "read"
+        }
+      ],
+      "goes_along": [
+        {
+          "what": "the projects and environments that the body names by id",
+          "items": [{"id": "10200000-0000-4000-8000-000000000002", "key": "docs", "name": "Docs"}],
+          "more": false
+        },
+        {
+          "what": "the member",
+          "items": [
+            {"id": "10a00000000040008000000000000001", "name": "Lee", "email": "lee@example.com"}
+          ],
+          "more": false
+        }
+      ],
+      "apply_with": "apply_admin_change",
+      "scope": "permit:admin"
+    }
+  },
+  {
+    "operation": "create_organization_members",
+    "name": "an address of no member",
+    "arguments": {
+      "body": {
+        "email": "noa@example.com",
+        "permissions": [
+          {
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "10200000-0000-4000-8000-000000000001",
+            "environment_id": null,
+            "object_type": "project",
+            "access_level": "read"
+          }
+        ]
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/members/noa@example.com",
+        "status": 404,
+        "answer": {"message": "planted"}
+      },
+      {
+        "method": "GET",
+        "path": "/v2/projects/10200000-0000-4000-8000-000000000001",
+        "answer": {
+          "key": "shop",
+          "id": "10200000000040008000000000000001",
+          "organization_id": "aaaaaaaa00004000800000000000000a",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Shop",
+          "settings": {"note": "planted-setting"}
+        }
+      }
+    ],
+    "result": {
+      "warnings": [
+        "This gives a person access to Permit itself, or changes the level of the access that they have.",
+        "Permit shows no member of this organization with this email address. A person who has a Permit account gets the access at once and without an e-mail. For anybody else, Permit creates a member and sends an invite to the address."
+      ],
+      "outcome": "created",
+      "changes": [
+        {"path": "grants.project:10200000-0000-4000-8000-000000000001", "after": "read"}
+      ],
+      "goes_along": [
+        {
+          "what": "the projects and environments that the body names by id",
+          "items": [{"id": "10200000-0000-4000-8000-000000000001", "key": "shop", "name": "Shop"}],
+          "more": false
+        }
+      ],
+      "apply_with": "apply_admin_change",
+      "scope": "permit:admin"
+    }
+  },
+  {
+    "operation": "delete_organization_permissions",
+    "arguments": {
+      "body": {
+        "id": "10a00000-0000-4000-8000-000000000001",
+        "permissions": [
+          {
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "10200000-0000-4000-8000-000000000002",
+            "environment_id": null,
+            "object_type": "project",
+            "access_level": "read"
+          }
+        ]
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/members/10a00000-0000-4000-8000-000000000001",
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "lee@example.com",
+          "email_verified": true,
+          "name": "Lee",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": null,
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "write",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/projects/10200000-0000-4000-8000-000000000002",
+        "answer": {
+          "key": "docs",
+          "id": "10200000000040008000000000000002",
+          "organization_id": "aaaaaaaa00004000800000000000000a",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Docs",
+          "settings": {"note": "planted-setting"}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/members/10a00000000040008000000000000001",
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "lee@example.com",
+          "email_verified": true,
+          "name": "Lee",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": null,
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "write",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      }
+    ],
+    "result": {
+      "outcome": "changed",
+      "changes": [
+        {"path": "grants.project:10200000-0000-4000-8000-000000000002", "before": "write"}
+      ],
+      "goes_along": [
+        {
+          "what": "the projects and environments that the body names by id",
+          "items": [{"id": "10200000-0000-4000-8000-000000000002", "key": "docs", "name": "Docs"}],
+          "more": false
+        },
+        {
+          "what": "the member",
+          "items": [
+            {"id": "10a00000000040008000000000000001", "name": "Lee", "email": "lee@example.com"}
+          ],
+          "more": false
+        }
+      ],
+      "apply_with": "apply_admin_change",
+      "scope": "permit:admin"
+    }
+  },
+  {
+    "operation": "delete_organization_permissions",
+    "name": "access that is not there",
+    "arguments": {
+      "body": {
+        "id": "10a00000-0000-4000-8000-000000000001",
+        "permissions": [
+          {
+            "organization_id": "aaaaaaaa-0000-4000-8000-00000000000a",
+            "project_id": "10200000-0000-4000-8000-000000000001",
+            "environment_id": null,
+            "object_type": "project",
+            "access_level": "write"
+          }
+        ]
+      }
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/members/10a00000-0000-4000-8000-000000000001",
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "lee@example.com",
+          "email_verified": true,
+          "name": "Lee",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": null,
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "write",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/projects/10200000-0000-4000-8000-000000000001",
+        "answer": {
+          "key": "shop",
+          "id": "10200000000040008000000000000001",
+          "organization_id": "aaaaaaaa00004000800000000000000a",
+          "created_at": "2026-01-02T03:04:05Z",
+          "updated_at": "2026-02-03T04:05:06Z",
+          "name": "Shop",
+          "settings": {"note": "planted-setting"}
+        }
+      },
+      {
+        "method": "GET",
+        "path": "/v2/members/10a00000000040008000000000000001",
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "lee@example.com",
+          "email_verified": true,
+          "name": "Lee",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": null,
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "write",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      }
+    ],
+    "result": {
+      "outcome": "unchanged",
+      "changes": [],
+      "goes_along": [
+        {
+          "what": "the projects and environments that the body names by id",
+          "items": [{"id": "10200000-0000-4000-8000-000000000001", "key": "shop", "name": "Shop"}],
+          "more": false
+        },
+        {
+          "what": "the member",
+          "items": [
+            {"id": "10a00000000040008000000000000001", "name": "Lee", "email": "lee@example.com"}
+          ],
+          "more": false
+        }
+      ],
+      "note": "As far as Permit shows it, this changes nothing, so there is no plan to apply.",
+      "scope": "permit:admin"
+    }
+  },
+  {
+    "operation": "delete_organization_member",
+    "arguments": {
+      "member_id": "10a00000-0000-4000-8000-000000000001"
+    },
+    "requests": [
+      {
+        "method": "GET",
+        "path": "/v2/members/10a00000-0000-4000-8000-000000000001",
+        "answer": {
+          "id": "10a00000000040008000000000000001",
+          "email": "lee@example.com",
+          "email_verified": true,
+          "name": "Lee",
+          "given_name": "planted-given-name",
+          "family_name": "planted-family-name",
+          "is_superuser": false,
+          "is_onboarding": false,
+          "onboarding_step": "done",
+          "created_at": "2026-01-02T03:04:05Z",
+          "last_login": "2026-03-04T05:06:07Z",
+          "last_ip": "planted-last-ip",
+          "identities": [],
+          "invite": null,
+          "settings": {"theme": "planted-theme"},
+          "grants": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "read",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "write",
+              "organization_key": "planted-organization-key",
+              "project_name": "planted-project-name"
+            }
+          ]
+        }
+      }
+    ],
+    "result": {
+      "outcome": "removed",
+      "changes": [
+        {"path": "email", "before": "lee@example.com"},
+        {
+          "path": "grants",
+          "before": [
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": null,
+              "environment_id": null,
+              "object_type": "org",
+              "access_level": "read"
+            },
+            {
+              "organization_id": "aaaaaaaa00004000800000000000000a",
+              "project_id": "10200000000040008000000000000002",
+              "environment_id": null,
+              "object_type": "project",
+              "access_level": "write"
+            }
+          ]
+        },
+        {"path": "id", "before": "10a00000000040008000000000000001"},
+        {"path": "name", "before": "Lee"}
+      ],
+      "goes_along": [],
+      "apply_with": "apply_admin_change",
+      "scope": "permit:admin"
+    }
+  }
+]

@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -13,13 +14,15 @@ import (
 
 	"github.com/permitio/permit-mcp/v2/internal/catalog"
 	"github.com/permitio/permit-mcp/v2/internal/change"
+	"github.com/permitio/permit-mcp/v2/internal/logging"
 	"github.com/permitio/permit-mcp/v2/internal/permitapi"
 )
 
 // The bounds of what a person is asked.
 const (
-	// maxQuestion is how many bytes the objects of a write on many may take in the question, and
-	// what goes along again as many. The rest of the question is short.
+	// maxQuestion is how many bytes the objects of a write on many may take in the question, what
+	// goes along again as many, and a list of it that a person has to see whole as many of its own.
+	// The rest of the question is short.
 	maxQuestion = 10_000
 	// maxChanges is how many bytes what is removed may take, what is added and what is changed, and
 	// the free data of customers in each of them as many again. So nothing that is long takes the
@@ -30,13 +33,13 @@ const (
 	// twelve, and maxValue how many bytes of a value that is made of many.
 	maxText  = 300
 	maxValue = 4000
-	// maxAsked is how many items are there of each list of what goes along.
+	// maxAsked is how many items are there of each other list of what goes along.
 	maxAsked = 10
 )
 
 // The texts of a question that are not always there.
 const (
-	textNotAll      = "Not all of it fits here. Where something is missing, it says how much."
+	textNotAll      = "Not all of it fits here. Where something is missing, it says so."
 	textNotLookedUp = "Nobody has looked up what goes along with each object."
 	textIDs         = "Some of it is named by an id. Confirm it only if you know what that is."
 )
@@ -69,9 +72,17 @@ func (q planQuestion) text() string {
 		}
 	}
 	if unseen := q.planned.unseen; len(unseen) > 0 {
-		room := maxChanges
-		w.section("Replaced, and Permit does not show what is there now",
-			fitInto(entries(&w, unseen), &room), len(unseen), false)
+		room, shown := maxChanges, entries(&w, unseen)
+		body, _ := q.planned.body.(map[string]any)
+		for i, field := range unseen {
+			value, isSent := body[field]
+			object, _ := value.(map[string]any)
+			if isSent && (value == nil || object != nil && len(object) == 0) {
+				shown[i] += " is cleared" // No change says so, as nothing comes in its place.
+			}
+		}
+		w.section("Replaced, and what is there now is not shown here",
+			fitInto(shown, &room), len(unseen), false)
 	}
 	room := maxQuestion
 	for _, list := range q.planned.along {
@@ -79,8 +90,15 @@ func (q planQuestion) text() string {
 		if list.total != nil {
 			total = max(total, *list.total)
 		}
-		asked := entries(&w, list.items[:min(maxAsked, len(list.items))])
-		w.section("Goes along, "+list.what, fitInto(asked, &room), total,
+		asked, left := list.items[:min(maxAsked, len(list.items))], &room
+		if list.whole {
+			asked, left = list.items, new(maxQuestion)
+		}
+		heading := "Goes along, " + list.what
+		if list.explains {
+			heading = strings.ToUpper(list.what[:1]) + list.what[1:]
+		}
+		w.section(heading, fitInto(entries(&w, asked), left), total,
 			list.more && list.total == nil)
 	}
 	if q.planned.items != nil && q.operation.Change.Kind == catalog.KindDelete {
@@ -89,33 +107,38 @@ func (q planQuestion) text() string {
 	if q.operation.Effects != "" {
 		w.body.WriteString("\nWhat else it does: " + q.operation.Effects)
 	}
-	start := fmt.Sprintf("Make this change at Permit? %s (%s)\n", q.operation.Summary,
+	var start strings.Builder
+	fmt.Fprintf(&start, "Make this change at Permit? %s (%s)\n", q.operation.Summary,
 		q.operation.ID)
+	for _, warning := range warnings(q.operation.Change, q.arguments) {
+		start.WriteString("Warning: " + warning + "\n")
+	}
 	if w.short {
-		start += textNotAll + "\n"
+		start.WriteString(textNotAll + "\n")
 	}
 	if q.hasIDs(w.short) {
-		start += textIDs + "\n"
+		start.WriteString(textIDs + "\n")
 	}
-	return start + strings.TrimSuffix(w.body.String(), "\n")
+	return start.String() + strings.TrimSuffix(w.body.String(), "\n")
 }
 
 // hasIDs reports whether the arguments name something by an id, and nothing here says what it is.
 // short says that not all of the question fits, and then nobody knows what of it is there.
 func (q planQuestion) hasIDs(short bool) bool {
-	// The question has the key of these: of where it is, of the object itself, and of what goes
-	// along alone.
+	organization, _ := idIn(q.organization.ID.String())
+	explained := map[string]bool{organization: true}
+	// The question has more than the id of these: of where it is, of the object itself, and of what
+	// goes along.
 	shown := []any{q.at.project, q.at.environment, q.planned.before}
 	for _, list := range q.planned.along {
-		if len(list.items) == 1 {
-			shown = append(shown, list.items[0])
-		}
+		shown = append(shown, list.items...)
 	}
-	explained := map[string]bool{}
 	for _, value := range shown {
 		object, _ := value.(map[string]any)
 		id, is := idIn(text(object["id"]))
-		if key := text(object["key"]); is && key != "" && !isID(key) && !short {
+		// A name says less than a key, as two objects can have the same one.
+		said := cmp.Or(text(object["key"]), text(object["name"]), text(object["email"]))
+		if is && said != "" && !isID(said) && !short {
 			explained[strings.ToLower(id)] = true
 		}
 	}
@@ -171,13 +194,16 @@ func (w *questionWriter) about(q planQuestion) {
 			w.line(parameter.Name, w.quoted(value))
 		}
 	}
+	if name, value := newName(q.operation.Change, q.arguments); value != nil {
+		w.line(name, w.quoted(value))
+	}
 	w.line("What happens", string(q.planned.outcome))
 	if q.planned.outcome != outcomeChanged {
 		return // The changes have all of the object.
 	}
 	// The arguments can name it by an id, in which nobody reads what it is. The key of an instance
 	// says nothing without its type and tenant.
-	for _, field := range []string{"key", "name", "resource", "tenant"} {
+	for _, field := range []string{"key", "name", "email", "resource", "tenant"} {
 		if value, _ := q.planned.before[field].(string); value != "" {
 			w.line("Its "+field+" now", w.quoted(value))
 		}
@@ -261,15 +287,16 @@ func (w *questionWriter) changes(planned prepared, free bool) [3][]string {
 	return [3][]string{removed, added, changed}
 }
 
-// accessFields are those that say who can do what.
+// accessFields are those that say who can do what, or what a policy guard covers.
 var accessFields = []string{
-	"associated_tenants", "extends", "granted_to", "permissions", "relations", "role_assignments",
-	"roles",
+	"associated_tenants", "extends", "granted_to", "grants", "permissions",
+	"policy_guard_scope_details", "relations", "role_assignments", "roles",
 }
 
 // keyPaths are those that say which object is meant, also when a call names it by its id.
 var keyPaths = []string{
-	"key", "object", "resource_instance.key", "subject", "tenant.key", "user.key",
+	"key", "object", "resource_instance.key", "subject", "target_env.new.key", "tenant.key",
+	"user.key",
 }
 
 // rank returns when a difference comes in a question, as not all of them have to fit: first what
@@ -279,7 +306,7 @@ func rank(difference change.Difference) int {
 	path := strings.TrimLeft(difference.Path, "0123456789.")
 	field, _, _ := strings.Cut(path, ".")
 	switch {
-	case slices.Contains(keyPaths, path), difference.Path == "name":
+	case slices.Contains(keyPaths, path), difference.Path == "name", difference.Path == "email":
 		return 0
 	case slices.Contains(accessFields, field):
 		return 1
@@ -420,12 +447,32 @@ func (w *questionWriter) quoted(value any) string {
 	return fmt.Sprintf("%s... (%d more characters)", shown.String(), missing)
 }
 
+const (
+	// escaped are the marks that text escapes, wherever they are: those with a meaning in JSON,
+	// HTML, Markdown or a formula, a letter that looks empty, and the quotation marks that look
+	// like the ones of text.
+	escaped = "\"\\<>&[]`~$\u2800" +
+		"\u201c\u201d\u201e\u201f\u2033\u2036\u02ba\u02dd\u02ee\u05f4\u275d\u275e" +
+		"\u301d\u301e\u301f\u3003\uff02"
+	// halves are the single ones, of which two look like one of these.
+	halves = "'\u00b4\u2018\u2019\u201a\u201b\u2032\u2035\u02b9\u02bb\u02bc\u05f3" +
+		"\u275b\u275c\uff07"
+)
+
+// follows reports whether the letter at i is one of marks, right after another one of them.
+func follows(letters []rune, i int, marks string) bool {
+	return i > 0 && strings.ContainsRune(marks, letters[i]) &&
+		strings.ContainsRune(marks, letters[i-1])
+}
+
 // text returns the start of a text in quotes, and says how much is missing. Whatever customers
 // wrote in it stays between its quotes. A client can show the question as Markdown, so what would
-// end the quotes there, or begin a tag, a picture, code, a line through the text or a link with a
-// text of its own, is escaped, like what a person could not see and what would change how the rest
-// is read. So is a mark that would join the first quote, as an accent does. An address can still
-// become a link there, and then says itself where it leads.
+// end the quotes there or look like their end, or begin a tag, a picture, code, a line through the
+// text, a formula or a link with a text of its own, is escaped, like what a person could not see
+// and what would change how the rest is read. So is a mark that would join the first quote, as an
+// accent does, and so are the spaces after a space, which could move the rest to a line that looks
+// like one of the server. An address can still become a link there, and then says itself where it
+// leads.
 func (w *questionWriter) text(value string) string {
 	letters, count := []rune(value), 0
 	var shown []rune
@@ -433,10 +480,9 @@ func (w *questionWriter) text(value string) string {
 		switch letter := letters[count]; {
 		case letter == '\n':
 			shown = append(shown, '\\', 'n')
-		case !unicode.IsPrint(letter), strings.ContainsRune("\"\\<>&[]`~\u2800", letter),
+		case logging.Unseen(letter), strings.ContainsRune(escaped, letter),
 			count == 0 && unicode.IsMark(letter),
-			unicode.Is(unicode.Other_Default_Ignorable_Code_Point, letter),
-			unicode.Is(unicode.Variation_Selector, letter):
+			follows(letters, count, " "), follows(letters, count, halves):
 			for _, unit := range utf16.AppendRune(nil, letter) {
 				shown = append(shown, []rune(fmt.Sprintf(`\u%04x`, unit))...)
 			}

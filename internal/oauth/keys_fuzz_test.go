@@ -2,6 +2,7 @@ package oauth
 
 import (
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rsa"
 	"testing"
@@ -12,13 +13,21 @@ func FuzzParseKeys(f *testing.F) {
 	ec := ecJWK(f, "ec", ecKey(f, elliptic.P256()))
 	f.Add(keySetJSON(f, rsaJWK("rsa"), ec))
 	f.Add(keySetJSON(f, with(ec, "crv", "P-521"), with(ec, "x", ""), nil, 5))
+	f.Add(keySetJSON(f, edJWK("ed", edKey(f))))
 	for _, body := range []string{"", "null", `{"keys":null}`, `{"keys":[{"kty":"RSA"}]}`} {
 		f.Add([]byte(body))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
-		keys, err := parseKeys(data)
+		keys, err := parseKeys(data, algorithms)
 		if (err == nil) != (len(keys) > 0) {
 			t.Fatalf("parseKeys returned %d keys and the error %v", len(keys), err)
+		}
+		ofGateway, _ := parseKeys(data, gatewayAlgorithms)
+		for _, key := range ofGateway {
+			public, ok := key.public.(ed25519.PublicKey)
+			if !ok || len(public) != 32 || key.kid == "" {
+				t.Errorf("the key %q of a gateway is a %T", key.kid, key.public)
+			}
 		}
 		for _, key := range keys {
 			if key.kid == "" {

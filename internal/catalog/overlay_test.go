@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"encoding/json"
 	"net/http"
 	"regexp"
 	"slices"
@@ -81,12 +82,19 @@ var keepWhatIsThere = []string{
 	"assign_group_to_group", "assign_user_to_group",
 }
 
-// replacesParts reports whether a write is an update whose body names parts of the policy or has
-// attributes.
+// replacesParts reports whether a write is an update whose body names parts of the policy, has
+// attributes or has to have every field.
 func (c *Catalog) replacesParts(write Operation) bool {
 	if write.Change == nil ||
 		write.Change.Kind != KindUpdate && write.Change.Kind != KindReplace {
 		return false
+	}
+	for _, body := range c.written(write) {
+		fields, _ := body["properties"].(map[string]any)
+		required, _ := body["required"].([]any)
+		if len(required) > 0 && len(required) == len(fields) {
+			return true
+		}
 	}
 	return len(write.Change.Keys) > 0 ||
 		len(c.schemasAt(c.written(write), []string{"attributes"})) > 0
@@ -94,8 +102,9 @@ func (c *Catalog) replacesParts(write Operation) bool {
 
 // TestOverwritesAreDeletes sees that what replaces an object, and so can take away what the caller
 // left out, needs the scope of a delete. So does an update with attributes or parts of the policy
-// in its body, such as the permissions of a role: they take the place of those that are there. A
-// copy of an environment replaces everything in the other one, which is for administrators.
+// in its body, such as the permissions of a role: they take the place of those that are there. And
+// so does one that has to send every field, such as that of an invite. A copy of an environment
+// replaces everything in the other one, which is for administrators.
 func TestOverwritesAreDeletes(t *testing.T) {
 	t.Parallel()
 	c, err := Default()
@@ -124,6 +133,127 @@ func TestOverwritesAreDeletes(t *testing.T) {
 	if copies == 0 {
 		t.Error("no operation copies an environment")
 	}
+}
+
+// takenOfAdministrators are the paths of everything that the writes of administrators take, however
+// deep. Permit can add a field to one at any time, and a test fails until somebody has put it here
+// or into Refused. A secret does not belong here, nor who may sign users in, an address that Permit
+// calls, or in whose name something happens.
+var takenOfAdministrators = map[string]string{
+	"associate_policy_guard_scope": "body.project_id policy_guard_scope_id wait",
+	"copy_environment_async": "body.scope body.scope.custom_policies " +
+		"body.scope.custom_policies.exclude body.scope.custom_policies.include " +
+		"body.scope.resource_sets body.scope.resource_sets.exclude " +
+		"body.scope.resource_sets.include body.scope.resources body.scope.resources.exclude " +
+		"body.scope.resources.include body.scope.roles body.scope.roles.exclude " +
+		"body.scope.roles.include body.scope.user_sets body.scope.user_sets.exclude " +
+		"body.scope.user_sets.include body.target_env body.target_env.new " +
+		"body.target_env.new.custom_branch_name body.target_env.new.description " +
+		"body.target_env.new.key body.target_env.new.name body.target_env.new.settings env_id " +
+		"proj_id wait",
+	"create_environment": "body.custom_branch_name body.description body.key body.name " +
+		"body.settings proj_id",
+	"create_organization_members": "body.email body.id body.permissions " +
+		"body.permissions.access_level body.permissions.environment_id " +
+		"body.permissions.object_type body.permissions.organization_id " +
+		"body.permissions.project_id",
+	"create_policy_guard_rule": "body.action_key body.is_allowed body.resource_key " +
+		"body.resource_set body.resource_set.attribute body.resource_set.key " +
+		"body.resource_set.operator body.resource_set.value body.role_key body.user_set " +
+		"body.user_set.attribute body.user_set.key body.user_set.operator body.user_set.value " +
+		"policy_guard_scope_id wait",
+	"create_policy_guard_scope": "body.key body.policy_guard_scope_details " +
+		"body.policy_guard_scope_details.project_id",
+	"create_project": "body.description body.initial_environments " +
+		"body.initial_environments.custom_branch_name body.initial_environments.description " +
+		"body.initial_environments.key body.initial_environments.name " +
+		"body.initial_environments.settings body.key body.name body.settings " +
+		"body.urn_namespace",
+	"delete_environment":         "env_id proj_id",
+	"delete_organization_member": "member_id",
+	"delete_organization_permissions": "body.id body.permissions " +
+		"body.permissions.access_level body.permissions.environment_id " +
+		"body.permissions.object_type body.permissions.organization_id " +
+		"body.permissions.project_id",
+	"delete_policy_guard_rule": "body.action_key body.resource_key body.resource_set " +
+		"body.resource_set.attribute body.resource_set.key body.resource_set.operator " +
+		"body.resource_set.value body.role_key body.user_set body.user_set.attribute " +
+		"body.user_set.key body.user_set.operator body.user_set.value policy_guard_scope_id",
+	"delete_policy_guard_scope":       "policy_guard_scope_id",
+	"delete_project":                  "proj_id",
+	"disassociate_policy_guard_scope": "body.project_id policy_guard_scope_id",
+	"update_environment": "body.custom_branch_name body.description body.name body.settings " +
+		"env_id proj_id",
+	"update_project": "body.description body.name body.settings proj_id",
+}
+
+func TestWhatAdministratorsSend(t *testing.T) {
+	t.Parallel()
+	c, err := Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]string{}
+	for _, operation := range c.Operations() {
+		if !operation.Exposed || operation.Tier != TierAdmin {
+			continue
+		}
+		var names []string
+		for _, parameter := range operation.Parameters {
+			names = append(names, parameter.Name)
+		}
+		if operation.Body != nil {
+			schema, err := c.Bundle(operation.Body.Schema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(schema, &body); err != nil {
+				t.Fatal(err)
+			}
+			shared, _ := body["$defs"].(map[string]any)
+			names = append(names, fieldPaths(body, shared, "body.")...)
+		}
+		slices.Sort(names)
+		found[operation.ID] = strings.Join(slices.Compact(names), " ")
+	}
+	for id := range takenOfAdministrators {
+		if _, ok := found[id]; !ok {
+			t.Errorf("%q is no write of administrators", id)
+		}
+	}
+	for id, names := range found {
+		if names != takenOfAdministrators[id] {
+			t.Errorf("%q takes %q, want %q", id, names, takenOfAdministrators[id])
+		}
+	}
+}
+
+// fieldPaths returns the paths of the fields in a schema, which begin with at. shared are the
+// schemas that it can name.
+func fieldPaths(schema any, shared map[string]any, at string) []string {
+	var paths []string
+	object, isObject := schema.(map[string]any)
+	if !isObject {
+		return nil
+	}
+	if name, ok := object["$ref"].(string); ok {
+		paths = fieldPaths(shared[strings.TrimPrefix(name, "#/$defs/")], shared, at)
+	}
+	fields, _ := object["properties"].(map[string]any)
+	for name, field := range fields {
+		paths = append(append(paths, at+name), fieldPaths(field, shared, at+name+".")...)
+	}
+	for _, word := range []string{"anyOf", "oneOf", "allOf"} {
+		parts, _ := object[word].([]any)
+		for _, part := range parts {
+			paths = append(paths, fieldPaths(part, shared, at)...)
+		}
+	}
+	for _, word := range []string{"items", "additionalProperties"} {
+		paths = append(paths, fieldPaths(object[word], shared, at)...)
+	}
+	return paths
 }
 
 // TestTextsNameExposedOperations checks that no text sends a model to an operation it cannot use.

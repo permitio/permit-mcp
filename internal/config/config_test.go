@@ -156,6 +156,8 @@ func TestHTTPRefuses(t *testing.T) {
 		{"a fragment", config.Issuer, "https://issuer.example.test/#" + secret, "without a user"},
 		{"no host", config.JWKSURL, "https:///" + secret, "with a host"},
 		{"another scheme", config.JWKSURL, "ftp://localhost/" + secret, "http or https"},
+		{"plain http to the gateway", config.GatewayJWKSURL, "http://gw.test", "must use https"},
+		{"a user at it", config.GatewayJWKSURL, "https://" + secret + "@gw.test", "without a user"},
 		{"no URL", config.TokenURL, "https://%zz" + secret, "http or https"},
 		{"no port that there is", config.APIURL, "https://api.example.test:99999", "a port from 1"},
 		{"port zero", config.JWKSURL, "https://issuer.example.test:0/keys", "a port from 1"},
@@ -193,6 +195,10 @@ func TestHTTPRefuses(t *testing.T) {
 		},
 		{
 			"white space around what has a default", config.Listen, ":8080 ",
+			"has white space around it",
+		},
+		{
+			"white space around a path", config.SwitchesFile, "/etc/" + secret + "\n",
 			"has white space around it",
 		},
 		{"a list without an entry", config.Algorithms, " , ", "is not set"},
@@ -329,6 +335,37 @@ func TestPDPURL(t *testing.T) {
 		if got != "https://cloudpdp.api.permit.io" || err != nil {
 			t.Errorf("%s: the default Permit API gave %q, %v", mode, got, err)
 		}
+	}
+}
+
+func TestGatewayJWKSURL(t *testing.T) {
+	const plain = "http://gateway:8080/keys"
+	for _, url := range []string{
+		"", "https://gateway.example.test/keys", "http://localhost:8080/keys", plain,
+	} {
+		vars := valid()
+		vars[config.GatewayJWKSURL] = url
+		if url == plain {
+			vars[config.AllowPlainHTTP] = "true"
+		}
+		if got, err := config.HTTP(getenv(vars)); err != nil || got.GatewayJWKSURL != url {
+			t.Errorf("%q gave %q, %v", url, got.GatewayJWKSURL, err)
+		}
+	}
+}
+
+func TestSwitchesFile(t *testing.T) {
+	for _, path := range []string{"", "/etc/permit-mcp/switches.json", "switches.json"} {
+		vars := valid()
+		vars[config.SwitchesFile] = path
+		if got, err := config.HTTP(getenv(vars)); err != nil || got.SwitchesFile != path {
+			t.Errorf("%q gave %q, %v", path, got.SwitchesFile, err)
+		}
+	}
+	// It is a setting of the HTTP mode, so the other one does not mind a wrong one.
+	vars := map[string]string{config.APIKey: "permit_key_FAKE", config.SwitchesFile: " "}
+	if _, err := config.Stdio(getenv(vars)); err != nil {
+		t.Errorf("stdio reads it: %v", err)
 	}
 }
 

@@ -7,16 +7,22 @@
 #                                  the images of both platforms, start and check the one of the
 #                                  platform (by default Docker's), and sign with a key that ends
 #                                  with the run
-#   image.sh publish [repository]  what a push to main or of a v2 tag runs, in GitHub Actions only:
+#   image.sh publish <repository>  what a push to main or of a v2 tag runs, in GitHub Actions only:
 #                                  build and check as above, copy the image to the repository and
-#                                  sign it there with the identity of the workflow. Without a
-#                                  repository, sign it in the registry of the run. It does not sign
+#                                  sign it there with the identity of the workflow. The image of a
+#                                  version is never replaced: one that is there passes when this
+#                                  workflow signed it for the same tag and commit. It does not sign
 #                                  in to the registry of the repository
+#   image.sh save <file>           what a private pipeline runs for an internal server: build and
+#                                  check as above, and write the files of the registry of the run to
+#                                  a tar file, to unpack in /var/lib of another registry. It pushes
+#                                  and signs nothing, as the log of the signatures is public
 #   image.sh sign key|keyless <reference> <unsigned reference>
 #   image.sh attested <reference>
 #
 # A reference is repository@sha256:digest. The registry, the builder and the network of a run are
-# removed when it ends. check publishes nothing.
+# removed when it ends. check publishes nothing. save prints a line that has the commit and the
+# digest of the image, which is permit-mcp in the registry.
 #
 # Exit codes: 0 when all of it holds; 1 when a check fails; 2 when a step could not run.
 set -euo pipefail
@@ -38,8 +44,8 @@ finding() {
   exit 1
 }
 
-usage='image.sh check [platform] | publish [repository] | sign key|keyless <ref> <unsigned ref>
-  | attested <ref>'
+usage='image.sh check [platform] | publish <repository> | save <file>
+  | sign key|keyless <ref> <unsigned ref> | attested <ref>'
 root=$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 bin=$root/bin
 guard=$root/.github/scripts/guard.sh
@@ -107,6 +113,50 @@ attested() {
   echo "$ref has an SBOM and provenance for both platforms"
 }
 
+# identity sets verify_flags to those with which cosign accepts only a signature of this run's
+# workflow, ref and commit.
+identity() {
+  verify_flags=(--certificate-identity "https://github.com/${GITHUB_WORKFLOW_REF:?}"
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+    --certificate-github-workflow-sha "${GITHUB_SHA:?}")
+}
+
+# is_signed says whether a reference has a signature that verify_flags accept. It asks again for a
+# short while, as cosign says that there is no signature also when the registry did not answer it.
+# The file verified has what cosign said last.
+is_signed() {
+  local try
+  for ((try = 1; ; try++)); do
+    ! "$bin/cosign" verify "${verify_flags[@]}" "$1" >"$work/verified" 2>&1 || return 0
+    [[ $try -lt 5 ]] || return 1
+    sleep 5
+  done
+}
+
+# published says whether the repository has a tag. It fails when it has the tag for an image that
+# this workflow did not sign for the same ref and commit.
+published() {
+  local ref=$1:$2 there verify_flags
+  if ! there=$("$bin/buildx" imagetools inspect --format '{{.Manifest.Digest}}' "$ref" \
+    2>"$work/error"); then
+    # What buildx says of a tag, or of a repository, that a registry does not have.
+    ! grep -q ': not found$' "$work/error" || return 1
+    "$guard" cat "$work/error"
+    fail "$ref could not be read"
+  fi
+  [[ $1@$there =~ $reference ]] || fail "$ref has no digest"
+  identity
+  if is_signed "$1@$there"; then
+    echo "$1@$there is there already as $2, signed by this workflow for this commit"
+    return
+  fi
+  "$guard" cat "$work/verified"
+  grep -Eq '^Error: (no signatures found|no matching (signatures|attestations))' \
+    "$work/verified" || fail "the signature of $1@$there could not be checked"
+  finding "$ref is there already and is not signed by this workflow for this commit. The image of" \
+    "a version is never replaced: find out where it came from, and release the next version."
+}
+
 # sign signs a reference, and checks that the signature verifies for it and not for another digest.
 sign() {
   [[ $# -eq 3 && ($1 == key || $1 == keyless) ]] || fail "usage: $usage"
@@ -122,9 +172,7 @@ sign() {
       -n ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]] ||
       fail "keyless signing runs only in a GitHub Actions job with id-token: write"
     sign_flags=(--oidc-provider github-actions)
-    verify_flags=(--certificate-identity "https://github.com/${GITHUB_WORKFLOW_REF:?}"
-      --certificate-oidc-issuer https://token.actions.githubusercontent.com
-      --certificate-github-workflow-sha "${GITHUB_SHA:?}")
+    identity
   else
     (cd "$work" && COSIGN_PASSWORD='' "$bin/cosign" generate-key-pair \
       --output-key-prefix throwaway) || fail "generating a key pair failed"
@@ -137,8 +185,7 @@ sign() {
   fi
   COSIGN_PASSWORD='' "$guard" "$bin/cosign" sign --yes "${sign_flags[@]}" "$ref" ||
     fail "signing $ref failed"
-  "$bin/cosign" verify "${verify_flags[@]}" "$ref" >"$work/verified" 2>&1 || status=$?
-  if [[ $status -ne 0 ]]; then
+  if ! is_signed "$ref"; then
     "$guard" cat "$work/verified"
     finding "The signature of $ref does not verify."
   fi
@@ -251,33 +298,43 @@ check() {
 }
 
 publish() {
-  [[ $# -le 1 ]] || fail "usage: $usage"
+  [[ $# -eq 1 ]] || fail "usage: $usage"
   [[ ${GITHUB_ACTIONS:-} == true && ${GITHUB_EVENT_NAME:-} == push &&
     (${GITHUB_REF:-} == refs/heads/main || ${GITHUB_REF:-} =~ $release) ]] ||
     fail "publish runs only in GitHub Actions, for a push to main or of a tag such as v2.0.1"
-  local repository=${1:-} target tag platform release_tag=''
+  local repository=$1 tag platform release_tag=''
   [[ $GITHUB_REF != refs/tags/* ]] || release_tag=${GITHUB_REF#refs/tags/}
-  [[ -z $repository || $repository =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]] ||
+  [[ $repository =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+$ ]] ||
     fail "the repository must be a registry and a path, without a tag or a digest"
-  platform=$(docker_platform)
   need buildx cosign trivy
+  if [[ -n $release_tag ]]; then
+    ! published "$repository" "$release_tag" || return 0
+  fi
+  platform=$(docker_platform)
   start
   build
   verify "$platform" "$release_tag"
-  target=$registry/permit-mcp
-  if [[ -n $repository ]]; then
-    tag=${release_tag:-sha-$commit}
-    # Under a tag of this attempt until it is signed, so that the tag of the commit or of the
-    # release never names an unsigned image.
-    copy "$repository:sha-$commit-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}" "$image"
-    target=$repository
-  fi
-  sign keyless "$target@$digest" "$target@$(platform_digest "$platform")"
-  if [[ -n $repository ]]; then
-    copy "$repository:$tag" "$repository@$digest"
-    echo "Published and signed $repository@$digest, tagged $tag" \
-      >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
-  fi
+  tag=${release_tag:-sha-$commit}
+  # Under a tag of this attempt until it is signed, so that the tag of the commit or of the release
+  # never names an unsigned image.
+  copy "$repository:sha-$commit-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}" "$image"
+  sign keyless "$repository@$digest" "$repository@$(platform_digest "$platform")"
+  copy "$repository:$tag" "$repository@$digest"
+  echo "Published and signed $repository@$digest, tagged $tag" \
+    >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
+}
+
+save() {
+  [[ $# -eq 1 && -n $1 ]] || fail "usage: $usage"
+  need buildx trivy
+  local platform
+  platform=$(docker_platform)
+  start
+  build
+  # As in CI, a changed checkout is refused, as the line below names its commit.
+  CI=true verify "$platform"
+  docker cp "$run-registry:/var/lib/registry" - >"$1" || fail "the image could not be saved"
+  echo "$1 has sha-$commit@$digest"
 }
 
 command=${1:-}
@@ -285,6 +342,7 @@ command=${1:-}
 case $command in
 check) check "$@" ;;
 publish) publish "$@" ;;
+save) save "$@" ;;
 sign) sign "$@" ;;
 attested) attested "$@" ;;
 *) fail "usage: $usage" ;;

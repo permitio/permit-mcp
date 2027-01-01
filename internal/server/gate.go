@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -20,11 +21,17 @@ import (
 // gate reads the body of a POST before the SDK does, up to limit bytes. It refuses what the server
 // does not serve, and a call whose caller did not grant its scope. It gives a call that asks for
 // its progress to stream, and everything else to plain. A call of a tool gets its audit record,
-// whoever refuses it, and what the gate refuses besides goes to refused.
+// whoever refuses it, and check says what that record says of a gateway, if check is set. What the
+// gate refuses besides goes to refused.
 func gate(
-	limit int64, refused *refusals, scopes *scopes, plain, stream http.Handler,
+	limit int64, refused *refusals, check func(context.Context, []string) oauth.Gateway,
+	scopes *scopes, plain, stream http.Handler,
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The SDK hands the headers of a request to the tools, so the token of a gateway goes no
+		// further than this.
+		token := r.Header.Values(oauth.GatewayHeader)
+		r.Header.Del(oauth.GatewayHeader)
 		if r.Method != http.MethodPost {
 			plain.ServeHTTP(w, r) // The SDK answers 405.
 			return
@@ -53,7 +60,11 @@ func gate(
 		call, _ := message.(*jsonrpc.Request)
 		callsTool := call != nil && call.Method == "tools/call"
 		if callsTool {
-			ctx, pending := refused.log.Follow(r.Context(), signedIn(r))
+			var gateway oauth.Gateway
+			if check != nil {
+				gateway = check(r.Context(), token)
+			}
+			ctx, pending := refused.log.Follow(r.Context(), signedIn(r), gateway)
 			pending.Read(ctx, call)
 			// The handlers of the SDK return once the call is over.
 			defer pending.Close(ctx)

@@ -15,6 +15,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/permitio/permit-mcp/v2/internal/audit"
+	"github.com/permitio/permit-mcp/v2/internal/oauth"
 )
 
 // stdioDrain is how long the calls in flight have to end once a client has closed its end.
@@ -46,7 +47,7 @@ func ServeStdio(
 	lines.Buffer(nil, mcp.DefaultMaxLineLength)
 	alive, hangUp := context.WithCancel(ctx)
 	defer hangUp()
-	connection, pending := log.Follow(alive, nil)
+	connection, pending := log.Follow(alive, nil, oauth.Gateway{})
 	// It takes the calls that never began for refused ones, unless alive has ended by then.
 	defer pending.Close(connection)
 	open := &calls{

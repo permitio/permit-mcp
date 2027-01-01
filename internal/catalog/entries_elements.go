@@ -19,9 +19,8 @@ var elementsEntries = map[string]Entry{
 		Fields: elementsConfigFields,
 	},
 	"create_elements_config": {
-		Reason: "Its webhook sends the data of users to any address and holds a token. Expose it " +
-			"once the tool that runs it refuses that field.",
-		Tier: TierPolicyWrite,
+		Reason: "Its webhook sends the data of users to any address and holds a token.",
+		Tier:   TierPolicyWrite,
 		Description: "Creates an Elements component, which is a user interface that an " +
 			"application embeds for its own end users. roles_to_levels takes the ids of roles.",
 		Effects: "End users whose role is in LEVEL_1 or LEVEL_2 may manage users or review " +
@@ -36,9 +35,8 @@ var elementsEntries = map[string]Entry{
 		Tier:   TierRead,
 	},
 	"update_elements_config": {
-		Reason: "Its webhook sends the data of users to any address and holds a token. Expose it " +
-			"once the tool that runs it refuses that field.",
-		Tier: TierPolicyWrite,
+		Reason: "Its webhook sends the data of users to any address and holds a token.",
+		Tier:   TierPolicyWrite,
 		Description: "Changes the fields of an Elements component that the body has, such as its " +
 			"name or the permission levels of roles. roles_to_levels is required and takes the " +
 			"ids of roles; an empty one changes no level.",

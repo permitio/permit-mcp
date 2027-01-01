@@ -72,6 +72,12 @@ func (p *permit) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !found {
 		answer, found = p.now[path]
 	}
+	// Permit takes an id with dashes and without them.
+	for at, other := range p.now {
+		if !found && asPermit(at) == asPermit(path) {
+			answer, found = other, true
+		}
+	}
 	session := path == "/v2/members/me" || path == "/v2/api-key/scope" ||
 		path == "/v2/orgs/active/org"
 	if !session {
@@ -165,6 +171,7 @@ func applyBench(t *testing.T, p *permit) (*bench, *claims) {
 	add(b.registry, apply(catalog.TierDataWrite))
 	add(b.registry, apply(catalog.TierPolicyWrite))
 	add(b.registry, apply(catalog.TierDelete))
+	add(b.registry, apply(catalog.TierAdmin))
 	return b, made
 }
 
@@ -352,7 +359,10 @@ func TestApplyRunsItsOwnTier(t *testing.T) {
 			"Call the tool apply_data_change",
 		},
 		{"apply_data_change", "get_role", `{"role_id": "editor"}`, "Call the tool read for it."},
-		{"apply_delete", "delete_project", `{}`, noteCannotRun},
+		{
+			"apply_admin_change", "delete_role", `{"role_id": "editor"}`,
+			"Call the tool apply_delete",
+		},
 		{"apply_delete", "planted", `{}`, "There is no operation with this id."},
 		{
 			"apply_delete", "update_role", `{"body": {"planted": 1}}`,
@@ -375,7 +385,7 @@ func TestApplyNeedsTheScopeOfItsTier(t *testing.T) {
 	t.Parallel()
 	for tool, scope := range map[string]string{
 		"apply_data_change": oauth.ScopeDataWrite, "apply_policy_change": oauth.ScopePolicyWrite,
-		"apply_delete": oauth.ScopeDelete,
+		"apply_delete": oauth.ScopeDelete, "apply_admin_change": oauth.ScopeAdmin,
 	} {
 		p := &permit{}
 		b, made := applyBench(t, p)
@@ -461,15 +471,17 @@ func TestApplyThatCannotReadTheState(t *testing.T) {
 
 func TestApplyWithoutAClaim(t *testing.T) {
 	t.Parallel()
-	p := &permit{now: roleAnswers(aRole)}
-	b, made := applyBench(t, p)
-	made.first = func(context.Context) error { return errors.New("no answer from the store") }
-	planned := b.plan("update_role", rename)
-	wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, rename),
-		refusal{textNoClaim, audit.Unavailable}, true)
-	if !strings.Contains(b.logs.String(), "no answer from the store") {
-		t.Errorf("the log does not say why: %s", b.logs)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := &permit{now: roleAnswers(aRole)}
+		b, made := applyBench(t, p)
+		made.first = func(context.Context) error { return errors.New("no answer from the store") }
+		planned := b.plan("update_role", rename)
+		wantRefusal(t, b, p, made, planned.ApplyWith, applyIn(planned, rename),
+			refusal{textNoClaim, audit.Unavailable}, true)
+		if !strings.Contains(b.logs.String(), "the claim of a plan: no answer from the store") {
+			t.Errorf("the log does not say why: %s", b.logs)
+		}
+	})
 }
 
 // TestApplyCanceledBeforeTheClaim has a client that gives up at the last moment at which nothing is

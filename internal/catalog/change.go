@@ -29,7 +29,7 @@ const (
 )
 
 // Change says what a write does to the state that reads show. A plan comes from it, without a
-// request that writes. An exposed write without one can be described and not planned.
+// request that writes.
 type Change struct {
 	Kind Kind
 	// Before gets the object that the write is about.
@@ -41,6 +41,12 @@ type Change struct {
 	// the body is one object of it: Keys tell it from the others, and Permit uses nothing else of
 	// it.
 	At string
+	// Objects is there when List has objects and no texts. The body can have them elsewhere.
+	Objects *Objects
+	// New is a text of the body for a KindAdd that creates the object when there is none, such as
+	// an email address. It takes the place of the one name of the body in Before. A plan needs one
+	// of the two, and refuses New for an object that is there: Permit can find another one by it.
+	New From
 	// Merge and NullKeeps are for KindUpdate and KindReplace, which replace the whole value of each
 	// field that is sent. Merge are the paths of the objects in the body whose fields they replace
 	// one by one, and NullKeeps those of the fields that null does not clear. A "*" in a path
@@ -70,6 +76,10 @@ type Change struct {
 	// Access says that a data write gives or takes access, so that a person has to confirm it, as
 	// they do every write of the other tiers.
 	Access bool
+	// Warnings are what a person has to know before they confirm such a write.
+	Warnings []Warning
+	// Task says that Permit can answer before the write is done, with the status of a task.
+	Task bool
 
 	// Items is where a write has a list of what it is about: "body.operations", or "body" when the
 	// body is the list. Everything else here then says what happens to one item, which takes the
@@ -88,6 +98,26 @@ type Part struct {
 	// Of is the field of the object that has such parts by their keys, and By the argument of the
 	// write that names the part. A plan takes the key there, and an id only as far as it is a key.
 	Of, By string
+}
+
+// Objects says how to compare the objects in a list, of which a write adds, sets or removes single
+// ones. A plan shows each by its id, so that nothing else that the body says of it counts.
+type Objects struct {
+	// In is where the body has them, or one of them: "body" when that is the body itself.
+	In From
+	// IDs is the field with the id, by what the field Type has. It has one for "" without a Type.
+	Type string
+	IDs  map[string]string
+	// Value is the field that the write sets. Without one, an object is only there or not.
+	Value string
+}
+
+// Warning is a text that a plan shows before everything else.
+type Warning struct {
+	// When is the path of an argument, a parameter or a field of the body. The text is there when
+	// the argument is, also as null. It is always there when When is empty.
+	When string
+	Text string
 }
 
 // Lookup is a read that a plan sends.
@@ -122,6 +152,9 @@ type Along struct {
 
 	// What says what the items are, such as "role assignments".
 	What string
+	// Explains says that the items do not go along, or not all of them. They tell what the write is
+	// about, or decide what else it does, as What says. It is for a list without Of.
+	Explains bool
 	// Of is the field of an object that has parts by their keys, such as the roles of a resource
 	// type. The list is then of what goes along with the parts that go: those that an update leaves
 	// out, the Part of a delete, or else all parts of what is deleted. There is none when no part
@@ -164,12 +197,18 @@ func (c *Catalog) checkChange(write Operation) (problems []error) {
 		refuse(" is there, but the operation is not exposed")
 	}
 	switch write.Tier {
-	case TierDataWrite, TierPolicyWrite, TierDelete:
+	case TierDataWrite, TierPolicyWrite, TierDelete, TierAdmin:
 	default:
 		refuse(": no tool applies a change of the tier %s", write.Tier)
 	}
 	if change.Access && write.Tier != TierDataWrite {
 		refuse(" has Access, which only a data write needs")
+	}
+	for _, err := range c.checkWarnings(write) {
+		refuse("%w", err)
+	}
+	if err := c.checkTask(write); err != nil {
+		refuse("%w", err)
 	}
 	if change.Items != "" {
 		var whole any
@@ -225,8 +264,15 @@ func (c *Catalog) checkChange(write Operation) (problems []error) {
 	if err := c.checkAt(change, body, state); err != nil {
 		refuse("%w", err)
 	}
+	if err := c.checkNew(change, body); err != nil {
+		refuse("%w", err)
+	}
 	isList := (change.Kind == KindAdd || change.Kind == KindRemove) && change.At == ""
 	switch {
+	case change.Objects != nil:
+		if err := c.checkObjects(change, body, state); err != nil {
+			refuse("%w", err)
+		}
 	case change.At != "":
 	case !isList && change.List != "":
 		refuse(" has a List, which is for the kinds add and remove")
@@ -313,10 +359,95 @@ func (c *Catalog) checkPart(write Operation, state []schema) error {
 	return nil
 }
 
+// checkObjects returns what is wrong with the Objects of a Change. body are the schemas of what the
+// write sends, and state those of the object that it is about.
+func (c *Catalog) checkObjects(change *Change, body, state []schema) error {
+	objects := change.Objects
+	isKind := slices.Contains([]Kind{KindCreate, KindAdd, KindRemove}, change.Kind)
+	if !isKind || change.Items != "" {
+		return errors.New(" has Objects, which are for a create, an add or a remove of one object")
+	}
+	_, one := objects.IDs[""]
+	if len(objects.IDs) == 0 || one != (objects.Type == "") || one && len(objects.IDs) > 1 {
+		return errors.New(`: Objects: IDs needs a field for each Type, or one for "" without it`)
+	}
+	source, path := objects.In.Split()
+	if source != FromBody {
+		body = nil
+	}
+	sent, there := c.schemasAt(body, path), c.schemasAt(state, []string{change.List})
+	fields := slices.Sorted(maps.Values(objects.IDs))
+	for _, field := range append(fields, objects.Type, objects.Value) {
+		if field != "" && (!c.hasText(sent, field) || !c.hasText(there, field)) {
+			return fmt.Errorf(": Objects: the body and the list %q do not both have %q",
+				change.List, field)
+		}
+	}
+	return nil
+}
+
+// checkNew returns what is wrong with the New of a Change.
+func (c *Catalog) checkNew(change *Change, body []schema) error {
+	if change.New == "" {
+		return nil
+	}
+	names := slices.Collect(maps.Values(change.Before.With))
+	if change.Kind != KindAdd || change.Items != "" || len(names) != 1 {
+		return errors.New(" has New, which is for an add whose Before has one name of the body")
+	}
+	source, path := change.New.Split()
+	if source != FromBody || !c.hasText(body, path...) {
+		return fmt.Errorf(": New: the body has no text at %q", change.New)
+	}
+	return nil
+}
+
 // hasText reports whether there is a value at path that is no object.
 func (c *Catalog) hasText(at []schema, path ...string) bool {
 	found := c.schemasAt(at, path)
 	return len(found) > 0 && !slices.ContainsFunc(found, schema.isObject)
+}
+
+// checkWarnings returns what is wrong with the Warnings of a write.
+func (c *Catalog) checkWarnings(write Operation) (problems []error) {
+	for _, warning := range write.Change.Warnings {
+		if warning.Text == "" {
+			problems = append(problems, errors.New(" has a warning without a text"))
+		}
+		if warning.When != "" && !c.takes(write, warning.When) {
+			problems = append(problems,
+				fmt.Errorf(": Warnings: the operation takes no %q", warning.When))
+		}
+	}
+	return problems
+}
+
+// takes reports whether an operation takes the argument at path.
+func (c *Catalog) takes(operation Operation, path string) bool {
+	source, names := From(path).Split()
+	if source != FromBody {
+		return slices.ContainsFunc(operation.Parameters,
+			func(p Parameter) bool { return p.Name == path })
+	}
+	return operation.Body != nil && !slices.Contains(names, "*") &&
+		len(c.schemasAt(bodyOf(operation, c.schemas), names)) > 0
+}
+
+// checkTask returns an error when a write does not say that its answer is a task, or says so of one
+// that is none.
+func (c *Catalog) checkTask(write Operation) error {
+	state := answer(write.Definition, c.schemas)
+	isTask := len(c.schemasAt(state, []string{"task_id"})) > 0 &&
+		len(c.schemasAt(state, []string{"status"})) > 0
+	switch {
+	case isTask && !write.Change.Task:
+		return errors.New(" needs Task, as Permit goes on after the answer")
+	case !isTask && write.Change.Task:
+		return errors.New(" has Task, and the answer has no task")
+	case isTask && write.Change.Items != "":
+		return errors.New(" has Task and Items, which no tool can report on together")
+	}
+	return nil
 }
 
 // partOf returns the schemas of the parts that a list is about, or nil when it is about the whole

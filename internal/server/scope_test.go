@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"uuid"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -167,13 +168,23 @@ func TestAPlanIsChallengedForItsOperation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for operation, scope := range map[string]string{
-		"create_user": oauth.ScopeDataWrite, "create_role": oauth.ScopePolicyWrite,
-		"delete_role": oauth.ScopeDelete,
+	for operation, needs := range map[string]struct {
+		scope string
+		// asked says that the server makes the change only once a person said yes to its question.
+		asked bool
+	}{
+		"create_user":        {oauth.ScopeDataWrite, false},
+		"create_role":        {oauth.ScopePolicyWrite, false},
+		"delete_role":        {oauth.ScopeDelete, true},
+		"delete_environment": {oauth.ScopeAdmin, true},
 	} {
-		for _, version := range []string{latest, legacy} {
-			for _, granted := range [][]string{{oauth.ScopeRead}, {oauth.ScopeRead, scope}} {
-				t.Run(version+" "+operation+" "+strings.Join(granted, " "), func(t *testing.T) {
+		for client, version := range map[string]string{
+			"with forms": latest, "without forms": latest, "that is older": legacy,
+			"with forms in _META": latest, // The SDK does not read them there.
+		} {
+			for _, granted := range [][]string{{oauth.ScopeRead}, {oauth.ScopeRead, needs.scope}} {
+				name := operation + " of a client " + client + " " + strings.Join(granted, " ")
+				t.Run(name, func(t *testing.T) {
 					t.Parallel()
 					logs := new(lockedBuffer)
 					logger := slog.New(slog.NewJSONHandler(logs, nil))
@@ -181,14 +192,24 @@ func TestAPlanIsChallengedForItsOperation(t *testing.T) {
 					deps.Audit, deps.Catalog = audit.New(logger, nil), operations
 					r := callOf(version, "plan_change")
 					r.body = strings.Replace(r.body, `{}`, `{"operation":"`+operation+`"}`, 1)
+					const shown = `Capabilities":{"elicitation":{"form":{}}}`
+					forms := client == "with forms"
+					if forms {
+						r.body = strings.Replace(r.body, `Capabilities":{}`, shown, 1)
+					}
+					if client == "with forms in _META" {
+						r.body = strings.Replace(r.body, `Capabilities":{}}`, `Capabilities":{}},`+
+							`"_META":{"io.modelcontextprotocol/client`+shown+`}`, 1)
+					}
 					res := sendTo(t, server.New("v9.9.9", deps, logger), deps.Audit,
 						signInWith(granted...), r)
 
-					// With the scope the tool runs, and misses what the operation takes.
+					// With the scope the tool runs, and misses what the operation takes. It also
+					// does where no scope would let the client apply the plan.
 					status, challenges, outcome := http.StatusOK, []string(nil), "invalid_input"
-					if len(granted) == 1 {
+					if len(granted) == 1 && (forms || !needs.asked) {
 						status, outcome = http.StatusForbidden, "missing_scope"
-						challenges = []string{challengeFor(oauth.ScopeRead + " " + scope)}
+						challenges = []string{challengeFor(oauth.ScopeRead + " " + needs.scope)}
 					}
 					got := res.header.Values("WWW-Authenticate")
 					if res.status != status || !slices.Equal(got, challenges) {
@@ -199,6 +220,44 @@ func TestAPlanIsChallengedForItsOperation(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// changesOff are switches with which every organization is served and nothing can be changed.
+type changesOff struct{}
+
+func (changesOff) Changes() bool            { return false }
+func (changesOff) Serves(uuid.UUID) bool    { return true }
+func (changesOff) MayChange(uuid.UUID) bool { return false }
+
+// TestNoChallengeWhileChangesAreOff has a member who may only read call the tools that change
+// something. The client must not ask its user for a scope that no call can use.
+func TestNoChallengeWhileChangesAreOff(t *testing.T) {
+	for _, version := range []string{latest, legacy} {
+		for _, tool := range newWritingServer().Tools {
+			if tool.Scope == oauth.ScopeRead {
+				continue
+			}
+			t.Run(version+" "+tool.Name, func(t *testing.T) {
+				t.Parallel()
+				logs := new(lockedBuffer)
+				logger := slog.New(slog.NewJSONHandler(logs, nil))
+				deps := writing
+				deps.Audit, deps.Switches = audit.New(logger, nil), changesOff{}
+				r := callOf(version, tool.Name)
+				r.body = strings.Replace(r.body, `{}`,
+					`{"operation":"delete_role","arguments":{},"plan_id":"a-plan"}`, 1)
+				res := sendTo(t, server.New("v9.9.9", deps, logger), deps.Audit,
+					signInWith(oauth.ScopeRead), r)
+				if got := res.header.Values("WWW-Authenticate"); res.status != http.StatusOK ||
+					len(got) > 0 || !strings.Contains(res.body, "has turned changes off") {
+					t.Errorf("status %d, challenge %q: %s", res.status, got, res.body)
+				}
+				if got := outcomes(t, logs, "dana"); !slices.Equal(got, []string{"refused"}) {
+					t.Errorf("the outcomes are %q", got)
+				}
+			})
 		}
 	}
 }

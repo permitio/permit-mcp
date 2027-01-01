@@ -64,9 +64,20 @@ const (
 		" came back. Permit may still be working on it, so the change can also come later. Do not" +
 		" repeat this call. Look with read at what is there now. If the change is not there, look" +
 		" again after some minutes, and only then call plan_change again."
+	// textTaskFailed is for what Permit does after it took the change, of which a part can stay.
+	textTaskFailed = "Permit took the change and could not finish it, so a part of it may be" +
+		" there. Do not repeat this call. Look with read at what is there now."
+	// whyCopyFailed follows textTaskFailed, before the id of the task, when that can be asked for.
+	whyCopyFailed = " get_copy_environment_async_result says why, with the task_id "
 	textElsewhere = "Permit made this change in another organization of yours: you lost your" +
 		" access to the one of the plan just before it. Do not repeat this call. Tell the person," +
 		" call whoami to see your organizations, and look there with read at what has changed."
+)
+
+// Why a change did not happen or did not end, for the log. The answer of Permit does not go there.
+var (
+	errTaskFailed = errors.New("the task of a change failed")
+	errNoTask     = errors.New("the answer to a change has no status that is known")
 )
 
 // Claims makes a plan usable once.
@@ -92,6 +103,7 @@ type applyOutput struct {
 	NotCompared       []string            `json:"not_compared,omitempty"        jsonschema:"The fields that were sent and that Permit does not show, so that nobody can tell from here what they have now"`
 	Items             []applyItem         `json:"items,omitempty"               jsonschema:"What Permit shows now of each object of an operation on many. Their changes are here, and not in changes"`
 	ItemsNotConfirmed []int               `json:"items_not_confirmed,omitempty" jsonschema:"The index of each item that Permit does not show as it was planned, or that could not be read"`
+	TaskID            string              `json:"task_id,omitempty"             jsonschema:"The task that Permit makes the change in, for an operation whose result can be asked for later"`
 	Note              string              `json:"note"                          jsonschema:"What to know about the result"`
 }
 
@@ -101,13 +113,16 @@ func apply(tier catalog.Tier) definition[applyInput, applyOutput] {
 		catalog.TierDataWrite:   "Change data at Permit",
 		catalog.TierPolicyWrite: "Change the policy at Permit",
 		catalog.TierDelete:      "Delete or remove at Permit",
+		catalog.TierAdmin:       "Administer Permit",
 	}[tier]
+	// It is short, as the clients send the description of each tool with every request.
+	description := "Applies once a plan whose apply_with names this tool. Send the plan_change" +
+		" input and plan_id."
+	if tier != catalog.TierAdmin { // Its plans are always shown to the person by the server.
+		description += " Show the person the plan first."
+	}
 	return definition[applyInput, applyOutput]{
-		name:  applyTool(tier),
-		title: title,
-		// It is short, as the clients send the description of each tool with every request.
-		description: "Applies once a plan whose apply_with names this tool. Send the plan_change" +
-			" input and plan_id. Show the person the plan first. After an error, do as it says.",
+		name: applyTool(tier), title: title, description: description,
 		scope: tier.Scope(), operation: "catalog.apply", tier: tier,
 		// A write that only adds something is rare: an update replaces what is there.
 		destructive: true,
@@ -143,6 +158,10 @@ func runApply(
 	if err != nil {
 		return applyOutput{}, err
 	}
+	// Nobody is asked to confirm a change that will not be made.
+	if err = c.registry.mayChange(session); err != nil {
+		return applyOutput{}, err
+	}
 	if session.Superuser() {
 		return applyOutput{}, permitapi.ErrSuperuser
 	}
@@ -153,6 +172,10 @@ func runApply(
 	}
 	ticket, err := verify(c, session, operation, in, how.purpose())
 	if err != nil {
+		return applyOutput{}, err
+	}
+	// It comes before the state is read, as the state can change during a wait for room.
+	if err = session.Reserve(ctx); err != nil {
 		return applyOutput{}, err
 	}
 	asks := how == approvalAsked && c.reply.state == ""
@@ -195,6 +218,11 @@ func runApply(
 	if err != nil {
 		return applyOutput{}, err
 	}
+	// Somebody can have turned it off since. Nothing asks again after the claim: a change whose
+	// plan is used up is made and read back.
+	if err = c.registry.mayChange(session); err != nil {
+		return applyOutput{}, err
+	}
 	if err = claim(ctx, c, ticket); err != nil {
 		return applyOutput{}, err
 	}
@@ -204,12 +232,54 @@ func runApply(
 	// This is what is recorded when nothing after it says more. It also tells refuse that the call
 	// cannot be canceled any more.
 	c.record.Outcome = audit.Unknown
-	if err = session.Write(ctx, operation.Method, body, query, segments...); err != nil {
+	answer, err := session.Write(ctx, operation.Method, body, query, segments...)
+	if err != nil {
 		return applyOutput{}, writeError(err, c.registry.deps.APIKey)
 	}
-	out := newReader(c, session, operation, arguments).readBack(ctx, planned)
+	var task task
+	if operation.Change.Task {
+		if task, err = taskOf(operation, answer); err != nil {
+			return applyOutput{}, err
+		}
+	}
+	out := newReader(c, session, operation, arguments).readBack(ctx, planned, task.goesOn())
+	if slices.Contains(operation.Fields, "task_id") {
+		out.TaskID = task.ID
+	}
 	out.Operation, out.OrganizationID = operation.ID, session.Organization().ID.String()
 	return out, nil
+}
+
+// task is the answer to a write that Permit can go on with after it.
+type task struct {
+	ID     string `json:"task_id"`
+	Status string `json:"status"`
+}
+
+// goesOn reports whether Permit is not done yet.
+func (t task) goesOn() bool { return t.Status == "processing" }
+
+// copyEnvironment is the one write whose task can be asked for when it has ended.
+const copyEnvironment = "copy_environment_async"
+
+// taskOf returns the task of an answer, or how an apply ended whose task did not end well. Permit
+// answers with a success also when the task failed.
+func taskOf(operation catalog.Operation, answer json.RawMessage) (task, error) {
+	var found task
+	if json.Unmarshal(answer, &found) != nil {
+		return task{}, &applyError{audit.Unknown, textUnknown, errNoTask}
+	}
+	switch found.Status {
+	case "processing", "success":
+		return found, nil
+	case "failure", "cancelled":
+		says := textTaskFailed
+		if idOf(found.ID) != "" && operation.ID == copyEnvironment {
+			says += whyCopyFailed + found.ID + "."
+		}
+		return task{}, &applyError{audit.Unknown, says, errTaskFailed}
+	}
+	return task{}, &applyError{audit.Unknown, textUnknown, errNoTask}
 }
 
 // aimAt adds the ids among texts to what the record says that the call is about. The other texts
@@ -231,28 +301,55 @@ func (p prepared) ids() []string {
 	return found
 }
 
-// location is where an apply changes something, as Permit has it. The project is nil when nobody is
-// asked about the change, and when the caller names it by its key or cannot see it.
+// location is where an apply changes something, as Permit has it. What the write is not in is nil.
+// For a change in an environment, the project is nil too when nobody is asked about it, and when
+// the caller names it by its key or cannot see it.
 type location struct{ project, environment map[string]any }
 
-// pin returns the arguments with the ids of the project and the environment, by whatever the caller
-// names them, and what Permit has there. When a member loses the grant in the organization of the
-// session, the Permit API runs their requests in another one. That can have the same keys, but no
-// id is in two organizations, so it finds nothing there. asks says that this call asks a person.
+// pin returns the arguments with the ids of what the path of the write begins with, by whatever the
+// caller names it, and what Permit has there: the project and the environment, the project, or the
+// scope of a policy guard. When a member loses the grant in the organization of the session, the
+// Permit API runs their requests in another one. That can have the same keys, but no id is in two
+// organizations, so it finds nothing there. Nothing can be pinned for a write that is about the
+// whole organization, and for a member, who has the same id in each. asks says that this call asks
+// a person.
 func (r reader) pin(ctx context.Context, asks bool) (map[string]any, location, error) {
-	environment, err := r.one(ctx, readEnvironment)
+	pinned, at := maps.Clone(r.arguments), location{}
+	var read string
+	var ids map[string]string // the field of the answer that has the id for each parameter
+	switch {
+	case pinned["env_id"] != nil:
+		read, ids = readEnvironment, map[string]string{"proj_id": "project_id", "env_id": "id"}
+	case pinned["proj_id"] != nil:
+		read, ids = "get_project", map[string]string{"proj_id": "id"}
+	case pinned["policy_guard_scope_id"] != nil:
+		read, ids = "get_policy_guard_scope", map[string]string{"policy_guard_scope_id": "id"}
+	default:
+		return pinned, at, nil
+	}
+	found, err := r.one(ctx, read)
 	if err != nil {
-		return nil, location{}, err
+		status, answered := errors.AsType[*permitapi.StatusError](err)
+		if before := r.write.Change.Before; before.Read == read && before.With == nil &&
+			answered && status.Code == http.StatusNotFound {
+			err = errPlanOutdated // It is what the plan was made from.
+		}
+		return nil, at, err
 	}
-	pinned := maps.Clone(r.arguments)
-	pinned["proj_id"], pinned["env_id"] = environment["project_id"], environment["id"]
-	if !isID(text(pinned["proj_id"])) || !isID(text(pinned["env_id"])) {
-		return nil, location{}, badAnswer(r.write)
+	for parameter, field := range ids {
+		if pinned[parameter] = found[field]; !isID(text(found[field])) {
+			return nil, at, badAnswer(r.write)
+		}
 	}
-	at := location{environment: environment}
-	// The environment has no more of its project than the id, in which no person reads what it is.
-	if sent := r.arguments["proj_id"]; asks && isID(text(sent)) {
-		at.project, err = r.called(ctx, "get_project", map[string]any{"proj_id": sent})
+	switch read {
+	case "get_project":
+		at.project = found
+	case readEnvironment:
+		at.environment = found
+		// It has no more of its project than the id, in which no person reads what it is.
+		if sent := r.arguments["proj_id"]; asks && isID(text(sent)) {
+			at.project, err = r.called(ctx, "get_project", map[string]any{"proj_id": sent})
+		}
 	}
 	return pinned, at, err
 }

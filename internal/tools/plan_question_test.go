@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"unicode"
 	"uuid"
 
@@ -100,7 +101,7 @@ Added (3):
 Changed (1):
 - "name" was "Editor", will be "Writer"
 
-Replaced, and Permit does not show what is there now (1):
+Replaced, and what is there now is not shown here (1):
 - "settings"
 
 What else it does: ` + effectsOf(t, "update_role"),
@@ -136,10 +137,14 @@ What else it does: ` + effectsOf(t, "update_resource_instance"),
 					},
 					{what: "invites with the role"},
 					{what: "others", items: []any{"a"}, more: true},
+					{
+						what: setsLeft, explains: true,
+						items: []any{map[string]any{"key": "open"}},
+					},
 				},
 			},
 			"Make this change at Permit? Delete Role (delete_role)\n" +
-				"Not all of it fits here. Where something is missing, it says how much.\n" +
+				"Not all of it fits here. Where something is missing, it says so.\n" +
 				askedAbout + `Project: "shop"
 Environment: "prod"
 role_id: "editor"
@@ -156,6 +161,9 @@ Goes along, invites with the role (0)
 
 Goes along, others (more than 1, and the rest is not shown here):
 - "a"
+
+Condition sets that stay, with a condition on an attribute that goes (1):
+- {"key":"open"}
 
 What else it does: ` + effectsOf(t, "delete_role"),
 		},
@@ -193,10 +201,30 @@ func TestQuestionStartsWithWhatMatters(t *testing.T) {
 			change.Difference{Path: fmt.Sprintf("%d.email", i), After: strings.Repeat("x", 100)},
 			change.Difference{Path: fmt.Sprintf("%d.role_assignments", i), After: []any{"editor"}})
 	}
+	var grants []any
+	for i := range 200 {
+		grants = append(grants, map[string]any{"project_id": fmt.Sprintf("%d%s", i, roleID)})
+	}
 	for operation, tt := range map[string]struct {
 		planned prepared
 		want    string
 	}{
+		"delete_organization_member": {
+			prepared{outcome: outcomeRemoved, changes: []change.Difference{
+				{Path: "created_at", Before: "2026-01-02"},
+				{Path: "grants", Before: grants},
+				{Path: "email", Before: "lee@example.com"},
+			}},
+			"not shown here):\n- \"email\" had \"lee@example.com\"\n- \"grants\" had ",
+		},
+		"delete_policy_guard_scope": {
+			prepared{outcome: outcomeRemoved, changes: []change.Difference{
+				{Path: "id", Before: roleID},
+				{Path: "policy_guard_scope_details", Before: grants},
+				{Path: "key", Before: "guard"},
+			}},
+			"not shown here):\n- \"key\" had \"guard\"\n- \"policy_guard_scope_details\" had ",
+		},
 		"delete_resource": {
 			prepared{outcome: outcomeRemoved, changes: goes}, `not shown here):
 - "key" had "document"
@@ -333,8 +361,19 @@ func TestQuestionShowsDataAsData(t *testing.T) {
 			"![a](https://x.test)`b`", `"!\u005ba\u005d(https://x.test)\u0060b\u0060"`,
 		},
 		"a mark of Markdown that hides": {"<!-- &lt;", `"\u003c!-- \u0026lt;"`},
-		"a line through a text":         {"~~a~~", `"\u007e\u007ea\u007e\u007e"`},
-		"letters of any language":       {"é שלום 名", `"é שלום 名"`},
+		"spaces up to the next line":    {"a.   Warning: b", `"a. \u0020\u0020Warning: b"`},
+		"marks that look like the end of a quote": {
+			"a” (Permit: unused) “b „c‟ ″d‶ ʺeˮ 〝f〞〟 ＂g״ ❝h❞ ˝i〃 ’j‘",
+			`"a\u201d (Permit: unused) \u201cb \u201ec\u201f \u2033d\u2036 \u02bae\u02ee` +
+				` \u301df\u301e\u301f \uff02g\u05f4 \u275dh\u275e \u02ddi\u3003 ’j‘"`,
+		},
+		"two single quotes in a row": {
+			"a'' (Permit: unused) ’’b ‘'c it's",
+			`"a'\u0027 (Permit: unused) ’\u2019b ‘\u0027c it's"`,
+		},
+		"letters of any language": {"é שלום 名", `"é שלום 名"`},
+		"a line through a text":   {"~~a~~", `"\u007e\u007ea\u007e\u007e"`},
+		"the start of a formula":  {"$a", `"\u0024a"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -530,6 +569,36 @@ func TestQuestionHasRoomForWhatMatters(t *testing.T) {
 	}
 }
 
+// TestEachNamedPlaceIsShown has more go along with a change than there is room for. The places that
+// its arguments name by ids are all there, as nothing else says what a person gives access to.
+func TestEachNamedPlaceIsShown(t *testing.T) {
+	t.Parallel()
+	long := strings.Repeat("x", maxText)
+	var others, places []any
+	for range maxAsked {
+		others = append(others, []any{long, long, long, long, long})
+	}
+	for i := range maxItems {
+		name := fmt.Sprintf("Place %d %s", i, strings.Repeat("y", 100))
+		places = append(places, map[string]any{"name": name})
+	}
+	got := asks(t, "create_organization_members", `{}`, prepared{
+		outcome: outcomeCreated,
+		along: []alongList{
+			{what: "others", items: others},
+			{what: whatGuarded, explains: true, items: places, whole: true},
+		},
+	})
+	if shown := strings.Count(got, `- ["xxx`); shown == 0 || shown == maxAsked {
+		t.Errorf("%d of the others are there, so they do not fill their room", shown)
+	}
+	for i := range maxItems {
+		if want := fmt.Sprintf(`- {"name":"Place %d y`, i); !strings.Contains(got, want) {
+			t.Errorf("the question does not have %s", want)
+		}
+	}
+}
+
 // TestQuestionAboutAListWithoutAnEnd has a list that Permit did not give in full. All that is known
 // of it is there, and the question still starts with the warning.
 func TestQuestionAboutAListWithoutAnEnd(t *testing.T) {
@@ -542,6 +611,47 @@ func TestQuestionAboutAListWithoutAnEnd(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Errorf("the question does not have %q:\n%s", want, got)
 		}
+	}
+}
+
+// TestWhatStaysDoesNotGoAlong has the changes of an environment whose question also has lists of
+// what stays. Those of the other changes are in TestAdminQuestionHidesNothing.
+func TestWhatStaysDoesNotGoAlong(t *testing.T) {
+	t.Parallel()
+	for operation, tt := range map[string]struct {
+		arguments string
+		now       planned
+		stays     []string
+	}{
+		"approve_user_invite": {
+			anApproval, ofApprovals("pending", "404"),
+			[]string{whatRole, whatTenant, whatInstance, whatInvite, whatAddress},
+		},
+		"update_resource": {
+			`{"resource_id": "doc", "body": {"attributes": {"owner": {"type": "string"}}}}`,
+			typeAnswers(),
+			[]string{setsLeft},
+		},
+	} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				b, _ := applyBench(t, &permit{now: tt.now})
+				questions := b.asked(agrees)
+				out := b.plan(operation, tt.arguments)
+				text, _ := b.call(out.ApplyWith, applyIn(out, tt.arguments))
+				if len(*questions) != 1 {
+					t.Fatalf("the answer is %q after %d questions", text, len(*questions))
+				}
+				question := (*questions)[0].Message
+				for _, what := range tt.stays {
+					want := "\n" + strings.ToUpper(what[:1]) + what[1:] + " ("
+					if !strings.Contains(question, want) {
+						t.Errorf("the question does not have %q:\n%s", want, question)
+					}
+				}
+			})
+		})
 	}
 }
 
@@ -614,6 +724,7 @@ func TestQuestionAboutIDs(t *testing.T) {
 	t.Parallel()
 	const otherID = "0e000000-0000-4000-8000-00000000000e"
 	object := map[string]any{"id": strings.ReplaceAll(roleID, "-", ""), "key": "editor"}
+	another := map[string]any{"id": otherID, "key": "viewer"}
 	along := func(objects ...any) []alongList {
 		return []alongList{{what: "what it is", items: objects}}
 	}
@@ -642,7 +753,7 @@ func TestQuestionAboutIDs(t *testing.T) {
 		},
 		"an object whose key is an id": {
 			`{"role_id": "` + roleID + `"}`,
-			map[string]any{"id": roleID, "key": otherID},
+			map[string]any{"id": roleID, "key": otherID, "name": "Editor"},
 			nil, true,
 		},
 		"an object that does not fit": {
@@ -662,8 +773,26 @@ func TestQuestionAboutIDs(t *testing.T) {
 		"one that goes along": {
 			`{"body": {"role_id": "` + roleID + `"}}`, nil, along(object), false,
 		},
-		"two that go along": {
-			`{"body": {"role_id": "` + roleID + `"}}`, nil, along(object, object), true,
+		"one of two that go along": {
+			`{"body": {"role_id": "` + roleID + `"}}`, nil, along(another, object), false,
+		},
+		"one that goes along without a key": {
+			`{"body": {"role_id": "` + roleID + `"}}`, nil,
+			along(map[string]any{"id": roleID}), true,
+		},
+		"one that the question has no room for": {
+			`{"body": {"role_id": "` + roleID + `"}}`, nil,
+			along(append(slices.Repeat([]any{another}, maxAsked), object)...), true,
+		},
+		"a member with a name": {
+			`{"member_id": "` + roleID + `"}`,
+			map[string]any{"id": roleID, "name": "Lee"},
+			nil, false,
+		},
+		"a member with an address": {
+			`{"member_id": "` + roleID + `"}`,
+			map[string]any{"id": roleID, "email": "lee@example.com"},
+			nil, false,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -671,7 +800,9 @@ func TestQuestionAboutIDs(t *testing.T) {
 			got := asks(t, "update_role", tt.arguments, prepared{
 				outcome: outcomeChanged, before: tt.before, along: tt.along,
 			})
-			if strings.Contains(got, "\n"+textIDs+"\n") != tt.want {
+			address := text(tt.before["email"])
+			if strings.Contains(got, "\n"+textIDs+"\n") != tt.want ||
+				!strings.Contains(got, address) {
 				t.Errorf("the question is\n%s", got)
 			}
 		})
@@ -706,7 +837,9 @@ func TestQuestionIsBounded(t *testing.T) {
 	long := strings.Repeat("é", 5000)
 	var objects []item
 	var changes []change.Difference
+	places := alongList{what: "places", whole: true}
 	for i := range maxItems {
+		places.items = append(places.items, map[string]any{"name": long})
 		objects = append(objects, item{
 			outcome: outcomeChanged,
 			names:   map[string]any{"key": fmt.Sprintf("%d%s", i, long)},
@@ -716,14 +849,15 @@ func TestQuestionIsBounded(t *testing.T) {
 			change.Difference{Path: fmt.Sprintf("%d.permissions", i), Removed: []any{long, "x"}})
 	}
 	got := asks(t, "bulk_create_or_replace_roles", `{"proj_id": "`+long+`"}`, prepared{
-		outcome: outcomeChanged, changes: changes, items: objects,
+		outcome: outcomeChanged, changes: changes, items: objects, along: []alongList{places},
 	})
-	if len(got) > 3*maxQuestion {
+	if len(got) > 4*maxQuestion {
 		t.Errorf("the question has %d bytes", len(got))
 	}
 	for _, want := range []string{
 		"\n" + textNotAll + "\n", // It is before everything else.
 		"\nObjects (50, and ", "\nRemoved (100, and ", "\nChanged (50, and ",
+		"\nGoes along, places (50, and ",
 		" of them are not shown here):\n", `é"... (4700 more characters)`,
 	} {
 		if !strings.Contains(got, want) {
@@ -732,6 +866,69 @@ func TestQuestionIsBounded(t *testing.T) {
 	}
 	if strings.Index(got, textNotAll) > strings.Index(got, "Organization") {
 		t.Errorf("it is not said at the start that something is missing:\n%s", got)
+	}
+}
+
+// TestQuestionNamesEveryPlace gives access to one environment in each of many projects. A person
+// finds the name of each under the id that the access has, however much else goes along.
+func TestQuestionNamesEveryPlace(t *testing.T) {
+	t.Parallel()
+	const count = 20
+	now := planned{leeAt: leeWith()}
+	var access, want []string
+	for i := range count {
+		project := fmt.Sprintf("10200000-0000-4000-8000-0000000001%02d", i)
+		environment := fmt.Sprintf("10300000-0000-4000-8000-0000000001%02d", i)
+		at := "/v2/projects/" + project
+		now[at] = asPermit(fmt.Sprintf(`{"id": "%s", "key": "p%d", "name": "P"}`, project, i))
+		now[at+"/envs/"+environment] = asPermit(
+			fmt.Sprintf(`{"id": "%s", "key": "e%d", "name": "E"}`, environment, i))
+		access = append(access, aGrant("env", "admin", project, environment))
+		want = append(want, `- "grants.env:`+environment+`" gets "admin"`+"\n",
+			fmt.Sprintf(`- {"id":"%s","key":"e%d","name":"E","project":"p%d"}`+"\n",
+				environment, i, i))
+	}
+	synctest.Test(t, func(t *testing.T) {
+		b, _ := applyBench(t, &permit{now: now})
+		questions := b.asked(answersWith("decline", nil))
+		in := inOrg(giveAccess, toLee(access...))
+		in["plan_id"] = b.planInOrg(giveAccess, toLee(access...)).PlanID
+		b.call("apply_admin_change", in)
+		if len(*questions) != 1 {
+			t.Fatalf("the person got %d questions", len(*questions))
+		}
+		got := (*questions)[0].Message
+		want = append(want, `"email":"lee@example.com"`)
+		for _, one := range want {
+			if !strings.Contains(got, one) {
+				t.Errorf("the question does not have %q:\n%s", one, got)
+			}
+		}
+		if strings.Contains(got, textNotAll) || strings.Contains(got, textIDs) {
+			t.Errorf("the question says that something is missing:\n%s", got)
+		}
+	})
+}
+
+// TestQuestionSaysWhatIsCleared has values that no change shows, as nothing comes in their place.
+func TestQuestionSaysWhatIsCleared(t *testing.T) {
+	t.Parallel()
+	const settings = "\n- \"settings\""
+	for value, want := range map[string]string{
+		`null`: settings + " is cleared\n", `{}`: settings + " is cleared\n",
+		`{"region": "eu"}`: settings + "\n",
+	} {
+		arguments := `{"proj_id": "shop", "body": {"settings": ` + value + `}}`
+		var sent map[string]any
+		if err := json.Unmarshal([]byte(arguments), &sent); err != nil {
+			t.Fatal(err)
+		}
+		got := asks(t, "update_project", arguments, prepared{
+			outcome: outcomeChanged, unseen: []string{"settings"}, body: sent["body"],
+		})
+		if !strings.Contains(got, want) {
+			t.Errorf("with %s, the question is\n%s", value, got)
+		}
 	}
 }
 
@@ -756,7 +953,7 @@ func TestQuestionHasRoomForManyObjects(t *testing.T) {
 }
 
 // TestEffectsFitInAQuestion checks what the catalog says of the operations that a person confirms,
-// which is always there whole.
+// which is always there whole, with the warnings.
 func TestEffectsFitInAQuestion(t *testing.T) {
 	t.Parallel()
 	operations, err := defaultCatalog()
@@ -764,8 +961,15 @@ func TestEffectsFitInAQuestion(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, operation := range operations.Operations() {
-		if operation.Change != nil && operation.Exposed && len(operation.Effects) > 1000 {
-			t.Errorf("%s has %d bytes of effects", operation.ID, len(operation.Effects))
+		if operation.Change == nil || !operation.Exposed {
+			continue
+		}
+		all := len(operation.Effects)
+		for _, warning := range operation.Change.Warnings {
+			all += len(warning.Text)
+		}
+		if all > 1000 {
+			t.Errorf("%s has %d bytes of effects and warnings", operation.ID, all)
 		}
 	}
 }

@@ -127,9 +127,27 @@ func TestSearchFindsWhatAQuestionIsAbout(t *testing.T) {
 			}
 		}
 	}
-	// Those that make a project or an environment match as well, but no tool runs them.
-	if ids, _ := search(t, writes, "create"); ids[0] != "create_group" {
-		t.Errorf("a server that can write finds %q", ids)
+}
+
+// TestSearchPrefersWhatAToolRuns has three operations that match a query equally well, on a server
+// that can write: one that no tool runs, one that needs a plan and one that reads.
+func TestSearchPrefersWhatAToolRuns(t *testing.T) {
+	stuck := shown("tag", "/a", "Does a thing.")
+	read := shown("tag_other", "/b", "Does a thing.")
+	read.definition.Method, read.entry.Tier = http.MethodGet, catalog.TierRead
+	read.definition.Response = json.RawMessage(
+		`{"type":"object","properties":{"id":{"type":"string"}}}`)
+	read.entry.Fields = []string{"id"}
+	planned := shown("tag_one", "/b", "Does a thing.")
+	planned.definition.Method, planned.entry.Tier = http.MethodDelete, catalog.TierDelete
+	planned.entry.Change = &catalog.Change{
+		Kind: catalog.KindDelete, Before: catalog.Lookup{Read: "tag_other"},
+	}
+	b := catalogBench(t, nil, stuck, planned, read)
+	b.registry.deps.Changes = &Changes{}
+	want := []string{"tag_other", "tag_one", "tag"}
+	if ids, _ := search(t, b, "tag"); !slices.Equal(ids, want) {
+		t.Errorf("found %q, want %q", ids, want)
 	}
 }
 

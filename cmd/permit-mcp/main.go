@@ -21,7 +21,7 @@ commands:
   stdio    serve MCP over stdin and stdout to one client, with a Permit API key
   version  print the version of the build
 
-The settings are environment variables; README.md lists them.
+The settings are environment variables; docs/operating.md lists them.
 `
 
 const (
@@ -61,7 +61,7 @@ func run(
 	var err error
 	switch args[0] {
 	case "http":
-		err = serveHTTP(ctx, getenv, out)
+		err = serveHTTP(ctx, getenv, out, machineNetwork())
 	case "stdio":
 		// The client gets the log over a pipe. When it does not read that, its calls go on.
 		queue := logging.NewQueue(stderr)

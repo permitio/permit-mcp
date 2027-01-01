@@ -117,20 +117,27 @@ func ask(t *testing.T, a *account, apiKey bool, arguments any) (map[string]any, 
 	b := newBench(t, apiKey, a.ServeHTTP)
 	if apiKey {
 		b.caller = nil
-	} else {
+	}
+	return b.whoami(arguments)
+}
+
+// whoami is ask on a bench of the test.
+func (b *bench) whoami(arguments any) (map[string]any, string) {
+	b.t.Helper()
+	if b.caller != nil {
 		b.caller = member("dana", oauth.ScopeRead, oauth.ScopeDelete)
 	}
 	add(b.registry, whoami())
 	text, failed := b.call("whoami", arguments)
 	if strings.Contains(text+b.logs.String(), "planted") {
-		t.Errorf("the result or the log has more than it should: %s\n%s", text, b.logs)
+		b.t.Errorf("the result or the log has more than it should: %s\n%s", text, b.logs)
 	}
 	if failed {
 		return nil, text
 	}
 	var result map[string]any
 	if err := json.Unmarshal([]byte(text), &result); err != nil {
-		t.Fatalf("the result is no JSON: %s", text)
+		b.t.Fatalf("the result is no JSON: %s", text)
 	}
 	return result, text
 }
@@ -186,6 +193,62 @@ func TestWhoamiWithoutAnOrganization(t *testing.T) {
 	})
 	if note, _ := result["note"].(string); !strings.Contains(note, "organization_id") {
 		t.Errorf("the note does not say what to do: %s", text)
+	}
+}
+
+// TestWhoamiInAnOrganizationThatIsNotListed checks that whoami still says who the caller is, so
+// that they can ask for access, and that it reads nothing in the organization.
+func TestWhoamiInAnOrganizationThatIsNotListed(t *testing.T) {
+	for name, tt := range map[string]struct {
+		account *account
+		asked   string
+		// organizations and note are of the result, organization is of the record.
+		organizations, note, organization string
+		// requests are how many the Permit API gets. The last one lists the organizations.
+		requests int64
+	}{
+		"the only one": {
+			account: &account{
+				me: meWith(grantOf("org", "admin", orgA, "", "")), organizations: "a",
+				projects: map[string][]string{orgA: {projectA}},
+			},
+			note: noteNotServed, organization: orgA, requests: 3,
+			organizations: `[{"id": "` + orgA + `", "key": "key-a", "name": "Org a",
+				"grants": [{"level": "organization", "access": "admin"}]}]`,
+		},
+		"one of several": {
+			account: twoOrganizations(), asked: orgA,
+			note: noteNotServed, organization: orgA, requests: 3,
+			organizations: bothOrganizations,
+		},
+		// The one that is listed is not chosen for them.
+		"none of several": {
+			account: twoOrganizations(), note: noteChoose, requests: 2,
+			organizations: bothOrganizations,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b := newBench(t, false, tt.account.ServeHTTP)
+				b.registry.deps.Switches = &switches{now: turned{true, []string{orgB}}}
+				charged := b.charges()
+				result, text := b.whoami(whoamiInput{OrganizationID: tt.asked})
+				expect(t, result, map[string]string{
+					"acting_as": `"member"`, "member": danaAsMember, "limits": bothLimits,
+					"organizations": tt.organizations, "organization_id": `null`,
+					"projects": `null`,
+					"scopes":   `["permit:read", "permit:delete"]`, "note": `"` + tt.note + `"`,
+				})
+				if got := tt.account.requests.Load(); got != tt.requests || charged() != 0 {
+					t.Errorf("%d requests, and %d calls charged to the organization: %s",
+						got, charged(), text)
+				}
+				if got := b.lastRecord(); got["outcome"] != "ok" ||
+					got["organization"] != tt.organization {
+					t.Errorf("the record is %v", got)
+				}
+			})
+		})
 	}
 }
 

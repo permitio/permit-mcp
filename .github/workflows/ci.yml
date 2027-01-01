@@ -1,6 +1,7 @@
 # Every check of a pull request, and of a push to main or of a v2 tag. The job named CI is the one
 # check that the ruleset requires. A new job goes into its needs, and EXPECTED_JOBS changes to
-# match; tools/ci/workflows_test.go fails otherwise. The jobs after it run for a push only.
+# match; tools/ci/workflows_test.go fails otherwise. The jobs after it run for a push only: main
+# gets its image published, once IMAGE_REPOSITORY names one, and a v2 tag is released.
 # CONTRIBUTING.md has the command of each check.
 name: CI
 
@@ -14,6 +15,12 @@ on:
   workflow_dispatch:
 
 permissions: {}
+
+# Where the images go. While this is empty, none is published or signed, and no tag is released.
+# ghcr.io/permitio/permit-mcp turns that on, after the steps of CONTRIBUTING.md ("Set up once"). It
+# is no variable of the repository, as whoever can push could change that one without a review.
+env:
+  IMAGE_REPOSITORY: ""
 
 # A new push to a pull request cancels the older run. Runs of main and of tags are never cancelled,
 # and a tag on a commit of main has a run of its own.
@@ -237,6 +244,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+    outputs:
+      image-repository: ${{ env.IMAGE_REPOSITORY }}  # the condition of a job cannot read env
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -249,22 +258,22 @@ jobs:
           EXPECTED_JOBS: 8
         run: .github/scripts/ci-aggregate.sh
 
-  # A push to main or of a v2 tag, once CI passed: builds the image from the commit again, checks
-  # and scans it, and signs it with the identity of this workflow, which cosign records in a public
-  # transparency log. Until the variable IMAGE_REPOSITORY names a repository, it is signed in a
-  # registry of the job and published nowhere. A registry that wants a login needs a step for it
-  # here first.
+  # A push to main, once CI passed and IMAGE_REPOSITORY names a repository: builds the image from the
+  # commit again, checks and scans it, publishes it and signs it with the identity of this workflow,
+  # which cosign records in a public transparency log. No reviewer is asked, so that the package can
+  # be made public before the first release. While IMAGE_REPOSITORY is empty nothing is signed.
   image-publish:
     name: Sign and publish the image
     needs: ci
     if: >-
       !cancelled() && needs.ci.result == 'success' && github.event_name == 'push' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v2.'))
+      github.ref == 'refs/heads/main' && needs.ci.outputs.image-repository != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
       id-token: write  # the identity that cosign signs with
+      packages: write  # pushes the image, and could move or delete that of any version
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -279,23 +288,175 @@ jobs:
           .github/scripts/fetch-tool.sh buildx
           .github/scripts/fetch-tool.sh cosign
           .github/scripts/fetch-tool.sh trivy
-      - name: Build, check and sign in a registry of the job
-        if: vars.IMAGE_REPOSITORY == ''
-        run: .github/scripts/image.sh publish
-      - name: Build, check, publish and sign
-        if: vars.IMAGE_REPOSITORY != ''
+      - name: Sign in to the registry
         env:
-          IMAGE_REPOSITORY: ${{ vars.IMAGE_REPOSITORY }}
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$REGISTRY_TOKEN"
+      - name: Build, check, publish and sign
         run: .github/scripts/image.sh publish "$IMAGE_REPOSITORY"
 
-  # Tells Slack when CI or the image does not pass for a push. It checks nothing out, so that no
-  # failure of the repository can silence it.
+  # The release of a v2 tag, once CI passed for it. Each job runs only when the one before it
+  # succeeded, and release-image waits for a reviewer: nothing is signed or published before. The
+  # artifact of release-build can be downloaded earlier, as this repository is public.
+  # CONTRIBUTING.md ("Releases") has the steps of the person who releases.
+  release-check:
+    name: Check the tag
+    needs: ci
+    if: >-
+      !cancelled() && needs.ci.result == 'success' && github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/tags/v2.')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read  # the rules of the environment release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the commit of the tag must be one of main
+          persist-credentials: false
+      - name: Check that the tag may be released
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/release-check.sh
+
+  # The archives, the SBOM and the checksums, kept with the run. This job can sign and publish
+  # nothing.
+  release-build:
+    name: Build the binaries
+    needs: release-check
+    if: "!cancelled() && needs.release-check.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      checksums: ${{ steps.build.outputs.checksums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the go command reads the version from the tag
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install Trivy
+        run: .github/scripts/fetch-tool.sh trivy
+      - name: Build the files of the release
+        id: build
+        run: .github/scripts/release-build.sh "$GITHUB_REF_NAME" dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+
+  # Waits for a reviewer of the environment release. Then the image is the first thing to be public,
+  # as a release without it would be incomplete, and a published release cannot be taken back. For the
+  # same reason the job fails while the image is private, as that of a new package can be.
+  release-image:
+    name: Publish the image of the release
+    needs: release-build
+    if: "!cancelled() && needs.release-build.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read
+      id-token: write  # the identity that cosign signs with
+      packages: write  # pushes the image, and could move or delete that of any version
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the version of the server counts from the last release
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Install buildx, cosign and Trivy
+        run: |
+          .github/scripts/fetch-tool.sh buildx
+          .github/scripts/fetch-tool.sh cosign
+          .github/scripts/fetch-tool.sh trivy
+      - name: Sign in to the registry
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$REGISTRY_TOKEN"
+      - name: Build, check, publish and sign
+        run: .github/scripts/image.sh publish "$IMAGE_REPOSITORY"
+      - name: Check that anyone can pull the image
+        run: .github/scripts/release-verify.sh image "$GITHUB_REF_NAME" "$IMAGE_REPOSITORY"
+
+  # Signs what release-build made, puts it into a draft and publishes the draft last. It builds and
+  # runs nothing of the server.
+  release-publish:
+    name: Publish the release
+    needs: [release-build, release-image]
+    if: "!cancelled() && needs.release-image.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write  # makes and publishes the release
+      id-token: write  # the identity that cosign and the attestation sign with
+      attestations: write  # stores the provenance
+    # Every job of the run can replace the artifact, and only release-build its own output.
+    env:
+      BUILT_CHECKSUMS: ${{ needs.release-build.outputs.checksums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: release
+          path: dist/
+      - name: Install cosign
+        run: .github/scripts/fetch-tool.sh cosign
+      - name: Sign the checksums
+        run: .github/scripts/release-publish.sh sign "$GITHUB_REF_NAME" dist
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-checksums: dist/checksums.txt
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/release-publish.sh publish "$GITHUB_REF_NAME" dist
+
+  # Downloads the release and pulls the image as a user would, and checks both. Its token can only
+  # read, so it can change nothing.
+  release-verify:
+    name: Check the published release
+    needs: release-publish
+    if: "!cancelled() && needs.release-publish.result == 'success'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install buildx and cosign
+        run: |
+          .github/scripts/fetch-tool.sh buildx
+          .github/scripts/fetch-tool.sh cosign
+      - name: Check the release
+        env:
+          GH_TOKEN: ${{ github.token }}  # gh does nothing without one
+        run: .github/scripts/release-verify.sh "$GITHUB_REF_NAME" "$IMAGE_REPOSITORY"
+
+  # Tells Slack when CI or the image does not pass for a push to main. The image is skipped until it
+  # has a repository. It checks nothing out, so that no failure of the repository can silence it.
   notify:
-    name: Slack alert when a push fails
+    name: Slack alert when main fails
     needs: [ci, image-publish]
     if: >-
-      always() && github.event_name == 'push' &&
-      (needs.ci.result != 'success' || needs.image-publish.result != 'success')
+      always() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      (needs.ci.result != 'success' ||
+      !contains(fromJSON('["success", "skipped"]'), needs.image-publish.result))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -316,8 +477,45 @@ jobs:
         env:
           WEBHOOK: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
           TEXT: >-
-            :red_circle: ${{ github.repository }}: a push to main or of a v2 tag did not pass. CI
-            ended with ${{ needs.ci.result }}, the image with ${{ needs.image-publish.result }}.
+            :red_circle: ${{ github.repository }}: a push to main did not pass. CI ended with
+            ${{ needs.ci.result }}, the image with ${{ needs.image-publish.result }}.
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          jq -n --arg text "$TEXT <$RUN|View the run>" '{text: $text}' |
+            curl --fail --silent --show-error --proto '=https' --max-time 10 --retry 2 \
+              --header 'Content-Type: application/json' --data-binary @- \
+              --config <(printf 'url = "%s"\n' "$WEBHOOK") >/dev/null
+
+  # Tells Slack when a release did not get to its end, a rejected one included.
+  notify-release:
+    name: Slack alert when a release fails
+    needs: [ci, release-check, release-build, release-image, release-publish, release-verify]
+    if: >-
+      always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v2.') &&
+      needs.release-verify.result != 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Post the failure
+        id: post
+        uses: permitio/actions/slack-notify@b38f402c198e473bcacc5c4ab2ed2844cf31f090  # v1.1.0
+        with:
+          webhook-url: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          if-no-webhook: warn
+          message: checks
+          needs: ${{ toJSON(needs) }}
+          config: '{"title": "A release of 2.x"}'
+      # Without an outcome the action did not start, such as on a runner without its version of
+      # Node.js. Nothing escapes TEXT, so it holds no branch, tag or other text from outside.
+      - name: Post that the message was not posted
+        if: always() && steps.post.outputs.outcome == ''
+        env:
+          WEBHOOK: ${{ secrets.PERMITIO_RND_SLACK_WEBHOOK_URL }}
+          TEXT: >-
+            :red_circle: ${{ github.repository }}: a release of 2.x did not finish. CI ended with
+            ${{ needs.ci.result }}, publishing with ${{ needs.release-publish.result }}, the check
+            after it with ${{ needs.release-verify.result }}.
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           jq -n --arg text "$TEXT <$RUN|View the run>" '{text: $text}' |
