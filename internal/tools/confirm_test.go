@@ -179,43 +179,45 @@ func TestTheQuestionSaysWhere(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			answers := roleAnswers(aRole)
-			answers[projectAt] = tt.project
-			p := &permit{now: answers}
-			b, _ := applyBench(t, p)
-			questions := b.asked(agrees)
-			in := planIn(tt.operation, tt.arguments)
-			if sent, _ := in["arguments"].(json.RawMessage); tt.byID {
-				in["arguments"] = json.RawMessage(ids.Replace(string(sent)))
-			}
-			var planned planOutput
-			text, failed := b.call(toolPlan, in)
-			if err := json.Unmarshal([]byte(text), &planned); failed || err != nil {
-				t.Fatalf("the plan is %q", text)
-			}
-			in["plan_id"] = planned.PlanID
-			if text, failed = b.call(planned.ApplyWith, in); failed {
-				t.Fatalf("the answer is %q", text)
-			}
-			read, _ := p.sent()
-			looked := slices.DeleteFunc(read, func(path string) bool {
-				return byKeys.Replace(path) != projectAt
-			})
-			if len(looked) != tt.looked {
-				t.Errorf("it read the project %d times, want %d", len(looked), tt.looked)
-			}
-			if tt.want == "" {
-				if len(*questions) > 0 {
-					t.Errorf("somebody was asked %q", (*questions)[0].Message)
+			synctest.Test(t, func(t *testing.T) {
+				answers := roleAnswers(aRole)
+				answers[projectAt] = tt.project
+				p := &permit{now: answers}
+				b, _ := applyBench(t, p)
+				questions := b.asked(agrees)
+				in := planIn(tt.operation, tt.arguments)
+				if sent, _ := in["arguments"].(json.RawMessage); tt.byID {
+					in["arguments"] = json.RawMessage(ids.Replace(string(sent)))
 				}
-				return
-			}
-			question := (*questions)[0].Message
-			if !strings.Contains(question, "\nProject: "+tt.want+
-				"\nEnvironment: \"Production\", \"prod\"\n") ||
-				strings.Contains(question, "\n"+textIDs+"\n") != tt.unread {
-				t.Errorf("the question is\n%s", question)
-			}
+				var planned planOutput
+				text, failed := b.call(toolPlan, in)
+				if err := json.Unmarshal([]byte(text), &planned); failed || err != nil {
+					t.Fatalf("the plan is %q", text)
+				}
+				in["plan_id"] = planned.PlanID
+				if text, failed = b.call(planned.ApplyWith, in); failed {
+					t.Fatalf("the answer is %q", text)
+				}
+				read, _ := p.sent()
+				looked := slices.DeleteFunc(read, func(path string) bool {
+					return byKeys.Replace(path) != projectAt
+				})
+				if len(looked) != tt.looked {
+					t.Errorf("it read the project %d times, want %d", len(looked), tt.looked)
+				}
+				if tt.want == "" {
+					if len(*questions) > 0 {
+						t.Errorf("somebody was asked %q", (*questions)[0].Message)
+					}
+					return
+				}
+				question := (*questions)[0].Message
+				if !strings.Contains(question, "\nProject: "+tt.want+
+					"\nEnvironment: \"Production\", \"prod\"\n") ||
+					strings.Contains(question, "\n"+textIDs+"\n") != tt.unread {
+					t.Errorf("the question is\n%s", question)
+				}
+			})
 		})
 	}
 }

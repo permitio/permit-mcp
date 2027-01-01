@@ -150,11 +150,11 @@ var policyGuardsEntries = map[string]Entry{
 			"for later. All names in a rule have to be keys, also the attribute of a set: " +
 			"country and not user.country. The value of a set is a text, so its operator is " +
 			"equals, not-equals, contains, or array_contains for an attribute that is a list. " +
-			"With a date as the value, less-than, less-than-equals, greater-than and " +
-			"greater-than-equals work too. A rule needs a role_key or a user_set, and not " +
-			"both. One that allows an action cannot have both user_set and resource_set here. " +
-			"One that denies and has a set takes no access away: it protects what it names " +
-			"from changes.",
+			"With a date as the value, in the digits 0 to 9 like 2026-01-31, less-than, " +
+			"less-than-equals, greater-than and greater-than-equals work too. A rule needs a " +
+			"role_key or a user_set, and not both. One that allows an action cannot have both " +
+			"user_set and resource_set here. One that denies and has a set takes no access " +
+			"away: it protects what it names from changes.",
 		Fields: policyGuardsTaskFields,
 		Effects: "Applies all rules of the scope again in every environment of its projects: " +
 			"creates the resources, actions, roles and condition sets that they name and that " +

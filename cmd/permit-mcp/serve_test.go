@@ -1299,33 +1299,35 @@ func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 // TestStdioNeedsNoReaderOfItsLog has a client that does not read stderr, which is a pipe to it.
 func TestStdioNeedsNoReaderOfItsLog(t *testing.T) {
-	api := serve(t, machineNetwork(), newPermitAPI())
-	vars := map[string]string{
-		config.APIKey: testAPIKey, config.APIURL: api, config.PDPURL: api,
-	}
-	stdin, toServer := io.Pipe()
-	fromServer, stdout := io.Pipe()
-	unread, stderr := io.Pipe()
-	code := make(chan int, 1)
-	go func() {
-		code <- run(t.Context(), []string{"stdio"}, getenv(vars), stdin, stdout, stderr)
-	}()
-	session, err := connect(t, &mcp.IOTransport{Reader: fromServer, Writer: toServer})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for range 3 {
-		callWhoami(t, session, nil)
-	}
-	if err := unread.Close(); err != nil {
-		t.Error(err)
-	}
-	if err := session.Close(); err != nil {
-		t.Error(err)
-	}
-	if got := <-code; got != exitOK {
-		t.Errorf("exit code %d", got)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		api := serve(t, machineNetwork(), newPermitAPI())
+		vars := map[string]string{
+			config.APIKey: testAPIKey, config.APIURL: api, config.PDPURL: api,
+		}
+		stdin, toServer := io.Pipe()
+		fromServer, stdout := io.Pipe()
+		unread, stderr := io.Pipe()
+		code := make(chan int, 1)
+		go func() {
+			code <- run(t.Context(), []string{"stdio"}, getenv(vars), stdin, stdout, stderr)
+		}()
+		session, err := connect(t, &mcp.IOTransport{Reader: fromServer, Writer: toServer})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			callWhoami(t, session, nil)
+		}
+		if err := unread.Close(); err != nil {
+			t.Error(err)
+		}
+		if err := session.Close(); err != nil {
+			t.Error(err)
+		}
+		if got := <-code; got != exitOK {
+			t.Errorf("exit code %d", got)
+		}
+	})
 }
 
 // TestStdioEndsWhenNobodyReadsItsLog has a command that fails, and that nobody hears.
