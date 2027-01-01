@@ -387,7 +387,8 @@ func (r reader) resolved(ctx context.Context) (reader, []alongList, error) {
 // keyShape is what a key at Permit looks like.
 var keyShape = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
-// startsWithDate finds the texts that Permit takes for a date.
+// startsWithDate finds the texts that are a date for a rule here. Permit takes one in other digits
+// too, but it orders dates as texts, so that none in the digits 0 to 9 would ever be after it.
 var startsWithDate = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}`)
 
 // comparesTexts reports whether Permit can make a policy from the condition of a set in a rule of a

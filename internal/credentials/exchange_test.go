@@ -496,12 +496,16 @@ func TestAnswerKeepsNoOtherToken(t *testing.T) {
 }
 
 func TestExchangeRefusesAnAnswerThatIsNotJSON(t *testing.T) {
-	p := newProvider(t, "a")
-	p.respond = func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, marker) }
-	said := fails(t, newExchange(t, p), p.caller("user-1", time.Hour), ErrUnavailable, p)
-	if !strings.HasSuffix(said, ": the answer to the token exchange is not JSON") {
-		t.Errorf("the error is %s", said)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := newProvider(t, "a")
+		p.respond = func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, marker)
+		}
+		said := fails(t, newExchange(t, p), p.caller("user-1", time.Hour), ErrUnavailable, p)
+		if !strings.HasSuffix(said, ": the answer to the token exchange is not JSON") {
+			t.Errorf("the error is %s", said)
+		}
+	})
 }
 
 func TestExchangeStatuses(t *testing.T) {
@@ -521,32 +525,34 @@ func TestExchangeStatuses(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(http.StatusText(tt.status), func(t *testing.T) {
-			// The target of the redirects must receive nothing: a 307 resends the secret.
-			target := newProvider(t, "target")
-			p := newProvider(t, "a")
-			p.respond = func(w http.ResponseWriter, _ *http.Request) {
-				w.Header().Set("Location", target.server.URL+"/token")
-				w.WriteHeader(tt.status)
-				_, _ = io.WriteString(w, `{"error":"`+marker+`"}`)
-			}
-			e, caller := newExchange(t, p), p.caller("user-1", time.Hour)
-			err := fails(t, e, caller, tt.want, p)
-			says := ": the token exchange was answered with status " + strconv.Itoa(tt.status)
-			if tt.status == http.StatusUnauthorized {
-				// It can be about either, and does not say about which.
-				says = ": status 401: the client id or secret of this server, or the token of the" +
-					" caller, was not accepted"
-			}
-			if !strings.HasSuffix(err, says) {
-				t.Errorf("the error is %s, want one that ends in %q", err, says)
-			}
-			fails(t, e, caller, tt.want, p)
-			if kept := p.requests() == 1; kept != tt.kept {
-				t.Errorf("two calls made %d exchanges", p.requests())
-			}
-			if target.requests() != 0 {
-				t.Error("the redirect was followed")
-			}
+			synctest.Test(t, func(t *testing.T) {
+				// The target of the redirects must receive nothing: a 307 resends the secret.
+				target := newProvider(t, "target")
+				p := newProvider(t, "a")
+				p.respond = func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Location", target.server.URL+"/token")
+					w.WriteHeader(tt.status)
+					_, _ = io.WriteString(w, `{"error":"`+marker+`"}`)
+				}
+				e, caller := newExchange(t, p), p.caller("user-1", time.Hour)
+				err := fails(t, e, caller, tt.want, p)
+				says := ": the token exchange was answered with status " + strconv.Itoa(tt.status)
+				if tt.status == http.StatusUnauthorized {
+					// It can be about either, and does not say about which.
+					says = ": status 401: the client id or secret of this server, or the token of" +
+						" the caller, was not accepted"
+				}
+				if !strings.HasSuffix(err, says) {
+					t.Errorf("the error is %s, want one that ends in %q", err, says)
+				}
+				fails(t, e, caller, tt.want, p)
+				if kept := p.requests() == 1; kept != tt.kept {
+					t.Errorf("two calls made %d exchanges", p.requests())
+				}
+				if target.requests() != 0 {
+					t.Error("the redirect was followed")
+				}
+			})
 		})
 	}
 }
@@ -572,22 +578,25 @@ func TestExchangeNamesTheErrorCode(t *testing.T) {
 				want = ErrUnavailable // This server was not accepted, as far as anybody can tell.
 			}
 			t.Run(code+" with "+strconv.Itoa(status), func(t *testing.T) {
-				p := newProvider(t, "a")
-				p.respond = func(w http.ResponseWriter, _ *http.Request) {
-					w.WriteHeader(status)
-					_, _ = fmt.Fprintf(w, `{"error":%q,"error_description":%q}`, code, marker)
-				}
-				e, caller := newExchange(t, p), p.caller("user-1", time.Hour)
-				err := fails(t, e, caller, want, p)
-				setup := errors.Is(want, ErrUnavailable) && status != http.StatusUnauthorized
-				if strings.Contains(err, code) != (code != unknown) || setup != strings.Contains(
-					err, "check the client and the audience of this server at the provider") {
-					t.Errorf("the error is %s", err)
-				}
-				fails(t, e, caller, want, p)
-				if p.requests() != 1 {
-					t.Error("the provider was asked again, although it would answer the same")
-				}
+				synctest.Test(t, func(t *testing.T) {
+					p := newProvider(t, "a")
+					p.respond = func(w http.ResponseWriter, _ *http.Request) {
+						w.WriteHeader(status)
+						_, _ = fmt.Fprintf(w, `{"error":%q,"error_description":%q}`, code, marker)
+					}
+					e, caller := newExchange(t, p), p.caller("user-1", time.Hour)
+					err := fails(t, e, caller, want, p)
+					setup := errors.Is(want, ErrUnavailable) && status != http.StatusUnauthorized
+					hint := strings.Contains(
+						err, "check the client and the audience of this server at the provider")
+					if strings.Contains(err, code) != (code != unknown) || setup != hint {
+						t.Errorf("the error is %s", err)
+					}
+					fails(t, e, caller, want, p)
+					if p.requests() != 1 {
+						t.Error("the provider was asked again, although it would answer the same")
+					}
+				})
 			})
 		}
 	}

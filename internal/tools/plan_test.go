@@ -366,18 +366,20 @@ func TestPlanRefuses(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			b, asked := planBench(t, false, tt.answers)
-			text, failed := b.call(toolPlan, planIn(tt.operation, tt.arguments))
-			if !failed || !strings.HasPrefix(text, tt.want) {
-				t.Errorf("the answer is %q (an error: %t), want %q", text, failed, tt.want)
-			}
-			if (len(asked()) > 0) != tt.asks {
-				t.Errorf("the plan asked for %q", asked())
-			}
-			if all := text + b.logs.String(); strings.Contains(all, "planted\"") ||
-				strings.Contains(text, "planted") {
-				t.Errorf("the answer or the log repeats what came from outside: %s", all)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				b, asked := planBench(t, false, tt.answers)
+				text, failed := b.call(toolPlan, planIn(tt.operation, tt.arguments))
+				if !failed || !strings.HasPrefix(text, tt.want) {
+					t.Errorf("the answer is %q (an error: %t), want %q", text, failed, tt.want)
+				}
+				if (len(asked()) > 0) != tt.asks {
+					t.Errorf("the plan asked for %q", asked())
+				}
+				if all := text + b.logs.String(); strings.Contains(all, "planted\"") ||
+					strings.Contains(text, "planted") {
+					t.Errorf("the answer or the log repeats what came from outside: %s", all)
+				}
+			})
 		})
 	}
 }
