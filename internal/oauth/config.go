@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 )
 
 // Config says which access tokens the server accepts. The errors about it name the setting, and
@@ -14,6 +15,9 @@ type Config struct {
 	Resource string
 	// Issuers are the identity providers that sign the tokens.
 	Issuers []Issuer
+	// ConnectURL is where people connect their apps instead, when the server accepts only the
+	// Clients of an issuer. Whoever comes another way is told so. It is set with Clients only.
+	ConnectURL string
 }
 
 // Issuer is an identity provider whose tokens the server accepts.
@@ -29,6 +33,9 @@ type Issuer struct {
 	// PermitAudience is the audience of the Permit API at this issuer. A token for the Permit API
 	// is refused, even when it is for this server too.
 	PermitAudience string
+	// Clients are the ids of the apps whose tokens are accepted. They are ids at this issuer, and
+	// match to the letter. When it is nil the tokens of every app are.
+	Clients []string
 }
 
 // validate returns an error that names the first bad setting.
@@ -50,6 +57,13 @@ func (c Config) validate() error {
 		}
 		urls[issuer.URL] = true
 	}
+	listed := slices.ContainsFunc(c.Issuers, func(i Issuer) bool { return i.Clients != nil })
+	if listed != (c.ConnectURL != "") {
+		return errors.New("oauth: ConnectURL and the Clients of an issuer need each other")
+	}
+	if listed && !isPlainURL(c.ConnectURL) {
+		return errors.New("oauth: ConnectURL " + wantPlainURL)
+	}
 	return nil
 }
 
@@ -69,6 +83,9 @@ func (i Issuer) validate(name, resource string) error {
 	}
 	if err := CheckAlgorithms(i.Algorithms); err != nil {
 		return errors.New(name + "Algorithms " + err.Error())
+	}
+	if i.Clients != nil && (len(i.Clients) == 0 || slices.Contains(i.Clients, "")) {
+		return errors.New(name + "Clients is empty or has an empty entry")
 	}
 	return nil
 }

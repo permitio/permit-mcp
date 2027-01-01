@@ -118,16 +118,16 @@ func readAgain() {
 	synctest.Wait()
 }
 
-// want checks the answers of a file.
+// want checks the answers of a file. Dana, who asks to change something, is not blocked.
 func want(t *testing.T, file *switches.File, changes, a, b bool) {
 	t.Helper()
 	if file.Changes() != changes || file.Serves(orgA) != a || file.Serves(orgB) != b {
 		t.Errorf("changes %t, A %t and B %t, want %t, %t and %t", file.Changes(),
 			file.Serves(orgA), file.Serves(orgB), changes, a, b)
 	}
-	if file.MayChange(orgA) != (changes && a) || file.MayChange(orgB) != (changes && b) {
-		t.Errorf("A may change something: %t, and B: %t", file.MayChange(orgA),
-			file.MayChange(orgB))
+	mayA, mayB := file.MayChange(orgA, "dana", uuid.Nil()), file.MayChange(orgB, "dana", uuid.Nil())
+	if mayA != (changes && a) || mayB != (changes && b) {
+		t.Errorf("Dana may change something in A: %t, and in B: %t", mayA, mayB)
 	}
 }
 
@@ -174,8 +174,11 @@ func TestOpen(t *testing.T) {
 const (
 	notTheFields = `it is not a JSON object with exactly the fields "changes", which is true or` +
 		` false, and "organizations", which is a list of texts`
-	notTheIDs = `"organizations" is neither a list of ids nor "*" alone`
-	tooLarge  = "it is larger than 64 KiB"
+	notTheIDs  = `"organizations" is neither a list of ids nor "*" alone`
+	tooLarge   = "it is larger than 64 KiB"
+	notBlocked = `"blocked" is not a JSON object with no other fields than "organizations", which` +
+		` is a list of ids, and "members", which is a list of texts that are neither empty nor` +
+		` "*" and have no white space around them`
 )
 
 // wrong has the content of each file that is wrong, and why it is.
@@ -221,6 +224,47 @@ var wrong = map[string]struct{ content, reason string }{
 	"the nil UUID": {
 		`{"changes": true, "organizations": ["00000000-0000-0000-0000-000000000000"]}`, notTheIDs,
 	},
+	"blocked null":                       {blocking(`null`), notBlocked},
+	"blocked as a text":                  {blocking(`"planted"`), notBlocked},
+	"blocked as a list":                  {blocking(`["planted"]`), notBlocked},
+	"another field in blocked":           {blocking(`{"planted": []}`), notBlocked},
+	"a field of blocked in another case": {blocking(`{"Members": ["planted"]}`), notBlocked},
+	"blocked organizations null":         {blocking(`{"organizations": null}`), notBlocked},
+	"blocked organizations as a text": {
+		blocking(`{"organizations": "` + idA + `"}`),
+		notBlocked,
+	},
+	"every organization blocked": {blocking(`{"organizations": ["*"]}`), notBlocked},
+	"a blocked id that is none":  {blocking(`{"organizations": ["planted"]}`), notBlocked},
+	"a blocked id that is null":  {blocking(`{"organizations": [null]}`), notBlocked},
+	"the nil UUID blocked": {
+		blocking(`{"organizations": ["00000000-0000-0000-0000-000000000000"]}`), notBlocked,
+	},
+	"a wrong blocked id after a right one": {
+		blocking(`{"organizations": ["` + idA + `", "planted"]}`), notBlocked,
+	},
+	"blocked members null":           {blocking(`{"members": null}`), notBlocked},
+	"blocked members as a text":      {blocking(`{"members": "planted"}`), notBlocked},
+	"every member blocked":           {blocking(`{"members": ["*"]}`), notBlocked},
+	"a blocked member without an id": {blocking(`{"members": ["planted", ""]}`), notBlocked},
+	"a blocked member that is null":  {blocking(`{"members": [null]}`), notBlocked},
+	"a blocked member as a number":   {blocking(`{"members": [1]}`), notBlocked},
+	"white space before a member":    {blocking(`{"members": [" planted"]}`), notBlocked},
+	"white space after a member":     {blocking(`{"members": ["planted\n"]}`), notBlocked},
+	"blocked members twice": {
+		blocking(`{"members": ["planted"], "members": []}`), notTheFields,
+	},
+	"blocked twice": {
+		`{"blocked": {}, "changes": true, "organizations": ["*"], "blocked": {}}`, notTheFields,
+	},
+	"blocked in another case": {
+		`{"changes": true, "organizations": ["*"], "Blocked": {}}`, notTheFields,
+	},
+}
+
+// blocking returns a file that is right without its field blocked.
+func blocking(blocked string) string {
+	return `{"changes": true, "organizations": ["*"], "blocked": ` + blocked + `}`
 }
 
 // eachWrong runs test in a bubble for each way in which there is no right file at a path. The
@@ -398,6 +442,191 @@ func TestOnlyWhatChangesIsLogged(t *testing.T) {
 	})
 }
 
+// TestBlocked has organizations and members that are blocked, whatever the list of organizations
+// says. Each edit counts without a restart, and the log has how many are blocked and not who.
+func TestBlocked(t *testing.T) {
+	const eve = "google-oauth2|105"
+	file := func(organizations, blocked string) string {
+		return `{"changes": true, "organizations": [` + organizations + `], "blocked": ` +
+			blocked + `}`
+	}
+	const a, b = `"` + idA + `"`, `"` + idB + `"`
+	synctest.Test(t, func(t *testing.T) {
+		path := place(t)
+		put(t, path, file(`"*"`, `{"organizations": [`+a+`], "members": ["`+eve+`"]}`))
+		opened, logs := open(t, path)
+		for i, tt := range []struct {
+			content   string // or empty for the file that was opened
+			a, b, eve bool   // whether A and B are served, and Eve is blocked
+			// logged has the numbers and the bool of the log line in their order.
+			logged []any
+		}{
+			{
+				"", false, true, true,
+				[]any{0, true, 1, 1, 0},
+			},
+			{
+				file(a+", "+b, `{"organizations": [`+a+`]}`), false, true, false,
+				[]any{2, false, 1, 0, 0},
+			},
+			{
+				file(a, `{"organizations": [`+a+`]}`), false, false, false,
+				[]any{1, false, 1, 0, 0},
+			},
+			{
+				file(a, `{"organizations": [`+b+`]}`), true, false, false,
+				[]any{1, false, 1, 0, 0},
+			},
+			{ // An id is read as in the other list.
+				file(`"*"`, `{"organizations": ["`+
+					strings.ToUpper(strings.ReplaceAll(idA, "-", ""))+`"]}`), false, true, false,
+				[]any{0, true, 1, 0, 0},
+			},
+			{
+				file(a, `{"members": ["`+eve+`"]}`), true, false, true,
+				[]any{1, false, 0, 1, 0},
+			},
+			{
+				file(a, `{"members": ["another"]}`), true, false, false,
+				[]any{1, false, 0, 1, 0},
+			},
+			{ // One id in two spellings, and one that is the sub of a token.
+				file(a, `{"members": [`+a+`, "`+strings.ToUpper(idA)+`", `+b+`, "`+eve+`"]}`),
+				true, false, true,
+				[]any{1, false, 0, 4, 2},
+			},
+			// An id with a typing mistake is taken for the sub of a token.
+			{
+				file(a, `{"members": ["`+idA[1:]+`"]}`), true, false, false,
+				[]any{1, false, 0, 1, 0},
+			},
+			{
+				file(a, `{"members": ["`+idA+"\u200b"+`", `+b+`]}`), true, false, false,
+				[]any{1, false, 0, 2, 1},
+			},
+			{ // The nil UUID is the id of nobody.
+				file(a, `{"members": ["`+uuid.Nil().String()+`"]}`), true, false, false,
+				[]any{1, false, 0, 1, 0},
+			},
+			{
+				file(a, `{"organizations": [], "members": []}`), true, false, false,
+				[]any{1, false, 0, 0, 0},
+			},
+		} {
+			if tt.content != "" {
+				put(t, path, tt.content)
+				readAgain()
+				readAgain()
+			}
+			want(t, opened, true, tt.a, tt.b)
+			if got := opened.Blocks(eve, uuid.Nil()); got != tt.eve {
+				t.Errorf("file %d: Eve is blocked: %t, want %t", i, got, tt.eve)
+			}
+			logs.want(t, fmt.Sprintf(`level=INFO msg="the switches are set" changes=true`+
+				" organizations=%d every_organization=%t blocked_organizations=%d"+
+				" blocked_members=%d blocked_member_ids=%d\n", tt.logged...))
+		}
+		// These say the same in other words.
+		for _, content := range []string{file(a, `{}`), onlyA} {
+			put(t, path, content)
+			readAgain()
+			want(t, opened, true, true, false)
+			logs.want(t, "")
+		}
+	})
+}
+
+// TestAMemberIsBlockedToTheLetter has the ids of other members, who are not blocked.
+func TestAMemberIsBlockedToTheLetter(t *testing.T) {
+	path := place(t)
+	put(t, path, blocking(`{"members": ["auth0|Eve", "auth0|eve2"]}`))
+	file, _ := open(t, path)
+	for member, want := range map[string]bool{
+		"auth0|Eve": true, "auth0|eve2": true, "auth0|eve": false, "auth0|EVE": false,
+		"auth0|Eve2": false, "auth0|": false, "Eve": false, "auth0|Eve ": false, "": false,
+	} {
+		if got := file.Blocks(member, uuid.Nil()); got != want {
+			t.Errorf("%q is blocked: %t, want %t", member, got, want)
+		}
+		if may := file.MayChange(orgA, member, uuid.Nil()); may == want {
+			t.Errorf("%q may change something: %t", member, may)
+		}
+	}
+}
+
+// TestAMemberIsBlockedByTheirID has edits that name members by their ids at Permit. These are
+// compared as UUIDs, and a login to the letter, also when it is a UUID.
+func TestAMemberIsBlockedByTheirID(t *testing.T) {
+	a, b := uuid.MustParse(idA), uuid.MustParse(idB)
+	upper, short := strings.ToUpper(idA), strings.ReplaceAll(idA, "-", "")
+	synctest.Test(t, func(t *testing.T) {
+		path := place(t)
+		put(t, path, blocking(`{}`))
+		file, _ := open(t, path)
+		for _, tt := range []struct {
+			entries string
+			login   string
+			id      uuid.UUID
+			want    bool
+		}{
+			{idA, "eve", a, true},
+			{idA, "eve", b, false},
+			{idA, "eve", uuid.Nil(), false},
+			{upper, "eve", a, true},
+			{short, "eve", a, true},
+			{idB + `", "` + upper, "eve", a, true},
+			{"eve", "eve", b, true},
+			{"eve", "dana", a, false},
+			{"eve", "", uuid.Nil(), false},
+			// One entry can be both, as the sub of some providers is a UUID.
+			{idA, idA, b, true},
+			{idA, idA, uuid.Nil(), true},
+			{upper, idA, b, false},
+			{short, idA, b, false},
+			{upper, upper, b, true},
+			// The nil UUID stands for an id that is not known.
+			{uuid.Nil().String(), "eve", uuid.Nil(), false},
+			{idA, "eve", a, true},
+		} {
+			put(t, path, blocking(`{"members": ["`+tt.entries+`"]}`))
+			readAgain()
+			if got := file.Blocks(tt.login, tt.id); got != tt.want {
+				t.Errorf("with %q, %q with the id %v is blocked: %t, want %t",
+					tt.entries, tt.login, tt.id, got, tt.want)
+			}
+			if may := file.MayChange(orgA, tt.login, tt.id); may == tt.want {
+				t.Errorf("with %q, %q with the id %v may change something: %t",
+					tt.entries, tt.login, tt.id, may)
+			}
+		}
+	})
+}
+
+// TestNobodyIsUnblockedByClose has a member who is blocked while the server ends.
+func TestNobodyIsUnblockedByClose(t *testing.T) {
+	path := place(t)
+	put(t, path, blocking(`{"members": ["eve", "`+idA+`"]}`))
+	file, err := switches.Open(path, new(log).logger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	for _, who := range []struct {
+		login string
+		id    uuid.UUID
+		want  bool
+	}{
+		{"eve", uuid.Nil(), true},
+		{"another login", uuid.MustParse(idA), true},
+		{"dana", uuid.MustParse(idB), false},
+	} {
+		if got := file.Blocks(who.login, who.id); got != who.want {
+			t.Errorf("%q with the id %v is blocked: %t", who.login, who.id, got)
+		}
+	}
+	want(t, file, false, false, false)
+}
+
 // TestAConfigMapOfKubernetes has the links that Kubernetes makes for a mounted ConfigMap. An update
 // is a new folder, to which the link ..data then leads. Here all files have one size and one time.
 func TestAConfigMapOfKubernetes(t *testing.T) {
@@ -440,6 +669,56 @@ func TestAConfigMapOfKubernetes(t *testing.T) {
 		readAgain()
 		want(t, file, true, true, false)
 		logs.want(t, setA+setA+warning("no such file or directory")+setA)
+	})
+}
+
+// TestNoAnswerMixesTwoFiles has callers who ask without a pause whether Dana may change something,
+// while the file changes. Each file forbids it for another reason than the others, so that only a
+// mix of two of them allows it.
+func TestNoAnswerMixesTwoFiles(t *testing.T) {
+	type file struct {
+		text  string
+		holds func(*switches.File) bool
+	}
+	files := []file{
+		{
+			`{"changes": false, "organizations": ["*"]}`,
+			func(f *switches.File) bool { return !f.Changes() },
+		},
+		{
+			`{"changes": true, "organizations": ["` + idB + `"]}`,
+			func(f *switches.File) bool { return !f.Serves(orgA) },
+		},
+		{
+			`{"changes": true, "organizations": ["*"], "blocked": {"members": ["dana"]}}`,
+			func(f *switches.File) bool { return f.Blocks("dana", uuid.Nil()) },
+		},
+	}
+	synctest.Test(t, func(t *testing.T) {
+		path := place(t)
+		put(t, path, files[0].text)
+		opened, _ := open(t, path)
+		// In each round every file takes the place of every other one.
+		for range 5 {
+			for _, next := range []int{1, 0, 2, 1, 2, 0} {
+				put(t, path, files[next].text)
+				var wg sync.WaitGroup
+				for range 8 {
+					wg.Go(func() {
+						time.Sleep(10 * time.Second) // Until the moment in which it is read.
+						for !files[next].holds(opened) {
+							for range 100 {
+								if opened.MayChange(orgA, "dana", uuid.Nil()) {
+									t.Error("an answer is of no file")
+									return
+								}
+							}
+						}
+					})
+				}
+				wg.Wait()
+			}
+		}
 	})
 }
 

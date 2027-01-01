@@ -159,7 +159,7 @@ func runApply(
 		return applyOutput{}, err
 	}
 	// Nobody is asked to confirm a change that will not be made.
-	if err = c.registry.mayChange(session); err != nil {
+	if err = c.mayChange(session); err != nil {
 		return applyOutput{}, err
 	}
 	if session.Superuser() {
@@ -220,7 +220,7 @@ func runApply(
 	}
 	// Somebody can have turned it off since. Nothing asks again after the claim: a change whose
 	// plan is used up is made and read back.
-	if err = c.registry.mayChange(session); err != nil {
+	if err = c.mayChange(session); err != nil {
 		return applyOutput{}, err
 	}
 	if err = claim(ctx, c, ticket); err != nil {

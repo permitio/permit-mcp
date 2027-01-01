@@ -12,6 +12,9 @@ import (
 var (
 	// closed are the routes whose changes are not offered, see PER-22070.
 	closed = regexp.MustCompile(`^/v2/(auth|pdps)/|^/v2/projects/[^/]+/repos(/|$)`)
+	// mcpSwitch is the route that turns MCP on and off for an organization. It is not offered at
+	// all: an app that is connected in one organization could turn MCP on in another one.
+	mcpSwitch = regexp.MustCompile(`^/v2/orgs/[^/]+/mcp(/|$)`)
 	// secretName matches a name that a secret has. The code of an invite is one: its holder joins.
 	// Headers and the bodies of recorded requests can hold one.
 	secretName = regexp.MustCompile(
@@ -69,6 +72,9 @@ func check(
 	}
 	if definition.Method != "GET" && closed.MatchString(definition.Path) {
 		refuse(": changes on this route are not offered, see PER-22070")
+	}
+	if mcpSwitch.MatchString(definition.Path) {
+		refuse(": the switch of MCP is only for an owner at Permit, see PER-22935")
 	}
 	for _, field := range entry.Fields {
 		if err := checkField(definition, field, entry.Fields, schemas); err != nil {

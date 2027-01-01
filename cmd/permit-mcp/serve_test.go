@@ -147,9 +147,9 @@ func (i *issuer) token(t *testing.T, audience, client string) string {
 	return signed
 }
 
-// newPermitAPI returns a stand-in for the Permit API with two organizations. It serves a member who
-// has a grant in both, by a token that is for the Permit API, and testAPIKey, which is for the
-// first.
+// newPermitAPI returns a stand-in for the Permit API with two organizations, of which the first has
+// MCP turned on. It serves a member who has a grant in both, by a token that is for the Permit API,
+// and testAPIKey, which is for the first.
 func newPermitAPI() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		credential := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -163,8 +163,10 @@ func newPermitAPI() http.Handler {
 		grant := `{"object_type": "org", "access_level": "admin", "organization_id": "` + orgA +
 			`"}, {"object_type": "org", "access_level": "read", "organization_id": "` + orgB + `"}`
 		answers := map[string]string{
-			"/v2/orgs/active/org": `{"id": "` + r.Header.Get("X-Permit-Active-Org-Id") + `"}`,
-			"/v2/orgs": `[{"id": "` + orgA + `", "key": "a", "name": "First"},
+			"/v2/orgs/active/org": fmt.Sprintf(`{"id": %q, "mcp_enabled": %t}`,
+				r.Header.Get("X-Permit-Active-Org-Id"),
+				r.Header.Get("X-Permit-Active-Org-Id") == orgA),
+			"/v2/orgs": `[{"id": "` + orgA + `", "key": "a", "name": "First", "mcp_enabled": true},
 				{"id": "` + orgB + `", "key": "b", "name": "Second"}]`,
 			"/v2/projects": `[{"id": "` + projectA + `", "key": "shop", "name": "Shop"}]`,
 			"/v2/projects/" + projectA + "/envs": `[{"id": "` + orgA + `", "key": "dev",
@@ -761,9 +763,241 @@ func testHTTPWithSwitches(t *testing.T) {
 	_ = session.Close() // The server can be gone.
 	<-stopped
 	if failed != nil || len(writes()) > 0 || strings.Contains(logs, "planted") ||
+		strings.Contains(logs, "MCP turned on") ||
 		strings.Count(logs, `"outcome":"refused"`) != 2 {
 		t.Errorf("the command ends with %v, the writes %q, and the log is %s",
 			failed, writes(), logs)
+	}
+}
+
+// TestHTTPOnlyWhereMCPIsOn has a member of two organizations, of which the first has MCP turned on.
+func TestHTTPOnlyWhereMCPIsOn(t *testing.T) { synctest.Test(t, testHTTPOnlyWhereMCPIsOn) }
+
+func testHTTPOnlyWhereMCPIsOn(t *testing.T) {
+	t.Helper()
+	on := memoryNetwork()
+	provider := newIssuer(t, on)
+	settings := provider.settings()
+	settings[config.APIURL] = serve(t, on, newPermitAPI())
+	settings[config.RequireEnabled] = "true"
+	address, stop := startHTTP(t, on, settings)
+	session, err := connect(t, &mcp.StreamableClientTransport{
+		Endpoint:   testMCPURL,
+		HTTPClient: proxy(on, address, provider.token(t, testMCPURL, "a-client")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	callRead(t, session)
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{
+		Name:      "read",
+		Arguments: map[string]any{"operation": "list_projects", "organization_id": orgB},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError ||
+		!strings.Contains(string(text), "MCP is turned off for this organization, and this call") {
+		t.Errorf("where MCP is off read answers %s", text)
+	}
+	second := callWhoami(t, session, map[string]any{"organization_id": orgB})
+	if !strings.HasPrefix(second.Note, "MCP is turned off for this organization.") ||
+		len(second.Organizations) != 2 || second.Projects != nil {
+		t.Errorf("where MCP is off whoami says %+v", second)
+	}
+	if err := session.Close(); err != nil {
+		t.Error(err)
+	}
+	logs, failed := stop()
+	const line = `"level":"INFO","msg":"only organizations with MCP turned on are served"`
+	if failed != nil || strings.Count(logs, line) != 1 ||
+		strings.Count(logs, `"outcome":"refused"`) != 1 {
+		t.Errorf("the command ends with %v, and the log is %s", failed, logs)
+	}
+}
+
+// TestHTTPWithABlockedMember blocks a member by each of the two ids that the record of a call has:
+// the sub of their token, and their id at Permit. They can sign in and list the tools, and every
+// call is refused.
+func TestHTTPWithABlockedMember(t *testing.T) {
+	for name, tt := range map[string]struct {
+		entry    string
+		ids      int // how many ids at Permit the entry is
+		recorded string
+	}{
+		"member": {"member", 0, `"member":"member","member_id":""`},
+		"member_id": {
+			strings.ToUpper(projectA), 1, `"member":"member","member_id":"` + projectA + `"`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) { blockedMember(t, tt.entry, tt.ids, tt.recorded) })
+		})
+	}
+}
+
+// blockedMember has a member who is blocked by entry call a tool, and looks for who they are in the
+// record. ids is how many ids at Permit the entry is.
+func blockedMember(t *testing.T, entry string, ids int, recorded string) {
+	t.Helper()
+	on := memoryNetwork()
+	provider := newIssuer(t, on)
+	settings := provider.settings()
+	settings[config.APIURL] = serve(t, on, newPermitAPI())
+	settings[config.SwitchesFile] = newSwitches(t,
+		`{"changes": false, "organizations": ["*"], "blocked": {"members": ["`+entry+`"]}}`)
+	address, stop := startHTTP(t, on, settings)
+	session, err := connect(t, &mcp.StreamableClientTransport{
+		Endpoint:   testMCPURL,
+		HTTPClient: proxy(on, address, provider.token(t, testMCPURL, "a-client")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := toolNames(t, session); !slices.Contains(names, "whoami") {
+		t.Errorf("the server has the tools %q", names)
+	}
+	result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "whoami"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := json.Marshal(result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError || !strings.Contains(string(text), "This server is not open to you") {
+		t.Errorf("whoami answers %s", text)
+	}
+	if err = session.Close(); err != nil {
+		t.Error(err)
+	}
+	logs, failed := stop()
+	if failed != nil || !strings.Contains(logs, recorded) ||
+		!strings.Contains(logs, `"outcome":"refused"`) ||
+		!strings.Contains(logs, fmt.Sprintf(
+			`"blocked_organizations":0,"blocked_members":1,"blocked_member_ids":%d}`, ids)) {
+		t.Errorf("the command ends with %v, and the log is %s", failed, logs)
+	}
+}
+
+// TestHTTPWithAllowedClients has a list of apps, and a member who comes through one that is on it
+// and through one that is not. The requests are the same but for the app of the token. Whether a
+// gateway sends its own token makes no difference.
+func TestHTTPWithAllowedClients(t *testing.T) { synctest.Test(t, testHTTPWithAllowedClients) }
+
+func testHTTPWithAllowedClients(t *testing.T) {
+	t.Helper()
+	const connectURL = "https://gateway.example.test/mcp/permit"
+	on := memoryNetwork()
+	provider := newIssuer(t, on)
+	ofGateway, published := gatewayToken(t)
+	settings := provider.settings()
+	settings[config.APIURL] = serve(t, on, newPermitAPI())
+	settings[config.GatewayJWKSURL] = serve(t, on, published)
+	settings[config.AllowedClients] = "gateway-app, second-app"
+	settings[config.ConnectURL] = connectURL
+	address, stop := startHTTP(t, on, settings)
+	listed := provider.token(t, testMCPURL, "gateway-app")
+	other := provider.token(t, testMCPURL, "other-app")
+
+	const initialize = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{` +
+		`"protocolVersion":"2025-11-25","capabilities":{},` +
+		`"clientInfo":{"name":"test","version":"1"}}}`
+	const discover = `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{` +
+		`"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
+		`"io.modelcontextprotocol/clientCapabilities":{}}}}`
+	call := func(version string) string {
+		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami"`
+		if version == "2026-07-28" {
+			body += `,"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28",` +
+				`"io.modelcontextprotocol/clientCapabilities":{}}`
+		}
+		return body + `}}`
+	}
+	refused := 0
+	for _, tt := range []struct {
+		method, version, mcpMethod, mcpName, body string
+		listed                                    int
+	}{
+		{http.MethodPost, "2025-11-25", "", "", initialize, http.StatusOK},
+		{http.MethodPost, "2025-11-25", "", "", call("2025-11-25"), http.StatusOK},
+		{http.MethodPost, "2026-07-28", "server/discover", "", discover, http.StatusOK},
+		{
+			http.MethodPost, "2026-07-28", "tools/call", "whoami", call("2026-07-28"),
+			http.StatusOK,
+		},
+		// With these a client opens a stream and ends a session, of which there are none.
+		{http.MethodGet, "2025-11-25", "", "", "", http.StatusMethodNotAllowed},
+		{http.MethodDelete, "2025-11-25", "", "", "", http.StatusMethodNotAllowed},
+	} {
+		for token, want := range map[string]int{listed: tt.listed, other: http.StatusForbidden} {
+			for _, gateway := range []bool{false, true} {
+				request, err := http.NewRequestWithContext(
+					t.Context(), tt.method, testMCPURL, strings.NewReader(tt.body))
+				if err != nil {
+					t.Fatal(err)
+				}
+				request.Header.Set("Accept", "application/json, text/event-stream")
+				request.Header.Set("Content-Type", "application/json")
+				request.Header.Set("Mcp-Protocol-Version", tt.version)
+				if tt.mcpMethod != "" {
+					request.Header.Set("Mcp-Method", tt.mcpMethod)
+				}
+				if tt.mcpName != "" {
+					request.Header.Set("Mcp-Name", tt.mcpName)
+				}
+				if gateway {
+					request.Header.Set("X-Gateway-Auth", "Bearer "+ofGateway)
+				}
+				response, err := proxy(on, address, token).Do(request)
+				if err != nil {
+					t.Fatal(err)
+				}
+				answer, err := io.ReadAll(response.Body)
+				if err = errors.Join(err, response.Body.Close()); err != nil {
+					t.Fatal(err)
+				}
+				name := fmt.Sprintf("%s %s %q (%t)", tt.method, tt.version, tt.body, gateway)
+				if response.StatusCode != want {
+					t.Errorf("%s: %s, want %d: %s", name, response.Status, want, answer)
+				}
+				if want != http.StatusForbidden {
+					continue
+				}
+				refused++
+				if !strings.Contains(string(answer), "Connect your app to "+connectURL) ||
+					response.Header.Get("WWW-Authenticate") != "" ||
+					strings.Contains(string(answer), "eyJ") {
+					t.Errorf("%s: %q with the header %v", name, answer, response.Header)
+				}
+			}
+		}
+	}
+
+	logs, failed := stop()
+	if failed != nil {
+		t.Errorf("after the signal the command ends with %v; the log is %s", failed, logs)
+	}
+	for text, want := range map[string]int{
+		`"msg":"only the apps on the list are accepted","issuer":"` + provider.URL +
+			`","apps":2}`: 1,
+		`"reason":"oauth: the app of the token is not on the list","client":"other-app"}`: refused,
+		// The listed app called whoami with both versions, with and without the gateway.
+		`"msg":"tool call"`:      4,
+		`"client":"gateway-app"`: 4,
+	} {
+		if got := strings.Count(logs, text); got != want {
+			t.Errorf("the log has %s %d times, want %d: %s", text, got, want, logs)
+		}
+	}
+	for _, secret := range []string{listed, other, ofGateway, testAPIKey, "eyJ", "planted"} {
+		if strings.Contains(logs, secret) {
+			t.Errorf("the log holds %q: %s", secret, logs)
+		}
 	}
 }
 

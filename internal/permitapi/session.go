@@ -63,6 +63,9 @@ type Organization struct {
 	// Key and Name are empty for an API key, whose scope does not have them.
 	Key  string `json:"key"`
 	Name string `json:"name"`
+	// MCPEnabled says that an owner has turned MCP on. It is false when the Permit API does not say
+	// so, and for an API key.
+	MCPEnabled bool `json:"mcp_enabled"`
 }
 
 // Member is a person with an account at Permit.
@@ -93,6 +96,8 @@ type Grant struct {
 // The Permit API checks nothing that a superuser does. Here they can only read, and like any other
 // member only in an organization that they have a grant in. Their access level in it does not
 // matter: they can read all of it.
+//
+// An error is a MemberError when the Permit API has said who the member is.
 func (c *Client) Open(
 	ctx context.Context,
 	caller *oauth.Caller,
@@ -115,12 +120,15 @@ func (c *Client) Open(
 	err := open(ctx)
 	if hasStatus(err, http.StatusNotFound) {
 		// The path has nothing that the caller gave, so the base URL must be of another server.
-		return nil, fmt.Errorf("%w: it does not have what opens a session: %w", ErrUnavailable, err)
+		err = fmt.Errorf("%w: it does not have what opens a session: %w", ErrUnavailable, err)
 	}
-	if err != nil {
-		return nil, err
+	switch {
+	case err == nil:
+		return s, nil
+	case s.member != nil:
+		return nil, &MemberError{s.member.ID, err}
 	}
-	return s, nil
+	return nil, err
 }
 
 // openAPIKey takes the organization from the scope of the API key. A key has only one.
@@ -167,6 +175,8 @@ func (s *Session) openMember(ctx context.Context) error {
 		return err
 	case member.IsSuperuser == nil:
 		return fmt.Errorf("%w: it does not say whether the member is a superuser", ErrUnavailable)
+	case member.ID == uuid.Nil():
+		return fmt.Errorf("%w: it does not say who the member is", ErrUnavailable)
 	}
 	s.member, s.grants, s.superuser = &member.Member, member.Grants, *member.IsSuperuser
 	asked := s.organization.ID

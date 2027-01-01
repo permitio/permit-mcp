@@ -38,6 +38,9 @@ const (
 	PlanKeys       = "PERMIT_MCP_PLAN_KEYS"
 	GatewayJWKSURL = "PERMIT_MCP_GATEWAY_JWKS_URL"
 	SwitchesFile   = "PERMIT_MCP_SWITCHES_FILE"
+	AllowedClients = "PERMIT_MCP_ALLOWED_CLIENTS"
+	ConnectURL     = "PERMIT_MCP_CONNECT_URL"
+	RequireEnabled = "PERMIT_MCP_REQUIRE_ENABLED"
 )
 
 const (
@@ -85,6 +88,8 @@ type HTTPSettings struct {
 	PlanKeys []logging.Secret
 	// SwitchesFile is the path of the file with the switches. It is empty when there are none.
 	SwitchesFile string
+	// RequireEnabled says that only organizations that have MCP turned on at Permit are served.
+	RequireEnabled bool
 }
 
 // Secrets returns all that must not get into the logs.
@@ -99,6 +104,27 @@ func (s HTTPSettings) Secrets() []logging.Secret {
 		secrets = append(secrets, s.ValkeyURL, logging.NewSecret(password))
 	}
 	return append(secrets, s.PlanKeys...)
+}
+
+// setEmpty is what Getenv returns for a setting that limits who gets in and is set and empty. HTTP
+// refuses it: it is a list without an app, neither true nor false, and not taken for a path.
+const setEmpty = ","
+
+// Getenv returns a function like os.Getenv that reads with lookup, which is like os.LookupEnv. With
+// os.Getenv, AllowedClients, RequireEnabled or SwitchesFile that is set and empty would look as if
+// it were not set, and the server would accept every app, serve every organization, or start with
+// nothing switched off and nobody blocked.
+func Getenv(lookup func(string) (string, bool)) func(string) string {
+	return func(name string) string {
+		value, set := lookup(name)
+		if set && value == "" {
+			switch name {
+			case AllowedClients, RequireEnabled, SwitchesFile:
+				return setEmpty
+			}
+		}
+		return value
+	}
 }
 
 // Stdio reads the settings of the stdio mode with getenv.
@@ -148,6 +174,7 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 	if err := oauth.CheckAlgorithms(algorithms); err != nil {
 		e.problem(Algorithms, err.Error())
 	}
+	clients, connectURL := e.allowedClients()
 	settings := HTTPSettings{
 		APIURL:       e.url(APIURL, defaultAPIURL),
 		PDPURL:       e.pdpURL(),
@@ -161,7 +188,9 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 				JWKSURL:        e.url(JWKSURL, ""),
 				Algorithms:     algorithms,
 				PermitAudience: audience,
+				Clients:        clients,
 			}},
+			ConnectURL: connectURL,
 		},
 		Exchange: credentials.ExchangeConfig{
 			MCPURL: mcpURL,
@@ -175,7 +204,9 @@ func HTTP(getenv func(string) string) (HTTPSettings, error) {
 		},
 		ValkeyURL:    e.valkeyURL(),
 		PlanKeys:     e.planKeys(),
-		SwitchesFile: e.value(SwitchesFile),
+		SwitchesFile: e.path(SwitchesFile),
+
+		RequireEnabled: e.isTrue(RequireEnabled),
 	}
 	if getenv(GatewayJWKSURL) != "" {
 		settings.GatewayJWKSURL = e.url(GatewayJWKSURL, "")
@@ -193,12 +224,18 @@ type env struct {
 
 func newEnv(getenv func(string) string) *env {
 	e := &env{get: getenv, named: map[string]bool{}}
-	if text := getenv(AllowPlainHTTP); text != "" {
-		if _, err := strconv.ParseBool(text); err != nil {
-			e.problem(AllowPlainHTTP, "must be true or false")
-		}
-	}
+	e.isTrue(AllowPlainHTTP)
 	return e
+}
+
+// isTrue reads a variable that is true or false, and false when it is not set.
+func (e *env) isTrue(name string) bool {
+	text := e.get(name)
+	value, err := strconv.ParseBool(text)
+	if text != "" && err != nil {
+		e.problem(name, "must be true or false")
+	}
+	return value
 }
 
 func (e *env) problem(name, what string) {
@@ -214,6 +251,14 @@ func (e *env) value(name string) string {
 	value := e.get(name)
 	if value != strings.TrimSpace(value) {
 		e.problem(name, "has white space around it")
+	}
+	return value
+}
+
+func (e *env) path(name string) string {
+	value := e.value(name)
+	if value == setEmpty {
+		e.problem(name, "must be the path of a file")
 	}
 	return value
 }
@@ -308,6 +353,31 @@ func (e *env) planKeys() []logging.Secret {
 	}
 	return secrets
 }
+
+// allowedClients reads the ids of the apps whose tokens are accepted, and where everybody else is
+// sent. Without the list every app is accepted, so a mistake in it is not passed over: not even an
+// empty entry, as the app that is missing there could not get in.
+func (e *env) allowedClients() (clients []string, connectURL string) {
+	text := e.get(AllowedClients)
+	if text == "" {
+		if e.get(ConnectURL) != "" {
+			e.problem(ConnectURL, "needs "+AllowedClients)
+		}
+		return nil, ""
+	}
+	for client := range strings.SplitSeq(text, ",") {
+		client = strings.TrimSpace(client)
+		if !clientIDs.MatchString(client) {
+			e.problem(AllowedClients, "must be ids of apps, separated by commas, each of letters,"+
+				" digits and . _ ~ : / ? = & % + @ - only, without a pattern or an empty entry")
+		}
+		clients = append(clients, client)
+	}
+	return clients, e.url(ConnectURL, "")
+}
+
+// clientIDs matches the id of an app, which can be a URL.
+var clientIDs = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._~:/?=&%+@-]*$`)
 
 const badPort = "must have a port from 1 to 65535, or none"
 

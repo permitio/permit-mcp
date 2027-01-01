@@ -12,6 +12,7 @@ enough; the parts of this page that are about `stdio` too say so.
 - [Decisions](#decisions)
 - [Turning on changes](#turning-on-changes)
 - [Switches](#switches)
+- [Only where MCP is turned on](#only-where-mcp-is-turned-on)
 - [Limits](#limits)
 - [Memory](#memory)
 - [Logs and traces](#logs-and-traces)
@@ -87,8 +88,11 @@ The settings are environment variables. Each is required, unless it has a defaul
 | `PERMIT_MCP_CLIENT_SECRET` | `http` | The secret of that client |
 | `PERMIT_MCP_VALKEY_URL` | `http` | Optional: the [Valkey](https://valkey.io) that the replicas share, such as `valkeys://valkey.example.com:6379`. It holds the counts of their [limits](#limits) and, with `PERMIT_MCP_PLAN_KEYS`, which needs it, the [ids of used plans](#valkey-and-plans). The URL can hold a user and a password, and the number of a database as its path. `valkey` is the scheme without TLS, and `rediss` and `redis` mean the same as the two. It has to be one server, not a cluster |
 | `PERMIT_MCP_GATEWAY_JWKS_URL` | `http` | Optional: where a [Permit MCP Gateway](#through-the-permit-mcp-gateway) publishes its signing keys, on a host that exists there, such as `https://example.agent.security/.well-known/gateway-jwks.json`. With it, the [record](#logs-and-traces) of a call says which gateway it came through. Without it, the token of a gateway is dropped and nothing is recorded of it |
+| `PERMIT_MCP_ALLOWED_CLIENTS` | `http` | Optional: the only apps whose access tokens the server accepts, such as [the one of a gateway](#only-through-the-gateway), as their client ids at the issuer, separated by commas. Without it the server accepts the tokens of every app. The server does not start when the list is set and empty, or has an empty entry or one that is no client id, such as `*` |
+| `PERMIT_MCP_CONNECT_URL` | `http` | Required with `PERMIT_MCP_ALLOWED_CLIENTS`, and refused without it: the address where people connect their apps instead, such as `https://example.agent.security/mcp/permit`. Whoever comes another way is told so |
 | `PERMIT_MCP_PLAN_KEYS` | `http` | Optional: [turns on changes](#turning-on-changes). One or two keys that plans are signed with, of at least 32 characters each, separated by a comma, the current one first. Every replica needs the same ones. They are secrets: make them at random, such as with `openssl rand -base64 32`. `stdio` needs no setting for changes: it can always make them, as far as its API key may |
-| `PERMIT_MCP_SWITCHES_FILE` | `http` | Optional: the path of a JSON file with [switches](#switches) that turn off changes, and say which organizations may use the server, without a restart. Without it changes are not turned off, and every organization may use the server |
+| `PERMIT_MCP_SWITCHES_FILE` | `http` | Optional: the path of a JSON file with [switches](#switches) that turn off changes, say which organizations may use the server, and block an organization or a member, without a restart. Without it changes are not turned off, and every organization and member may use the server. The server does not start when it is set and empty |
+| `PERMIT_MCP_REQUIRE_ENABLED` | `http` | `true` serves only the organizations that have [MCP turned on](#only-where-mcp-is-turned-on) at Permit. The default is `false`: every organization is served, as far as the [switches](#switches) say so. The server does not start when it is set and empty, or is neither `true` nor `false` |
 | `PERMIT_MCP_ALLOW_PLAIN_HTTP` | both | `true` accepts `http` and `valkey` URLs to other machines, for a network that you trust. The default is `false` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | both | Optional: the OpenTelemetry collector to send traces to, over OTLP/HTTP. The other [`OTEL_EXPORTER_OTLP_*` variables](https://opentelemetry.io/docs/specs/otel/protocol/exporter/), `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` apply too. The URL must use https like the others when `OTEL_EXPORTER_OTLP_HEADERS` is set or a segment of its path has 16 characters or more, as either can hold a key. The log shows `[redacted]` in place of the value of a header with `key`, `token`, `secret` or `auth` in its name, if it has 8 characters or more, and in place of any other value, or segment of the path of the URL, of 16 characters or more. Without a collector no trace leaves the server |
 | `GOMEMLIMIT` | both | Optional: how much [memory](#memory) the process should keep to, such as `921MiB` |
@@ -134,7 +138,8 @@ is all that reading and [decisions](#decisions) need. To plan a change and to ap
 also needs the scope of the operation. There are two exceptions, as the server makes no change in
 either: `permit:read` is enough to see the plan of a change that it
 [refuses from this client](security-model.md#who-is-asked-to-confirm) whatever the token grants,
-and to plan and apply while a [switch](#switches) turns changes off.
+and to plan and apply while a [switch](#switches) turns changes off or blocks the login of the
+member.
 
 | Scope | Operations that | Applied with |
 | --- | --- | --- |
@@ -166,6 +171,7 @@ What a client is told depends on what is wrong with its token:
 | --- | --- | --- |
 | `400 Bad Request` | The request has more than one `Authorization` header, for example because a proxy adds its own | Reports an error |
 | `401 Unauthorized` | There is no token, or it is not valid | Has its user sign in |
+| `403 Forbidden` without a challenge | The token was issued to an app that is not in [`PERMIT_MCP_ALLOWED_CLIENTS`](#only-through-the-gateway) | Reports an error |
 | `403 Forbidden` with a challenge | The token lacks a scope that the request needs | Asks its user to allow the scopes, and sends the request again with the new token. If the client cannot, the user signs in again and allows them |
 | `503 Service Unavailable` | The keys of the issuer cannot be fetched, so nobody can check the token | Tries again later |
 
@@ -177,8 +183,8 @@ already. This is the one for a token that grants no scope:
 WWW-Authenticate: Bearer error="insufficient_scope", resource_metadata="https://mcp.example.com/.well-known/oauth-protected-resource/mcp", scope="permit:read"
 ```
 
-A `403 Forbidden` without a challenge has nothing to do with the token: the `Host` header is not that
-of `PERMIT_MCP_URL` or one of `PERMIT_MCP_ALLOWED_HOSTS`, or the request came from a web page.
+Any other `403 Forbidden` without a challenge has nothing to do with the token: the `Host` header is
+not that of `PERMIT_MCP_URL` or one of `PERMIT_MCP_ALLOWED_HOSTS`, or the request came from a web page.
 
 ## MCP clients
 
@@ -215,6 +221,44 @@ server and sends their access token along, so a call through it can do no more t
   service inside a cluster, the gateway does not give out its keys. The log of this server then has
   `could not fetch the signing keys` with the issuer `agent-security-gateway`, and the record of
   each call through the gateway says `unchecked`.
+
+### Only through the gateway
+
+The server also accepts tokens that people got without the gateway, unless it has a list of apps. The
+gateway signs people in with a client that you made for it at the issuer, and each token names the
+client that it was issued to. So name that client, and the address at the gateway:
+
+```sh
+PERMIT_MCP_ALLOWED_CLIENTS=client-id-of-the-gateway
+PERMIT_MCP_CONNECT_URL=https://example.agent.security/mcp/permit
+```
+
+At the issuer, this client has to need a secret, and may have only the grants for the authorization code
+and the refresh token, and only the redirect address of the gateway, as people could otherwise get a
+token of this client themselves.
+
+- The server compares the client in `azp`, or in `client_id` when there is no `azp`, to the letter,
+  once it has checked the token.
+- A token of another app gets `403 Forbidden`, on every request and with every version of the
+  protocol. No challenge asks the app to sign in again or for more scopes, as neither would help.
+- A request without a valid token still gets `401 Unauthorized` and a challenge.
+- The body of both starts with the line below, which names your `PERMIT_MCP_CONNECT_URL`. The next line
+  is `the app of the access token is not on the list` for the 403, and `no bearer token` or `invalid
+  token` for the 401. Not every MCP client shows this to its user. The address is also the
+  `resource_documentation` in the metadata that tells clients where to sign in.
+
+  ```text
+  This server is not used directly. Connect your app to https://example.agent.security/mcp/permit instead.
+  ```
+
+- `X-Gateway-Auth` plays no part in this. A request without it is served when its token is of an app on
+  the list.
+
+The log says `only the apps on the list are accepted` when the server starts, with their number in
+`apps`. A server whose log does not have that line accepts every app. When the gateway gets another
+client, add its id before you change the gateway, and take the old one out after that. Each change
+needs a restart. A version of the server that does not know the list accepts every app without a word,
+so look for the line also after you go back to an older one.
 
 ## Decisions
 
@@ -283,7 +327,7 @@ times, each time with the next of these values:
 
 ## Switches
 
-`PERMIT_MCP_SWITCHES_FILE` names a JSON file with two switches, which work without a restart. This one
+`PERMIT_MCP_SWITCHES_FILE` names a JSON file with switches, which work without a restart. This one
 turns changes off, and lets the members of one organization use the server:
 
 ```json
@@ -298,11 +342,39 @@ turns changes off, and lets the members of one organization use the server:
 - `organizations` has the ids of the organizations whose members may use the server. `["*"]` stands for
   every organization, and `[]` for none.
 
-Both fields are required and no other is allowed, so that a typing mistake cannot open the server. The
-file can have up to 64 KiB.
+Both fields are required. A third one, `blocked`, is optional. It shuts out an organization or a single
+member, while everybody else goes on:
 
-The server reads the file when it starts, and does not start when the file is missing or wrong. Then it
-reads it again every 10 seconds. When the file is missing or wrong then, the last good one holds.
+```json
+{
+  "changes": true,
+  "organizations": ["*"],
+  "blocked": {
+    "organizations": ["3f1c9a52-7d0e-4b86-9c2f-5a8e1d6b4f70"],
+    "members": ["auth0|0123456789abcdef", "8b7d2f04-1c3e-4a59-b6d8-0e9f7a21c5d3"]
+  }
+}
+```
+
+- `blocked.organizations` has the ids of organizations that may not use the server, whatever
+  `organizations` says. `"*"` is not allowed here: `"organizations": []` shuts out all of them.
+- `blocked.members` has the ids of members who may not use the server, in any organization. Each entry is
+  one of two ids, and the [record](#logs-and-traces) of a call that acted in an organization has both.
+  Put in both:
+  - `member_id` is the id of the member at Permit, a UUID, in lower or upper case. It stops them with
+    every login that Permit knows as this member. Somebody with a second account at Permit is another
+    member there, with an id of its own.
+  - `member` is the `sub` of their access token, and has to match to the letter. It stops this one login,
+    before anything is asked of Permit.
+
+  The server cannot tell when an entry names nobody.
+
+Each of the two lists can be left out. No field besides these is allowed, so that a typing mistake
+cannot open the server. The file can have up to 64 KiB.
+
+The server reads the file when it starts, and does not start when the file is missing or wrong, or when
+the setting is there and empty. Then it reads it again every 10 seconds. When the file is missing or
+wrong then, the last good one holds.
 
 ### What a caller sees
 
@@ -315,15 +387,35 @@ reads it again every 10 seconds. When the file is missing or wrong then, the las
   caller's organizations with their ids, so that they can ask you for access, and what they have been
   granted there, but it lists no projects.
   `search_operations` and `describe_operation` work in no organization, so they still answer.
+- **The organization is blocked.** This is the same as when it is not listed. The text is the same too:
+
+  ```text
+  This server is not open to this organization. Whoever runs the server decides which organizations may use it. To ask them for access, call whoami for the id of the organization.
+  ```
+
+- **The member is blocked.** Every tool refuses, and `whoami` too, and nobody is asked to grant a scope.
+  They can still sign in and list the tools. With a login whose `member` is not in the list, a call is
+  refused like this once Permit has said who the member is. `search_operations` and `describe_operation`
+  do not ask, so they still answer, and a call that fails before that gets its usual answer, such as for
+  a wrong input or a missing scope. None of this shows anything of an organization. The text gives no
+  reason, and names Permit's support, also when you run the server yourself:
+
+  ```text
+  This server is not open to you, and this call did nothing. Do not call it again. Tell the person to write to Permit's support at support@permit.io.
+  ```
+
 - **One of several organizations is listed.** A member of several still has to say which one a call is
   for. The server does not take the listed one by itself, as an edit of the list would then move their
   calls to another organization without telling them. In the listed one, `read` can list all
   organizations of the member, with the plan and the limits of each (`list_organizations`), and what
   the member has been granted in them (`get_authenticated_member`).
 
-A call asks for the organization when it begins. An apply asks for both switches once more, right
-before it uses up its plan. After that no switch stops it: the write is sent, finished and read back.
-The [record](#logs-and-traces) of a call that a switch refused has the outcome `refused`.
+The tools for [decisions](#decisions) put `There is no decision, and this is not a denial.` before
+either text.
+
+A call asks for the member and the organization when it begins. An apply asks for every switch once
+more, right before it uses up its plan. After that no switch stops it: the write is sent, finished and
+read back. The [record](#logs-and-traces) of a call that a switch refused has the outcome `refused`.
 
 ### Editing the file
 
@@ -340,11 +432,70 @@ To see that an edit has arrived, look for its line in the log of each replica:
 
 - `the switches are set`, at the level Info, when the server starts and when an edit has arrived. It
   has `changes`, in `organizations` how many ids are listed, and in `every_organization` whether the
-  list is `["*"]`.
+  list is `["*"]`. When the file has `blocked`, `blocked_organizations` and `blocked_members` say how
+  many ids each list has, so a member with both ids counts twice. `blocked_member_ids` says how many
+  different ones of `blocked.members` are UUIDs, as every `member_id` is. Look at it after an edit: a
+  `member_id` that is no UUID, such as one with a digit missing, counts as a `member` and blocks nobody.
+  With a provider whose `sub` is a UUID, those count here too. The line does not say which ids it means.
 - `the switches cannot be read, so the last ones hold`, at the level Warn, when the file is missing or
-  wrong. It has the `reason`, and comes once for each edit that is wrong.
+  wrong. It has the `reason`, and comes once for each edit that is wrong. When the name `blocked` is
+  misspelt, or any field comes twice, the reason names only the two fields that are required.
 
 A server whose log has neither line has no switches, such as when the name of the setting is misspelt.
+
+A version of the server that does not know `blocked` refuses the file as wrong: it does not start with
+it, and one that runs goes on with the switches from before the edit. So update every replica before you
+add the field. Before you go back to such a version, take the field out, and list in `organizations`
+only the ones that may use the server. That version cannot shut out a single member.
+
+## Only where MCP is turned on
+
+An organization at Permit has a setting of its own for MCP, which is off until an owner turns it on.
+With `PERMIT_MCP_REQUIRE_ENABLED=true` the server works only in organizations where it is on. This is
+for a server that is open to the members of many organizations, as somebody can get in because of one
+of theirs and then name another. A server that you run for your own organization does not need it.
+
+The server reads `mcp_enabled` in the answer with which Permit confirms the organization of a call, so
+it sends no further request for it, and a change counts from the next call. When Permit does not send
+the field, MCP counts as off. So do not use this setting with a Permit that does not have the field:
+every tool that works in an organization would refuse. When the answer cannot be read, the call does
+nothing either, and says that Permit cannot be reached.
+
+- **Every tool that works in an organization** refuses where MCP is off, with this text. The
+  [record](#logs-and-traces) of the call has the outcome `refused` and the organization:
+
+  ```text
+  MCP is turned off for this organization, and this call did nothing. An owner can turn it on in Permit, under Settings, MCP. Tell the person, and do not call again for this organization until they say that it is on.
+  ```
+
+  The tools for [decisions](#decisions), `check`, `check_bulk`, `who_can` and `what_can`, put `There is
+  no decision, and this is not a denial.` before it.
+- **An apply** asks once more, right before it uses up its plan. When MCP was turned off since the plan,
+  nothing is written, and the plan works if MCP is on again before it expires.
+- **`whoami`** still answers. With this setting it has `mcp_enabled`, `true` or `false`, for each
+  organization, and leaves it out for one of which the server has only the id. For an organization where
+  MCP is off it shows no projects, and this note:
+
+  ```text
+  MCP is turned off for this organization. An owner can turn it on in Permit, under Settings, MCP.
+  ```
+
+- **`search_operations` and `describe_operation`** work in no organization, so they still answer.
+- **A member of several organizations** still has to say which one a call is for, also when MCP is on in
+  only one. In that one, `read` can still show the member their own access in the others: all of their
+  organizations with the plan and the limits of each (`list_organizations`), and what they were granted
+  in each (`get_authenticated_member`).
+
+The [switches](#switches) go before this setting. When several things hold, the caller is told the
+first of these: the member is blocked, the organization is not listed or is blocked, MCP is off, changes
+are off. That is so for a caller who granted the [scope](#scopes) that the call needs. Without the scope
+for a change, the server asks Permit nothing yet, so it says only that changes are off, or asks for the
+scope.
+
+The log says `only organizations with MCP turned on are served` when the server starts, at the level
+Info. A server whose log does not have that line serves every organization that the switches let in.
+That is so when the variable is not set or its name is misspelt, and with a version of the server that
+does not know the setting.
 
 ## Limits
 
@@ -416,8 +567,8 @@ which member that is.
 ## Logs and traces
 
 The server logs to stderr: `http` in JSON, and `stdio` as text. Each call of a tool has one record,
-`tool call`, with the time, organization, member, client, tool, operation, target ids, tier, outcome,
-confirmation, duration and trace id, and nothing of its input or result. The outcome is `ok`,
+`tool call`, with the time, organization, member, member id, client, tool, operation, target ids, tier,
+outcome, confirmation, duration and trace id, and nothing of its input or result. The outcome is `ok`,
 `unknown_tool`, `invalid_input`, `missing_scope`, `limited`, `refused`, `unavailable`, `canceled`,
 `failed` or `unknown`, for a write of which nobody knows whether Permit carried out all of it, or
 that Permit carried out in another organization of the member. For a write, `ok` means that Permit
@@ -435,6 +586,10 @@ one call. The confirmation is `person` when the client answered that they confir
 confirmed it and the client cannot ask them, and empty for all other calls.
 
 - The member is the `sub` of the access token. Over stdio there is no member and no client.
+- The member id, `member_id`, is the id of the member at Permit, as `whoami` shows it. It is the same
+  with every login that Permit knows them by. It is there once Permit has said who the member is, also
+  when the call is refused after that or they still have to choose an organization. It is empty when
+  Permit was not asked, as by `search_operations`, and over stdio.
 - The target ids are the organization, and what the call named in the path of the operation, such as
   a project or an environment, by its id (a UUID). An apply tool adds the ids of the project, the
   environment and the objects that the change finds there, also when the call has their keys.
@@ -458,8 +613,10 @@ before the server has decoded its body, or that calls no tool, has none. For mos
 has one of these:
 
 - `refused an access token`, with the reason, when the token is not valid or does not grant
-  `permit:read`, when the signing keys of its issuer cannot be fetched, and when a request has more
-  than one `Authorization` header: 60 times for each reason and then once a second at most.
+  `permit:read`, when its app is not on [the list](#only-through-the-gateway), when the signing keys
+  of its issuer cannot be fetched, and when a request has more than one `Authorization` header: 60
+  times for each reason and then once a second at most. The line about an app that is not on the
+  list also has its id in `client`.
 - `refused a request`, with the reason and the `Host`, when that is not the one of `PERMIT_MCP_URL`
   or in `PERMIT_MCP_ALLOWED_HOSTS`, and with the reason alone when the request has an `Origin`: at
   most once a minute for each of the two.
@@ -484,6 +641,9 @@ An alert can search the log for these texts, as a test fails when one of them ch
 | --- | --- |
 | `could not fetch the signing keys` | The issuer, or the gateway, gives no keys. The ones that the server has can be used for an hour |
 | `a shared limit cannot be counted, so it is counted in memory` | The Valkey cannot be reached, so this replica [counts for itself](#limits) |
+| `only the apps on the list are accepted` | The server has started with a [list of apps](#only-through-the-gateway). One that starts without this line accepts every app |
+| `only organizations with MCP turned on are served` | The server has started with [`PERMIT_MCP_REQUIRE_ENABLED`](#only-where-mcp-is-turned-on). One that starts without this line does not look whether MCP is on |
+| `the app of the token is not on the list` | Somebody comes another way than [through the gateway](#only-through-the-gateway). When there are many and `client` is the same in all, the gateway may have got another client, and then nobody gets in |
 | `the switches cannot be read, so the last ones hold` | An edit of the [switches](#switches) does not act |
 | `a tool call failed`, and in its reason: | |
 | `token exchange`, `the client id or secret of this server` or `at the provider` | The provider gave no token for Permit. The reason names its answer |

@@ -1975,6 +1975,13 @@
                 "key": {
                   "type": "string"
                 },
+                "mcp_enabled": {
+                  "description": "Whether MCP is turned on for the organization. The other tools refuse where it is false. It is left out when this server does not ask for it, or does not know it",
+                  "type": [
+                    "null",
+                    "boolean"
+                  ]
+                },
                 "name": {
                   "type": "string"
                 }

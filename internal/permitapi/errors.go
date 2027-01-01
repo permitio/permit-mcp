@@ -75,6 +75,19 @@ func (e *ChooseOrganizationError) Error() string {
 		strings.Join(ids, ", ")
 }
 
+// MemberError is why Open failed for a member once the Permit API had said who they are.
+type MemberError struct {
+	// ID is that of the member.
+	ID  uuid.UUID
+	err error
+}
+
+// Error implements error.
+func (e *MemberError) Error() string { return e.err.Error() }
+
+// Unwrap returns the reason.
+func (e *MemberError) Unwrap() error { return e.err }
+
 // StatusError is an answer of the Permit API that is not a success.
 type StatusError struct {
 	// Code is the HTTP status.

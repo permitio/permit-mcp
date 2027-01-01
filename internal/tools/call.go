@@ -28,10 +28,10 @@ type call struct {
 	reply  reply
 }
 
-// authorize finds out who makes the call, and refuses it unless they granted scope. While changes
-// are turned off, it does not tell a caller to grant a scope that no call can use. The
-// configuration alone says whether there has to be a caller. An API key has no scopes: what it may
-// do is up to the Permit API.
+// authorize finds out who makes the call, and refuses it when they are blocked, or did not grant
+// scope. While changes are turned off, it does not tell a caller to grant a scope that no call can
+// use. The configuration alone says whether there has to be a caller. An API key has no scopes:
+// what it may do is up to the Permit API.
 func (c *call) authorize(req *mcp.CallToolRequest, scope string) error {
 	if c.registry.deps.APIKey {
 		return nil
@@ -41,6 +41,11 @@ func (c *call) authorize(req *mcp.CallToolRequest, scope string) error {
 		return err
 	}
 	c.caller = caller
+	// Permit has not said yet who they are, so this finds only who is blocked by their login. open
+	// finds the others.
+	if c.blocked() {
+		return errBlocked
+	}
 	err = caller.RequireScope(scope)
 	if err != nil && scope != oauth.ScopeRead && c.registry.changesAreOff() {
 		return errChangesOff
@@ -50,16 +55,29 @@ func (c *call) authorize(req *mcp.CallToolRequest, scope string) error {
 
 // open opens a session in the organization with that id, which may be empty for a member of only
 // one and for an API key. A tool opens one session for each call. A call that ends without a
-// session counts for its caller only, and so does one in an organization that is not served.
+// session counts for its caller only, and so does one that serves refuses.
 func (c *call) open(ctx context.Context, organization string) (*permitapi.Session, error) {
 	//nolint:forbidigo // This is the one place that opens sessions.
 	session, err := c.registry.deps.API.Open(ctx, c.caller, organization)
+	// Permit can say who the caller is and open no session all the same.
+	if known, ok := errors.AsType[*permitapi.MemberError](err); ok {
+		c.record.MemberID = known.ID
+	}
+	if err == nil {
+		// The Permit API has confirmed that the caller has access, so the call counts for it.
+		c.record.Organization = session.Organization().ID
+		if member := session.Member(); member != nil {
+			c.record.MemberID = member.ID
+		}
+	}
+	// This comes before err, as whoami answers a member who has to choose an organization.
+	if c.blocked() {
+		return nil, errBlocked
+	}
 	if err != nil {
 		return nil, err
 	}
-	// The Permit API has confirmed that the caller has access, so the call counts for it.
-	c.record.Organization = session.Organization().ID
-	if err = c.registry.serves(session); err != nil {
+	if err = c.serves(session); err != nil {
 		return nil, err
 	}
 	limits.CountFor(ctx, c.record.Organization.String())

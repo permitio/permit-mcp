@@ -21,7 +21,8 @@ No tool takes who to act as. The model cannot choose it, and neither can text th
 
 1. The MCP client sends an access token that the provider made for this server. The server checks its
    signature, issuer, audience, type and end, and takes the member from it. It refuses a token that
-   is good for the Permit API too.
+   is good for the Permit API too, and one of an app that is not on [the list of
+   apps](operating.md#only-through-the-gateway), if there is one.
 2. The server has the provider exchange that token for one for the Permit API, with the same member
    in it. The Permit API never gets the first token, and the client never sees the second.
 3. The Permit API says who the member is and which organizations they have access to. Every call
@@ -47,6 +48,9 @@ Each of these can only take something away from what the member or the API key c
 
 - **Permissions at Permit.** The Permit API decides what a member or an API key may do. This server
   grants nothing. What a superuser may do is decided here, as above.
+- **Apps.** Over HTTP, whoever runs the server can [name the only apps whose tokens it
+  accepts](operating.md#only-through-the-gateway), such as the one of a gateway. Without that list it
+  accepts the tokens of every app that your identity provider issues them to.
 - **Scopes.** Over HTTP, a token has to grant the scope of what a call does. A token with
   `permit:read` alone cannot change anything. But the client can ask your identity provider for more
   scopes, and the provider may give those that the member allowed before without asking again, as
@@ -59,10 +63,16 @@ Each of these can only take something away from what the member or the API key c
 - **How the server is run.** Over HTTP it has no tool that changes anything until whoever runs it
   [turns changes on](operating.md#turning-on-changes). Over stdio changes are always on, and only a
   key with less access prevents them.
-- **Switches.** Over HTTP, whoever runs the server can [turn changes off and say which organizations
-  may use it](operating.md#switches) while it runs. That is a switch for operators and replaces neither
-  permissions nor scopes: `whoami`, `search_operations` and `describe_operation` still answer a member
-  of an organization that is not listed.
+- **Switches.** Over HTTP, whoever runs the server can [turn changes off, say which organizations may
+  use it, and block an organization or a member](operating.md#switches) while it runs. That is a switch
+  for operators and replaces neither permissions nor scopes: `whoami`, `search_operations` and
+  `describe_operation` still answer a member of an organization that is blocked or not listed. A member
+  who is blocked gets nothing of any organization from a tool here, and keeps what they can do at Permit.
+- **MCP turned on.** Over HTTP, whoever runs the server can [serve only organizations that have MCP
+  turned on](operating.md#only-where-mcp-is-turned-on) at Permit. An owner decides that there, and no
+  tool of this server can turn it on or off. In any other organization `whoami` says that it is off, and
+  every other tool that works in an organization refuses. Permit is asked on every call, and again right
+  before a change.
 - **Limits.** The calls of each member and of each organization [are counted](operating.md#limits),
   and the memory for the answers of all calls [is limited](operating.md#memory).
 
@@ -219,6 +229,11 @@ of environments](operating.md#decisions) that the decision tools need. No tool s
   it works until it ends. When the provider withdraws a signing key, the server can trust it for up
   to 10 minutes more, and for up to an hour while it cannot fetch the keys. Who loses write access to
   an environment can [ask for decisions a little longer](operating.md#decisions).
+- **Blocking a member stops an account, and not a human being.** Their id at Permit stops every login that
+  Permit knows as this member, and the `sub` of a token stops one login. Somebody who makes another
+  account at Permit is another member there. `search_operations` and `describe_operation` do not ask
+  Permit who calls, so they still answer a login whose `sub` [is not blocked](operating.md#switches). They
+  show only what operations there are. A call that is past the check goes on to its end.
 - **The log does not say all that a change was about.** It names who, when, in which organization
   and which operation, and has the ids of the objects that the change finds there. It does not have
   what the arguments name by a key, such as the user, the role and the tenant of a new assignment.
@@ -231,7 +246,12 @@ of environments](operating.md#decisions) that the decision tools need. No tool s
   and the operation. Permit's log has no requests that only read.
 - **A gateway in front adds no check here.** What the
   [Permit MCP Gateway](operating.md#through-the-permit-mcp-gateway) says of itself is recorded and
-  decides nothing. The server also serves callers who come without the gateway, unless your network
-  keeps them out.
+  decides nothing. The server also serves callers who come without the gateway, unless you [accept
+  only the tokens of its app](operating.md#only-through-the-gateway) or your network keeps them out.
+- **The list of apps is about tokens, not about who sends them.** A token says which app it was issued
+  to. Somebody who gets hold of one that was issued to the gateway can use it without the gateway until
+  it ends. At your identity provider, the client of the gateway has to need a secret, and may have only
+  the grants for the authorization code and the refresh token, and only the redirect address of the
+  gateway, as people could otherwise get a token of this client themselves.
 
 [SECURITY.md](../SECURITY.md) says how to report a vulnerability.

@@ -163,6 +163,8 @@ func TestHTTPRefuses(t *testing.T) {
 		{"port zero", config.JWKSURL, "https://issuer.example.test:0/keys", "a port from 1"},
 		{"an empty port", config.TokenURL, "https://issuer.example.test:/token", "a port from 1"},
 		{"a switch that is neither", config.AllowPlainHTTP, secret, "must be true or false"},
+		{"MCP that is neither", config.RequireEnabled, secret, "must be true or false"},
+		{"MCP with the end of a line", config.RequireEnabled, "true\n", "must be true or false"},
 		{
 			"a path that is written in two ways", config.MCPURL,
 			"https://mcp.example.test/" + secret + "%20", "must have a path without characters",
@@ -354,6 +356,21 @@ func TestGatewayJWKSURL(t *testing.T) {
 	}
 }
 
+func TestRequireEnabled(t *testing.T) {
+	for text, want := range map[string]bool{"": false, "false": false, "true": true} {
+		vars := valid()
+		vars[config.RequireEnabled] = text
+		if got, err := config.HTTP(getenv(vars)); err != nil || got.RequireEnabled != want {
+			t.Errorf("%q gave %t, %v", text, got.RequireEnabled, err)
+		}
+	}
+	// It is a setting of the HTTP mode, so the other one does not mind a wrong one.
+	vars := map[string]string{config.APIKey: "permit_key_FAKE", config.RequireEnabled: "planted"}
+	if _, err := config.Stdio(getenv(vars)); err != nil {
+		t.Errorf("stdio reads it: %v", err)
+	}
+}
+
 func TestSwitchesFile(t *testing.T) {
 	for _, path := range []string{"", "/etc/permit-mcp/switches.json", "switches.json"} {
 		vars := valid()
@@ -443,5 +460,119 @@ func TestSecrets(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("the secrets are %q, want %q", got, want)
+	}
+}
+
+func TestAllowedClients(t *testing.T) {
+	const address = "https://gateway.example.test/mcp/permit"
+	for text, want := range map[string][]string{
+		"app-one":            {"app-one"},
+		"app-one, app-two\n": {"app-one", "app-two"},
+		// Ids of apps look like this at Auth0 and Keycloak, or are a URL that describes the app.
+		"aBcD0123efGh4567,my_app.v2,https://app.example.test/client.json?v=1": {
+			"aBcD0123efGh4567", "my_app.v2", "https://app.example.test/client.json?v=1",
+		},
+	} {
+		vars := valid()
+		vars[config.AllowedClients], vars[config.ConnectURL] = text, address
+		got, err := config.HTTP(getenv(vars))
+		if err != nil {
+			t.Errorf("%q: %v", text, err)
+			continue
+		}
+		if clients := got.OAuth.Issuers[0].Clients; !slices.Equal(clients, want) ||
+			got.OAuth.ConnectURL != address {
+			t.Errorf("%q gave %q and %q", text, clients, got.OAuth.ConnectURL)
+		}
+	}
+	got, err := config.HTTP(getenv(valid()))
+	if err != nil || got.OAuth.Issuers[0].Clients != nil || got.OAuth.ConnectURL != "" {
+		t.Errorf("without the settings: %q and %q, %v",
+			got.OAuth.Issuers[0].Clients, got.OAuth.ConnectURL, err)
+	}
+	// They are settings of the HTTP mode, so the other one does not mind wrong ones.
+	vars := map[string]string{
+		config.APIKey: "permit_key_FAKE", config.AllowedClients: "*", config.ConnectURL: "*",
+	}
+	if _, err := config.Stdio(getenv(vars)); err != nil {
+		t.Errorf("stdio reads them: %v", err)
+	}
+}
+
+// TestAllowedClientsAreRefused has mistakes that would let in every app, or keep out one that is
+// meant to get in.
+func TestAllowedClientsAreRefused(t *testing.T) {
+	const secret = "permit_key_FAKEsecret" //nolint:gosec // a fake key
+	const list = "must be ids of apps, separated by commas"
+	const address = "https://gateway.example.test/mcp/permit"
+	for name, tt := range map[string]struct{ clients, address, variable, want string }{
+		"white space":           {" ", address, config.AllowedClients, list},
+		"a comma alone":         {",", address, config.AllowedClients, list},
+		"an entry that is gone": {secret + ",", address, config.AllowedClients, list},
+		"every app":             {"*", address, config.AllowedClients, list},
+		"a pattern":             {secret + "-*", address, config.AllowedClients, list},
+		"spaces between":        {secret + " app-two", address, config.AllowedClients, list},
+		"semicolons between":    {secret + ";app-two", address, config.AllowedClients, list},
+		"a JSON list":           {`["` + secret + `"]`, address, config.AllowedClients, list},
+		"quotation marks":       {`"` + secret + `"`, address, config.AllowedClients, list},
+		"beyond ASCII":          {secret + "\u00fc", address, config.AllowedClients, list},
+		"no address":            {secret, "", config.ConnectURL, "is not set"},
+		"plain http":            {secret, "http://gw.test", config.ConnectURL, "must use https"},
+		"no URL":                {secret, secret, config.ConnectURL, "must be an http or https"},
+		// The name of the list is probably misspelt, and every app would get in.
+		"an address without a list": {
+			"", address, config.ConnectURL, "needs " + config.AllowedClients,
+		},
+	} {
+		vars := valid()
+		vars[config.AllowedClients], vars[config.ConnectURL] = tt.clients, tt.address
+		_, err := config.HTTP(getenv(vars))
+		if err == nil || !strings.HasPrefix(err.Error(), tt.variable+" "+tt.want) {
+			t.Errorf("%s: the error is %v, want one that %s %s", name, err, tt.variable, tt.want)
+			continue
+		}
+		if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "\n") {
+			t.Errorf("%s: the error says a value, or more than one thing: %v", name, err)
+		}
+	}
+}
+
+// TestGetenv has settings that are set and empty, as a template leaves them whose value is missing.
+// The server must not take the list of apps, the switch of MCP or the file of switches for one that
+// is not set: every app, every organization or whoever is blocked would get in. An empty value of
+// any other setting is none.
+func TestGetenv(t *testing.T) {
+	vars := valid()
+	vars[config.AllowedClients], vars[config.ValkeyURL], vars[config.AllowPlainHTTP] = "", "", ""
+	read := config.Getenv(func(name string) (string, bool) {
+		value, set := vars[name]
+		return value, set
+	})
+	if _, err := config.HTTP(read); err == nil ||
+		!strings.HasPrefix(err.Error(), config.AllowedClients+" must be ids of apps") {
+		t.Errorf("the error is %v", err)
+	}
+	delete(vars, config.AllowedClients)
+	if got, err := config.HTTP(read); err != nil || got.OAuth.Issuers[0].Clients != nil ||
+		got.MCPURL != vars[config.MCPURL] {
+		t.Errorf("without the list: %+v, %v", got.OAuth, err)
+	}
+	vars[config.RequireEnabled] = ""
+	if _, err := config.HTTP(read); err == nil ||
+		err.Error() != config.RequireEnabled+" must be true or false" {
+		t.Errorf("with an empty switch the error is %v", err)
+	}
+	delete(vars, config.RequireEnabled)
+	if got, err := config.HTTP(read); err != nil || got.RequireEnabled {
+		t.Errorf("without the switch: %t, %v", got.RequireEnabled, err)
+	}
+	vars[config.SwitchesFile] = ""
+	if _, err := config.HTTP(read); err == nil ||
+		err.Error() != config.SwitchesFile+" must be the path of a file" {
+		t.Errorf("with an empty path the error is %v", err)
+	}
+	delete(vars, config.SwitchesFile)
+	if got, err := config.HTTP(read); err != nil || got.SwitchesFile != "" {
+		t.Errorf("without the file: %q, %v", got.SwitchesFile, err)
 	}
 }

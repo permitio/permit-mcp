@@ -39,6 +39,7 @@ func TestBinary(t *testing.T) {
 	tests := []struct {
 		name       string
 		args       []string
+		env        []string
 		wantCode   int
 		wantStdout string
 		wantStderr string
@@ -58,6 +59,11 @@ func TestBinary(t *testing.T) {
 			wantStdout: `^$`, wantStderr: `PERMIT_MCP_URL is not set\n`,
 		},
 		{
+			name: "an empty list of apps", args: []string{"http"},
+			env: []string{config.AllowedClients + "="}, wantCode: 1,
+			wantStdout: `^$`, wantStderr: `PERMIT_MCP_ALLOWED_CLIENTS must be ids of apps`,
+		},
+		{
 			name: "unknown command", args: []string{"serve"}, wantCode: 2,
 			wantStdout: `^$`, wantStderr: `^usage: permit-mcp <command>\n`,
 		},
@@ -70,7 +76,8 @@ func TestBinary(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			cmd := exec.CommandContext(t.Context(), binary, tt.args...)
-			cmd.Env = []string{} // no variable of the developer reaches the server
+			// No variable of the developer reaches the server.
+			cmd.Env = append([]string{}, tt.env...)
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
 			err := cmd.Run()
 			var exit *exec.ExitError

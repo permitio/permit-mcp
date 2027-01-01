@@ -128,7 +128,7 @@ func runPlanChange(ctx context.Context, c *call, in planInput) (planOutput, erro
 	if err != nil {
 		return planOutput{}, err
 	}
-	if err = c.registry.mayChange(session); err != nil {
+	if err = c.mayChange(session); err != nil {
 		return planOutput{}, err
 	}
 	// A superuser could not apply the plan: permitapi sends none of their writes. This only tells

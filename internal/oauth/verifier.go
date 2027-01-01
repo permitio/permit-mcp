@@ -37,7 +37,15 @@ type issuer struct {
 	keys           *keySet
 	algorithms     []string
 	permitAudience string
+	clients        []string // nil for every app
 }
+
+// unlistedError says that a good token was issued to an app that is not on the list. Its text is
+// fixed, and the log names the app beside it.
+type unlistedError struct{ client string }
+
+// Error implements error.
+func (*unlistedError) Error() string { return "oauth: the app of the token is not on the list" }
 
 // verify returns the caller that token stands for. Every check of a token is made here, or in
 // callerOf. The error is one of a few with a fixed text.
@@ -70,6 +78,9 @@ func (s *ResourceServer) verify(ctx context.Context, token logging.Secret) (*Cal
 	caller, err := s.callerOf(parsed.Header, claims, from)
 	if err != nil {
 		return nil, err
+	}
+	if from.clients != nil && !slices.Contains(from.clients, caller.ClientID) {
+		return nil, &unlistedError{caller.ClientID}
 	}
 	caller.Token = token
 	return caller, nil
@@ -117,8 +128,10 @@ func (s *ResourceServer) callerOf(
 	if subject == "" {
 		return nil, errSubject
 	}
+	// An azp that is there decides, also when it names no app. Two claims that disagree are not for
+	// the server to choose from.
 	client, _ := claims["azp"].(string)
-	if client == "" {
+	if claims["azp"] == nil {
 		client, _ = claims["client_id"].(string) // The name of RFC 9068.
 	}
 	if client == "" {

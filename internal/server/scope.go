@@ -57,7 +57,8 @@ func (s *scopes) refuse(w http.ResponseWriter, r *http.Request, call *jsonrpc.Re
 		return false
 	}
 	scope, targets := tool.Needs(params.Arguments, params.Meta)
-	if caller.HasScope(scope) {
+	// The tool tells a member who is blocked that they are. No scope would change that.
+	if caller.HasScope(scope) || tool.Blocks(caller) {
 		return false
 	}
 	ctx, record := s.log.Begin(r.Context(), call.ID, caller, audit.Tool{

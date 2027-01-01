@@ -70,9 +70,12 @@ type Deps struct {
 	// Changes is what the tools need that change something. When it is nil the server only reads
 	// and has none of them.
 	Changes *Changes
-	// Switches can turn off changes and close the server to organizations while it runs. When it is
-	// nil nothing is turned off.
+	// Switches can turn off changes, and close the server to organizations and members, while it
+	// runs. When it is nil nothing is turned off.
 	Switches Switches
+	// RequireEnabled closes the server to every organization that does not have MCP turned on at
+	// Permit.
+	RequireEnabled bool
 	// APIKey says that the server acts with an API key for one local client, so that nobody signs
 	// in. Without it, a call that has no signed-in caller is refused.
 	APIKey bool
@@ -95,8 +98,14 @@ type Info struct {
 	Operation string
 	Tier      catalog.Tier
 
-	needs func(arguments []byte, canAsk bool) (scope string, targets []uuid.UUID)
+	needs  func(arguments []byte, canAsk bool) (scope string, targets []uuid.UUID)
+	blocks func(caller *oauth.Caller) bool
 }
+
+// Blocks reports whether the tool refuses the caller now whatever they granted, as they are a
+// member whose login is blocked. Nobody is to ask them for a scope. It does not find one who is
+// blocked by their id at Permit, as Permit was not asked yet who they are.
+func (i Info) Blocks(caller *oauth.Caller) bool { return i.blocks(caller) }
 
 // Needs returns the scope that a call over HTTP needs now, and the ids of what it is about. While
 // changes are turned off, a call that would change something needs no more than one that reads: it
@@ -228,6 +237,7 @@ func add[In, Out any](r *registry, d definition[In, Out]) {
 			}
 			return scope, targets
 		},
+		blocks: func(caller *oauth.Caller) bool { return r.blocks(caller, uuid.Nil()) },
 	}
 	if _, taken := r.byName[d.name]; taken {
 		panic(fmt.Sprintf("tools: there are two tools named %q", d.name))

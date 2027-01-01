@@ -11,6 +11,7 @@ import (
 	"runtime/debug"
 	"syscall"
 
+	"github.com/permitio/permit-mcp/v2/internal/config"
 	"github.com/permitio/permit-mcp/v2/internal/logging"
 )
 
@@ -31,7 +32,8 @@ const (
 )
 
 func main() {
-	os.Exit(run(untilSignal(), os.Args[1:], os.Getenv, os.Stdin, os.Stdout, os.Stderr))
+	getenv := config.Getenv(os.LookupEnv)
+	os.Exit(run(untilSignal(), os.Args[1:], getenv, os.Stdin, os.Stdout, os.Stderr))
 }
 
 // untilSignal returns a context that ends with the first SIGTERM, which is how a container is

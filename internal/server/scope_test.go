@@ -3,6 +3,7 @@ package server_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"time"
 	"uuid"
 
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -227,9 +229,10 @@ func TestAPlanIsChallengedForItsOperation(t *testing.T) {
 // changesOff are switches with which every organization is served and nothing can be changed.
 type changesOff struct{}
 
-func (changesOff) Changes() bool            { return false }
-func (changesOff) Serves(uuid.UUID) bool    { return true }
-func (changesOff) MayChange(uuid.UUID) bool { return false }
+func (changesOff) Changes() bool                               { return false }
+func (changesOff) Serves(uuid.UUID) bool                       { return true }
+func (changesOff) Blocks(string, uuid.UUID) bool               { return false }
+func (changesOff) MayChange(uuid.UUID, string, uuid.UUID) bool { return false }
 
 // TestNoChallengeWhileChangesAreOff has a member who may only read call the tools that change
 // something. The client must not ask its user for a scope that no call can use.
@@ -258,6 +261,106 @@ func TestNoChallengeWhileChangesAreOff(t *testing.T) {
 					t.Errorf("the outcomes are %q", got)
 				}
 			})
+		}
+	}
+}
+
+// blocks are switches with which one member is blocked and nothing is turned off.
+type blocks string
+
+func (blocks) Changes() bool                           { return true }
+func (blocks) Serves(uuid.UUID) bool                   { return true }
+func (b blocks) Blocks(login string, _ uuid.UUID) bool { return login == string(b) }
+func (b blocks) MayChange(_ uuid.UUID, login string, id uuid.UUID) bool {
+	return !b.Blocks(login, id)
+}
+
+// inputFor returns an input that fits the schema of the tool: what it requires, each of its type.
+func inputFor(t *testing.T, tool *mcp.Tool) string {
+	t.Helper()
+	text, err := json.Marshal(tool.InputSchema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var schema jsonschema.Schema
+	if err = json.Unmarshal(text, &schema); err != nil {
+		t.Fatal(err)
+	}
+	var sample func(schema *jsonschema.Schema) any
+	sample = func(schema *jsonschema.Schema) any {
+		kind := schema.Type
+		if len(schema.Types) == 2 && schema.Types[0] == "null" { // A list of Go can be null.
+			kind = schema.Types[1]
+		}
+		switch kind {
+		case "string":
+			return "a"
+		case "integer":
+			return 1
+		case "array":
+			return []any{sample(schema.Items)}
+		case "object":
+			fields := map[string]any{}
+			for _, name := range schema.Required {
+				fields[name] = sample(schema.Properties[name])
+			}
+			return fields
+		default:
+			t.Fatalf("%s: this test has no value of the type %q", tool.Name, kind)
+			return nil
+		}
+	}
+	input, err := json.Marshal(sample(&schema))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(input)
+}
+
+// TestABlockedMemberIsRefusedByEveryTool has a member who is blocked call each tool of the server
+// with an input that it takes, with every scope and with the one to read alone. Their client must
+// not ask them for a scope that no call can use.
+func TestABlockedMemberIsRefusedByEveryTool(t *testing.T) {
+	const text = "This server is not open to you, and this call did nothing. Do not call it" +
+		" again. Tell the person to write to Permit's support at support@permit.io."
+	listed, err := connect(t, newKeyServer(), "").ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs := map[string]string{}
+	for _, tool := range listed.Tools {
+		inputs[tool.Name] = inputFor(t, tool)
+	}
+	everything := []string{
+		oauth.ScopeRead, oauth.ScopeDataWrite, oauth.ScopePolicyWrite, oauth.ScopeDelete,
+		oauth.ScopeAdmin,
+	}
+	for _, version := range []string{latest, legacy} {
+		for _, tool := range newWritingServer().Tools {
+			for _, granted := range [][]string{everything[:1], everything} {
+				t.Run(fmt.Sprint(version, " ", tool.Name, " ", len(granted)), func(t *testing.T) {
+					t.Parallel()
+					input, known := inputs[tool.Name]
+					if !known {
+						t.Fatal("a server that acts with an API key does not list the tool")
+					}
+					logs := new(lockedBuffer)
+					logger := slog.New(slog.NewJSONHandler(logs, nil))
+					deps := writing
+					deps.Audit, deps.Switches = audit.New(logger, nil), blocks("dana")
+					r := callOf(version, tool.Name)
+					r.body = strings.Replace(r.body, `{}`, input, 1)
+					res := sendTo(t, server.New("v9.9.9", deps, logger), deps.Audit,
+						signInWith(granted...), r)
+					if got := res.header.Values("WWW-Authenticate"); res.status != http.StatusOK ||
+						len(got) > 0 || !strings.Contains(res.body, text) {
+						t.Errorf("status %d, challenge %q: %s", res.status, got, res.body)
+					}
+					if got := outcomes(t, logs, "dana"); !slices.Equal(got, []string{"refused"}) {
+						t.Errorf("the outcomes are %q", got)
+					}
+				})
+			}
 		}
 	}
 }
